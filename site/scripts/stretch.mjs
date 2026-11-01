@@ -1,0 +1,17 @@
+import { chromium } from 'playwright-core';
+const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const b = await chromium.launch({ executablePath: EDGE, headless: false, args: ['--disable-gpu-sandbox', '--disable-features=CalculateNativeWinOcclusion', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
+const p = await b.newPage({ viewport: { width: 1920, height: 1080 } });
+await p.goto('http://127.0.0.1:5173/');
+await p.waitForFunction(() => !document.getElementById('bootEnter').disabled);
+await p.click('#bootEnter');
+await p.waitForTimeout(3300);
+await p.evaluate(() => window.__SHIJING__.trigger('light'));
+await p.waitForTimeout(1900);
+await p.evaluate(() => window.__SHIJING__.trigger('light'));
+await p.waitForTimeout(1450);
+await p.screenshot({ path: 'C:\\DSH\\design\\build\\shots\\stretch-1450.png' });
+console.log(await p.evaluate(() => window.__SHIJING__.state()));
+await p.waitForTimeout(500);
+await p.screenshot({ path: 'C:\\DSH\\design\\build\\shots\\stretch-1950.png' });
+await b.close();

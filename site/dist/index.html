@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#100c09" />
+  <title>市井烟火 · 百味人间 — The Living Streets</title>
+  <meta name="description" content="以本地 SHARP 单图高斯泼溅为视觉核心的市井烟火创意网站：五座城、二十种人间滋味，粒子水墨与曲线运镜。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23a8382b'/%3E%3Ctext x='32' y='43' font-size='30' text-anchor='middle' fill='%23f1e4cc'%3E烟火%3C/text%3E%3C/svg%3E" />
+  <script type="module" crossorigin src="/assets/index--P8h9m78.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-2GCimTIf.css">
+</head>
+<body>
+  <div id="app" data-scene="chongqing_shancheng">
+    <canvas id="gl" aria-label="市井烟火三维粒子场景" role="img"></canvas>
+
+    <!-- 相机取景框 / 原生无框 HUD -->
+    <div class="hud" id="hud" aria-hidden="true">
+      <div class="hud-corner tl"></div>
+      <div class="hud-corner tr"></div>
+      <div class="hud-corner bl"></div>
+      <div class="hud-corner br"></div>
+      <div class="hud-left-rail"><span>3DGS</span><span>RGB</span><span>30P</span></div>
+      <div class="hud-right-rail"><span>∇</span><span>◉</span><span>⌁</span></div>
+      <div class="reticle"><i></i><i></i><i></i><i></i><b></b></div>
+      <div class="hud-scale top"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="hud-scale bottom"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="hud-focal" id="hudFocal">44° / 1070px</div>
+      <div class="hud-depth" id="hudDepth">DEPTH · 24.0m</div>
+      <div class="hud-rec"><span class="rec-dot"></span>LIVE VIEW <em>SHARP</em></div>
+    </div>
+
+    <!-- 品牌 -->
+    <header class="masthead">
+      <div class="seal" aria-hidden="true">
+        <span>市</span><span>井</span>
+        <i class="seal-ring"></i>
+      </div>
+      <div class="mast-title">
+        <h1>市井烟火<span class="dot">·</span>百味人间</h1>
+        <p>THE LIVING STREETS <span>/</span> A STUDY OF EVERYDAY FIRELIGHT</p>
+      </div>
+    </header>
+
+    <div class="topright">
+      <div class="tr-line"><span class="tr-key">SCENE</span><span id="hudScene">01 / 05</span></div>
+      <div class="tr-line"><span class="tr-key">COORD</span><span id="hudCoord">29.5528 N · 106.5714 E</span></div>
+      <div class="tr-line"><span class="tr-key">SPLAT</span><span id="hudSplat">300,000 PTS</span></div>
+    </div>
+
+    <!-- 地点介绍 -->
+    <section class="loc" id="loc" aria-live="polite">
+      <div class="loc-topline">
+        <span class="loc-index"><b id="locNum">01</b><i>/</i>05</span>
+        <span class="loc-city" id="locCity">重庆 · 渝中</span>
+      </div>
+      <h2 class="loc-name" id="locName">山城巷</h2>
+      <div class="loc-en" id="locEn">SHANCHENG LANE</div>
+      <div class="loc-rule"><i></i></div>
+      <p class="loc-intro" id="locIntro"></p>
+      <blockquote class="loc-quote" id="locQuote"></blockquote>
+      <div class="loc-facts">
+        <div><span>时辰</span><b id="locBest">18:40</b></div>
+        <div><span>招牌</span><b id="locSign">豆花饭</b></div>
+        <div><span>天气</span><b id="locWeather">微雨 22°C</b></div>
+      </div>
+      <div class="loc-nav" id="locNav" role="tablist" aria-label="切换地点"></div>
+      <div class="loc-hint">拖拽画面 / WASD · 方向键，沿曲线飞入任意主题</div>
+    </section>
+
+    <!-- 主题故事面板 -->
+    <aside class="story" id="story" aria-hidden="true">
+      <div class="story-paper"></div>
+      <button class="story-close" id="storyClose" aria-label="关闭介绍">×</button>
+      <div class="story-tabs" id="storyTabs"></div>
+      <div class="story-head">
+        <div class="story-char" id="stChar">味</div>
+        <div class="story-headtext">
+          <span class="story-en" id="stEn">FLAVOR</span>
+          <span class="story-kicker" id="stKicker">第一味 · 食</span>
+        </div>
+        <span class="story-no" id="stNo">A—01</span>
+      </div>
+      <h3 class="story-title" id="stTitle"></h3>
+      <div class="story-brush" aria-hidden="true"></div>
+      <p class="story-body" id="stBody"></p>
+      <div class="story-tags" id="stTags"></div>
+      <div class="story-meta" id="stMeta"></div>
+      <figure class="story-figure">
+        <div class="figure-imgwrap">
+          <img id="stImg" alt="" />
+          <span class="figure-corner tl"></span><span class="figure-corner br"></span>
+          <span class="story-stamp" id="stStamp" aria-hidden="true">山城</span>
+        </div>
+        <figcaption><span id="stCaption"></span><em id="stNote"></em></figcaption>
+      </figure>
+      <div class="story-thumbs" id="stThumbs"></div>
+      <div class="techline"><span>SHARP · 3DGS</span><span>300,000 PTS</span><span>QWEN-IMAGE 2.1</span></div>
+      <div class="ticket">
+        <div class="ticket-main">
+          <span class="ticket-brand">市井烟火 · 百味人间</span>
+          <strong id="tkName">山城巷</strong>
+          <span class="ticket-sub" id="tkSub">SHANCHENG LANE</span>
+        </div>
+        <div class="ticket-side">
+          <span id="tkNo">NO.01</span>
+          <span id="tkCoord">29.5528 N</span>
+          <span class="ticket-stub">ADMIT ONE</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主题拨盘 -->
+    <nav class="dials" id="dials" aria-label="主题运镜">
+      <button class="dial" data-action="flavor" data-dir="left">
+        <kbd>A</kbd><span class="dial-glyph">味</span>
+        <span class="dial-text"><b>食味</b><i>FLAVOR · 左上</i></span>
+      </button>
+      <button class="dial" data-action="sound" data-dir="right">
+        <kbd>D</kbd><span class="dial-glyph">声</span>
+        <span class="dial-text"><b>市声</b><i>SOUND · 右上</i></span>
+      </button>
+      <button class="dial" data-action="light" data-dir="up">
+        <kbd>W</kbd><span class="dial-glyph">光</span>
+        <span class="dial-text"><b>灯影</b><i>LIGHT · 深入</i></span>
+      </button>
+      <button class="dial" data-action="lane" data-dir="down">
+        <kbd>S</kbd><span class="dial-glyph">巷</span>
+        <span class="dial-text"><b>街巷</b><i>LANE · 后退</i></span>
+      </button>
+    </nav>
+
+    <div class="dive" id="dive" hidden>
+      <span class="dive-line"></span>
+      <button id="diveBtn"><b>继续向深处</b><i>ENTER THE NEXT STREET</i></button>
+      <kbd>W</kbd>
+    </div>
+
+    <div class="cinema-hint" id="hint">
+      <span class="mouse"><i></i></span>
+      <span>按住拖拽 · 沿曲线运镜</span>
+      <span class="hint-sep">/</span>
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 同组动作</span>
+      <span class="hint-sep">/</span>
+      <span><kbd>0</kbd> 回到正视</span>
+    </div>
+
+    <div class="drag-veil" id="dragVeil" aria-hidden="true"></div>
+    <svg class="drag-path" id="dragPath" aria-hidden="true">
+      <path id="dragCurveShadow" class="shadow" d=""></path>
+      <path id="dragCurve" d=""></path>
+      <circle id="dragFrom" r="3"></circle>
+      <circle id="dragTo" r="7"></circle>
+    </svg>
+    <div class="drag-chip" id="dragChip" hidden>
+      <span id="dragChipAction">左上 · 食味</span>
+      <i id="dragChipKey">A · FLAVOR</i>
+    </div>
+
+    <!-- 载入 / 开场 -->
+    <div class="boot" id="boot">
+      <div class="boot-inner">
+        <div class="boot-seal"><span>市井</span><i></i></div>
+        <p class="boot-kicker">SHARP · SINGLE-IMAGE GAUSSIAN SPLATTING</p>
+        <h2 class="boot-title">市井烟火</h2>
+        <h3 class="boot-sub">百味人间</h3>
+        <div class="boot-rule"><span id="bootBar"></span></div>
+        <div class="boot-status"><span id="bootStatus">正在显影</span><b id="bootPct">0%</b></div>
+        <p class="boot-note">五座城 · 一百五十万颗粒子 · 二十种人间滋味</p>
+        <button class="boot-enter" id="bootEnter" disabled><span>进入街市</span><i>ENTER</i></button>
+        <div class="boot-corner tl"></div><div class="boot-corner tr"></div>
+        <div class="boot-corner bl"></div><div class="boot-corner br"></div>
+      </div>
+      <div class="boot-aside">
+        <span>壹 · 山城巷</span><span>贰 · 玉林西路</span><span>叁 · 太平老街</span><span>肆 · 回民街</span><span>伍 · 恩宁路</span>
+      </div>
+    </div>
+
+    <div class="no-webgl" id="noWebgl" hidden>
+      <h2>这台设备暂时无法进入街市</h2>
+      <p>本作品需要 WebGL2。请使用最新版 Chrome / Edge，并确认已开启硬件加速。</p>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,18 @@
+import { chromium } from 'playwright-core';
+const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const b = await chromium.launch({ executablePath: EDGE, headless: false, args: ['--disable-gpu-sandbox', '--disable-features=CalculateNativeWinOcclusion', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
+const p = await b.newPage({ viewport: { width: 1920, height: 1080 } });
+await p.goto('http://127.0.0.1:4173/');
+await p.waitForFunction(() => !document.getElementById('bootEnter').disabled);
+await p.click('#bootEnter');
+await p.waitForTimeout(3300);
+await p.evaluate(() => window.__SHIJING__.trigger('light'));
+await p.waitForTimeout(1900);
+await p.evaluate(() => window.__SHIJING__.trigger('light'));
+await p.waitForTimeout(700);
+const r1 = await p.evaluate(() => window.__SHIJING__.state().raf);
+const t1 = Date.now();
+await p.waitForTimeout(1200);
+const r2 = await p.evaluate(() => window.__SHIJING__.state().raf);
+console.log('flight fps', ((r2 - r1) * 1000 / (Date.now() - t1)).toFixed(1), await p.evaluate(() => window.__SHIJING__.state()));
+await b.close();

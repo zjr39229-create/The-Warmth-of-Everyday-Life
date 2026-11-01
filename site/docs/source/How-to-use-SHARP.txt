@@ -1,0 +1,4 @@
+1. Open Anaconda Prompt
+2. > conda activate sharp
+3. > sharp predict -i <in path> -o <out path> -c <model path> (will download model first. Current model path = "C:\DevTools\sharp\sharp_2572gikvuh.pt")
+4. use "sharp -help" to get help

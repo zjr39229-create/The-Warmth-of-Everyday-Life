@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const browser = await chromium.launch({ executablePath: EDGE, headless: false, args: ['--disable-gpu-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+await page.emulateMedia({ reducedMotion: 'reduce' });
+await page.goto('http://127.0.0.1:4173/', { waitUntil: 'domcontentloaded' });
+await page.waitForFunction(() => !document.getElementById('bootEnter').disabled, { timeout: 60000 });
+await page.click('#bootEnter');
+await page.waitForTimeout(1200);
+console.log(await page.evaluate(() => ({ state: window.__SHIJING__.state(), hintHidden: document.body.classList.contains('has-interacted'), bootHidden: document.getElementById('boot').classList.contains('boot-hidden') })));
+await browser.close();
