@@ -378,7 +378,7 @@ function loop(now){
   }
   frames++;acc+=dt;
   if(acc>0.5){document.getElementById('fps').textContent=(frames/acc).toFixed(0)+' fps';frames=0;acc=0;}
-  
+  requestAnimationFrame(loop);
 }
 </script>
 </body>
