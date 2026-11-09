@@ -230,61 +230,98 @@ function buildCube(half,perFace){
 }
 
 // ---------- 按 2.5m 网格重排点云，便于视锥剔除 ----------
-// 距离分级 LOD：远处抽稀 + 尺寸补偿（覆盖不变，顶点数下降）
-const LOD_ON=true;
-const LOD_LOGBASE=Math.log(0.12/0.0004);        // 与着色器一致
-function lodFor(x,y,z){
-  const dx=x-HOME.pos[0], dy=y-HOME.pos[1], dz=z-HOME.pos[2];
-  const d2=dx*dx+dy*dy+dz*dz;
-  if(d2>81) return 1/3;      // >9 m
-  if(d2>16) return 0.5;      // >4 m
+// ---------- 距离分级 LOD v2：局部重要性抽稀 ----------
+// 不是全局随机抽，而是在 12cm 小体素内按"尺寸大 + 亮度高"排序，只保留最显眼的若干点。
+// 这样招牌/灯箱/边缘细节会保留，被稀疏掉的是平坦暗部。
+const LOD_ON = true;
+const LOD_LOGBASE = Math.log(0.12/0.0004);   // 与 size 字节的对数范围一致
+const LOD_NEAR2 = 25.0;    // 5 m  内 100%
+const LOD_MID2  = 121.0;   // 11 m 内
+const LOD_P_MID = 0.66;    // 5–11 m
+const LOD_P_FAR = 0.46;    // >11 m
+const LOD_VOX = 0.12;
+
+function lodFor(x, y, z) {
+  const dx = x - HOME.pos[0], dy = y - HOME.pos[1], dz = z - HOME.pos[2];
+  const d2 = dx*dx + dy*dy + dz*dz;
+  if (d2 > LOD_MID2) return LOD_P_FAR;
+  if (d2 > LOD_NEAR2) return LOD_P_MID;
   return 1.0;
 }
-function hash01(i){            // 确定性哈希，避免空间条纹
-  let h=i*2654435761>>>0;
-  h^=h>>>15; h=Math.imul(h,2246822519)>>>0; h^=h>>>13;
-  return (h>>>8)/16777216;
+function boostDelta(ratio) {          // 尺寸按 sqrt(ratio) 放大，保持覆盖
+  return Math.round(Math.log(Math.sqrt(ratio)) / LOD_LOGBASE * 254);
 }
+
 function buildChunks(recs){
-  const n=recs.length/16;
-  const cells=new Map();
-  const buf=new DataView(recs.buffer||recs);
-  window.__lodKept=0;
-  const keyOf=(x,y,z)=>Math.floor(x/CELL)+','+Math.floor(y/CELL)+','+Math.floor(z/CELL);
-  const order=new Uint32Array(n);
-  const cellKeys=[];
-  for(let i=0;i<n;i++){
-    const o=i*16;
-    const px=buf.getFloat32(o,true), py=buf.getFloat32(o+4,true), pz=buf.getFloat32(o+8,true);
-    const prob=LOD_ON?lodFor(px,py,pz):1.0;
-    if(prob<1.0 && hash01(i)>=prob) continue;      // 抽稀
-    const k=keyOf(px,py,pz);
-    let arr=cells.get(k);
-    if(!arr){ arr=[]; cells.set(k,arr); cellKeys.push(k); }
-    arr.push(i, prob>0?Math.round(Math.log(1/Math.sqrt(prob))/LOD_LOGBASE*254):0);
+  const n = recs.length/16;
+  const buf = new DataView(recs.buffer || recs);
+  const keep = new Uint8Array(n);
+  const boost = new Uint8Array(n);
+  window.__lodKept = 0;
+  window.__lodTotal = n;
+
+  // 1) 分层 + 体素内重要性排序
+  const voxels = new Map();
+  for (let i = 0; i < n; i++) {
+    const o = i*16;
+    const x = buf.getFloat32(o, true), y = buf.getFloat32(o+4, true), z = buf.getFloat32(o+8, true);
+    const p = LOD_ON ? lodFor(x, y, z) : 1.0;
+    if (p >= 1.0) { keep[i] = 1; continue; }
+    const sz  = buf.getUint8(o+15);
+    const lum = (buf.getUint8(o+12)*3 + buf.getUint8(o+13)*6 + buf.getUint8(o+14)) / 10;
+    const prio = sz*6 + lum;                       // 大且亮优先
+    const vk = Math.floor(x/LOD_VOX)+','+Math.floor(y/LOD_VOX)+','+Math.floor(z/LOD_VOX);
+    let arr = voxels.get(vk);
+    if (!arr) { arr = []; voxels.set(vk, arr); }
+    arr.push(prio, i, p);
+  }
+  for (const arr of voxels.values()) {
+    const cnt = arr.length/3;
+    if (cnt === 1) { keep[arr[1]] = 1; continue; }
+    // 小组内按优先级降序
+    const idx = [];
+    for (let q = 0; q < arr.length; q += 3) idx.push([arr[q], arr[q+1], arr[q+2]]);
+    idx.sort((A,B) => B[0] - A[0]);
+    const p = idx[0][2];
+    const k = Math.max(1, Math.round(cnt * p));
+    const d = boostDelta(cnt / k);
+    for (let q = 0; q < k; q++) { keep[idx[q][1]] = 1; boost[idx[q][1]] = d; }
+  }
+
+  // 2) 按 2.5m 块分桶
+  const cells = new Map(), cellKeys = [];
+  const keyOf = (x,y,z) => Math.floor(x/CELL)+','+Math.floor(y/CELL)+','+Math.floor(z/CELL);
+  for (let i = 0; i < n; i++) {
+    if (!keep[i]) continue;
+    const o = i*16;
+    const k = keyOf(buf.getFloat32(o,true), buf.getFloat32(o+4,true), buf.getFloat32(o+8,true));
+    let arr = cells.get(k);
+    if (!arr) { arr = []; cells.set(k, arr); cellKeys.push(k); }
+    arr.push(i);
     window.__lodKept++;
   }
-  const out=new Uint8Array(n*16);
-  const dv=new DataView(out.buffer);
-  let pos=0;
-  chunks=[];
-  for(const k of cellKeys){
-    const arr=cells.get(k);
-    const start=pos;
-    for(let q=0;q<arr.length;q+=2){
-      const i=arr[q], delta=arr[q+1];
-      out.set(new Uint8Array(recs.buffer||recs, i*16, 16), pos*16);
-      if(delta){
-        const sz=out[pos*16+15];
-        out[pos*16+15]=Math.min(255, sz+delta);
+
+  // 3) 写出重排后的缓冲
+  const out = new Uint8Array(window.__lodKept * 16);
+  let pos = 0;
+  chunks = [];
+  for (const k of cellKeys) {
+    const arr = cells.get(k);
+    const start = pos;
+    for (const i of arr) {
+      out.set(new Uint8Array(recs.buffer || recs, i*16, 16), pos*16);
+      const d = boost[i];
+      if (d) {
+        const oo = pos*16 + 15;
+        out[oo] = Math.min(255, out[oo] + d);
       }
       pos++;
     }
-    const c=k.split(',').map(Number);
-    chunks.push({start,count:arr.length/2,
-                 centre:[(c[0]+0.5)*CELL,(c[1]+0.5)*CELL,(c[2]+0.5)*CELL]});
+    const c = k.split(',').map(Number);
+    chunks.push({ start, count: arr.length,
+                  centre: [(c[0]+0.5)*CELL, (c[1]+0.5)*CELL, (c[2]+0.5)*CELL] });
   }
-  chunks.sort((a,b)=>a.start-b.start);
+  chunks.sort((a,b) => a.start - b.start);
   return out;
 }
 
