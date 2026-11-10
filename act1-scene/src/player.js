@@ -64,12 +64,29 @@ export class Player {
   }
 
   update(dt, input) {
+    const dtRaw = dt; // 脚本镜头用真实时间，不受物理步长 clamp 影响
     dt = Math.min(dt, 0.05);
     this.time += dt;
     const mouse = input.consumeMouse();
-    if (input.locked) {
+    if (this.lookOverride) {
+      // 台词/交互接管视角：按固定速率缓慢过渡到目标，期间完全忽略鼠标。
+      // 进入和退出玩手机模式都用它，避免瞬间跳变。
+      // 注意用 dtRaw：低帧率下如果用 clamp 过的 dt，镜头会慢好几倍。
+      const o = this.lookOverride;
+      const k = 1 - Math.exp(-(o.rate ?? 3) * Math.min(dtRaw, 0.12));
+      this.yaw += (o.yaw - this.yaw) * k;
+      this.pitch += (o.pitch - this.pitch) * k;
+      // 目标同步到当前值：接管结束、鼠标重新接管时不会甩一下
+      this.targetYaw = this.yaw;
+      this.targetPitch = this.pitch;
+    } else if (input.locked) {
       this.targetYaw -= mouse.x * this.sens;
-      this.targetPitch -= mouse.y * this.sens;
+      // 抬头超过舒适区后，继续往上推的灵敏度大幅下降（阻力），往回压不受影响。
+      // 低头永远 1.0，完全自由。
+      let gain = 1;
+      const pl = this.pitchLimit;
+      if (pl && Number.isFinite(pl.max) && this.targetPitch > pl.max && mouse.y < 0) gain = 0.28;
+      this.targetPitch -= mouse.y * this.sens * gain;
       this.targetPitch = THREE.MathUtils.clamp(this.targetPitch, -1.47, 1.47);
     }
 
@@ -80,7 +97,8 @@ export class Player {
     if (input.down('KeyA') || input.down('ArrowLeft')) side -= 1;
     if (input.down('KeyD') || input.down('ArrowRight')) side += 1;
     const run = input.down('ShiftLeft') || input.down('ShiftRight');
-    const speed = run ? 4.35 : 2.55;
+    // 低头看手机时 speedScale < 1，走路会自然放慢
+    const speed = (run ? 4.35 : 2.55) * (this.speedScale ?? 1);
     const len = Math.hypot(fwd, side);
     if (len > 0) { fwd /= len; side /= len; }
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
@@ -94,6 +112,14 @@ export class Player {
     if (Math.abs(this.vel.z) < 0.002) this.vel.z = 0;
 
     // yaw/pitch damping (handheld weight)
+    // 抬头超界后缓慢回漂：松手 1~2 秒会自己滑回舒适区（"不鼓励抬头"）
+    // 视角被脚本接管时不参与，否则会和过渡动画打架
+    const plim = this.pitchLimit;
+    if (!this.lookOverride && plim && Number.isFinite(plim.max) && this.targetPitch > plim.max) {
+      this.targetPitch -= (this.targetPitch - plim.max) * Math.min(1, 1.4 * dt);
+      this.targetPitch = Math.min(this.targetPitch, plim.max + 0.85);
+    }
+
     const rotLerp = 1 - Math.exp(-14 * dt);
     this.yaw += (this.targetYaw - this.yaw) * rotLerp;
     this.pitch += (this.targetPitch - this.pitch) * rotLerp;

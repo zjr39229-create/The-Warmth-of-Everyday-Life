@@ -54,6 +54,8 @@ uniform float uAutoStrength;
 uniform float uFade;
 uniform float uGrain;
 uniform float uVignette;
+uniform float uFocus;
+uniform float uBinary;
 uniform float uSat;
 uniform vec3 uTint;
 uniform float uViewMode; // 0 final, 1 scene only, 2 fog only, 3 fog transmittance
@@ -118,10 +120,28 @@ void main(){
   col = mix(col, col * vec3(0.88, 0.96, 1.12), (1.0 - lum) * 0.42);
   col = mix(col, col * vec3(1.07, 1.0, 0.90), lum * 0.34);
   col = mix(vec3(lum), col, uSat);
+  // 低电量：量化成 4 档，像信号很差的监控画面
+  if (uBinary > 0.001) {
+    float lb = dot(col, vec3(0.299, 0.587, 0.114));
+    float qb = floor(lb * 4.0 + 0.5) / 4.0;
+    vec3 pq = mix(vec3(qb), col, 0.25);
+    col = mix(col, pq, uBinary);
+  }
   col += vec3(0.006, 0.005, 0.008) * (1.0 - col);
   vec2 q = uv - 0.5;
   float vig = 1.0 - uVignette * smoothstep(0.15, 0.95, dot(q,q)*1.9);
   col *= vig;
+  // 未确认消息越多，可视范围越窄：椭圆外压暗 + 降饱和（uFocus = 1 时不生效）
+  if (uFocus < 0.999) {
+    // 纵向不压缩：focus 0.5 时椭圆的上下边缘也能盖住屏幕高度
+    vec2 e = q * vec2(1.0, 0.8) / max(uFocus, 0.05);
+    float r = length(e);
+    // 渐变拉长：中心几乎不动，越往外越黑
+    float m = smoothstep(0.35, 1.05, r);
+    float l2 = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 dark = mix(vec3(l2), col, 0.1) * 0.05;
+    col = mix(col, dark, m);
+  }
   // analog film grain
   float g = hash12(uv * uResolution * 0.72 + fract(uTime*7.13) * 137.0) - 0.5;
   float g2 = hash12(uv * uResolution * 0.31 + fract(uTime*3.71) * 71.0) - 0.5;
@@ -250,6 +270,8 @@ export class Post {
         uFade: { value: 0 },
         uGrain: { value: 0.022 },
         uVignette: { value: 0.38 },
+        uFocus: { value: 1.0 },
+        uBinary: { value: 0.0 },
         uSat: { value: 1.0 },
         uTint: { value: new THREE.Color(1, 0.995, 0.98) },
         uViewMode: { value: 0 },
@@ -257,6 +279,13 @@ export class Post {
     });
 
     this.fade = 0;
+    // fadeLock = true 时，fade 由外部驱动（第一幕结束的黑场转场），render 不再自增。
+    // 默认 false，行为与之前完全一致。
+    this.fadeLock = false;
+    // 视野椭圆半径（1 = 全开，0.5 = 最窄）。由 main 按未确认消息数写入。
+    this.focus = 1.0;
+    // 低电量量化强度（0 = 关，1 = 4 档）
+    this.binary = 0.0;
     this.time = 0;
     this.giAmount = 1.05;
     this.aoAmount = 1.0;
@@ -310,7 +339,7 @@ export class Post {
 
   render(scene, camera, dt, engine) {
     this.time += dt;
-    this.fade = Math.min(1, this.fade + dt * 0.45);
+    if (!this.fadeLock) this.fade = Math.min(1, this.fade + dt * 0.45);
     const r = this.renderer;
     if (engine && engine.shadowDirty) {
       r.shadowMap.needsUpdate = true;
@@ -405,6 +434,8 @@ export class Post {
     u.uSat.value = this.satScale ?? 1.02;
     u.uGrain.value = this.grain ?? 0.022;
     u.uVignette.value = this.vignette ?? 0.38;
+    u.uFocus.value = this.focus ?? 1.0;
+    u.uBinary.value = this.binary ?? 0.0;
     this.quad.material = this.finalMat;
     this.profiler.begin('final');
     r.render(this.quadScene, this.quadCamera);

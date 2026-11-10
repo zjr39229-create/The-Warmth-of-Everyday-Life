@@ -115,7 +115,10 @@ export class World {
       const dx = rec.wx - px, dz = rec.wz - pz;
       const dy = rec.wy - py;
       const dist = Math.sqrt(dx * dx + dz * dz) + Math.abs(dy) * 1.6;
-      const target = dist < 26 ? 1 : 0;
+      // 迟滞：亮起来要 26 米内，熄灭要走到 40 米外。
+      // 只有一个阈值时，玩家在边界附近走动会让 target 每帧翻转，灯就会一直闪。
+      const wasOn = rec.sensorTarget > 0.5;
+      const target = wasOn ? (dist < 40 ? 1 : 0) : (dist < 26 ? 1 : 0);
       rec.sensorTarget = target;
       if (rec.sensor !== target) {
         const rate = target > rec.sensor ? 9.0 : 0.6;

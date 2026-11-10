@@ -1,0 +1,617 @@
+================================================================================
+肥鱼 Act1 Scene · 记忆文档
+—— 给下一个会话的你（DSH）：读完这份就能接手，不用重踩坑
+================================================================================
+
+最后更新：2026-11-11
+作者：上一个会话的 DSH
+适用目录：D:\Users\Lenovo\GitHub\zjr39229-create__The-Warmth-of-Everyday-Life\act1-scene
+
+--------------------------------------------------------------------------------
+0. 先读这一节
+--------------------------------------------------------------------------------
+
+这个目录是"第一幕"的完整实现：一个 1280×720 的 WebGL 场景 + 一台拿在手里的
+Redmi K100（3D 模型 + 屏幕上的真 DOM 界面），玩家在程序生成的白色教学楼里走动，
+手机电量从 21% 掉到 0，天从黄昏变入夜，追着一个永远追不到的充电宝光点，
+最后手机没电、黑场、转第二幕。
+
+技术栈：three 0.187 + esbuild + React 18（界面），全部打包成**单个 index.html**
+（约 7.16 MB，GLB 和 React 都内联进去了），**双击就能跑，不需要服务器**。
+
+三条铁律，先记住：
+1. **不要 git commit / push**。用户明确要求本地测试，不推远端。
+2. **post.js / engine.js / fog.js 是 Lead 的文件**，改动要谨慎。目前我加过两处，
+   都经过用户批准：`fadeLock`（黑场转场）和 `uFocus` / `uBinary`（视野与量化滤镜）。
+   新增参数一律给默认值，保证"不设置时行为和原来完全一致"。
+3. **所有中文文案在 content.js**，代码里不许出现文案字面量。改文字只改那一个文件。
+
+--------------------------------------------------------------------------------
+1. 环境与构建
+--------------------------------------------------------------------------------
+
+仓库：zjr39229-create/The-Warmth-of-Everyday-Life
+分支：feature/act1-scene
+本地：D:\Users\Lenovo\GitHub\zjr39229-create__The-Warmth-of-Everyday-Life
+      （blob:none 部分克隆 + sparse-checkout: site/src、tools、act1-scene）
+
+【构建】PowerShell：
+
+    Set-Location 'D:\Users\Lenovo\GitHub\zjr39229-create__The-Warmth-of-Everyday-Life\act1-scene'
+    $env:TEMP='D:\Users\Lenovo\GitHub\zjr39229-create__The-Warmth-of-Everyday-Life\act1-scene\.tmp'
+    $env:TMP=$env:TEMP; $env:TMPDIR=$env:TEMP
+    node build.mjs
+
+产物：act1-scene\index.html（单文件，约 7.16 MB）
+
+【为什么必须把 TEMP 指到工作区里】
+esbuild 在临时目录里写中转文件再删除，系统的 TEMP 目录会被清理策略拦住，
+直接报 EPERM / 无法删除。指到 .tmp 就好了。
+
+【npm install 的坑】
+需要 `--ignore-scripts`，否则某些包的 postinstall 会 spawn 子进程被拒（EPERM）。
+
+【运行】
+直接双击 index.html。file:// 协议下一切正常（GLB 已 base64 内联，没有外部请求）。
+
+【URL 调试开关】
+  ?debug=1        左上角显示 fps / tris / calls / 手机状态
+  ?dpr=1          强制像素比 1（无头测试必用，否则跑不动）
+  ?sun=manual     不接管昼夜，保留手动 env.setT（调试用）
+  ?phone=0        不加载手机图层
+  ?screen=0       不加载屏幕 DOM 贴合层
+  ?screen=test    S4 的单应矩阵校准图（网格 + 边框 + 十字）
+  ?next=<url>     黑场转场结束后跳转的第二幕地址
+  ?raise=0        手机以收起状态启动
+
+--------------------------------------------------------------------------------
+2. 文件地图
+--------------------------------------------------------------------------------
+
+src/
+  main.js              主循环、模块装配、__TEST 调试出口
+  config.js            CFG（chunk=24, floorH=4.2, spawn, 楼层高度等）
+  input.js             键鼠输入。keysEnabled / locked / consumeMouse
+  player.js            第一人称控制器。lookOverride / speedScale / 碰撞
+  env.js               昼夜状态机（sunT → 颜色、太阳/月亮方向、雾）
+  ui.js                开场遮罩（加载提示 + 进入按钮）。太阳滑杆已删除
+  page.html            HTML 骨架 + 全部 CSS（含手机界面样式）
+
+  render/
+    engine.js          three 渲染器（Lead 文件）
+    post.js            后处理链（Lead 文件，我加了 3 个 uniform）
+    sky.js             天空盒
+    dust.js            空气尘埃
+
+  world/
+    generator.js       区块记录结构
+    stream.js          区块流式加载 + **灯的传感器逻辑**（Lead 文件，我改过迟滞）
+    kit.js             区块构建器（collider / perChunk 材质）
+    corridor.js        走廊、Z_BAND_IN=1.83、Z_FACADE_IN=11.62
+    rooms.js           教室（黑板/讲台在西侧墙 x = ox-11.72）
+    props.js           课桌 longDesk / 椅子 chair（碰撞盒在这里）
+    stair.js           楼梯
+    special.js         中庭、屋顶等特殊区块
+    beacon.js          ★目标光点（本幕新增）
+
+  phone/
+    PhoneLayer.js      手机 3D 图层：姿态、材质、按键、玩手机模式、视角接管
+    ScreenOverlay.js   屏幕 DOM 贴合层（单应矩阵）
+    story.js           故事时钟：电量、昼夜、保险、debuff
+    messages.js        ★消息调度器（本幕新增）
+    narrative.js       ★剧情链：三段目标 + 过场（本幕新增）
+    outro.js           ★黑场转场（本幕新增）
+
+    ui/
+      content.js       ★全部中文文案（改文字只改这里）
+      PhoneOS.jsx      手机外壳：状态栏、横幅、视图状态
+      QQApp.jsx        会话列表 / 聊天 / 收到
+      mount.js         React 挂载
+      registry.js      应用注册表（目前只有 QQ）
+
+  assets/k100.glb      手机模型（2.96 MB，10 万面）
+
+test/                  无头测试脚本（见第 12 节）
+
+--------------------------------------------------------------------------------
+3. 手机接入（最容易踩坑的部分）
+--------------------------------------------------------------------------------
+
+【模型】
+来自 k100-os/modeling/k100_green_v002.glb。
+104,358 三角形，包围盒 77.93 × 162.91 × 8.65（毫米），129 个节点，12 个材质，
+带 KHR_materials_clearcoat 扩展。
+单位是毫米 → 加载后必须 `phone.scale.setScalar(0.001)`。
+
+【★最重要的一条：手机固定在"视空间"里】
+
+一开始我做过 `camera.add(pivot)` —— 手机完全不可见。
+原因：相机不在 scene 图里，add 到相机下的子节点永远不会被渲染。
+
+正确做法（现在 PhoneLayer.js 里的写法）：
+
+    rig.matrix.copy(camera.matrixWorld)      // 每帧复制相机世界变换
+    rig.matrix.decompose(rig.position, rig.quaternion, rig.scale)
+    // pivot 挂在 rig 下，pivot 里放的是"视空间偏移"
+    // 手机本体 scale 0.001
+
+结论：**手机永远占据屏幕同一块区域，俯角/偏航都不会改变它看起来的位置。**
+这一点非常重要，后面所有"低头看手机"的设计都建立在这上面。
+
+【屏幕贴合层（S4）】
+
+3D 手机屏幕上要显示真正的 DOM（QQ 界面）。做法：
+1. GLB 里有一个空节点 `screen_area`，位于本地坐标 (0, 0, 4.325mm)
+2. 屏幕物理尺寸已知：72.73 × 157.49 mm
+3. 每帧把这 4 个角的**世界坐标**投影到屏幕像素
+4. 用 4 组对应点解 3×3 单应矩阵
+5. 写成 CSS `matrix3d(...)` 应用到 `.screen-overlay`
+
+好处：点击、滚动、hover 全是浏览器原生的，不需要自己写射线检测。
+代价：这个 DOM 层必须跟着相机每帧更新。
+
+【层序（z-index）】
+  #view            场景 canvas，z-index 1
+  #phone           手机 canvas（独立 WebGLRenderer，alpha:true，DPR≤2），z-index 5
+  .screen-overlay  屏幕 DOM，z-index 6
+  .so-ui           QQ 界面（在 overlay 内）
+  .so-dust         玻璃上的灰尘/油污/划痕，z-index 10（必须在 UI 之上，物理正确）
+
+【灰尘为什么是 DOM 不是 3D 面片】
+玻璃盖在显示层外面，所以"灰尘压着 UI"才是对的。做成 3D 面片会被 DOM 的 UI 盖住。
+
+--------------------------------------------------------------------------------
+4. 姿态、按键、玩手机模式
+--------------------------------------------------------------------------------
+
+【三个姿态】（PhoneLayer.js 顶部，都是 'YXZ' 欧拉角）
+
+  LOWER  pos(0.105, -0.31, -0.42)  rot(-1.05, -0.2, 0.06)   收起
+  HOLD   pos(0.049, -0.051, -0.22) rot(-0.1,  -0.3, 0.05)   手持（屏幕朝内/左）
+  USE    pos(0,     -0.024, -0.17) rot(-0.04, -0.09, 0.02)  玩手机（居中放大）
+
+  屏幕高度占比 ≈ 0.147 / 距离（米）
+    HOLD 0.22m → 67%
+    USE  0.17m → 86%
+
+【右手的朝向】rot.y 必须是 **负的**（-0.3）。正值意味着屏幕朝右外翻，是"左手别扭地举着"。
+这是用户指出过的错误。
+
+【按键】
+  Q  举起 / 收起手机（收起时自动退出玩手机模式）
+  E  进入 / 退出玩手机模式（进入需要俯角 < -15°）
+
+【玩手机模式（E）】
+进入时：
+  · yaw 回正到最近的 90° 倍数（Math.round(yaw / (π/2)) * (π/2)）
+  · pitch 压到 -35°；如果玩家本来就比 -35° 更低，保持更低（Math.min）
+  · 释放指针锁，鼠标交给 DOM（`body.phone-using` 让 #view pointer-events:none）
+退出时：
+  · 如果进入前俯角比 -35° 高 → 缓缓抬回进入前的角度（0.8 秒）
+  · 否则保持不动
+
+  阈值常量：USE_ENTER = -0.2618（-15°），USE_PITCH = -0.6109（-35°）
+  **USE_PITCH 必须明显低于 USE_ENTER**，否则"进入玩手机"会变成"抬头"。
+  早期版本 USE_PITCH=-16° 而 USE_ENTER=-23°，导致进去抬头、出来低头，
+  用户一眼看出反了。
+
+【视角接管 —— player.lookOverride】
+
+    player.lookOverride = { yaw, pitch, rate }
+
+player.update 里：接管期间**完全忽略鼠标**，按 rate 缓动到目标，
+同时把 targetYaw / targetPitch 同步成当前值 —— 这样接管结束时不会再甩一下。
+
+★★ 这里有一个大坑：缓动必须用**真实 dt**，不能用被 clamp 到 0.05 的物理步长 dt。
+低帧率下（无头 0.5 fps）用 clamp 后的 dt，2.6 秒的动画要跑 20 多秒。
+现在写法：`const dtRaw = dt; const k = 1 - Math.exp(-rate * Math.min(dtRaw, 0.12));`
+
+【过场用 keepLook】
+`phone._enterUse({ keepLook: true, silent: true })` —— 进玩手机模式但不动相机、不接管鼠标。
+这样"过完剧情调回原视角"是零成本。
+
+--------------------------------------------------------------------------------
+5. 入场流程（用户反复调过，最终版）
+--------------------------------------------------------------------------------
+
+【出生点】
+  楼层 floor 4（= 五楼），区块 cx=0（x∈[0,24]）
+  x = 12.92（第 3/4 排课桌之间的过道正中）
+  z = 20.8（B 区桌阵中部，靠窗一侧）
+  yaw = π/2（朝西，正对讲台/黑板）
+  pitch = -0.55（低头看手机）
+
+  为什么是这些数（rooms.js / props.js 的几何）：
+    · 黑板和讲台在**西侧墙**（x = ox - 11.72），不是北墙。朝北是侧对黑板。
+    · 课桌 7 排，前沿 x = 2.88 + 2.7r，桌深 0.6，椅子碰撞盒 [front+0.69, front+1.19]
+    · 第 3 排椅子到 12.17，第 4 排桌子从 13.68 开始 → 过道 1.51m
+    · 玩家碰撞半径约 0.45 → 可站区间 [12.62, 13.23]，取 12.92
+    · 站进椅子里（11.88）或紧贴椅子（12.75）都会"按 W 顶住"，用户两次报过
+
+【手机初始是收起的】
+`if (phone) { phone.setRaise(0); phone.raise = 0; }`
+注意两个都要设：只设 raiseTarget 会看到手机"掉下去"。
+
+【时间线】
+  点「进入」→ 等淡入完成（post.fade > 0.95，带 3 秒兜底）
+  → 相机抬头：-0.55 → -0.30，1.6 秒，rate 1.9
+  → 结束时：手机弹出（raiseTarget = 1）+ input.keysEnabled = true
+
+  落点 -0.30 是刻意的：比玩手机模式的进入阈值 -15° 更低，
+  所以抬头动画一结束，**直接按 E 就能进玩手机**，不用再低头。
+
+【★键盘门禁】
+早期键盘监听是全局的，页面一加载 WASD/QE 就能用 —— 用户报过 bug。
+现在 `input.keysEnabled` 默认 false，**和手机弹出在同一行代码里置 true**：
+
+    if (phone) phone.raiseTarget = 1;
+    input.keysEnabled = true;
+
+PhoneLayer 的 Q/E 监听也要检查 `this.input.keysEnabled`。
+
+--------------------------------------------------------------------------------
+6. 故事时钟（story.js）
+--------------------------------------------------------------------------------
+
+所有时间压力来自"电量"这一条曲线。
+
+  START_BATTERY  21
+  DRAIN_BASE     0.05 %/s
+  MULT_USING     1.75   （举着手机）
+  MULT_WALKING   1.15   （在走动）
+  MSG_COST       0.8    （确认一条任务消息）
+  LOW_WARN       20     （低电量提醒阈值）
+
+  每帧：rate = DRAIN_BASE × (using ? 1.75 : 1) × (walking ? 1.15 : 1)
+       battery -= rate × dt
+
+  storyTime = 1 - battery / 21
+  sunT      = 0.30 - 0.13 × storyTime      （黄昏 → 刚过日落，不到全黑）
+  手机时钟   = 18:30 + 120 分钟 × storyTime  （→ 20:30）
+
+【为什么绑定】
+电量决定天色。玩家看手机 → 耗电快 → 天黑得快。这是"盯着手机，时间就没了"的隐喻。
+
+【保险（每段剧情一道）】
+  story.floor 依次是 15 / 10 / 4（对应三个 beat），最后一段解除
+  battery <= floor + 0.02 时，rate × 0.15（**减速而不是冻结**，
+  冻结会让玩家以为卡 bug，减速看起来是"电撑得很勉强"）
+  battery < floor 时直接夹到 floor
+
+【最后一段】
+`story.startFinalCountdown(35)` 记录绝对时间戳，35 秒内电量线性归零。
+用真实时间，不受帧率影响。
+
+【视野 debuff】
+  visionRadius = max(0.55, 1 - 0.05 × unread)
+  速度 debuff 已取消（用户要求：再急也得赶去抢充电宝）
+
+--------------------------------------------------------------------------------
+7. 消息系统（messages.js + ui/）
+--------------------------------------------------------------------------------
+
+【三类消息】
+
+  类型    触发            耗电              未读是否计入 debuff
+  task    点「收到」      -0.8%             是
+  noise   点进会话浏览    -0.2%（每条一次） 否
+  story   过场自动推进    -1.0%（每段一次） 否
+
+【调度】
+  phases: 0-30s 每 22s / 30-90s 每 16s / 90-150s 每 11s / 150s+ 每 8s
+  maxTasks: 13（整幕上限，保证电量预算可预测）
+  开局第 3 秒额外推一条（_booted 标记）
+  过场期间 paused 不推
+
+【★未读 = 未确认】
+  点进聊天不清零，必须点「收到」。
+  所以群列表的红点是"还有几条没确认"，不是"几条没看过"。
+
+【UI 结构】
+  8 个群 + 1 个私聊（林小雨 f1）
+  任务消息各自带「收到」按钮（按消息 id 独立，不是整个会话一个布尔）
+  自己说的话右对齐（`.qq-msg.me` + flex-direction:row-reverse）
+  **不显示时间戳**（早期历史写成 20:35，但手机时钟才 18:33，是"未来的消息"）
+
+【横幅】
+  新任务到达时弹 QQ 横幅，点击进对应会话。
+  **不提供快捷「收到」**（用户明确要求必须进聊天点）。
+
+【外部接口】
+  window.__QQ.push(groupId, msg)
+  window.__QQ.open(groupId, revealFrom)    // revealFrom 数字 = 从第几条开始逐条揭示
+  window.__QQ.close()
+  window.__QQ.ack(msgId)
+  window.__QQ.messages                     // 调度器本体
+
+【文案】
+13 条任务在 content.js 的 taskPool，来自用户提供的真实群聊内容。
+改文案只改 content.js。
+
+--------------------------------------------------------------------------------
+8. 剧情链（narrative.js）
+--------------------------------------------------------------------------------
+
+【★楼层映射 —— 这里最容易错】
+
+  中文    代码 index    高度
+  一楼    0             y = 0
+  二楼    1             y = 4.2
+  三楼    2             y = 8.4
+  四楼    3             y = 12.6
+  五楼    4             y = 16.8
+
+  用户说的是中文楼层。**写代码时千万别把"四楼"当成 index 4**。
+  我曾经把光点改到 floor 4，结果和出生点同层，被用户纠正。
+
+【三个阶段】
+
+  beat 0  四楼（floor 3）  cx=2   台词：我在四楼自习室，你来四楼吧
+  beat 1  三楼（floor 2）  cx=-2  台词：我去上个厕所，你来三楼找我吧
+  beat 2  一楼（floor 0）  cx=5   台词：我刚上完厕所，我在教学楼一楼大门口
+                                  + 我：你能不能别再动了，手机真要没电了
+                                  + 林小雨：好的好的
+
+  出生在五楼 → 下 1 层 → 下 1 层 → **连下 2 层**（用户要的递进）
+
+【过场流程（真实时间轴）】
+
+  t=0.0  键鼠全部阻塞；手机收起则 auto-Q；不在玩手机模式则 auto-E(keepLook, silent)
+         剧情消息落进聊天记录；扣 1% 电
+  t=0.9  自动点开会话，从"现有条数 - 本次新增条数"开始逐条揭示（每条 0.8s）
+  t=5.4  回到会话列表
+  t=5.9  退出玩手机模式（keepLook），**手机保持举起不收回**；显示光点；解禁键鼠
+
+  ★过场用 performance.now() 计真实时间，不用累加 dt（低帧率会拖成几十秒）。
+
+【触发条件】
+  电量 ≤ 20% → 等 1.0 秒（先让玩家看清"电量不足"横幅）→ 开始过场。
+
+【最终阶段（追不到的光点）】
+  进入 FINAL 后每帧：
+      minX = player.pos.x + 26
+      if (beacon.pos.x < minX) beacon.pos.x = minX
+  你靠近它后退，永远差 26 米。
+  玩家真正下到 floor 0 才开始 35 秒倒计时（保证"到一楼"这件事一定发生）。
+
+--------------------------------------------------------------------------------
+9. 光点（world/beacon.js）
+--------------------------------------------------------------------------------
+
+【为什么是 sprite + depthTest:false】
+要穿墙可见（MC 光灵箭的观感）。深度测试关掉后它永远画在最上层。
+
+【结构（两个 sprite）】
+  renderOrder 998  暗色轮廓（普通混合，黑色径向渐变，1.45 倍尺寸）
+  renderOrder 999  金色/冷白核心（加法混合）
+
+  在白墙 + 加法混合的环境里，**亮度和色相都争不过背景，能争的只有"边缘"**。
+  所以核心能量集中在前 10% 半径，外面拖一层低透明度暖雾；
+  再加一层暗色轮廓制造亮度台阶。
+
+【最小角尺寸】
+  s = max(worldSize, distance × 0.037) × pulse
+  0.037 是倒推的：屏幕 720px、俯仰 58° 时约 24px。
+  **30 米以外，光点在屏幕上大小恒定**，不会缩成一个像素。
+
+【自动换色】
+  贴图是纯白，颜色由 material.color 实时算：
+    bright = clamp((env.elevation + 3) / 10, 0, 1)
+    亮场景 → 冷白 rgb(184,235,255)，暗场景 → 金黄 rgb(255,179,71)
+  判据是太阳高度角。黄昏的橙色走廊里金色会融进去，冷白才跳得出来。
+
+【已知未解决】
+  光点在场景里，**会被景深糊掉**。手机举起时对焦 0.2m，48 米外的光点是一团柔光。
+  彻底解决要把它搬到后处理之后单独画一次（代价：不受暗角/噪点/淡出影响，要手动补）。
+  用户暂时接受现状。
+
+--------------------------------------------------------------------------------
+10. 走廊灯引导（main.js 的 applyLampGuide）
+--------------------------------------------------------------------------------
+
+【灯的实现】
+kit.js: `lamp: { perChunk: true }` —— **每个 24 米区块一个 lampMaterial（MeshBasicMaterial）**，
+区块内所有灯管共用。stream.js 每帧写：
+
+    const g = 0.06 + 0.94 * rec.sensor;
+    rec.lampMaterial.color.copy(env.state.lampColor).multiplyScalar(g);
+
+  sensor 是"走近才亮"的传感器：26 米内 target=1，否则 0。
+
+【★三个坑，按时间顺序踩的】
+
+  坑 1：灯一直在闪
+    target 只有一个阈值 26 米，玩家在边界附近走 → target 每帧翻转。
+    修：加迟滞 —— 亮 26 米内，灭 40 米外。
+
+  坑 2：引导完全看不出来
+    引导只乘在 sensor 之后的 6% 基础亮度上，26 米外的灯本来就接近黑，
+    乘 1.8 倍还是黑 → 两侧一样暗。
+    修：**引导生效时直接写颜色，绕过传感器**：
+        m.color.copy(env.state.lampColor).multiplyScalar(rec.guide);
+
+  坑 3：硬切导致"啪"地熄灭
+    原来 rel < 0 直接归零，走过一个 24 米区块，整块瞬间变黑，像闪烁。
+    修：按区块的**近边/远边**判断 + 每块独立缓动。
+
+【现在的逻辑】
+
+    dNear = (区块近边 - 玩家) × dir
+    dFar  = (区块远边 - 玩家) × dir
+
+    整块在身后 (dFar < 0)     → max(0, 1 + dFar / 12)   12 米内渐灭到 0
+    玩家正在这块 (dNear <= 0) → 1.0                      恢复正常亮度
+    整块在前方                → 1 + 1.5 × min(1, dNear/30)  渐亮到 2.5
+
+  用户明确要求：走进前方区块后该区块要恢复正常 —— 靠 `dNear <= 0` 这条实现。
+
+  只在 `narrative.state` 是 SEARCH(0) 或 FINAL(2)、且玩家和目标的**楼层相同**时生效。
+
+  注意：黄昏时走廊灯本来是关的，所以这个引导主要在**入夜后（一楼那段）**才看得出来。
+
+--------------------------------------------------------------------------------
+11. 后处理里的三个自定义参数
+--------------------------------------------------------------------------------
+
+都在 post.js 的最后一趟 pass 里，默认值 = 关闭状态，不影响 Lead 调参。
+
+【uFocus】视野椭圆（未确认消息越多越窄）
+    vec2 e = q * vec2(1.0, 0.8) / max(uFocus, 0.05);
+    float r = length(e);
+    float m = smoothstep(0.35, 1.05, r);
+    col = mix(col, mix(vec3(l2), col, 0.1) * 0.05, m);
+
+  纵向系数 0.8（不是 1.55）：要保证 uFocus=0.55 时椭圆的上下边缘也能盖住屏幕高度。
+  早期用 1.55，椭圆是横向扁的，上下够不到，用户说"太压抑"。
+
+  平滑：main.js 里 `post.focus += (want - focus) * (1 - exp(-2.2*dt))`，
+  约 1 秒过渡，不要瞬间收缩/张开。
+
+【uBinary】低电量 4 档量化
+    float qb = floor(lb * 4.0 + 0.5) / 4.0;
+    col = mix(col, mix(vec3(qb), col, 0.25), uBinary);
+
+  电量 < 10% 开始，到 2% 时强度到 1。保留 25% 原始颜色（避免完全灰阶看不清路）。
+  用户选的是 4 档而不是纯 1-bit 二值：纯二值会把台阶和地面层次抹平，没法走路。
+
+【fadeLock】黑场转场时冻结 fade 自增，由 outro.js 驱动。
+
+--------------------------------------------------------------------------------
+12. 无头测试（Playwright）—— 方法论比脚本重要
+--------------------------------------------------------------------------------
+
+【环境】
+  playwright-core + 本机 Chrome：
+  C:\Program Files\Google\Chrome\Application\chrome.exe
+  SwiftShader 参数：
+    --use-angle=swiftshader --enable-unsafe-swiftshader
+    --disable-gpu-sandbox --allow-file-access-from-files
+
+【★★最大的坑：帧率】
+  软件渲染只有 **0.5 ~ 1.75 fps**（1280×720 + 手机独立渲染器）。
+  所有"按墙钟时间等待"的测试都会被误导：
+    · 3 秒只跑 2 帧 → 位移 0.25 米，看起来像"被卡住"
+    · 2.6 秒的动画要跑 20 多秒
+  对策：
+    1. 用 `?dpr=1`，视口降到 960×540 或 640×360
+    2. 测位移用**帧数**推进：page.keyboard.down('KeyW') → __TEST.waitFrames(30) → up
+    3. 测状态变化用**事件等待**：
+         page.waitForFunction(() => window.__TEST.narrative.state === 0)
+       而不是 waitForTimeout
+    4. 动画/倒计时在代码里一律用真实时间（performance.now），别用累加 dt
+  仍然测不准的：纯视觉的东西（光点亮度、滤镜观感）。这类只能让用户实机看。
+
+【现有脚本】
+  test/narrative.mjs   三段剧情链：报警 → 过场 → 光点 → 到达 → 追逐 → 关机
+  test/messages.mjs    调度频率、debuff、确认扣电、噪音扣电、视野收敛
+  test/spawn.mjs       出生点 + 入场镜头（含截图）
+  test/move.mjs        出生点能不能走动（关掉手机层才够帧率）
+  test/keys.mjs        键盘门禁：点开始前不能动，入场后能动
+  test/visionshot.mjs  视野椭圆截图
+  test/lampdiag.mjs    灯的亮度分布诊断（打印每个区块的 guide/color）
+  test/msgshot.mjs     私聊 / 任务消息截图
+  test/qq-shot.mjs     QQ 流程截图（较早的版本）
+  test/binaryshot.mjs  低电量滤镜截图（★脚本会卡住，直接看 main.js 的参数即可）
+
+【__TEST 调试出口】
+  ready / frames / story / input / narrative / beacon / messages / env /
+  world / player / post / engine / phone / booted
+  方法：waitFrames(n) / waitChunks() / hideUI() / skipFade() / setSun(t) / stats()
+
+注意：__TEST 里曾出现重复的 `get env()`，esbuild 会报 duplicate-object-key 警告并失败。
+加 getter 前先搜一眼。
+
+--------------------------------------------------------------------------------
+13. 踩过的坑（按类型，含解法）
+--------------------------------------------------------------------------------
+
+【渲染】
+· camera.add(pivot) → 手机不可见。相机不在 scene 图里。改用 rig 复制 matrixWorld。
+· 假阴影平面（径向渐变）在手机周围形成黑圈，被误认为景深问题。已默认关闭（?shadow=1 才开）。
+· 手机按 mm 建模 → 必须 scale 0.001。
+· 屏幕 DOM 层和 3D 屏幕对不齐 → 用单应矩阵，不要用简单缩放。
+
+【交互】
+· 键盘全局限定缺失 → 页面一加载就能走。用 input.keysEnabled 门禁。
+· 玩手机模式下鼠标仍控制视角 → 释放指针锁 + body.phone-using 让 #view 不吃点击。
+· 退出玩手机模式后鼠标不响应 → 在 E 的 keydown 里重新 requestPointerLock（用户手势）。
+· requestPointerLock 在没有手势时抛未捕获 Promise → 在 input.lock() 里 catch 掉。
+· 玩家卡在椅子里 → 记住碰撞半径 0.45，椅子/桌子都是实心盒。
+
+【程序性】
+· 开场的抬头动画和淡入重叠 → 加 `post.fade > 0.95` 闸门（带 3 秒兜底）。
+· 低帧率下动画被 clamp 的 dt 拖慢 → lookOverride / cutscene / countdown 全部用真实时间。
+· 过场结束时自动把手机收起来 → 用户明确不要，过场后保持举起。
+· React 状态用同一个对象引用 → 横幅不会重新出现，每次推新对象 `{...msg, at: Date.now()}`。
+· 未读清零的语义 → 点进聊天不算确认，只有点「收到」才算。
+
+【工具链】
+· PowerShell `Set-Content -Encoding UTF8` 会写 BOM → npm/vite 解析 JSON 失败，
+  或者 import 语句被 BOM 破坏。用 `[System.IO.File]::WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($false)))`。
+· `Get-Content | Set-Content` 会把中文文件编码搞坏（出现过一次 test 文件乱码）。
+  改文件优先用 edit / write 工具，不要用 PowerShell 管道。
+· npm install 需要 --ignore-scripts。
+· esbuild 需要把 TEMP 指到工作区。
+
+【设计/数值】
+· USE_PITCH 必须明显低于 USE_ENTER，否则"进玩手机"变成"抬头"。
+· 屏幕高度占比 ≈ 0.147 / 距离，改姿态时三个分量要同比例缩放，否则构图会变。
+· 天亮到全黑太压抑 → SUN_SWING 从 0.24 降到 0.13，只到"刚过日落"。
+· 电量保险要"减速"不要"冻结"，否则看起来像 bug。
+· 只做视野 debuff，不做速度 debuff（用户要求）。
+
+--------------------------------------------------------------------------------
+14. 已知问题 / 待办
+--------------------------------------------------------------------------------
+
+【已知问题】
+1. 光点会被景深糊掉（未根治，见第 9 节）
+2. 光点在 24 米区块粒度上做灯光引导，块内无法单独控制某一盏
+3. test/binaryshot.mjs 会卡住（浏览器不退出），可以删掉重写
+4. 手机的 PBR 反射在黄昏白墙背景下仍然偏弱（材质 TUNE 表在 PhoneLayer._applyMaterials）
+5. 第二幕（feature/act2-scene）是独立的点云场景，**没有共用接口**，
+   只能靠黑场交接。已支持 `?next=<url>` 或 window.__ACT1_END_URL 跳转。
+
+【待办（用户原话的顺序）】
+1. **通跑完整流程**（入场 → 三个光点 → 关机），找节奏问题
+2. **补内容**：剧情文案、开场镜头
+3. **S8 收尾**：DPR 兜底、模型加载失败降级、去掉 debug、移动端
+
+【性能参考】
+用户机器（RTX 5060）：场景 240 fps，calls 68，tris 54k，手机 104.4k。
+性能完全不是瓶颈，S8 可以放最后。
+
+--------------------------------------------------------------------------------
+15. 快速上手清单
+--------------------------------------------------------------------------------
+
+1. 读 content.js —— 所有文案在那，改文字只改它
+2. 读 main.js 的 tick —— 模块装配顺序就是执行顺序，注意：
+   手机 update 在 player update 之前（它要设置 player.pitchLimit）
+3. 读 narrative.js 的 BEATS —— 剧情链的唯一真相
+4. 改完必须 `node build.mjs`，产物是 index.html，双击验证
+5. 无头测试前先问自己：这个断言依赖时间还是依赖帧？依赖时间的一定会假阴/假阳
+6. 视觉相关的东西，自己截图看不到就老实告诉用户"这条要你实机看"
+
+【模块依赖方向（别搞反）】
+  story.js      ← 电量/昼夜，被 PhoneOS 和 main 读
+  messages.js   ← 消息调度，被 PhoneOS 订阅、main 推进
+  narrative.js  ← 依赖 story / phone / player / input / beacon
+  main.js       ← 装配所有人，提供 __TEST
+
+【一帧的顺序（main.js tick）】
+  world.update → applyLampGuide
+  intro 计时
+  phone.update(player)        // 设置 player.pitchLimit
+  player.update(input)        // 移动 + 视角
+  messages.update(dt, paused)
+  post.focus 平滑 → post.binary
+  story.update → env.setT
+  narrative.maybeStart / update → beacon.update
+  DOF 参数 → post.render → phone.render → screenUI.update
+
+================================================================================
+结束。如果你是从一个新会话接手的：先跑一遍 `node build.mjs` 确认能构建，
+再双击 index.html 从「点击进入」开始玩一次，你会看到上面描述的每一样东西。
+遇到和本文档矛盾的现象，以**代码**为准，然后回来更新这份文档。
+================================================================================

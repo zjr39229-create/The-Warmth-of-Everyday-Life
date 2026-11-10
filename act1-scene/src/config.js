@@ -36,8 +36,9 @@ export const CFG = {
   moonElevDeg: 30,
   initialSunT: 0.30,
 
-  // spawn
-  spawn: { cx: 0, cz: 0, f: 2, x: 0, z: 0, yaw: -Math.PI / 2, pitch: 0.01 },
+  // spawn：四层（顶层）的教室。x/z 是死字段（Player 只用 cx/cz 的区块中心），
+  // 真正的落点在 main.js 里用 setPose 摆进教室。
+  spawn: { cx: 0, cz: 0, f: 4, x: 0, z: 0, yaw: Math.PI, pitch: -0.55 },
 
   // rendering
   maxInternalWidth: 1440,
