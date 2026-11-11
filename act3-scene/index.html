@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>第三幕 · 街景粒子</title>
+<style>
+  html,body{margin:0;height:100%;background:#050505;color:#bbb;font:13px/1.5 -apple-system,"Microsoft YaHei",sans-serif;overflow:hidden}
+  #c{display:block;width:100vw;height:100vh;cursor:grab}
+  #hud{position:fixed;left:14px;top:12px;pointer-events:none;text-shadow:0 1px 3px #000;line-height:1.7}
+  #hud b{color:#eee}
+  #fps{position:fixed;right:14px;top:12px;color:#7fc;text-align:right;line-height:1.6}
+  #bar{position:fixed;left:14px;bottom:14px;display:flex;gap:10px;align-items:center;font-size:12px;flex-wrap:wrap;background:#000a;padding:8px 12px;border-radius:8px}
+  #bar input[type=range]{width:86px}
+  #bar b{color:#7fc;min-width:32px;display:inline-block}
+  #pick{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#050505;z-index:9;flex-direction:column;gap:14px}
+  button{padding:6px 12px;background:#1d1d1d;color:#ddd;border:1px solid #3a3a3a;border-radius:6px;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>第三幕 · 街景粒子</b><br>
+<span id="st">加载 points.bin</span><br>
+拖拽转头 · WASD 平移 · QE 升降 · 滚轮 FOV · G 天空 · F 风 · D 树叶掩码</div>
+<div id="fps">–</div>
+<div id="bar">
+  <span>尺寸</span><input id="ssz" type="range" min="40" max="300" value="110"><b id="vsz">110</b>
+  <span>散射</span><input id="sdp" type="range" min="0" max="120" value="0"><b id="vdp">0</b>
+  <span>漂移</span><input id="sdr" type="range" min="0" max="300" value="100"><b id="vdr">100</b>
+  <span>风</span><input id="swi" type="range" min="0" max="400" value="150"><b id="vwi">150</b>
+</div>
+<div id="pick"><div>选择 points.bin</div><button id="btnLoad">选择文件</button><input id="f" type="file" accept=".bin" style="display:none"></div>
+<script>
+// ---- camera basis comes straight from COLMAP, Y-up world ----
+const START = {"pos":[-0.49,0.7,11.05],
+               "right":[0.973,0.003,-0.233],
+               "up":[0.002,1.0,0.022],
+               "fwd":[-0.233,0.022,-0.972],
+               "fov_v":36.9};
+
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2',{antialias:false,alpha:false,depth:true,dither:false,powerPreference:'high-performance'});
+let W=0,H=0,dpr=1,count=0,buf=null,started=false;
+let fovDeg=START.fov_v, szMul=1.1, disp=0.0, driftAmt=1.0, windAmt=1.5, showSky=true, debugMask=false;
+
+// basis state: original vectors rotated by yaw (world Y) then pitch (around right)
+const B0 = {right:START.right.map(Number), up:START.up.map(Number), fwd:START.fwd.map(Number)};
+let yaw=0, pitch=0;
+const camPos = START.pos.slice();
+
+function rotAxis(v, axis, ang){
+  const c=Math.cos(ang), s=Math.sin(ang), x=axis[0],y=axis[1],z=axis[2];
+  const dot=v[0]*x+v[1]*y+v[2]*z;
+  const cr=[y*v[2]-z*v[1], z*v[0]-x*v[2], x*v[1]-y*v[0]];
+  return [v[0]*c+cr[0]*s+x*dot*(1-c),
+          v[1]*c+cr[1]*s+y*dot*(1-c),
+          v[2]*c+cr[2]*s+z*dot*(1-c)];
+}
+function norm(v){const l=Math.hypot(v[0],v[1],v[2])||1;return [v[0]/l,v[1]/l,v[2]/l];}
+function basis(){
+  const worldUp=[0,1,0];
+  let f=rotAxis(B0.fwd, worldUp, yaw);
+  let r=rotAxis(B0.right, worldUp, yaw);
+  let u=rotAxis(B0.up, worldUp, yaw);
+  f=rotAxis(f, r, pitch); u=rotAxis(u, r, pitch);
+  return {right:norm(r), up:norm(u), fwd:norm(f)};
+}
+
+const VS=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in uvec4 aPacked;
+uniform vec3 uEye,uRight,uUp,uFwd;
+uniform float uFocal,uW,uH,uSizeMul,uDisp,uDpr,uTime,uDrift,uWind,uDebug;
+out vec4 vCol;
+const float LNLO=-7.824046, LNSC=5.703782;
+void main(){
+  vec3 p=aPos;
+  vec3 col=vec3(aPacked.rgb)/255.0;
+  uint pak=aPacked.a;
+  bool foliage=(pak & 128u)!=0u;
+  float t=float(pak & 127u)/126.0;
+  float scale=exp(LNLO+t*LNSC);
+  if(uDebug>0.5 && foliage) col=vec3(1.0,0.0,1.0);
+  float ph=fract(sin(dot(aPos,vec3(12.9898,78.233,37.719)))*43758.5453)*6.2831;
+  p+=uDrift*0.010*vec3(sin(uTime*0.7+ph),sin(uTime*0.9+ph*1.7)*0.6,sin(uTime*1.1+ph*2.3));
+  if(foliage){
+    float wave=sin(dot(p.xz,vec2(0.55,0.83))*1.1-uTime*1.6+ph*0.35);
+    float gust=0.6+0.4*sin(uTime*0.31+ph);
+    p.xz+=uWind*0.045*wave*gust*vec2(0.55,0.83);
+    p.y +=uWind*0.022*wave*gust;
+  }
+  vec3 q=p-uEye;
+  float z=dot(q,uFwd);
+  if(z<=0.05){ gl_Position=vec4(2.0,2.0,2.0,1.0); gl_PointSize=0.0; return; }
+  vec2 scr=vec2(uFocal*dot(q,uRight)/z, uFocal*dot(q,uUp)/z);
+  vec2 nd=scr/vec2(uW*0.5,uH*0.5);
+  float rr=length(nd)+1e-6;
+  scr+=normalize(nd)*(uDisp*300.0*pow(clamp(rr,0.0,1.4),3.0));
+  gl_Position=vec4(scr.x/(uW*0.5),scr.y/(uH*0.5),clamp((z-0.1)/179.9*2.0-1.0,-1.0,1.0),1.0);
+  gl_PointSize=clamp(uFocal*scale*2.6/z,1.0,8.0)*uSizeMul*uDpr;
+  vCol=vec4(col,1.0);
+}`;
+const FS=`#version 300 es
+precision highp float; in vec4 vCol; out vec4 o; void main(){ o=vCol; }`;
+const SKY_VS=`#version 300 es
+precision highp float; out vec2 uv;
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2)*2.0-1.0; uv=p; gl_Position=vec4(p,0.9999,1.0); }`;
+const SKY_FS=`#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform vec3 uRight,uUp,uFwd,uSun,uHorizon,uZenith,uSunCol;
+uniform float uW,uH,uFocal;
+void main(){
+  vec3 d=normalize(uRight*uv.x*(uW*0.5)/uFocal + uUp*uv.y*(uH*0.5)/uFocal + uFwd);
+  float el=clamp(d.y,-1.0,1.0);
+  float t=pow(clamp(el,0.0,1.0),0.55);
+  vec3 c=mix(uHorizon,uZenith,t);
+  c=mix(c,uHorizon*0.55,smoothstep(0.0,-0.25,el));
+  float s=max(dot(d,normalize(uSun)),0.0);
+  c+=uSunCol*pow(s,900.0)*2.2;
+  c+=uSunCol*pow(s,18.0)*0.16;
+  o=vec4(c,1.0);
+}`;
+
+function compile(t,src){const sh=gl.createShader(t);gl.shaderSource(sh,src);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)){document.getElementById('pick').innerHTML='<div style="color:#f66;padding:20px">'+gl.getShaderInfoLog(sh)+'</div>';throw new Error('shader');}
+  return sh;}
+function link(vs,fs){const p=gl.createProgram();
+  gl.attachShader(p,compile(gl.VERTEX_SHADER,vs));gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p); if(!gl.getProgramParameter(p,gl.LINK_STATUS))console.error(gl.getProgramInfoLog(p)); return p;}
+const prog=link(VS,FS), skyProg=link(SKY_VS,SKY_FS);
+const U={},SU={};
+for(const n of ['uEye','uRight','uUp','uFwd','uFocal','uW','uH','uSizeMul','uDisp','uDpr','uTime','uDrift','uWind','uDebug'])U[n]=gl.getUniformLocation(prog,n);
+for(const n of ['uRight','uUp','uFwd','uW','uH','uFocal','uSun','uHorizon','uZenith','uSunCol'])SU[n]=gl.getUniformLocation(skyProg,n);
+const skyVAO=gl.createVertexArray();
+
+document.getElementById('btnLoad').onclick=()=>document.getElementById('f').click();
+function setup(arr){
+  count=Math.floor(arr.byteLength/16);
+  if(!buf) buf=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,arr,gl.STATIC_DRAW);
+  document.getElementById('pick').style.display='none';
+  document.getElementById('st').textContent='粒子 '+count.toLocaleString();
+  resize();
+  if(!started){started=true;requestAnimationFrame(loop);}
+}
+document.getElementById('f').onchange=e=>{const f2=e.target.files[0];if(!f2)return;
+  const fr=new FileReader();fr.onload=()=>setup(fr.result);fr.readAsArrayBuffer(f2);};
+for(const u of ['points.bin','assets/points.bin']){fetch(u).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer();}).then(setup).catch(()=>{});}
+function resize(){dpr=Math.min(devicePixelRatio,1.5);
+  W=cv.width=Math.floor(innerWidth*dpr);H=cv.height=Math.floor(innerHeight*dpr);
+  cv.style.width=innerWidth+'px';cv.style.height=innerHeight+'px';gl.viewport(0,0,W,H);}
+addEventListener('resize',()=>{if(count)resize();});
+let drag=false,px=0,py=0;
+cv.onmousedown=e=>{drag=true;px=e.clientX;py=e.clientY;};
+addEventListener('mouseup',()=>drag=false);
+addEventListener('mousemove',e=>{if(!drag)return;
+  yaw  -=(e.clientX-px)*0.0030;
+  pitch-=(e.clientY-py)*0.0030;
+  pitch=Math.max(-1.2,Math.min(1.2,pitch));
+  px=e.clientX;py=e.clientY;});
+cv.onwheel=e=>{e.preventDefault();fovDeg=Math.max(15,Math.min(100,fovDeg+e.deltaY*0.02));};
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=true;
+  if(e.code==='KeyG')showSky=!showSky;
+  if(e.code==='KeyD')debugMask=!debugMask;
+  if(e.code==='KeyF'){windAmt=windAmt>0.01?0:1.5;document.getElementById('swi').value=Math.round(windAmt/1.5*150);document.getElementById('vwi').textContent=Math.round(windAmt/1.5*150);}
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+for(const [id,fn] of [['ssz',v=>szMul=v/100],['sdp',v=>disp=v/100],['sdr',v=>driftAmt=v/100],['swi',v=>windAmt=v/100]]){
+  document.getElementById(id).oninput=e=>{const v=+e.target.value;fn(v);
+    document.getElementById('v'+id.slice(1)).textContent=v;};
+}
+const SUN=[-0.45,0.62,-0.64];
+const HORIZON=[0.62,0.66,0.70], ZENITH=[0.26,0.40,0.62], SUNCOL=[1.0,0.93,0.78];
+let prev=performance.now(),frames=0,acc=0,t0=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-prev)/1000);prev=now;
+  const t=(now-t0)/1000;
+  const {right,up,fwd}=basis();
+  const spd=4.0*dt;
+  if(keys['KeyW']||keys['ArrowUp'])  {camPos[0]+=fwd[0]*spd;camPos[1]+=fwd[1]*spd;camPos[2]+=fwd[2]*spd;}
+  if(keys['KeyS']||keys['ArrowDown']){camPos[0]-=fwd[0]*spd;camPos[1]-=fwd[1]*spd;camPos[2]-=fwd[2]*spd;}
+  if(keys['KeyA']||keys['ArrowLeft']){camPos[0]-=right[0]*spd;camPos[1]-=right[1]*spd;camPos[2]-=right[2]*spd;}
+  if(keys['KeyD']||keys['ArrowRight']){camPos[0]+=right[0]*spd;camPos[1]+=right[1]*spd;camPos[2]+=right[2]*spd;}
+  if(keys['KeyQ'])camPos[1]-=spd;
+  if(keys['KeyE'])camPos[1]+=spd;
+  if(count){
+    const focal=(H*0.5)/Math.tan(fovDeg*Math.PI/360);
+    gl.viewport(0,0,W,H);
+    gl.clearColor(0.02,0.02,0.02,1);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.BLEND);
+    if(showSky){
+      gl.depthMask(false);gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(skyProg);
+      gl.uniform3fv(SU.uRight,right);gl.uniform3fv(SU.uUp,up);gl.uniform3fv(SU.uFwd,fwd);
+      gl.uniform1f(SU.uW,W);gl.uniform1f(SU.uH,H);gl.uniform1f(SU.uFocal,focal);
+      gl.uniform3fv(SU.uSun,SUN);gl.uniform3fv(SU.uHorizon,HORIZON);
+      gl.uniform3fv(SU.uZenith,ZENITH);gl.uniform3fv(SU.uSunCol,SUNCOL);
+      gl.bindVertexArray(skyVAO);gl.drawArrays(gl.TRIANGLES,0,3);gl.bindVertexArray(null);
+      gl.depthMask(true);gl.enable(gl.DEPTH_TEST);
+    }
+    gl.useProgram(prog);
+    gl.depthFunc(gl.LESS);
+    gl.uniform3fv(U.uEye,camPos);gl.uniform3fv(U.uRight,right);gl.uniform3fv(U.uUp,up);gl.uniform3fv(U.uFwd,fwd);
+    gl.uniform1f(U.uFocal,focal);gl.uniform1f(U.uW,W);gl.uniform1f(U.uH,H);
+    gl.uniform1f(U.uSizeMul,szMul);gl.uniform1f(U.uDisp,disp);gl.uniform1f(U.uDpr,dpr);
+    gl.uniform1f(U.uTime,t);gl.uniform1f(U.uDrift,driftAmt);gl.uniform1f(U.uWind,windAmt);
+    gl.uniform1f(U.uDebug,debugMask?1.0:0.0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+    gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);
+    gl.enableVertexAttribArray(1);gl.vertexAttribIPointer(1,4,gl.UNSIGNED_BYTE,16,12);
+    gl.drawArrays(gl.POINTS,0,count);
+  }
+  frames++;acc+=dt;
+  if(acc>0.5){document.getElementById('fps').textContent=(frames/acc).toFixed(0)+' fps\n'+count.toLocaleString()+' 点';frames=0;acc=0;}
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
+
