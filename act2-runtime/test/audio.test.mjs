@@ -1,0 +1,82 @@
+// 音频逻辑测试（不依赖浏览器）：node test/audio.test.mjs
+import { normalizeManifest, bedTargetGain, approach } from '../src/audio/logic.js';
+import { AudioEngine } from '../src/audio/engine.js';
+
+let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log('  ✗', m); } else console.log('  ✓', m); };
+
+// --- 1. manifest 规范化 ---
+{
+  const m = normalizeManifest({
+    master: 0.5,
+    beds: [{ id: 'b', src: 'x.ogg', from: 0.5 }],
+    cues: { bite: { src: 'b.ogg' } },          // 单个对象也应被接受
+  });
+  ok(m.master === 0.5, 'master 透传');
+  ok(m.beds[0].gain === 0.6 && m.beds[0].loop === true, 'bed 默认值补齐');
+  ok(Array.isArray(m.cues.bite) && m.cues.bite.length === 1, '单个 cue 自动包成数组');
+}
+
+// --- 2. 阈值 ---
+{
+  const bed = { from: 0.5, gain: 0.4 };
+  ok(bedTargetGain(bed, 0.49) === 0, 'clarity < from → 0');
+  ok(bedTargetGain(bed, 0.5) === 0.4, 'clarity == from → gain');
+  ok(bedTargetGain({ gain: 0.7 }, 0) === 0.7, '没有 from 视为 0');
+}
+
+// --- 3. 平滑 ---
+{
+  let g = 0;
+  for (let i = 0; i < 120; i++) g = approach(g, 1, 1 / 60, 1.2);
+  ok(g > 0.9 && g <= 1, `1.2s 后逼近目标（g=${g.toFixed(3)}）`);
+  ok(approach(0, 1, 0.016, 0) === 1, 'fade=0 → 立即到位');
+}
+
+// --- 4. 引擎：假后端 + 假 fetch ---
+class FakeBackend {
+  constructor() { this.loops = new Map(); this.once = 0; this.master = 1; this.n = 0; }
+  async unlock() {}
+  async loadBuffer(src) { if (src.includes('missing')) throw new Error('404'); return { src }; }
+  playLoop(buf, gain) { const h = { id: ++this.n, gain }; this.loops.set(h.id, h); return h; }
+  setGain(h, v) { h.gain = v; }
+  stop(h) { this.loops.delete(h.id); }
+  playOnce() { this.once++; }
+  setMaster(v) { this.master = v; }
+}
+
+{
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => ({
+    master: 0.8,
+    beds: [
+      { id: 'street', src: 'a.ogg', from: 0,    gain: 0.5, fade: 0.1 },
+      { id: 'kitchen', src: 'b.ogg', from: 0.5, gain: 0.4, fade: 0.1 },
+      { id: 'broken', src: 'missing.ogg', from: 0 },
+    ],
+    cues: { bite: [{ src: 'bite.ogg', gain: 0.9 }] },
+  }) });
+
+  const be = new FakeBackend();
+  const eng = new AudioEngine(be, { log: () => {} });
+  await eng.load('./audio.json');
+
+  ok(eng.beds.size === 3, '3 条 bed 已登记');
+  ok(eng.missing.length === 1, '缺失文件被记录而不抛错');
+
+  await eng.unlock();
+  eng.setClarity(0);
+  for (let i = 0; i < 30; i++) eng.tick(0.05);
+  ok(eng.beds.get('street').gain > 0.4, 'clarity=0：street 起来了');
+  ok(eng.beds.get('kitchen').gain < 0.05, 'clarity=0：kitchen 未起');
+
+  eng.setClarity(1);
+  for (let i = 0; i < 40; i++) eng.tick(0.05);
+  ok(eng.beds.get('kitchen').gain > 0.35, 'clarity=1：kitchen 起来了');
+
+  const played = eng.play('bite');
+  ok(played && be.once === 1, 'cue 能被触发');
+  ok(eng.play('nope') === false, '未知 cue 安全返回 false');
+}
+
+console.log(fails === 0 ? '\n全部通过' : `\n${fails} 项失败`);
+process.exit(fails ? 1 : 0);

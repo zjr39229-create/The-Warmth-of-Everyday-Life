@@ -1,0 +1,32 @@
+{
+  "_comment": "面条四态清单。每态四部分：面 / 汤 / 配料 / 残渣，均为碗局部坐标（原点=碗底中心，Z 向上）。yaw=180 让缺口朝向玩家。dotPx=5 是重采到 1.0 mm 后的目标值；在重采之前，着色器的'不小于屏上间距'守卫会自动兜住。",
+  "yaw": 180,
+  "partOffset": { "Broth": -0.012 },
+  "dotPx": 5,
+  "states": [
+    { "id": "S0", "parts": {
+      "Noodles": "./data/noodles/S0_Noodles.bin",
+      "Broth":   "./data/noodles/S0_Broth.bin",
+      "Garnish": "./data/noodles/S0_Garnish.bin",
+      "Residue": "./data/noodles/S0_Residue.bin" } },
+    { "id": "S1", "parts": {
+      "Noodles": "./data/noodles/S1_Noodles.bin",
+      "Broth":   "./data/noodles/S1_Broth.bin",
+      "Garnish": "./data/noodles/S1_Garnish.bin",
+      "Residue": "./data/noodles/S1_Residue.bin" } },
+    { "id": "S2", "parts": {
+      "Noodles": "./data/noodles/S2_Noodles.bin",
+      "Broth":   "./data/noodles/S2_Broth.bin",
+      "Garnish": "./data/noodles/S2_Garnish.bin",
+      "Residue": "./data/noodles/S2_Residue.bin" } },
+    { "id": "S3", "parts": {
+      "Noodles": "./data/noodles/S3_Noodles.bin",
+      "Broth":   "./data/noodles/S3_Broth.bin",
+      "Garnish": "./data/noodles/S3_Garnish.bin",
+      "Residue": "./data/noodles/S3_Residue.bin" } }
+  ]
+}
+
+
+
+

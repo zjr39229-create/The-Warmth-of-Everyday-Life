@@ -1,0 +1,28 @@
+{
+  "_comment": "第二幕摆位表。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。",
+  "scene": "./data/scene.bin",
+  "props": [
+    {
+      "id": "T01",
+      "bin": "./data/T01_table.bin",
+      "at": [0, 0, 0],
+      "yaw": 0,
+      "dotPx": 14,
+      "note": "主角桌（世界坐标已烘，4 mm + 背面剔除）。长边烘成世界 yaw 135°，与店面墙(134.5°)平行；绕桌心回正 44.7°"
+    },
+    {
+      "id": "B01",
+      "bin": "./data/B01_bowl.bin",
+      "at": [0, 0, 0],
+      "yaw": 0,
+      "dotPx": 9,
+      "spec": 1.0,
+      "focusable": true,
+      "note": "面碗（世界坐标已烘，3.5 mm，碗底 0.46 m）。3.5 mm 配 6 px 在近景漏孔 78%，先抬到 9；重采到 1.5 mm 后可回 9"
+    }
+  ],
+  "pending": [
+    { "id": "bottle", "note": "桌上那瓶水，等 Astra 建模", "at": [3.182, 0.689, -0.035] },
+    { "id": "bao", "note": "柜台边的小笼包蒸笼，等 Astra 建模", "at": [6.257, -0.015, 1.791], "visibleFromClarity": 0.9 }
+  ]
+}

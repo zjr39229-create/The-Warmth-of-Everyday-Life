@@ -1,0 +1,22 @@
+{
+  "_comment": "音频清单。两种做法都支持：单曲背景=只留一条 bed(from 0)；分阶段=多条 bed 各自 from。文件没做好之前留空，引擎会静默跳过，不报错。",
+  "master": 0.8,
+  "beds": [
+    { "id": "street",  "src": "./audio/street.ogg",  "loop": true, "gain": 0.45, "from": 0.0,  "fade": 1.2 },
+    { "id": "kitchen", "src": "./audio/kitchen.ogg", "loop": true, "gain": 0.40, "from": 0.33, "fade": 1.5 },
+    { "id": "voices",  "src": "./audio/voices.ogg",  "loop": true, "gain": 0.35, "from": 0.67, "fade": 1.8 },
+    { "id": "music",   "src": "./audio/music.ogg",   "loop": true, "gain": 0.30, "from": 1.0,  "fade": 2.2 }
+  ],
+  "cues": {
+    "focus:enter":  [{ "src": "./audio/ui_focus.ogg",  "gain": 0.25 }],
+    "focus:exit":   [{ "src": "./audio/ui_blur.ogg",   "gain": 0.18 }],
+    "bite":         [
+      { "src": "./audio/bite_1.ogg", "gain": 0.9 },
+      { "src": "./audio/bite_2.ogg", "gain": 0.9 },
+      { "src": "./audio/bite_3.ogg", "gain": 0.9 }
+    ],
+    "clarity":      [{ "src": "./audio/clarity.ogg",   "gain": 0.5 }],
+    "ending:begin": [{ "src": "./audio/steam_in.ogg",  "gain": 0.7 }],
+    "ending:done":  [{ "src": "./audio/steam_out.ogg", "gain": 0.6 }]
+  }
+}
