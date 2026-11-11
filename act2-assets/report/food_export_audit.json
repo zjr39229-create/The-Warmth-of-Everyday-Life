@@ -1,0 +1,350 @@
+{
+  "spec_sha256": "dbb390e3a3736fc45043de045337e1cf049b65cf941b14f7d31a304e11346270",
+  "states": {
+    "S0": {
+      "noodles": {
+        "vertices": 8820,
+        "triangles": 17520,
+        "all_triangles": true,
+        "components": 30,
+        "min": [
+          -0.066464,
+          -0.06803,
+          0.058004
+        ],
+        "max": [
+          0.072682,
+          0.058853,
+          0.068996
+        ]
+      },
+      "broth": {
+        "vertices": 578,
+        "triangles": 1152,
+        "all_triangles": true,
+        "components": 1,
+        "min": [
+          -0.086288,
+          -0.086288,
+          0.013
+        ],
+        "max": [
+          0.086288,
+          0.086288,
+          0.065
+        ]
+      },
+      "checks": {
+        "actual_connected_strands": true,
+        "triangles": true,
+        "broth_z": true,
+        "single_scene": true,
+        "no_preview_nodes": true
+      },
+      "PASS": true,
+      "lifting_remainder": {
+        "vertices": 7350,
+        "triangles": 14600,
+        "all_triangles": true,
+        "components": 25,
+        "min": [
+          -0.066464,
+          -0.06803,
+          0.058004
+        ],
+        "max": [
+          0.072682,
+          0.058853,
+          0.068996
+        ]
+      }
+    },
+    "S1": {
+      "noodles": {
+        "vertices": 6468,
+        "triangles": 12848,
+        "all_triangles": true,
+        "components": 22,
+        "min": [
+          -0.065747,
+          -0.072684,
+          0.054004
+        ],
+        "max": [
+          0.071772,
+          0.036119,
+          0.064995
+        ]
+      },
+      "broth": {
+        "vertices": 578,
+        "triangles": 1152,
+        "all_triangles": true,
+        "components": 1,
+        "min": [
+          -0.084406,
+          -0.084406,
+          0.013
+        ],
+        "max": [
+          0.084406,
+          0.084406,
+          0.061
+        ]
+      },
+      "checks": {
+        "actual_connected_strands": true,
+        "triangles": true,
+        "broth_z": true,
+        "single_scene": true,
+        "no_preview_nodes": true
+      },
+      "PASS": true,
+      "lifting_remainder": {
+        "vertices": 4998,
+        "triangles": 9928,
+        "all_triangles": true,
+        "components": 17,
+        "min": [
+          -0.065747,
+          -0.066722,
+          0.054004
+        ],
+        "max": [
+          0.071772,
+          0.036119,
+          0.064995
+        ]
+      }
+    },
+    "S2": {
+      "noodles": {
+        "vertices": 4116,
+        "triangles": 8176,
+        "all_triangles": true,
+        "components": 14,
+        "min": [
+          -0.065712,
+          -0.062943,
+          0.046004
+        ],
+        "max": [
+          0.067184,
+          0.00905,
+          0.056995
+        ]
+      },
+      "broth": {
+        "vertices": 578,
+        "triangles": 1152,
+        "all_triangles": true,
+        "components": 1,
+        "min": [
+          -0.080641,
+          -0.080641,
+          0.013
+        ],
+        "max": [
+          0.080641,
+          0.080641,
+          0.053
+        ]
+      },
+      "checks": {
+        "actual_connected_strands": true,
+        "triangles": true,
+        "broth_z": true,
+        "single_scene": true,
+        "no_preview_nodes": true
+      },
+      "PASS": true,
+      "lifting_remainder": {
+        "vertices": 2646,
+        "triangles": 5256,
+        "all_triangles": true,
+        "components": 9,
+        "min": [
+          -0.065712,
+          -0.062943,
+          0.046005
+        ],
+        "max": [
+          0.065472,
+          0.00905,
+          0.056995
+        ]
+      }
+    },
+    "S3": {
+      "noodles": {
+        "vertices": 1470,
+        "triangles": 2920,
+        "all_triangles": true,
+        "components": 5,
+        "min": [
+          -0.043508,
+          -0.059118,
+          0.023281
+        ],
+        "max": [
+          0.036951,
+          -0.010877,
+          0.030766
+        ]
+      },
+      "broth": {
+        "vertices": 482,
+        "triangles": 960,
+        "all_triangles": true,
+        "components": 1,
+        "min": [
+          -0.068195,
+          -0.068195,
+          0.013
+        ],
+        "max": [
+          0.068195,
+          0.068195,
+          0.035
+        ]
+      },
+      "checks": {
+        "actual_connected_strands": true,
+        "triangles": true,
+        "broth_z": true,
+        "single_scene": true,
+        "no_preview_nodes": true
+      },
+      "PASS": true
+    }
+  },
+  "animations": {
+    "A_F02_Lift": {
+      "duration_from_binary": 3.6000001430511475,
+      "channels": [
+        "weights",
+        "translation",
+        "rotation",
+        "translation",
+        "rotation"
+      ],
+      "checks": {
+        "one_scene": true,
+        "three_objects": true,
+        "one_animation": true,
+        "named_clip": true,
+        "duration_3_6": true,
+        "morph_and_transforms": true,
+        "exact_events": true,
+        "no_scale_animation": true
+      },
+      "PASS": true
+    },
+    "A_F02_Lift_Left": {
+      "duration_from_binary": 3.6000001430511475,
+      "channels": [
+        "weights",
+        "translation",
+        "rotation",
+        "translation",
+        "rotation"
+      ],
+      "checks": {
+        "one_scene": true,
+        "three_objects": true,
+        "one_animation": true,
+        "named_clip": true,
+        "duration_3_6": true,
+        "morph_and_transforms": true,
+        "exact_events": true,
+        "no_scale_animation": true
+      },
+      "PASS": true
+    },
+    "A_F02_Lift_S1": {
+      "duration_from_binary": 3.6000001430511475,
+      "channels": [
+        "weights",
+        "translation",
+        "rotation",
+        "translation",
+        "rotation"
+      ],
+      "checks": {
+        "one_scene": true,
+        "three_objects": true,
+        "one_animation": true,
+        "named_clip": true,
+        "duration_3_6": true,
+        "morph_and_transforms": true,
+        "exact_events": true,
+        "no_scale_animation": true
+      },
+      "PASS": true
+    },
+    "A_F02_Lift_S1_Left": {
+      "duration_from_binary": 3.6000001430511475,
+      "channels": [
+        "weights",
+        "translation",
+        "rotation",
+        "translation",
+        "rotation"
+      ],
+      "checks": {
+        "one_scene": true,
+        "three_objects": true,
+        "one_animation": true,
+        "named_clip": true,
+        "duration_3_6": true,
+        "morph_and_transforms": true,
+        "exact_events": true,
+        "no_scale_animation": true
+      },
+      "PASS": true
+    },
+    "A_F02_Lift_S2": {
+      "duration_from_binary": 3.6000001430511475,
+      "channels": [
+        "weights",
+        "translation",
+        "rotation",
+        "translation",
+        "rotation"
+      ],
+      "checks": {
+        "one_scene": true,
+        "three_objects": true,
+        "one_animation": true,
+        "named_clip": true,
+        "duration_3_6": true,
+        "morph_and_transforms": true,
+        "exact_events": true,
+        "no_scale_animation": true
+      },
+      "PASS": true
+    },
+    "A_F02_Lift_S2_Left": {
+      "duration_from_binary": 3.6000001430511475,
+      "channels": [
+        "weights",
+        "translation",
+        "rotation",
+        "translation",
+        "rotation"
+      ],
+      "checks": {
+        "one_scene": true,
+        "three_objects": true,
+        "one_animation": true,
+        "named_clip": true,
+        "duration_3_6": true,
+        "morph_and_transforms": true,
+        "exact_events": true,
+        "no_scale_animation": true
+      },
+      "PASS": true
+    }
+  },
+  "PASS": true
+}

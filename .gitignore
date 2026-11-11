@@ -147,3 +147,13 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# ---- 第二幕：大文件与生成物不入库 ----
+act2-assets/blend/
+act2-assets/archive/
+act2-assets/preview/
+act2-assets/01_*/*
+act2-assets/00_*/
+act2-runtime/data/backup/
+*.blend1
+__pycache__/

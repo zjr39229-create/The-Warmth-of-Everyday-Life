@@ -1,0 +1,76 @@
+{
+  "reference": "User states actual bowl is rough, matte, nonmetallic; photo highlights are phone flash. Exact material unknown.",
+  "files": {
+    "B01_NoodleBowl": {
+      "roughness": 1.0,
+      "metallic": 0,
+      "coat": 0,
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 0.1599999964237213
+        },
+        "KHR_materials_ior": {
+          "ior": 1.4500000476837158
+        }
+      },
+      "PASS": true
+    },
+    "F01_State_S0": {
+      "roughness": 1.0,
+      "metallic": 0,
+      "coat": 0,
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 0.1599999964237213
+        },
+        "KHR_materials_ior": {
+          "ior": 1.4500000476837158
+        }
+      },
+      "PASS": true
+    },
+    "F01_State_S1": {
+      "roughness": 1.0,
+      "metallic": 0,
+      "coat": 0,
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 0.1599999964237213
+        },
+        "KHR_materials_ior": {
+          "ior": 1.4500000476837158
+        }
+      },
+      "PASS": true
+    },
+    "F01_State_S2": {
+      "roughness": 1.0,
+      "metallic": 0,
+      "coat": 0,
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 0.1599999964237213
+        },
+        "KHR_materials_ior": {
+          "ior": 1.4500000476837158
+        }
+      },
+      "PASS": true
+    },
+    "F01_State_S3": {
+      "roughness": 1.0,
+      "metallic": 0,
+      "coat": 0,
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 0.1599999964237213
+        },
+        "KHR_materials_ior": {
+          "ior": 1.4500000476837158
+        }
+      },
+      "PASS": true
+    }
+  },
+  "PASS": true
+}

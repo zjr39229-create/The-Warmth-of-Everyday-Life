@@ -1,0 +1,9 @@
+{
+  "_comment": "端坐法（桌长 1.2 沿视线方向，玩家坐在 0.6 的一端）。构图有纵深，比横坐好。桌仍是 720，非最终。",
+  "scene": "D:/Users/Lenovo/GitHub/zjr39229-create__The-Warmth-of-Everyday-Life/act2-scene/assets/points.bin",
+  "maxdist": 9.0, "yaw": 50.6, "fov": 50.0, "pitch": -51.0, "dotcap": 16.0,
+  "props": [
+    { "bin": "samples/T01_720_endon.bin" },
+    { "ply": "samples/B01_NoodleBowl.ply", "at": [3.065, 0.665, -0.370], "yaw": 0.0, "spacing": 0.0035, "spec": 1.0 }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "source_height": 0.72,
+  "target_height": 0.46,
+  "z_factor": 0.638888888888889,
+  "top_min_z": 0.43000000000000005,
+  "top_max_z": 0.46,
+  "top_thickness": 0.03,
+  "brace_heights": [
+    0.0575,
+    0.3066666666666667
+  ],
+  "diagonal_start_height": 0.3066666666666667,
+  "frame_components": [
+    {
+      "part": "T01_FoldingTable_Rail",
+      "min_z": 0.43668052554130554,
+      "max_z": 0.45265278220176697
+    },
+    {
+      "part": "T01_FoldingTable_Rail",
+      "min_z": 0.43668052554130554,
+      "max_z": 0.45265278220176697
+    },
+    {
+      "part": "T01_FoldingTable_Leg",
+      "min_z": 0.0,
+      "max_z": 0.4465833306312561
+    },
+    {
+      "part": "T01_FoldingTable_Leg",
+      "min_z": 0.0,
+      "max_z": 0.4465833306312561
+    },
+    {
+      "part": "T01_FoldingTable_Crossbar",
+      "min_z": 0.04951388016343117,
+      "max_z": 0.0654861256480217
+    },
+    {
+      "part": "T01_FoldingTable_Crossbar",
+      "min_z": 0.29868054389953613,
+      "max_z": 0.31465277075767517
+    },
+    {
+      "part": "T01_FoldingTable_Diagonal",
+      "min_z": 0.3019883930683136,
+      "max_z": 0.4493449628353119
+    },
+    {
+      "part": "T01_FoldingTable_Leg",
+      "min_z": 0.0,
+      "max_z": 0.4465833306312561
+    },
+    {
+      "part": "T01_FoldingTable_Leg",
+      "min_z": 0.0,
+      "max_z": 0.4465833306312561
+    },
+    {
+      "part": "T01_FoldingTable_Crossbar",
+      "min_z": 0.04951388016343117,
+      "max_z": 0.0654861256480217
+    },
+    {
+      "part": "T01_FoldingTable_Crossbar",
+      "min_z": 0.29868054389953613,
+      "max_z": 0.31465277075767517
+    },
+    {
+      "part": "T01_FoldingTable_Diagonal",
+      "min_z": 0.3019883930683136,
+      "max_z": 0.4493449628353119
+    }
+  ],
+  "all_components_below_target": true
+}

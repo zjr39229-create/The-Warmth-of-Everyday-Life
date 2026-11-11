@@ -1,0 +1,77 @@
+{
+  "states": {
+    "S0": {
+      "height": 0.052,
+      "radius": 0.08000064700988362,
+      "coverage_percent": 90.63841459912652,
+      "pools": 1,
+      "strands": 30,
+      "radial_segments": 12,
+      "PASS": true
+    },
+    "S1": {
+      "height": 0.045,
+      "radius": 0.07500024042628131,
+      "coverage_percent": 79.6621816380949,
+      "pools": 1,
+      "strands": 22,
+      "radial_segments": 12,
+      "PASS": true
+    },
+    "S2": {
+      "height": 0.03,
+      "radius": 0.06000045133163584,
+      "coverage_percent": 50.98407254424908,
+      "pools": 1,
+      "strands": 14,
+      "radial_segments": 12,
+      "PASS": true
+    },
+    "S3": {
+      "height": 0.0128,
+      "radius": 0.028551522726467674,
+      "coverage_percent": 4.068267825430638,
+      "pools": 4,
+      "strands": 5,
+      "radial_segments": 12,
+      "PASS": true
+    }
+  },
+  "animations": {
+    "A_F02_Lift": {
+      "duration": 3.6000000635782876,
+      "PASS": true
+    },
+    "A_F02_Lift_Left": {
+      "duration": 3.6000000635782876,
+      "PASS": true
+    },
+    "A_F02_Lift_S1": {
+      "duration": 3.6000000635782876,
+      "PASS": true
+    },
+    "A_F02_Lift_S1_Left": {
+      "duration": 3.6000000635782876,
+      "PASS": true
+    },
+    "A_F02_Lift_S2": {
+      "duration": 3.6000000635782876,
+      "PASS": true
+    },
+    "A_F02_Lift_S2_Left": {
+      "duration": 3.6000000635782876,
+      "PASS": true
+    }
+  },
+  "table": {
+    "corner_vertices": 92,
+    "max_corner_rgb": 0.2291,
+    "height": 0.46,
+    "PASS": true
+  },
+  "bottle": {
+    "exported_luminance_delta": 0.3551400000000007,
+    "PASS": true
+  },
+  "PASS": true
+}

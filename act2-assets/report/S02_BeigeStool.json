@@ -1,0 +1,81 @@
+{
+  "asset": "S02_BeigeStool",
+  "checks": {
+    "01_metric": true,
+    "02_identity_transform": true,
+    "03_ground": true,
+    "04_origin": true,
+    "05_front_contract": true,
+    "06_triangles_budget": true,
+    "07_oriented_closed_surface": true,
+    "08_no_loose_duplicates_modifiers": true,
+    "09_materials": true,
+    "10_dimensions": true,
+    "11_single_mesh_no_parent": true,
+    "12_nonzero_faces": true,
+    "13_no_component_above_height": true,
+    "14_exact_height": true
+  },
+  "triangles": 1152,
+  "bounds_min": [
+    -0.1550000011920929,
+    -0.1550000011920929,
+    0.0
+  ],
+  "bounds_max": [
+    0.1550000011920929,
+    0.1550000011920929,
+    0.30000001192092896
+  ],
+  "measured_dimensions": [
+    0.2800000011920929,
+    0.2800000011920929,
+    0.30000001192092896
+  ],
+  "expected_dimensions": [
+    0.28,
+    0.28,
+    0.3
+  ],
+  "signed_volume": 0.0011529908377527448,
+  "duplicate_vertices": 0,
+  "notes": [
+    "Front is a declared convention for symmetric props; inspect front preview.",
+    "Closed manifold and normal consistency do not alone prove absence of arbitrary self intersections. Structural unions remove intersecting internal surfaces.",
+    "Art direction and real-scene particle acceptance remain separate gates."
+  ],
+  "checked_asset_spec": {
+    "name": "S02_BeigeStool",
+    "diameter": 0.28,
+    "base_diameter": 0.31,
+    "height": 0.3,
+    "shell": 0.003,
+    "hole_diameter": 0.04,
+    "hole_collar_depth": 0.012,
+    "segments": 48,
+    "budget": 4000,
+    "colour": [
+      0.73,
+      0.7,
+      0.62
+    ],
+    "roughness": 0.22,
+    "stack_step": 0.11,
+    "source_photos": [
+      "MVIMG_20261103_184925.jpg",
+      "MVIMG_20261103_184929.jpg",
+      "MVIMG_20261103_184938.jpg"
+    ],
+    "estimated_dimensions": [
+      "base_diameter",
+      "hole_diameter",
+      "edge_round"
+    ],
+    "note": "User correction: reference foreground is ONE stool; smooth near-cylindrical frustum, no middle rib or projecting cap. Height 300 mm retained. Plastic nonmetallic material.",
+    "coat": 0.12,
+    "coat_roughness": 0.2,
+    "ior": 1.46,
+    "edge_round": 0.004
+  },
+  "asset_spec_sha256": "f9ebead09b438284ce024dce0f30b33a5fb1cd05e62e1d811b48291053bad1fb"
+}

@@ -1,0 +1,57 @@
+{
+  "asset": "S02_BeigeStool_Stack3",
+  "checks": {
+    "01_metric": true,
+    "02_identity_transform": true,
+    "03_ground": true,
+    "04_origin": true,
+    "05_front_contract": true,
+    "06_triangles_budget": true,
+    "07_oriented_closed_surface": true,
+    "08_no_loose_duplicates_modifiers": true,
+    "09_materials": true,
+    "10_dimensions": true,
+    "11_single_mesh_no_parent": true,
+    "12_nonzero_faces": true,
+    "13_no_component_above_height": true,
+    "14_exact_height": true
+  },
+  "triangles": 3456,
+  "bounds_min": [
+    -0.1550000011920929,
+    -0.1550000011920929,
+    0.0
+  ],
+  "bounds_max": [
+    0.1550000011920929,
+    0.1550000011920929,
+    0.5200000405311584
+  ],
+  "measured_dimensions": [
+    0.2800000011920929,
+    0.2800000011920929,
+    0.5200000405311584
+  ],
+  "expected_dimensions": [
+    0.28,
+    0.28,
+    0.52
+  ],
+  "signed_volume": 0.0034589738971118437,
+  "duplicate_vertices": 0,
+  "notes": [
+    "Front is a declared convention for symmetric props; inspect front preview.",
+    "Closed manifold and normal consistency do not alone prove absence of arbitrary self intersections. Structural unions remove intersecting internal surfaces.",
+    "Art direction and real-scene particle acceptance remain separate gates."
+  ],
+  "checked_asset_spec": {
+    "name": "S02_BeigeStool_Stack3",
+    "source_asset": "S02",
+    "count": 3,
+    "diameter": 0.28,
+    "hole_diameter": 0.04,
+    "height": 0.52,
+    "budget": 4000
+  },
+  "asset_spec_sha256": "449e61b46697f9bfef8086fa759faeb241ae2b5ccbf5d0109ff0b70aeea04c62"
+}

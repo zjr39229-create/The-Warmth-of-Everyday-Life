@@ -1,0 +1,28 @@
+{
+  "_comment": "第二幕主角桌（套组 B：米凳 + 绿桌 460）。注意：T01 现有模型是 720 mm，这里用 scale z=0.639 模拟 460，仅用于构图预览，不是最终模型。碗底放在 0.46 桌面高度。",
+  "scene": "D:/Users/Lenovo/GitHub/zjr39229-create__The-Warmth-of-Everyday-Life/act2-scene/assets/points.bin",
+  "maxdist": 9.0,
+  "yaw": 50.6,
+  "fov": 50.0,
+  "pitch": -51.0,
+  "dotcap": 16.0,
+  "props": [
+    {
+      "mesh": "obj/T01_FoldingTable.obj",
+      "at": [3.162, 1.176, -0.223],
+      "yaw": 0.0,
+      "scale": [1.0, 1.0, 0.6389],
+      "spacing": 0.003,
+      "shade": true,
+      "albedo_mul": 0.55
+    },
+    {
+      "ply": "samples/B01_NoodleBowl.ply",
+      "at": [3.065, 0.665, -0.370],
+      "yaw": 0.0,
+      "spacing": 0.0035,
+      "shade": true,
+      "spec": 1.0
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "asset": "B01_NoodleBowl",
+  "checks": {
+    "01_metric": true,
+    "02_identity_transform": true,
+    "03_ground": true,
+    "04_origin": true,
+    "05_front_contract": true,
+    "06_triangles_budget": true,
+    "07_oriented_closed_surface": true,
+    "08_no_loose_duplicates_modifiers": true,
+    "09_materials": true,
+    "10_dimensions": true,
+    "11_single_mesh_no_parent": true,
+    "12_nonzero_faces": true,
+    "13_no_component_above_height": true,
+    "14_exact_height": true
+  },
+  "triangles": 3456,
+  "bounds_min": [
+    -0.10000000149011612,
+    -0.10000000149011612,
+    0.0
+  ],
+  "bounds_max": [
+    0.10000000149011612,
+    0.10000000149011612,
+    0.08500000089406967
+  ],
+  "measured_dimensions": [
+    0.20000000298023224,
+    0.20000000298023224,
+    0.08500000089406967
+  ],
+  "expected_dimensions": [
+    0.2,
+    0.2,
+    0.085
+  ],
+  "signed_volume": 0.00017941032678391898,
+  "duplicate_vertices": 0,
+  "notes": [
+    "Front is a declared convention for symmetric props; inspect front preview.",
+    "Closed manifold and normal consistency do not alone prove absence of arbitrary self intersections. Structural unions remove intersecting internal surfaces.",
+    "Art direction and real-scene particle acceptance remain separate gates."
+  ],
+  "checked_asset_spec": {
+    "name": "B01_NoodleBowl",
+    "diameter": 0.2,
+    "height": 0.085,
+    "wall": 0.004,
+    "foot_diameter": 0.07,
+    "foot_height": 0.008,
+    "lip_flare": 0.003,
+    "segments": 96,
+    "budget": 8000,
+    "colour": [
+      0.055,
+      0.049,
+      0.045
+    ],
+    "roughness": 1.0,
+    "coat": 0.0,
+    "metallic": 0.0,
+    "ior": 1.45,
+    "specular_ior_level": 0.08,
+    "material_description": "User-confirmed rough matte black nonmetallic bowl; exact composite unknown; reference highlights came from phone flash"
+  },
+  "asset_spec_sha256": "1fedf63d19c48b34fe07732c426d97c50ab8fa97077febce21f30d5fee1aa704"
+}

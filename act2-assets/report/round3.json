@@ -1,0 +1,83 @@
+{
+  "states": {
+    "S0": {
+      "id": "S0",
+      "strands": 30,
+      "brothDrop": 0.0,
+      "brothHeight": 0.052,
+      "brothRadius": 0.08000000294776242,
+      "coverage": 90.6382,
+      "path_max_error_m": 1.5472292644750466e-08,
+      "noodle_vertices": 17640,
+      "radial_segments": 12,
+      "upward_area_m2": 0.020091841812245548,
+      "pools": 1,
+      "PASS": true
+    },
+    "S1": {
+      "id": "S1",
+      "strands": 22,
+      "brothDrop": 0.006999999999999999,
+      "brothHeight": 0.045,
+      "brothRadius": 0.07500000298023224,
+      "coverage": 79.6625,
+      "path_max_error_m": 1.7071424778386354e-08,
+      "noodle_vertices": 12936,
+      "radial_segments": 12,
+      "upward_area_m2": 0.017658845405094326,
+      "pools": 1,
+      "PASS": true
+    },
+    "S2": {
+      "id": "S2",
+      "strands": 14,
+      "brothDrop": 0.022,
+      "brothHeight": 0.03,
+      "brothRadius": 0.060000001663195884,
+      "coverage": 50.984,
+      "path_max_error_m": 1.5359765386647212e-08,
+      "noodle_vertices": 8232,
+      "radial_segments": 12,
+      "upward_area_m2": 0.0113016604736913,
+      "pools": 1,
+      "PASS": true
+    },
+    "S3": {
+      "id": "S3",
+      "strands": 5,
+      "brothDrop": 0.0392,
+      "brothHeight": 0.0128,
+      "brothRadius": 0.028552064018509054,
+      "coverage": 4.0682,
+      "path_max_error_m": 7.693987172962308e-09,
+      "noodle_vertices": 2940,
+      "radial_segments": 12,
+      "upward_area_m2": 0.0009018118767016858,
+      "pools": 4,
+      "PASS": true
+    }
+  },
+  "animation_paths": "unchanged; radial tessellation only",
+  "coverage_reference": "100 * projected upward soup area / (pi * 0.084^2)",
+  "radius": 0.00115,
+  "table": {
+    "changed_vertices": 60,
+    "geometry_unchanged": true,
+    "PASS": true
+  },
+  "bottle": {
+    "srgb_luminance_delta": 0.35514000000000007,
+    "body_colour": [
+      0.8,
+      0.8,
+      0.8
+    ],
+    "label_colour": [
+      0.24,
+      0.48,
+      0.7
+    ],
+    "geometry_unchanged": true,
+    "PASS": true
+  }
+}

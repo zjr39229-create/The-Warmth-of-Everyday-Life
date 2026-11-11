@@ -1,0 +1,1638 @@
+{
+  "spec_sha256": "f291b35a4e9c9aeb3b65c189448512ef8f723630346f1c8281a21d0feeb1d1a7",
+  "states": {},
+  "animation": {
+    "A_F02_Lift": {
+      "duration": 3.6,
+      "fps": 24,
+      "starting_state": 0,
+      "source_strand_ids": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "static_strands": 25,
+      "strand_count": 5,
+      "shape_targets": 12,
+      "framing": [
+        {
+          "seconds": 0,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 0,
+              "min_v": 0.4548221826553345,
+              "max_v": 0.5242671370506287
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 0,
+              "min_v": 0.4982397258281708,
+              "max_v": 0.6669221520423889
+            }
+          ]
+        },
+        {
+          "seconds": 0.4,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 13,
+              "min_v": 0.4548221826553345,
+              "max_v": 0.5242671370506287
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 13,
+              "min_v": 0.4982397258281708,
+              "max_v": 0.6669221520423889
+            }
+          ]
+        },
+        {
+          "seconds": 0.65,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 13,
+              "min_v": 0.4814423620700836,
+              "max_v": 0.5463789701461792
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 13,
+              "min_v": 0.5192349553108215,
+              "max_v": 0.6681939959526062
+            }
+          ]
+        },
+        {
+          "seconds": 0.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 26,
+              "min_v": 0.43340474367141724,
+              "max_v": 0.48168084025382996
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 26,
+              "min_v": 0.4682658612728119,
+              "max_v": 0.5930087566375732
+            }
+          ]
+        },
+        {
+          "seconds": 1.1,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.4071764647960663,
+              "max_v": 0.5092081427574158
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 26,
+              "min_v": 0.4460987150669098,
+              "max_v": 0.49669644236564636
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 26,
+              "min_v": 0.46453356742858887,
+              "max_v": 0.5898233652114868
+            }
+          ]
+        },
+        {
+          "seconds": 1.35,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.38284698128700256,
+              "max_v": 0.5563067197799683
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 26,
+              "min_v": 0.5355395674705505,
+              "max_v": 0.613440752029419
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 26,
+              "min_v": 0.5554646849632263,
+              "max_v": 0.7150145173072815
+            }
+          ]
+        },
+        {
+          "seconds": 1.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 2940,
+              "min_v": 0.38322094082832336,
+              "max_v": 0.7852644324302673
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 13,
+              "min_v": 0.7609072923660278,
+              "max_v": 0.9371000528335571
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 13,
+              "min_v": 0.7837393879890442,
+              "max_v": 1.0536420345306396
+            }
+          ]
+        },
+        {
+          "seconds": 1.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 1649,
+              "min_v": 0.6193587779998779,
+              "max_v": 1.444993257522583
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 0,
+              "min_v": 1.4156708717346191,
+              "max_v": 2.214167594909668
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 0,
+              "min_v": 1.4392281770706177,
+              "max_v": 2.275775194168091
+            }
+          ]
+        },
+        {
+          "seconds": 2.2,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 0,
+              "min_v": 1.3611286878585815,
+              "max_v": 6.98853063583374
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 0,
+              "min_v": -10.5459623336792,
+              "max_v": 7.196636199951172
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 0,
+              "min_v": -33.420204162597656,
+              "max_v": 6.774318218231201
+            }
+          ]
+        },
+        {
+          "seconds": 2.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 0,
+              "min_v": -194.8147430419922,
+              "max_v": 1472.1097412109375
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        },
+        {
+          "seconds": 3.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles",
+              "visible_vertices": 0,
+              "min_v": -734.2962646484375,
+              "max_v": 271.8810119628906
+            },
+            {
+              "object": "F02_Chopstick_L",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        }
+      ],
+      "out_at_2_2": true,
+      "out_at_2_9": true
+    },
+    "A_F02_Lift_Left": {
+      "duration": 3.6,
+      "fps": 24,
+      "starting_state": 0,
+      "source_strand_ids": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "static_strands": 25,
+      "strand_count": 5,
+      "shape_targets": 12,
+      "framing": [
+        {
+          "seconds": 0,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 0,
+              "min_v": 0.4548221826553345,
+              "max_v": 0.5242671370506287
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 0,
+              "min_v": 0.4982397258281708,
+              "max_v": 0.6669221520423889
+            }
+          ]
+        },
+        {
+          "seconds": 0.4,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 13,
+              "min_v": 0.4548221826553345,
+              "max_v": 0.5242671370506287
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 13,
+              "min_v": 0.4982397258281708,
+              "max_v": 0.6669221520423889
+            }
+          ]
+        },
+        {
+          "seconds": 0.65,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 13,
+              "min_v": 0.4814423620700836,
+              "max_v": 0.5463789701461792
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 13,
+              "min_v": 0.5192349553108215,
+              "max_v": 0.6681939959526062
+            }
+          ]
+        },
+        {
+          "seconds": 0.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.4071562588214874,
+              "max_v": 0.6038937568664551
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 26,
+              "min_v": 0.43340474367141724,
+              "max_v": 0.48168084025382996
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 26,
+              "min_v": 0.4682658612728119,
+              "max_v": 0.5930087566375732
+            }
+          ]
+        },
+        {
+          "seconds": 1.1,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.4071764647960663,
+              "max_v": 0.5092081427574158
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 26,
+              "min_v": 0.4460987150669098,
+              "max_v": 0.49669644236564636
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 26,
+              "min_v": 0.46453356742858887,
+              "max_v": 0.5898233652114868
+            }
+          ]
+        },
+        {
+          "seconds": 1.35,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.38284698128700256,
+              "max_v": 0.5563067197799683
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 26,
+              "min_v": 0.5355395674705505,
+              "max_v": 0.613440752029419
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 26,
+              "min_v": 0.5554646849632263,
+              "max_v": 0.7150145173072815
+            }
+          ]
+        },
+        {
+          "seconds": 1.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 2940,
+              "min_v": 0.38322094082832336,
+              "max_v": 0.7852644324302673
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 13,
+              "min_v": 0.7609072923660278,
+              "max_v": 0.9371000528335571
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 13,
+              "min_v": 0.7837393879890442,
+              "max_v": 1.0536420345306396
+            }
+          ]
+        },
+        {
+          "seconds": 1.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 1649,
+              "min_v": 0.6193587779998779,
+              "max_v": 1.444993257522583
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 0,
+              "min_v": 1.4156708717346191,
+              "max_v": 2.214167594909668
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 0,
+              "min_v": 1.4392281770706177,
+              "max_v": 2.275775194168091
+            }
+          ]
+        },
+        {
+          "seconds": 2.2,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 0,
+              "min_v": 1.3611286878585815,
+              "max_v": 6.98853063583374
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 0,
+              "min_v": -10.5459623336792,
+              "max_v": 7.196636199951172
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 0,
+              "min_v": -33.420204162597656,
+              "max_v": 6.774318218231201
+            }
+          ]
+        },
+        {
+          "seconds": 2.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 0,
+              "min_v": -194.8147430419922,
+              "max_v": 1472.1097412109375
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        },
+        {
+          "seconds": 3.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.001",
+              "visible_vertices": 0,
+              "min_v": -734.2962646484375,
+              "max_v": 271.8810119628906
+            },
+            {
+              "object": "F02_Chopstick_L.001",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.001",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        }
+      ],
+      "out_at_2_2": true,
+      "out_at_2_9": true
+    },
+    "A_F02_Lift_S1": {
+      "duration": 3.6,
+      "fps": 24,
+      "starting_state": 1,
+      "source_strand_ids": [
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "static_strands": 17,
+      "strand_count": 5,
+      "shape_targets": 12,
+      "framing": [
+        {
+          "seconds": 0,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 0,
+              "min_v": 0.4474347233772278,
+              "max_v": 0.5145532488822937
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 0,
+              "min_v": 0.4907529354095459,
+              "max_v": 0.6568573117256165
+            }
+          ]
+        },
+        {
+          "seconds": 0.4,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 13,
+              "min_v": 0.4474347233772278,
+              "max_v": 0.5145532488822937
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 13,
+              "min_v": 0.4907529354095459,
+              "max_v": 0.6568573117256165
+            }
+          ]
+        },
+        {
+          "seconds": 0.65,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 13,
+              "min_v": 0.47479701042175293,
+              "max_v": 0.5379276871681213
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 13,
+              "min_v": 0.5125173330307007,
+              "max_v": 0.6594928503036499
+            }
+          ]
+        },
+        {
+          "seconds": 0.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 26,
+              "min_v": 0.4276564419269562,
+              "max_v": 0.4746008813381195
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 26,
+              "min_v": 0.4624509811401367,
+              "max_v": 0.5856931805610657
+            }
+          ]
+        },
+        {
+          "seconds": 1.1,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.4015124440193176,
+              "max_v": 0.5033271312713623
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 26,
+              "min_v": 0.44029247760772705,
+              "max_v": 0.48953548073768616
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 26,
+              "min_v": 0.4586923122406006,
+              "max_v": 0.5824615955352783
+            }
+          ]
+        },
+        {
+          "seconds": 1.35,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.37752029299736023,
+              "max_v": 0.5527480244636536
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 26,
+              "min_v": 0.5320044755935669,
+              "max_v": 0.6088929176330566
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 26,
+              "min_v": 0.551912248134613,
+              "max_v": 0.7103635668754578
+            }
+          ]
+        },
+        {
+          "seconds": 1.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 2940,
+              "min_v": 0.38322094082832336,
+              "max_v": 0.7852644324302673
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 13,
+              "min_v": 0.7609072923660278,
+              "max_v": 0.9371000528335571
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 13,
+              "min_v": 0.7837393879890442,
+              "max_v": 1.0536420345306396
+            }
+          ]
+        },
+        {
+          "seconds": 1.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 1649,
+              "min_v": 0.6193587779998779,
+              "max_v": 1.444993257522583
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 0,
+              "min_v": 1.4156708717346191,
+              "max_v": 2.214167594909668
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 0,
+              "min_v": 1.4392281770706177,
+              "max_v": 2.275775194168091
+            }
+          ]
+        },
+        {
+          "seconds": 2.2,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 0,
+              "min_v": 1.3611286878585815,
+              "max_v": 6.98853063583374
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 0,
+              "min_v": -10.5459623336792,
+              "max_v": 7.196636199951172
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 0,
+              "min_v": -33.420204162597656,
+              "max_v": 6.774318218231201
+            }
+          ]
+        },
+        {
+          "seconds": 2.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 0,
+              "min_v": -194.8147430419922,
+              "max_v": 1472.1097412109375
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        },
+        {
+          "seconds": 3.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.002",
+              "visible_vertices": 0,
+              "min_v": -734.2962646484375,
+              "max_v": 271.8810119628906
+            },
+            {
+              "object": "F02_Chopstick_L.002",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.002",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        }
+      ],
+      "out_at_2_2": true,
+      "out_at_2_9": true
+    },
+    "A_F02_Lift_S1_Left": {
+      "duration": 3.6,
+      "fps": 24,
+      "starting_state": 1,
+      "source_strand_ids": [
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "static_strands": 17,
+      "strand_count": 5,
+      "shape_targets": 12,
+      "framing": [
+        {
+          "seconds": 0,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 0,
+              "min_v": 0.4474347233772278,
+              "max_v": 0.5145532488822937
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 0,
+              "min_v": 0.4907529354095459,
+              "max_v": 0.6568573117256165
+            }
+          ]
+        },
+        {
+          "seconds": 0.4,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 13,
+              "min_v": 0.4474347233772278,
+              "max_v": 0.5145532488822937
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 13,
+              "min_v": 0.4907529354095459,
+              "max_v": 0.6568573117256165
+            }
+          ]
+        },
+        {
+          "seconds": 0.65,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 13,
+              "min_v": 0.47479701042175293,
+              "max_v": 0.5379276871681213
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 13,
+              "min_v": 0.5125173330307007,
+              "max_v": 0.6594928503036499
+            }
+          ]
+        },
+        {
+          "seconds": 0.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.4424363076686859,
+              "max_v": 0.6133702397346497
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 26,
+              "min_v": 0.4276564419269562,
+              "max_v": 0.4746008813381195
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 26,
+              "min_v": 0.4624509811401367,
+              "max_v": 0.5856931805610657
+            }
+          ]
+        },
+        {
+          "seconds": 1.1,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.4015124440193176,
+              "max_v": 0.5033271312713623
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 26,
+              "min_v": 0.44029247760772705,
+              "max_v": 0.48953548073768616
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 26,
+              "min_v": 0.4586923122406006,
+              "max_v": 0.5824615955352783
+            }
+          ]
+        },
+        {
+          "seconds": 1.35,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.37752029299736023,
+              "max_v": 0.5527480244636536
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 26,
+              "min_v": 0.5320044755935669,
+              "max_v": 0.6088929176330566
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 26,
+              "min_v": 0.551912248134613,
+              "max_v": 0.7103635668754578
+            }
+          ]
+        },
+        {
+          "seconds": 1.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 2940,
+              "min_v": 0.38322094082832336,
+              "max_v": 0.7852644324302673
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 13,
+              "min_v": 0.7609072923660278,
+              "max_v": 0.9371000528335571
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 13,
+              "min_v": 0.7837393879890442,
+              "max_v": 1.0536420345306396
+            }
+          ]
+        },
+        {
+          "seconds": 1.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 1649,
+              "min_v": 0.6193587779998779,
+              "max_v": 1.444993257522583
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 0,
+              "min_v": 1.4156708717346191,
+              "max_v": 2.214167594909668
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 0,
+              "min_v": 1.4392281770706177,
+              "max_v": 2.275775194168091
+            }
+          ]
+        },
+        {
+          "seconds": 2.2,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 0,
+              "min_v": 1.3611286878585815,
+              "max_v": 6.98853063583374
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 0,
+              "min_v": -10.5459623336792,
+              "max_v": 7.196636199951172
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 0,
+              "min_v": -33.420204162597656,
+              "max_v": 6.774318218231201
+            }
+          ]
+        },
+        {
+          "seconds": 2.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 0,
+              "min_v": -194.8147430419922,
+              "max_v": 1472.1097412109375
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        },
+        {
+          "seconds": 3.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.003",
+              "visible_vertices": 0,
+              "min_v": -734.2962646484375,
+              "max_v": 271.8810119628906
+            },
+            {
+              "object": "F02_Chopstick_L.003",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.003",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        }
+      ],
+      "out_at_2_2": true,
+      "out_at_2_9": true
+    },
+    "A_F02_Lift_S2": {
+      "duration": 3.6,
+      "fps": 24,
+      "starting_state": 2,
+      "source_strand_ids": [
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "static_strands": 9,
+      "strand_count": 5,
+      "shape_targets": 12,
+      "framing": [
+        {
+          "seconds": 0,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 0,
+              "min_v": 0.4329242706298828,
+              "max_v": 0.4955569803714752
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 0,
+              "min_v": 0.47604167461395264,
+              "max_v": 0.6371449828147888
+            }
+          ]
+        },
+        {
+          "seconds": 0.4,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 13,
+              "min_v": 0.4329242706298828,
+              "max_v": 0.4955569803714752
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 13,
+              "min_v": 0.47604167461395264,
+              "max_v": 0.6371449828147888
+            }
+          ]
+        },
+        {
+          "seconds": 0.65,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 13,
+              "min_v": 0.4617159962654114,
+              "max_v": 0.5213468074798584
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 13,
+              "min_v": 0.4992900788784027,
+              "max_v": 0.642402708530426
+            }
+          ]
+        },
+        {
+          "seconds": 0.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 26,
+              "min_v": 0.4163232445716858,
+              "max_v": 0.46067875623703003
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 26,
+              "min_v": 0.45098379254341125,
+              "max_v": 0.5712953805923462
+            }
+          ]
+        },
+        {
+          "seconds": 1.1,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.39034655690193176,
+              "max_v": 0.4917261004447937
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 26,
+              "min_v": 0.42884498834609985,
+              "max_v": 0.4754539728164673
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 26,
+              "min_v": 0.4471743106842041,
+              "max_v": 0.5679749250411987
+            }
+          ]
+        },
+        {
+          "seconds": 1.35,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.36793574690818787,
+              "max_v": 0.545687735080719
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 26,
+              "min_v": 0.5249915719032288,
+              "max_v": 0.5998864769935608
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 26,
+              "min_v": 0.5448642373085022,
+              "max_v": 0.7011646628379822
+            }
+          ]
+        },
+        {
+          "seconds": 1.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 2940,
+              "min_v": 0.38322094082832336,
+              "max_v": 0.7852644324302673
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 13,
+              "min_v": 0.7609072923660278,
+              "max_v": 0.9371000528335571
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 13,
+              "min_v": 0.7837393879890442,
+              "max_v": 1.0536420345306396
+            }
+          ]
+        },
+        {
+          "seconds": 1.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 1649,
+              "min_v": 0.6193587779998779,
+              "max_v": 1.444993257522583
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 0,
+              "min_v": 1.4156708717346191,
+              "max_v": 2.214167594909668
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 0,
+              "min_v": 1.4392281770706177,
+              "max_v": 2.275775194168091
+            }
+          ]
+        },
+        {
+          "seconds": 2.2,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 0,
+              "min_v": 1.3611286878585815,
+              "max_v": 6.98853063583374
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 0,
+              "min_v": -10.5459623336792,
+              "max_v": 7.196636199951172
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 0,
+              "min_v": -33.420204162597656,
+              "max_v": 6.774318218231201
+            }
+          ]
+        },
+        {
+          "seconds": 2.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 0,
+              "min_v": -194.8147430419922,
+              "max_v": 1472.1097412109375
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        },
+        {
+          "seconds": 3.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.004",
+              "visible_vertices": 0,
+              "min_v": -734.2962646484375,
+              "max_v": 271.8810119628906
+            },
+            {
+              "object": "F02_Chopstick_L.004",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.004",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        }
+      ],
+      "out_at_2_2": true,
+      "out_at_2_9": true
+    },
+    "A_F02_Lift_S2_Left": {
+      "duration": 3.6,
+      "fps": 24,
+      "starting_state": 2,
+      "source_strand_ids": [
+        16,
+        17,
+        18,
+        19,
+        20
+      ],
+      "static_strands": 9,
+      "strand_count": 5,
+      "shape_targets": 12,
+      "framing": [
+        {
+          "seconds": 0,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 0,
+              "min_v": 0.4329242706298828,
+              "max_v": 0.4955569803714752
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 0,
+              "min_v": 0.47604167461395264,
+              "max_v": 0.6371449828147888
+            }
+          ]
+        },
+        {
+          "seconds": 0.4,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 13,
+              "min_v": 0.4329242706298828,
+              "max_v": 0.4955569803714752
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 13,
+              "min_v": 0.47604167461395264,
+              "max_v": 0.6371449828147888
+            }
+          ]
+        },
+        {
+          "seconds": 0.65,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 13,
+              "min_v": 0.4617159962654114,
+              "max_v": 0.5213468074798584
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 13,
+              "min_v": 0.4992900788784027,
+              "max_v": 0.642402708530426
+            }
+          ]
+        },
+        {
+          "seconds": 0.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.4614582657814026,
+              "max_v": 0.5862825512886047
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 26,
+              "min_v": 0.4163232445716858,
+              "max_v": 0.46067875623703003
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 26,
+              "min_v": 0.45098379254341125,
+              "max_v": 0.5712953805923462
+            }
+          ]
+        },
+        {
+          "seconds": 1.1,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.39034655690193176,
+              "max_v": 0.4917261004447937
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 26,
+              "min_v": 0.42884498834609985,
+              "max_v": 0.4754539728164673
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 26,
+              "min_v": 0.4471743106842041,
+              "max_v": 0.5679749250411987
+            }
+          ]
+        },
+        {
+          "seconds": 1.35,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.36793574690818787,
+              "max_v": 0.545687735080719
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 26,
+              "min_v": 0.5249915719032288,
+              "max_v": 0.5998864769935608
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 26,
+              "min_v": 0.5448642373085022,
+              "max_v": 0.7011646628379822
+            }
+          ]
+        },
+        {
+          "seconds": 1.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 2940,
+              "min_v": 0.38322094082832336,
+              "max_v": 0.7852644324302673
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 13,
+              "min_v": 0.7609072923660278,
+              "max_v": 0.9371000528335571
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 13,
+              "min_v": 0.7837393879890442,
+              "max_v": 1.0536420345306396
+            }
+          ]
+        },
+        {
+          "seconds": 1.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 1649,
+              "min_v": 0.6193587779998779,
+              "max_v": 1.444993257522583
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 0,
+              "min_v": 1.4156708717346191,
+              "max_v": 2.214167594909668
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 0,
+              "min_v": 1.4392281770706177,
+              "max_v": 2.275775194168091
+            }
+          ]
+        },
+        {
+          "seconds": 2.2,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 0,
+              "min_v": 1.3611286878585815,
+              "max_v": 6.98853063583374
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 0,
+              "min_v": -10.5459623336792,
+              "max_v": 7.196636199951172
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 0,
+              "min_v": -33.420204162597656,
+              "max_v": 6.774318218231201
+            }
+          ]
+        },
+        {
+          "seconds": 2.9,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 0,
+              "min_v": -194.8147430419922,
+              "max_v": 1472.1097412109375
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        },
+        {
+          "seconds": 3.6,
+          "projected": [
+            {
+              "object": "F02_LiftedNoodles.005",
+              "visible_vertices": 0,
+              "min_v": -734.2962646484375,
+              "max_v": 271.8810119628906
+            },
+            {
+              "object": "F02_Chopstick_L.005",
+              "visible_vertices": 0,
+              "min_v": -0.7307612895965576,
+              "max_v": -0.3533940017223358
+            },
+            {
+              "object": "F02_Chopstick_R.005",
+              "visible_vertices": 0,
+              "min_v": -0.8396356701850891,
+              "max_v": -0.6357731223106384
+            }
+          ]
+        }
+      ],
+      "out_at_2_2": true,
+      "out_at_2_9": true
+    }
+  }
+}
