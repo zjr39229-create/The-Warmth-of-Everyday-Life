@@ -478,8 +478,9 @@ async function boot() {
     };
     // 第二张：与主角桌并排（沿桌宽方向 0.61 m，留一条接缝）
     addTable(dir.multiplyScalar(0.61));
-    // 远处第三张
-    addTable(new THREE.Vector3(0.8, -0.55, 4.4));
+    // 第三张（远处）：2026-11-16 用户指出它正好落在 S02 凳子后方、绿色桌腿露在画面里，
+    // 判定为"不该有的桌子"，直接删除（不是隐藏，是不再创建）。
+    // addTable(new THREE.Vector3(0.8, -0.55, 4.4));
   }
 
   // NPC 对话数据（短句，一句一个；外壳用 act2-focus 的 label 走宋体字幕）

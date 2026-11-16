@@ -11,7 +11,7 @@
     "makehuman/data/rigs/default_weights.mhw",
     "makehuman/data/rigs/default.mhskel"
   ],
-  "modifications": "MakeHuman Asian adult male mesh adapted to accepted capsule T-pose; untucked short sleeve shirt with integrated folded collar and open neckline; grey trousers and leather shoes; 7 mm garment offset with covered skin omitted; exact appended capsule rig; CapsuleMesh Data Transfer weights limited to four and normalized; original 3-second sit action for S02 0.30 m seat.",
+  "modifications": "MakeHuman Asian adult male mesh adapted to accepted capsule T-pose; untucked short sleeve shirt with integrated folded collar and open neckline; grey trousers and leather shoes; 7 mm garment offset with covered skin omitted; exact appended capsule rig; CapsuleMesh Data Transfer weights limited to four and normalized; original 3-second sit action for S02 0.30 m seat. Revision: narrowed shoulder mesh before Data Transfer and 7 mm offset, moved elbow bend plane inward; restored 3-second phone action with head pitch 20 degrees and chest-level grip. Companion phone is original procedural geometry, separate mesh/GLB.",
   "triangles": 19168,
   "vertices": 9586,
   "palette_raw_linear_COLOR_0": {
@@ -47,8 +47,8 @@
     ]
   },
   "regions_loop_counts": {
-    "skin": 14082,
-    "shirt": 15363,
+    "skin": 13602,
+    "shirt": 15843,
     "pants": 18312,
     "shoes": 7482,
     "hair": 2265
@@ -59,7 +59,7 @@
       0.006999999394307425,
       0.007000001217356993
     ],
-    "offset_vertices": 5777,
+    "offset_vertices": 5842,
     "construction": "Fitted body exterior offset 7 mm for tee/jeans; covered skin omitted; welded boundary seams; one surface, no internal shell.",
     "style": "Untucked short-sleeve collared shirt, straight grey trousers, low leather shoes; folded collar integrated into outer surface."
   },
@@ -67,16 +67,16 @@
     "method": "posterior pelvis rest z .77-.94, y>.035, abs(x)<.14; minimum posed support surface",
     "vertex_count": 315
   },
-  "export_unit_scale_noise_canonicalized_samples": 1460,
+  "export_unit_scale_noise_canonicalized_samples": 2920,
   "scope": {
     "variant": "B",
     "clips": [
-      "sit"
+      "sit",
+      "phone"
     ],
     "seat": "S02_BeigeStool",
     "seat_height_m": 0.3,
     "excluded": [
-      "phone",
       "S01 alternate",
       "variant C"
     ]

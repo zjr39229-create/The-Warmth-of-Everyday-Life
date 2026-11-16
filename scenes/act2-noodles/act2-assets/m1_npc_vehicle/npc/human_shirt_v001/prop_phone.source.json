@@ -1,0 +1,17 @@
+{
+  "id": "prop_phone",
+  "author": "Project original procedural geometry",
+  "license": "Project original, no third-party mesh",
+  "dimensions_m": [
+    0.073,
+    0.012,
+    0.15
+  ],
+  "rig_attachment": "100% Hand.R; same 20-bone skin and same clip/time as NPC",
+  "clips": [
+    "sit",
+    "phone"
+  ],
+  "usage": "Only attach/display with phone clip; glb_pose both assets at same time then combine. Opaque unlit albedo, no textures or emission.",
+  "triangles": 108
+}
