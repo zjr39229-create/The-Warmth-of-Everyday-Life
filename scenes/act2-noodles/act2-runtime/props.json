@@ -75,7 +75,7 @@
       "yaw": 190.0,
       "dotPx": 9,
       "note": "小笼包柜台前；human_tee_v001 idle 12 帧 @0.25s（18mm 采样，约 5.7k 点/帧）",
-      "darken": 0.82,
+      "darken": 0.9,
       "role": "npc",
       "clips": {
         "idle": {
@@ -109,7 +109,7 @@
       "yaw": 0.0,
       "dotPx": 9,
       "note": "街上走；human_tee_v001 walk 10 帧 @0.10s（原地，无根位移）",
-      "darken": 0.82,
+      "darken": 0.9,
       "role": "npc_street",
       "clips": {
         "walk": {
@@ -271,7 +271,7 @@
       ],
       "yaw": 40.0,
       "dotPx": 9,
-      "darken": 0.82,
+      "darken": 0.9,
       "role": "npc",
       "note": "坐 S02_A 米凳；臀部对齐凳心，脚底 = 凳心 + f×0.28。yaw 40（转身以臀部为圆心）。",
       "clips": {
@@ -321,7 +321,7 @@
       ],
       "yaw": 15.0,
       "dotPx": 9,
-      "darken": 0.82,
+      "darken": 0.9,
       "role": "npc",
       "note": "坐 S02_C 米凳；臀部对齐凳心，脚底 = 凳心 + f×0.28。yaw 15（转身以臀部为圆心）。",
       "clips": {

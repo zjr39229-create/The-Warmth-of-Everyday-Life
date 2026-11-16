@@ -85,3 +85,23 @@ python tools/asset_lint.py --bin .tmp/m0/NPC_boss.bin --role npc `
 - **ratio 太高/发白**：先降 `--refl-gain` / `--env-spec`，再用 `--highlight-knee` 压高光；不要整体压暗。
 - **脚底悬空**：检查 OBJ 原点是否在两脚中点地面；不要用 `at` 的 y 去补。
 - **ratio 邻居太少**：把资产挪到可见场景附近再测；或接受“邻居不足”的警告，但要有 A/B 截图。
+
+---
+
+## 6. ⚠️ 实机亮度 ≠ lint 亮度（2026-11-16 补）
+
+`asset_lint` 量的是**烘完、未进场景**的 bin。运行时还有一层 **`props.json` 的 `darken`**：
+
+```
+实机 p50 ≈ lint p50 × darken
+```
+
+- 2026-11-16 之前 NPC 统一 `darken 0.82`（早期为了让占位胶囊"退进环境"），
+  所以 lint 报 ratio 0.685 看着正常、实机却明显偏暗。
+- 用户反馈后统一改成 **`darken 0.90`**（2026-11-16，`npc_stand_01` / `npc_walk_01` /
+  `npc_sit_01` / `npc_phone_01` 四个实例）。
+- **以后验收写报告时**，如果要给"观众看到的亮度"，用 `lint p50 × darken`；
+  如果只写 lint 值，必须注明"未含运行时 darken"。
+
+老板不用 `darken`，他的压暗在烘焙参数里（`base-scale 0.76`），lint 已经反映。
+
