@@ -1,7 +1,7 @@
 {
   "kind": "act2-asset-lint",
   "asset": "T01",
-  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\T01_table_lit_white.bin",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\T01_table_lit.bin",
   "role": "table",
   "space": "world",
   "at": [
@@ -18,13 +18,13 @@
     "points": 180827,
     "height": 0.46,
     "foot": 0.0003,
-    "p16": 0.4008,
-    "p50": 0.585,
-    "p84": 0.6934,
-    "p90": 0.7323,
-    "clip95": 0.04949,
-    "clip99": 0.04814,
-    "rb": 1.218,
+    "p16": 0.133,
+    "p50": 0.1736,
+    "p84": 0.2229,
+    "p90": 0.2406,
+    "clip95": 0.00362,
+    "clip99": 0.00177,
+    "rb": 3.4545,
     "median_size_m": 0.00252,
     "coverage": null,
     "neighbors": {
@@ -34,7 +34,7 @@
       "p84": 0.3595231372549019,
       "emissive_frac": 1.4814814814814815e-06
     },
-    "ratio": 4.24
+    "ratio": 1.259
   },
   "obj": null,
   "checks": [
@@ -60,9 +60,9 @@
     {
       "name": "p50",
       "ok": true,
-      "value": 0.585,
+      "value": 0.1736,
       "expected": [
-        0.35,
+        0.1,
         0.78
       ],
       "note": "资产中位亮度",
@@ -71,7 +71,7 @@
     {
       "name": "clip95",
       "ok": true,
-      "value": 0.0495,
+      "value": 0.0036,
       "expected": "<= 0.05",
       "note": "过曝像素占比",
       "required": true
@@ -79,7 +79,7 @@
     {
       "name": "local-ratio",
       "ok": true,
-      "value": 4.24,
+      "value": 1.259,
       "expected": [
         0.45,
         4.5
@@ -89,8 +89,8 @@
     },
     {
       "name": "color-cast",
-      "ok": true,
-      "value": 1.218,
+      "ok": false,
+      "value": 3.455,
       "expected": [
         0.7,
         1.9
@@ -99,6 +99,18 @@
       "required": false
     }
   ],
-  "warnings": [],
+  "warnings": [
+    {
+      "name": "color-cast",
+      "ok": false,
+      "value": 3.455,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    }
+  ],
   "verdict": "PASS"
 }

@@ -415,14 +415,16 @@ async function boot() {
   //   默认 = 白桌（带桌面纹理 + 碗的接触阴影/AO）；?table=green 绿桌回退；
   //   ?table=flat 白桌·无纹理版（纹理 A/B 的 before，跟默认只差纹理）。
   const tableMode = QS.get('table');
-  if (tableMode === 'green' || tableMode === 'flat') {
+  // ?tableBin=./data/_t01/xxx.bin  通用调试口：任意 bin 当 T01_alt 载入（调桌面用，不动原始 bin）
+  const tableBin = QS.get('tableBin');
+  if (tableMode === 'green' || tableMode === 'flat' || tableBin) {
     const base = layout.get('T01');
     if (base) base.visible = false;
-    const bin = tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin';
+    const bin = tableBin || (tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin');
     await layout.add({ id: 'T01_alt', bin, at: [0, 0, 0], yaw: 0, dotPx: 14, kind: 'prop' });
   }
-  const table = layout.get(tableMode === 'green' || tableMode === 'flat' ? 'T01_alt' : 'T01');
-  if (table) console.log('[table] mode =', tableMode || 'white(textured)');
+  const table = layout.get((tableMode === 'green' || tableMode === 'flat' || tableBin) ? 'T01_alt' : 'T01');
+  if (table) console.log('[table] mode =', tableMode || (tableBin ? 'bin:' + tableBin : 'white(textured)'));
 
   // 蒸汽几何（A3：两层粒子 + 软粒子/遮挡/散射，材质见 gfx/materials.js 的 STEAM_*）
   //   hot  = 灶口热核：小、快、亮、上升快

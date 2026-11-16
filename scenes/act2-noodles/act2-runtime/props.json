@@ -5,15 +5,15 @@
   "props": [
     {
       "id": "T01",
-      "bin": "./data/T01_table_lit_white.bin",
+      "bin": "./data/T01_table_lit.bin",
       "at": [
         0,
         0,
         0
       ],
       "yaw": 0,
-      "dotPx": 14,
-      "note": "主角桌 = 白桌版（A1 拍板，2026-11-12）。世界坐标已烘，2.5 mm + 背面剔除 + 环境光/反射/AO；tools/bake_props_lit.py。绿桌回退用 ?table=green",
+      "dotPx": 18,
+      "note": "主角桌 = 绿桌版（2026-11-16 拍板）：源 M_TableGreen 顶点色 + 19 个白顶点已 despeckle；油污只留低频/边缘（无逐点随机）；--refl-gain 0.08 / --env-diffuse 1.2 / --base-scale 0.65 / --albedo-mul 0.80 让桌面光落进环境（p50 0.171 vs 周围地面 0.110，ratio 1.56），--bump 0.06 只留低频褶皱。dotPx 18 补满点缝；asset_lint 的 table p50 下限从 0.35 调到 0.10（绿桌合法）。重烘见 tools/bake_props_lit.py --despeckle。?table=flat 为白桌无纹理对照。",
       "drift": 1,
       "role": "table"
     },

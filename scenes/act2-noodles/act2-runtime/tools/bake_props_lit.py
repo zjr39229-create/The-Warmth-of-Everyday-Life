@@ -270,7 +270,12 @@ def value_noise(x, y, freq, seed):
 
 
 def make_table_texture(local, strength, seed=7):
-    """桌面反照率噪声：低频污渍/磨损 + 中频斑块 + 每点颗粒（点云风格，不做照片贴图）。"""
+    """桌面反照率噪声：低频污渍/磨损 + 中频斑块（点云风格，不做照片贴图）。
+
+    刻意**不做逐点随机颗粒**：2.5 mm 采样 + 10 px 点径下，逐点随机会被放大成
+    "满桌灰白麻点"（2026-11-16 实测：桌面 0.65% 的白点正是它 + 源顶点色白点叠加）。
+    污渍只保留低频大块 + 中频斑块 + 边缘磨损，读起来是"旧"，不是"脏点"。
+    """
     if local is None or strength <= 0:
         return np.ones((0, 1))
     x, y = local[:, 0], local[:, 1]
@@ -278,13 +283,11 @@ def make_table_texture(local, strength, seed=7):
     n_lo = value_noise(x, y, 2.4, seed)        # 波长 ~40 cm：大片磨损
     n_mid = value_noise(x, y, 7.5, seed + 1)   # 波长 ~13 cm：污渍斑
     n_fine = value_noise(x, y, 26.0, seed + 2)  # 波长 ~4 cm：塑料细纹
-    low = 0.34 * n_xl + 0.36 * n_lo + 0.22 * n_mid + 0.08 * n_fine
-    # 亮度倍率：低频 ±15%，中频 ±3.5%，逐点颗粒 ±3%（肉眼能看出旧/脏，但不做成贴图）
-    rnd = np.random.default_rng(seed + 9).random(len(local))
+    low = 0.34 * n_xl + 0.40 * n_lo + 0.22 * n_mid + 0.02 * n_fine
+    # 亮度倍率：低频 ±15%，中频 ±3.5%（肉眼能看出旧/脏，但不做成贴图）
     mult = 1.0 + strength * (
         (low - 0.5) * 0.30
         + (n_mid - 0.5) * 0.07
-        + (rnd - 0.5) * 0.06
     )
     # 边缘/接缝附近更脏一点（磨损集中在边缘）：local x=±0.6 / y=±0.3
     edge = np.clip((np.abs(x) - 0.50) / 0.10, 0, 1) + np.clip((np.abs(y) - 0.22) / 0.08, 0, 1)
@@ -293,8 +296,12 @@ def make_table_texture(local, strength, seed=7):
 
 
 def shaded_normal(args, N):
-    """把桌面噪声明暗 + 法线微扰烘进光照（廉价版"更大纹理"：不是几何起伏，是烘焙法线扰动）。"""
-    if args._local is None or args.bump <= 0 or args.texture_strength <= 0:
+    """把桌面噪声明暗 + 法线微扰烘进光照（廉价版"更大纹理"：不是几何起伏，是烘焙法线扰动）。
+
+    `--bump` 与 `--texture-strength` 解耦：bump 只控制法线扰动幅度，
+    texture 只控制反照率噪声。这样"要褶皱、不要油污"可以直接 `--texture-strength 0 --bump 0.02`。
+    """
+    if args._local is None or args.bump <= 0:
         return N
     lx, ly = args._local[:, 0], args._local[:, 1]
     d = 0.01
@@ -303,9 +310,7 @@ def shaded_normal(args, N):
         gx = (v(lx + d, ly) - v(lx - d, ly)) / (2 * d)
         gy = (v(lx, ly + d) - v(lx, ly - d)) / (2 * d)
         return gx * amp, gy * amp
-    gx1, gy1 = grad(9.0, 21, 1.0)
-    gx2, gy2 = grad(30.0, 22, 0.35)
-    gx, gy = gx1 + gx2, gy1 + gy2
+    gx, gy = grad(9.0, 21, 1.0)   # 只留低频大起伏（褶皱）；30 频率的细纹会读成"草皮纹"，去掉
 
     e1 = np.array([1.0, 0.0, 0.0]); e1 = e1 - UP * (e1 @ UP); e1 /= np.linalg.norm(e1)
     e2 = np.cross(UP, e1); e2 /= np.linalg.norm(e2)
@@ -315,7 +320,7 @@ def shaded_normal(args, N):
     T1[ok] = T1[ok] / ln[ok, None]
     T1[~ok] = e1
     T2 = np.cross(N, T1)
-    amp = args.bump * args.texture_strength
+    amp = args.bump
     Np = N + amp * (gx[:, None] * T1 + gy[:, None] * T2)
     return Np / np.maximum(np.linalg.norm(Np, axis=1, keepdims=True), 1e-9)
 
@@ -486,6 +491,10 @@ def main():
     ap.add_argument("--base-scale", type=float, default=0.92, help="解析光（主光/招牌光）整体缩放")
     ap.add_argument("--albedo-mul", type=float, default=1.0)
     ap.add_argument("--white-base", default="0.80,0.78,0.72", help="白桌版 M_TableGreen 的反照率（sRGB）")
+    ap.add_argument("--despeckle", action="store_true",
+                    help="清洗指定材质顶点色里的白点（源资产在桌沿留了 20 个近白顶点，2.5mm 采样后会变成白斑）")
+    ap.add_argument("--despeckle-mat", default="M_TableGreen")
+    ap.add_argument("--despeckle-thr", type=float, default=0.40, help="亮度超过它就算白点")
     ap.add_argument("--seed", type=int, default=39229)
     ap.add_argument("--oversample", type=float, default=2.5)
     ap.add_argument("--no-shade", action="store_true")
@@ -494,6 +503,22 @@ def main():
 
     rng = np.random.default_rng(a.seed)
     V, F, fmats, cols, vc = load_obj(a.obj)
+
+    # 源资产白点清洗：M_TableGreen 的顶点色里混了 20 个近白顶点（桌沿一条白边），
+    # 2.5 mm 采样 + 10 px 点径下会被放大成"桌面白斑"。用该材质中位色替换，保住绿色。
+    if a.despeckle and vc is not None:
+        ids = set()
+        for f, m in zip(F, fmats):
+            if m == a.despeckle_mat:
+                ids.update(int(i) for i in f)
+        ids = np.array(sorted(ids))
+        if len(ids):
+            vc = vc.copy()
+            lum = vc[ids] @ np.array([0.2126, 0.7152, 0.0722])
+            med = np.median(vc[ids], axis=0)
+            bad = ids[lum > a.despeckle_thr]
+            vc[bad] = med
+            print(f"  despeckle {a.despeckle_mat}: {len(ids)} verts, replaced {len(bad)} (lum>{a.despeckle_thr}) -> {med.round(3)}")
     P, N, C, M = sample_surface(V, F, fmats, cols, vc, a.spacing, a.oversample, rng)
     print(f"raw samples {len(P):,}")
     P, N, C, M = voxel_thin(P, N, C, M, a.spacing)
