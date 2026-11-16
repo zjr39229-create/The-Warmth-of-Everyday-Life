@@ -1,0 +1,122 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "VEH",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\prop_vehicle.bin",
+  "role": "vehicle",
+  "space": "local",
+  "at": [
+    12.0,
+    1.4782,
+    -2.2
+  ],
+  "yaw": 0.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 10688,
+    "height": 1.5186,
+    "foot": 0.0029,
+    "p16": 0.0748,
+    "p50": 0.1715,
+    "p84": 0.3155,
+    "p90": 0.3155,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 0.8542,
+    "median_size_m": 0.03993,
+    "coverage": null,
+    "neighbors": {
+      "n": 179,
+      "p50": null,
+      "reason": "too few solid neighbors"
+    },
+    "ratio": null
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 10688,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 1.5186,
+      "expected": [
+        0.8,
+        2.25
+      ],
+      "note": "车辆 的 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "foot-contact",
+      "ok": true,
+      "value": 0.0029,
+      "expected": "|foot| <= 0.06",
+      "note": "最低点应贴地（脚底/轮胎）",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.1715,
+      "expected": [
+        0.05,
+        0.5
+      ],
+      "note": "资产自身中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.05",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": null,
+      "expected": [
+        0.7,
+        1.4
+      ],
+      "note": "too few solid neighbors",
+      "required": false
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 0.854,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7–1.9",
+      "required": false
+    }
+  ],
+  "warnings": [
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": null,
+      "expected": [
+        0.7,
+        1.4
+      ],
+      "note": "too few solid neighbors",
+      "required": false
+    }
+  ],
+  "verdict": "PASS"
+}

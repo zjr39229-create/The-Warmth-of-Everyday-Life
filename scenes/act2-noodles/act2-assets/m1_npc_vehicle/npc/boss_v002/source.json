@@ -1,0 +1,213 @@
+{
+  "id": "boss_v002",
+  "derived_from": "../capsule_rig_v001/capsule_rig_v001.blend",
+  "external_assets": [],
+  "license": "Original project geometry; no third-party model assets",
+  "generation": "Copied accepted skeleton and body weights; reshaped body; hand-built wrapped apron, cross straps, waist ties, sleeve shells, grip thumbs, short solid hair. Albedo only.",
+  "triangles": 9604,
+  "vertices": 4824,
+  "palette_input_linear": {
+    "skin": [
+      0.78,
+      0.6,
+      0.48
+    ],
+    "shirt": [
+      0.66,
+      0.68,
+      0.65
+    ],
+    "apron": [
+      0.54,
+      0.37,
+      0.22
+    ],
+    "sleeve": [
+      0.57,
+      0.61,
+      0.57
+    ],
+    "pants": [
+      0.3,
+      0.31,
+      0.34
+    ],
+    "shoes": [
+      0.22,
+      0.235,
+      0.25
+    ],
+    "hair": [
+      0.23,
+      0.215,
+      0.2
+    ]
+  },
+  "palette_gain": 1.009759120306537,
+  "palette_actual_linear": {
+    "skin": [
+      0.7876121138390989,
+      0.6058554721839222,
+      0.48468437774713774
+    ],
+    "shirt": [
+      0.6664410194023145,
+      0.6866362018084452,
+      0.6563434281992491
+    ],
+    "apron": [
+      0.5452699249655301,
+      0.3736108745134187,
+      0.22214700646743815
+    ],
+    "sleeve": [
+      0.5755626985747261,
+      0.6159530633869875,
+      0.5755626985747261
+    ],
+    "pants": [
+      0.3029277360919611,
+      0.31302532729502647,
+      0.3433181009042226
+    ],
+    "shoes": [
+      0.22214700646743815,
+      0.2372933932720362,
+      0.25243978007663426
+    ],
+    "hair": [
+      0.23224459767050354,
+      0.21709821086590544,
+      0.2019518240613074
+    ]
+  },
+  "Col_mean_luminance": 0.5000000068605569,
+  "Col_space": "Actual raw linear values written to COLOR_0; no sRGB-to-linear conversion applied to requested values.",
+  "regions": [
+    {
+      "object": "body",
+      "palette": "skin/shirt/pants/shoes"
+    },
+    {
+      "object": "WrapApron",
+      "palette": "apron"
+    },
+    {
+      "object": "CrossStrap",
+      "palette": "apron"
+    },
+    {
+      "object": "CrossStrap",
+      "palette": "apron"
+    },
+    {
+      "object": "WaistTie",
+      "palette": "apron"
+    },
+    {
+      "object": "TieTail",
+      "palette": "apron"
+    },
+    {
+      "object": "TieTail",
+      "palette": "apron"
+    },
+    {
+      "object": "ShortSleeve",
+      "palette": "shirt"
+    },
+    {
+      "object": "Oversleeve",
+      "palette": "sleeve"
+    },
+    {
+      "object": "SleeveCuff",
+      "palette": "apron"
+    },
+    {
+      "object": "WristCuff",
+      "palette": "apron"
+    },
+    {
+      "object": "GripThumb",
+      "palette": "skin"
+    },
+    {
+      "object": "ShortSleeve",
+      "palette": "shirt"
+    },
+    {
+      "object": "Oversleeve",
+      "palette": "sleeve"
+    },
+    {
+      "object": "SleeveCuff",
+      "palette": "apron"
+    },
+    {
+      "object": "WristCuff",
+      "palette": "apron"
+    },
+    {
+      "object": "GripThumb",
+      "palette": "skin"
+    },
+    {
+      "object": "NosePlane",
+      "palette": "skin"
+    },
+    {
+      "object": "Ear",
+      "palette": "skin"
+    },
+    {
+      "object": "Ear",
+      "palette": "skin"
+    },
+    {
+      "object": "HairCap",
+      "palette": "hair"
+    }
+  ],
+  "clips": {
+    "idle": 3,
+    "cook": 3,
+    "look_up": 1.5
+  },
+  "ladle": "Independent previously delivered 310-triangle prop; attach to Hand.R; not merged into NPC body.",
+  "scope": "Asset checks only; no point-cloud, lighting bake, runtime or vehicle edits.",
+  "weights": {
+    "max_influences": 4,
+    "zero_weight_vertices": 0,
+    "max_sum_error": 1.3783574104309082e-07
+  },
+  "clip_contract": {
+    "idle": {
+      "seconds": 3,
+      "loop": true
+    },
+    "cook": {
+      "seconds": 3,
+      "loop": true
+    },
+    "look_up": {
+      "seconds": 1.5,
+      "loop": false,
+      "head_turn_degrees": 30
+    }
+  },
+  "bbox_rest_blender_z_up": {
+    "min": [
+      -0.7647621631622314,
+      -0.2554865777492523,
+      0.0
+    ],
+    "max": [
+      0.7647621631622314,
+      0.2509780824184418,
+      1.7000000476837158
+    ]
+  },
+  "companion_prop": "prop_ladle.glb: 310 tris, independently skinned to Hand.R, same clip/time and origin.",
+  "bones_json_identical_to_capsule": true
+}

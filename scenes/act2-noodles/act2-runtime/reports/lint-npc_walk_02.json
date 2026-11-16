@@ -1,0 +1,112 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "npc_walk_02",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\npc\\npc_walk_02.bin",
+  "role": "npc_street",
+  "space": "local",
+  "at": [
+    5.0,
+    0.705,
+    3.6
+  ],
+  "yaw": 20.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 5309,
+    "height": 1.697,
+    "foot": 0.0022,
+    "p16": 0.0944,
+    "p50": 0.2424,
+    "p84": 0.5562,
+    "p90": 0.6388,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.1,
+    "median_size_m": 0.02082,
+    "coverage": null,
+    "neighbors": {
+      "n": 46265,
+      "p50": 0.26654274509803916,
+      "p16": 0.08062901960784313,
+      "p84": 0.5964800941176471,
+      "emissive_frac": 0.010281481481481482
+    },
+    "ratio": 0.909
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 5309,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 1.697,
+      "expected": [
+        0.9,
+        1.95
+      ],
+      "note": "街上 NPC 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "foot-contact",
+      "ok": true,
+      "value": 0.0022,
+      "expected": "|foot| <= 0.035",
+      "note": "最低点应贴地（脚底/轮底）",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.2424,
+      "expected": [
+        0.1,
+        0.6
+      ],
+      "note": "资产中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": true,
+      "value": 0.909,
+      "expected": [
+        0.5,
+        3.0
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=46265",
+      "required": true
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.1,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    }
+  ],
+  "warnings": [],
+  "verdict": "PASS"
+}

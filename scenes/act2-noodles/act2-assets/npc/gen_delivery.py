@@ -5,10 +5,12 @@
 """
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 
-ROOT = r"E:\Integration"
+# 仓库根：scenes/act2-noodles/act2-assets/npc → 上四级
+ROOT = Path(__file__).resolve().parents[4]
 DATA = os.path.join(ROOT, "scenes", "act2-noodles", "act2-runtime", "data")
 NPC = os.path.join(ROOT, "scenes", "act2-noodles", "act2-assets", "npc")
 DOCS = os.path.join(ROOT, "docs")

@@ -12,6 +12,7 @@
 // 用法：`?rig=old` 回退到旧版（烘焙/运行时曾用的 key 方向），只用于 A/B 对照。
 
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+export const RIG_VERSION = 'act2-look-v2';
 export const RIG_MODE = QS && QS.get('rig') === 'old' ? 'old' : 'measured';
 
 // 实测（light_rig.json 原样）
@@ -30,6 +31,14 @@ export const RIG_MEASURED = {
     colour: [0.92, 0.96, 1.0],
     direction: [-0.3511678839788755, 0.9207317465050024, -0.17010046513648047],
     intensity: 1.4,
+  },
+  // M0 新增：灶台暖光。当前只作为烘焙/报告基准，
+  // 点云场景本身不吃实时 practical（场景颜色是扫描烘死的）。
+  practical: {
+    colour: [1.0, 0.72, 0.45],
+    position: [6.081, -0.157, 2.505],
+    intensity: 0.25,
+    falloffM: 4.0,
   },
   toneCurve: {
     luminancePercentiles: [

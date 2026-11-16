@@ -1,0 +1,30 @@
+{
+  "rest_boundary_edges": 0,
+  "rest_nonmanifold_edges": 0,
+  "rest_zero_area_faces": 0,
+  "max_vertex_influences": 4,
+  "zero_weight_vertices": 0,
+  "rig_object_transform": {
+    "location": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "rotation": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "root_world_head": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "stress_pose": "Upper arms 90 degrees, elbows 90 degrees, left hip 45 degrees, left knee 70 degrees; visual check performed."
+}

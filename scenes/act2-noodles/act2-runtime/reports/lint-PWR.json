@@ -1,0 +1,104 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "PWR",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\C_powerbank.bin",
+  "role": "flat",
+  "space": "local",
+  "at": [
+    3.24,
+    0.7452,
+    -0.47
+  ],
+  "yaw": 44.5,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 16521,
+    "height": 0.0168,
+    "foot": 0.4591,
+    "p16": 0.0244,
+    "p50": 0.1499,
+    "p84": 0.493,
+    "p90": 0.493,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.1316,
+    "median_size_m": 0.00126,
+    "coverage": null,
+    "neighbors": {
+      "n": 60692,
+      "p50": 0.13966039215686274,
+      "p16": 0.06043921568627451,
+      "p84": 0.3679372549019608,
+      "emissive_frac": 3.7037037037037037e-06
+    },
+    "ratio": 1.073
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 16521,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.0168,
+      "expected": [
+        0.002,
+        0.12
+      ],
+      "note": "扁平件 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.1499,
+      "expected": [
+        0.04,
+        0.7
+      ],
+      "note": "资产中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": true,
+      "value": 1.073,
+      "expected": [
+        0.45,
+        1.6
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=60692",
+      "required": true
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.132,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    }
+  ],
+  "warnings": [],
+  "verdict": "PASS"
+}

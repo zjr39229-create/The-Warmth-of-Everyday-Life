@@ -1,0 +1,112 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "B01_bowl",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\B01_bowl.bin",
+  "role": "bowl",
+  "space": "world",
+  "at": [
+    0,
+    0,
+    0
+  ],
+  "yaw": 0.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 3932,
+    "height": 0.0846,
+    "foot": 0.46,
+    "p16": 0.0126,
+    "p50": 0.0571,
+    "p84": 0.1008,
+    "p90": 0.1084,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.3077,
+    "median_size_m": 0.00353,
+    "coverage": 1.018,
+    "neighbors": {
+      "n": 59430,
+      "p50": 0.13881882352941177,
+      "p16": 0.05962117647058823,
+      "p84": 0.36258525490196075,
+      "emissive_frac": 3.7037037037037037e-06
+    },
+    "ratio": 0.411
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 3932,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.0846,
+      "expected": [
+        0.04,
+        0.3
+      ],
+      "note": "面碗 的 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": false,
+      "value": 0.0571,
+      "expected": [
+        0.15,
+        0.65
+      ],
+      "note": "资产自身中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": true,
+      "value": 0.411,
+      "expected": [
+        0.25,
+        1.2
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=59430",
+      "required": true
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.308,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7–1.9",
+      "required": false
+    },
+    {
+      "name": "coverage",
+      "ok": true,
+      "value": 1.018,
+      "expected": ">=0.85",
+      "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+      "required": true
+    }
+  ],
+  "warnings": [],
+  "verdict": "FAIL"
+}

@@ -1,0 +1,26 @@
+{
+  "prop": "prop_ladle.glb",
+  "bone": "Hand.R",
+  "method": "Companion GLB uses identical skeleton and three clips; sample same clip/time, share origin; do not apply socket transform again.",
+  "original_prop": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\m1_npc_vehicle\\props\\prop_ladle.obj",
+  "tris": 310,
+  "original_geometry_to_HandR_matrix_column_major": [
+    -0.9130144715309143,
+    0.20992115139961243,
+    -0.3497677743434906,
+    0.0,
+    -0.055079132318496704,
+    -0.9130146503448486,
+    -0.4041912853717804,
+    0.0,
+    -0.40419110655784607,
+    -0.34976768493652344,
+    0.8451579809188843,
+    0.0,
+    0.633313775062561,
+    -0.08694512397050858,
+    -1.0966695547103882,
+    1.0
+  ],
+  "alternative": "Matrix is for original v001 OBJ in Blender coordinates; it is NOT needed for companion GLB."
+}

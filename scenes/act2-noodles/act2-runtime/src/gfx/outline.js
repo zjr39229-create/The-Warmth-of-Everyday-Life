@@ -72,7 +72,9 @@ export class OutlinePass {
     this.scene.clear();
     for (const it of items) {
       const list = Array.isArray(it.points) ? it.points : [it.points];
-      for (const p of list) if (p && p.geometry) this.scene.add(this._maskFor(p));
+      // 源物件被隐藏（?hide、剧情关掉、帧切换未选中）时不能再画剪影，
+      // 否则物件没了、白圈还留在原地。
+      for (const p of list) if (p && p.geometry && p.visible !== false) this.scene.add(this._maskFor(p));
     }
     const prevC = r.getClearColor(new THREE.Color());
     const prevA = r.getClearAlpha();

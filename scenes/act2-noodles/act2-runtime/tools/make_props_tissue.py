@@ -72,8 +72,9 @@ def main():
     alb[edge] *= 0.55
     lam = np.maximum(-(N @ bp.KEY_D), 0.0)[:, None]
     topw = np.maximum(-(N @ bp.SGN_D), 0.0)[:, None]
-    C = alb * (0.55 + 0.60 * lam + 0.10 * topw)
-    C = np.clip(C, 0, 1)
+    # v2 环境光照（局部环境 SH + 软肩），与 bake_local_lit 同一条路径
+    from v2_shade import relight
+    C = relight(P, N, alb, "TISSUE", base_scale=0.6)
     bp.write_bin(a.out, P, C, np.full(len(P), a.spacing))
     print('wrote', a.out, len(P), 'bbox', np.round(P.min(0), 4), np.round(P.max(0), 4))
 

@@ -1,0 +1,104 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "prop_saucer",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\.tmp\\p4\\prop_saucer.bin",
+  "role": "flat",
+  "space": "local",
+  "at": [
+    3.01,
+    0.7199,
+    -0.285
+  ],
+  "yaw": 22.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 6445,
+    "height": 0.0126,
+    "foot": 0.4596,
+    "p16": 0.0445,
+    "p50": 0.0947,
+    "p84": 0.3228,
+    "p90": 0.3237,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.087,
+    "median_size_m": 0.0011,
+    "coverage": null,
+    "neighbors": {
+      "n": 57845,
+      "p50": 0.13771764705882353,
+      "p16": 0.059050384313725494,
+      "p84": 0.3553491764705882,
+      "emissive_frac": 1.4814814814814815e-06
+    },
+    "ratio": 0.687
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 6445,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.0126,
+      "expected": [
+        0.002,
+        0.12
+      ],
+      "note": "扁平件 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.0947,
+      "expected": [
+        0.04,
+        0.7
+      ],
+      "note": "资产中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": true,
+      "value": 0.687,
+      "expected": [
+        0.45,
+        1.6
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=57845",
+      "required": true
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.087,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    }
+  ],
+  "warnings": [],
+  "verdict": "PASS"
+}

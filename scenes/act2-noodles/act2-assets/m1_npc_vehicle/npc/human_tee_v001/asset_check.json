@@ -1,0 +1,390 @@
+{
+  "triangles": 19802,
+  "vertices": 10468,
+  "height_rest_m": 1.7000000385986371,
+  "ground_rest_m": 9.085078578555224e-09,
+  "color_mean": 0.45518951102094074,
+  "color_peak": 0.6628564065003433,
+  "channel_peak": 0.6650034332799267,
+  "meshes": 1,
+  "primitives": 1,
+  "materials": 1,
+  "images": 0,
+  "textures": 0,
+  "joint_count": 20,
+  "weights_sum_max_error": 1.7881393432617188e-07,
+  "zero_weight_vertices": 0,
+  "max_influences": 4,
+  "bone_rest_max_error": 3.337860099428269e-08,
+  "clips": {
+    "idle": {
+      "duration_s": 3.0,
+      "endpoint_bytes_equal": true,
+      "endpoint_max_error_m": 0.0,
+      "height_range_m": [
+        1.694789289673137,
+        1.6968164656349378
+      ],
+      "ground_range_m": [
+        -4.137572903883488e-07,
+        2.316428687635042e-08
+      ],
+      "motion_max_m": 0.03848532013374579,
+      "scale_max_error": 0.0,
+      "project_glb_pose_endpoint_bytes_equal": true,
+      "initial_sampling_count": 5738,
+      "sample_count": 12,
+      "frameSec": 0.25,
+      "sample_times_s": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
+      "points_per_frame": [
+        5739,
+        5729,
+        5738,
+        5722,
+        5727,
+        5711,
+        5743,
+        5704,
+        5712,
+        5737,
+        5724,
+        5695
+      ],
+      "asset_lint_passed_frames": 12,
+      "asset_lint_total_frames": 12,
+      "asset_lint_failures": [],
+      "root_displacement_max_m": 0.0
+    },
+    "walk": {
+      "duration_s": 1.0,
+      "endpoint_bytes_equal": true,
+      "endpoint_max_error_m": 0.0,
+      "height_range_m": [
+        1.69199992550385,
+        1.7020001539331604
+      ],
+      "ground_range_m": [
+        -3.78633098803508e-07,
+        1.0606922995371224e-07
+      ],
+      "motion_max_m": 0.28581328155534447,
+      "scale_max_error": 0.0,
+      "project_glb_pose_endpoint_bytes_equal": true,
+      "initial_sampling_count": 5774,
+      "sample_count": 10,
+      "frameSec": 0.1,
+      "sample_times_s": [
+        0.0,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        0.9
+      ],
+      "points_per_frame": [
+        5775,
+        5758,
+        5734,
+        5739,
+        5703,
+        5776,
+        5793,
+        5736,
+        5752,
+        5736
+      ],
+      "asset_lint_passed_frames": 0,
+      "asset_lint_total_frames": 10,
+      "asset_lint_failures": [
+        {
+          "frame": 0,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.448,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20513",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 1,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.417,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20651",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 2,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.55,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20725",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 3,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.508,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20694",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 4,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.432,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20643",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 5,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.411,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20511",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 6,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.384,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20606",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 7,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.472,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20637",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 8,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.438,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20652",
+              "required": true
+            }
+          ]
+        },
+        {
+          "frame": 9,
+          "checks": [
+            {
+              "name": "local-ratio",
+              "ok": false,
+              "value": 3.304,
+              "expected": [
+                0.55,
+                1.45
+              ],
+              "note": "资产 p50 / 邻居 p50；邻居 n=20573",
+              "required": true
+            }
+          ]
+        }
+      ],
+      "root_displacement_max_m": 0.0
+    }
+  },
+  "glb_rest_bone_max_error_m": 7.798661902404654e-08,
+  "boss_rest_bone_max_error_m": 4.1019083290614875e-08,
+  "bone_names_match": true,
+  "bone_parents_match": true,
+  "blend_checks": {
+    "rig_direct_append_rest_exact": true,
+    "rig_bone_names": [
+      "Root",
+      "Hips",
+      "Spine",
+      "Chest",
+      "Neck",
+      "Head",
+      "Shoulder.L",
+      "UpperArm.L",
+      "LowerArm.L",
+      "Hand.L",
+      "Shoulder.R",
+      "UpperArm.R",
+      "LowerArm.R",
+      "Hand.R",
+      "UpperLeg.L",
+      "LowerLeg.L",
+      "Foot.L",
+      "UpperLeg.R",
+      "LowerLeg.R",
+      "Foot.R"
+    ],
+    "rig_object_matrix_identity": true,
+    "mesh_object_matrix_identity": true,
+    "bone_pose_scale_max_error": 0,
+    "source_vertices": 9903,
+    "source_triangles": 19802,
+    "max_influences": 4,
+    "zero_weight_vertices": 0,
+    "area_min_m2": 8.761272263235753e-11,
+    "zero_area_triangles": 0,
+    "scene_objects": [
+      {
+        "name": "HumanTee",
+        "type": "MESH"
+      },
+      {
+        "name": "CapsuleRig",
+        "type": "ARMATURE"
+      }
+    ],
+    "hidden_objects": [],
+    "material_count": 1,
+    "color_attribute": [
+      "Col"
+    ],
+    "stress_poses": {
+      "arms": "60 degrees above horizontal T-pose on both sides",
+      "leg": "left hip flexion 45 degrees"
+    }
+  },
+  "clothing": {
+    "normal_offset_m": [
+      0.006999999430849626,
+      0.007000001314802836
+    ],
+    "offset_vertices": 5926,
+    "construction": "Fitted body exterior offset 7 mm for tee/jeans; covered skin omitted; welded boundary seams; one surface, no internal shell."
+  },
+  "weight_method": "Data Transfer: CapsuleMesh T-pose, POLYINTERP_NEAREST; limit 4, normalize; rigid sole cleanup; no automatic binding.",
+  "visual_review": {
+    "stress_arms_60": "Reviewed: shoulder volume remains, no pinching/tearing visible",
+    "stress_leg_45": "Reviewed: hip remains continuous, no tear visible",
+    "side_idle_times_s": [
+      0,
+      0.75,
+      1.5
+    ],
+    "side_walk_times_s": [
+      0,
+      0.3,
+      0.6
+    ],
+    "side_review": "Reviewed six side views: no covered skin exposed through tee/jeans; covered skin is omitted, garment boundaries welded."
+  },
+  "sampling_contract": {
+    "spacing_m": 0.018,
+    "original_points_range": [
+      8000,
+      14000
+    ],
+    "user_override": "User confirmed retain 18 mm and accept measured ~5300 points. Revised 7 mm clothing offset yields ~5700 points; exact per-frame counts below.",
+    "endpoint_rule": "Playback excludes duplicate endpoint; separate closure test compares t=0 to duration byte-for-byte."
+  },
+  "checks": {
+    "mesh_primitive_material_one": true,
+    "no_images_textures": true,
+    "tris_budget": true,
+    "height": true,
+    "ground": true,
+    "color": true,
+    "weights": true,
+    "rig": true,
+    "scale": true,
+    "loops": true,
+    "in_place": true,
+    "posed_height": true
+  },
+  "asset_contract_verdict": "PASS_WITH_USER_POINT_COUNT_OVERRIDE",
+  "scene_integration_verdict": "FAIL: npc_walk_01 local-ratio exceeds existing runtime threshold; raw asset color passes. No runtime lighting or placement edits.",
+  "files_sha256": {
+    "human_tee_v001.glb": "64fecf048ad91aeac9d19bab2fe5b16d7ae032d2702966fbfeef5ae26776b993",
+    "human_tee_v001.blend": "d9f5638ce21f10ca27e55eeee9fec184c2aded8becd1d2ca97c9376d55819b27"
+  }
+}

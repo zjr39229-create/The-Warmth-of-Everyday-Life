@@ -1,0 +1,20 @@
+{
+  "objects": [
+    [
+      "CapsuleRig.002",
+      "ARMATURE"
+    ],
+    [
+      "CapsuleMesh.002",
+      "MESH"
+    ]
+  ],
+  "mesh_count": 1,
+  "armature_count": 1,
+  "bones": 20,
+  "color_attributes": [
+    "Color"
+  ],
+  "max_motion_m": 0.03063052517162719,
+  "source": "Delivered GLB imported in a separate scene; one-command playback script executed successfully."
+}

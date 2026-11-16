@@ -1,0 +1,112 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "prop_tissue",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\.tmp\\p4\\prop_tissue.bin",
+  "role": "prop",
+  "space": "local",
+  "at": [
+    3.335,
+    0.732,
+    -0.215
+  ],
+  "yaw": 18.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 24556,
+    "height": 0.0869,
+    "foot": 0.4409,
+    "p16": 0.0123,
+    "p50": 0.1294,
+    "p84": 0.3019,
+    "p90": 0.3047,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.3571,
+    "median_size_m": 0.0012,
+    "coverage": 1.003,
+    "neighbors": {
+      "n": 59714,
+      "p50": 0.13768156862745098,
+      "p16": 0.05988862745098039,
+      "p84": 0.3603056627450979,
+      "emissive_frac": 4.444444444444444e-06
+    },
+    "ratio": 0.94
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 24556,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.0869,
+      "expected": [
+        0.02,
+        2.2
+      ],
+      "note": "道具 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.1294,
+      "expected": [
+        0.03,
+        0.85
+      ],
+      "note": "资产中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": true,
+      "value": 0.94,
+      "expected": [
+        0.7,
+        1.4
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=59714",
+      "required": true
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.357,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    },
+    {
+      "name": "coverage",
+      "ok": true,
+      "value": 1.003,
+      "expected": ">=0.85",
+      "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+      "required": true
+    }
+  ],
+  "warnings": [],
+  "verdict": "PASS"
+}

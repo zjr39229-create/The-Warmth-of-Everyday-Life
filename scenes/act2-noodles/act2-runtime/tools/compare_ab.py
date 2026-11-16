@@ -2,11 +2,13 @@
 """compare_ab.py —— A/B 同机位比对：NPC 区域亮度/色温、逐像素差、放大并排图"""
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-D = r"E:\Integration\scenes\act2-noodles\act2-runtime\shots\light"
+HERE = Path(__file__).resolve().parent
+D = str(HERE.parent / "shots" / "light")
 R = lambda n: np.asarray(Image.open(os.path.join(D, n)).convert("RGB")).astype(np.float64) / 255.0
 LUM = np.array([0.2126, 0.7152, 0.0722])
 

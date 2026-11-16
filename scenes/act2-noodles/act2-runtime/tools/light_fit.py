@@ -8,11 +8,15 @@
 """
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 
-D = r"E:\Integration\scenes\act2-noodles\act2-runtime\data"
-OUT = r"E:\Integration\docs\light-fit.json"
+HERE = Path(__file__).resolve().parent
+RT = HERE.parent
+D = str(RT / "data")
+OUT = str(RT / "reports" / "light-fit.json")
+(RT / "reports").mkdir(parents=True, exist_ok=True)
 REC = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1")])
 
 a = np.fromfile(os.path.join(D, "scene.bin"), dtype=REC)

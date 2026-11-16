@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """bake_local_lit.py —— 按道具**自身位置**取局部环境再烘（P1b）
 
-为什么：`light_rig.json` 的 ambient 是"远离店面的暗部地面"的**全局**拟合值；
+为什么：`light_rig_v2.json` 的 ambient 是"远离店面的暗部地面"的**全局**拟合值；
 NPC/道具分布在灯箱旁、摊前、街上，局部光环境差很多。用全局值 → 物体比邻居暗/亮 3–4×
 → "贴上去"。本工具对每件道具：在它自己的世界位置从 scene.bin 投 equirect 环境图 →
 SH 漫反射 + 环境镜面，再叠加 rig 的主光/补光（与 bake_props_lit 对桌面同一套）。
@@ -11,7 +11,7 @@ SH 漫反射 + 环境镜面，再叠加 rig 的主光/补光（与 bake_props_li
 用法（在 act2-runtime/ 下）：
     python tools/bake_local_lit.py --obj ../act2-assets/npc/obj/npc_sit.obj \
         --bin data/NPC_sit.bin --at 3.712,0.858,2.326 --yaw 150 --spacing 0.008 \
-        --out E:/Integration/.tmp/light/NPC_sit_local.bin
+        --out .tmp/light/NPC_sit_local.bin
 """
 import argparse
 import json
@@ -30,15 +30,17 @@ REC = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1")])
 LUM = np.array([0.2126, 0.7152, 0.0722])
 UP = bp.UP
 
-# —— 实测光照基准（唯一数据源：runtime/light_rig.json），不用 bp 里硬编码的旧方向
-_RIG = json.load(open(os.path.join(RT, "light_rig.json"), encoding="utf-8"))
-AMB = np.array(_RIG["ambient"]["colour"], float)
-KEY_C = np.array(_RIG["key"]["colour"], float)
-KEY_D = np.array(_RIG["key"]["direction"], float)
-KEY_I = float(_RIG["key"]["intensity"])
-SGN_C = np.array(_RIG["sign"]["colour"], float)
-SGN_D = np.array(_RIG["sign"]["direction"], float)
-SGN_I = float(_RIG["sign"]["intensity"])
+# —— 唯一光照基准：runtime/light_rig_v2.json（经 tools/act2_rig.py）
+sys.path.insert(0, HERE)
+import act2_rig  # noqa: E402
+
+AMB = act2_rig.AMB
+KEY_C = act2_rig.KEY_C
+KEY_D = act2_rig.KEY_D
+KEY_I = act2_rig.KEY_I
+SGN_C = act2_rig.SGN_C
+SGN_D = act2_rig.SGN_D
+SGN_I = act2_rig.SGN_I
 
 
 def basis_from_yaw(yaw_deg):
@@ -63,7 +65,11 @@ def to_local(W, at, yaw):
 
 
 def occluded_mask(W, N, scene_paths, r0=0.9, r1=1.6, emissive=0.85):
-    """粗遮挡：沿法线方向 r0..r1 内是否有场景点 → 这些方向被挡（用于压暗凹陷区）"""
+    """粗遮挡：沿法线方向 r0..r1 内是否有场景点 → 这些方向被挡（用于压暗凹陷区）
+
+    旧实现直接把 (4000, 1.35M, 3) 的差值一次性展开，会申请 121 GiB 内存。
+    这里改用体素哈希 + 27 邻域查找：场景只建一次网格，查询逐点扫邻域。
+    """
     S = None
     for p in scene_paths:
         if not os.path.exists(p):
@@ -73,12 +79,50 @@ def occluded_mask(W, N, scene_paths, r0=0.9, r1=1.6, emissive=0.85):
         S = Sp if S is None else np.vstack([S, Sp])
     if S is None:
         return np.zeros(len(W))
-    occ = np.zeros(len(W))
-    for k in range(0, len(W), 4000):
-        sl = slice(k, k + 4000)
-        q = W[sl] + N[sl] * r0
-        dd = np.linalg.norm(S[None, :, :] - q[:, None, :], axis=2)
-        occ[sl] = (dd.min(1) < (r1 - r0)).astype(float)
+
+    cell = max(float(r1), 0.5)
+    keys = np.floor(S / cell).astype(np.int64)
+    lo = keys.min(axis=0)
+    dims = keys.max(axis=0) - lo + 1
+    key = ((keys[:, 0] - lo[0]) * dims[1] + (keys[:, 1] - lo[1])) * dims[2] + (keys[:, 2] - lo[2])
+    order = np.argsort(key, kind="mergesort")
+    S = S[order]
+    key = key[order]
+    uniq, start = np.unique(key, return_index=True)
+    end = np.r_[start[1:], len(key)]
+
+    q = W + N * r0
+    qk = np.floor(q / cell).astype(np.int64) - lo
+    thr2 = (float(r1) - float(r0)) ** 2
+    occ = np.zeros(len(W), dtype=float)
+    for i in range(len(q)):
+        x, y, z = int(qk[i, 0]), int(qk[i, 1]), int(qk[i, 2])
+        hit = False
+        for dx in (-1, 0, 1):
+            xx = x + dx
+            if xx < 0 or xx >= dims[0]:
+                continue
+            for dy in (-1, 0, 1):
+                yy = y + dy
+                if yy < 0 or yy >= dims[1]:
+                    continue
+                for dz in (-1, 0, 1):
+                    zz = z + dz
+                    if zz < 0 or zz >= dims[2]:
+                        continue
+                    k = (xx * dims[1] + yy) * dims[2] + zz
+                    pos = int(np.searchsorted(uniq, k))
+                    if pos >= len(uniq) or uniq[pos] != k:
+                        continue
+                    seg = S[start[pos]:end[pos]]
+                    if len(seg) and np.min(np.sum((seg - q[i]) ** 2, axis=1)) < thr2:
+                        hit = True
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        occ[i] = 1.0 if hit else 0.0
     return occ
 
 
@@ -105,7 +149,8 @@ def shade_local(Pw, Nw, C, L, env_spec, frame, base_scale=1.0, env_diffuse=1.0,
     else:                            # global：不用局部环境（旧行为）
         amb = AMB[None, :]
     base = (amb + KEY_C[None, :] * lam * KEY_I
-            + SGN_C[None, :] * top * SGN_I + SGN_C[None, :] * rim) * base_scale
+            + SGN_C[None, :] * top * SGN_I + SGN_C[None, :] * rim
+            + act2_rig.practical_term(Pw, Nw)) * base_scale
     R = view - 2.0 * (view * Nw).sum(1)[:, None] * Nw
     R /= np.maximum(np.linalg.norm(R, axis=1, keepdims=True), 1e-9)
     refl = bp.sample_env(env_spec, R, *frame) * env_spec_gain
@@ -136,6 +181,12 @@ def main():
     ap.add_argument("--ambient-mode", default="local", choices=["local", "sum", "global"])
     ap.add_argument("--highlight-knee", type=float, default=0.0,
                     help="高光软肩膝点（0=关；0.85–0.9 可压掉过曝白斑）")
+    ap.add_argument("--shoulder", type=float, default=0.0,
+                    help="统一软肩 v'=1-exp(-k·v)，建议 1.2，0=关。"
+                         "用于消除烘焙硬裁（clip 到 1.0）产生的死白块")
+    ap.add_argument("--space", default="local", choices=["local", "world"],
+                    help="local=输入是局部坐标（按 at/yaw 变换）；"
+                         "world=输入已是世界坐标（重烘 B01 这类世界烘死的资产）")
     ap.add_argument("--fallback", default="global", choices=["global"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--report", default=None)
@@ -148,11 +199,14 @@ def main():
     P, N, C, M = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng)
     P, N, C, M = bp.voxel_thin(P, N, C, M, a.spacing)
     print(f"  {os.path.basename(a.obj)}: {len(P):,} pts @ {a.spacing*1000:.1f} mm")
-    Pw = to_world(P, at, a.yaw)
-    Nw = np.stack([N @ np.array(basis_from_yaw(a.yaw)[0]),
-                   N @ np.array(-basis_from_yaw(a.yaw)[1]),
-                   N @ UP], axis=1)
-    Nw /= np.maximum(np.linalg.norm(Nw, axis=1, keepdims=True), 1e-9)
+    Pw = P if a.space == "world" else to_world(P, at, a.yaw)
+    if a.space == "world":
+        Nw = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    else:
+        Nw = np.stack([N @ np.array(basis_from_yaw(a.yaw)[0]),
+                       N @ np.array(-basis_from_yaw(a.yaw)[1]),
+                       N @ UP], axis=1)
+        Nw /= np.maximum(np.linalg.norm(Nw, axis=1, keepdims=True), 1e-9)
 
     # 局部环境：在道具中心（离地 60% 高度）投 equirect
     top = float((Pw @ UP).max())
@@ -172,9 +226,15 @@ def main():
         out = out * (1.0 - a.occlusion * occ)[:, None]
         print(f"  occlusion: {occ.mean()*100:.1f}% 点被判为凹陷")
     out = np.clip(out, 0, 1)
+    # 统一软肩：把烘焙硬裁出来的死白压成渐变。低端几乎不变，高端封顶。
+    if a.shoulder > 0:
+        raw_peak = float(np.percentile(out @ LUM, 99.5))
+        out = 1.0 - np.exp(-a.shoulder * out)
+        print(f"  软肩 k={a.shoulder}: p99.5 {raw_peak:.3f} -> "
+              f"{float(np.percentile(out @ LUM, 99.5)):.3f}")
 
-    # 回本地坐标写 bin
-    Pl = to_local(Pw, at, a.yaw)
+    # 回本地坐标写 bin（world 模式原样输出）
+    Pl = Pw if a.space == "world" else to_local(Pw, at, a.yaw)
     size = a.size or a.spacing
     t = (np.log(size) - np.log(0.0004)) / (np.log(0.12) - np.log(0.0004))
     sb = np.clip(np.rint(t * 254) + 1, 1, 255).astype(np.uint8)
@@ -189,6 +249,7 @@ def main():
           f"  clip>0.95 {float((lum>0.95).mean())*100:.1f}%")
     if a.report:
         json.dump({"obj": a.obj, "at": at.tolist(), "yaw": a.yaw,
+                   "rig": {"version": act2_rig.RIG_VERSION, "hash": act2_rig.RIG_HASH},
                    "points": int(len(Pl)), "spacing": a.spacing,
                    "env_L0": L[:, 0].tolist(), "irradiance_mean": E.mean(0).tolist(),
                    "prop_p50": float(np.percentile(lum, 50)),

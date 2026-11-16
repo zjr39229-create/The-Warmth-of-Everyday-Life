@@ -1,0 +1,66 @@
+{
+  "id": "human_tee_v001",
+  "author": "MakeHuman Team; project adaptation by Codex",
+  "license": "CC0-1.0 (MakeHuman source graphical assets)",
+  "url": "https://github.com/makehumancommunity/makehuman",
+  "commit": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  "derived_from": [
+    "makehuman/data/3dobjs/base.obj",
+    "makehuman/data/targets/macrodetails/asian-male-young.target",
+    "makehuman/data/targets/macrodetails/universal-male-young-averagemuscle-averageweight.target",
+    "makehuman/data/rigs/default_weights.mhw",
+    "makehuman/data/rigs/default.mhskel"
+  ],
+  "modifications": "Asian adult male average-muscle/average-weight targets; mesh-only anatomical rest adaptation; short sleeve tee and straight denim silhouette; mitten hands; sneaker geometry; closed facial apertures; voxel surface cleanup, decimation; appended capsule skeleton, Data Transfer POLYINTERP_NEAREST weights from appended CapsuleMesh; no automatic weights; original idle/walk actions. No texture, no source skeleton retained.",
+  "triangles": 19802,
+  "vertices": 9903,
+  "palette_raw_linear_COLOR_0": {
+    "skin": [
+      0.64,
+      0.51,
+      0.42,
+      1
+    ],
+    "shirt": [
+      0.66,
+      0.665,
+      0.65,
+      1
+    ],
+    "pants": [
+      0.3,
+      0.365,
+      0.43,
+      1
+    ],
+    "shoes": [
+      0.24,
+      0.26,
+      0.28,
+      1
+    ],
+    "hair": [
+      0.16,
+      0.14,
+      0.125,
+      1
+    ]
+  },
+  "regions_loop_counts": {
+    "skin": 14496,
+    "shirt": 15009,
+    "pants": 19545,
+    "shoes": 7992,
+    "hair": 2364
+  },
+  "rig_source": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\m1_npc_vehicle\\npc\\capsule_rig_v001\\capsule_rig_v001.blend",
+  "clothing": {
+    "normal_offset_m": [
+      0.006999999430849626,
+      0.007000001314802836
+    ],
+    "offset_vertices": 5926,
+    "construction": "Fitted body exterior offset 7 mm for tee/jeans; covered skin omitted; welded boundary seams; one surface, no internal shell."
+  },
+  "export_unit_scale_noise_canonicalized_samples": 1960
+}

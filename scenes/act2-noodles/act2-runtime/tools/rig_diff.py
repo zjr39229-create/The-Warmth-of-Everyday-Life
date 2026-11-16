@@ -1,121 +1,205 @@
 # -*- coding: utf-8 -*-
-"""rig_diff.py —— 逐项核对：实测 rig vs 现在运行时/烘焙用的参数
+"""rig_diff.py —— 第二幕光照基准一致性门禁（M0）
 
-输出偏差表（角度/点积/桌面光照预测），写 shots/light/rig-diff.json
+检查四件事，任何一项失败都会返回非零退出码：
+
+1. `light_rig_v2.json` 与 `tools/act2_rig.py` 的导出值一致；
+2. `src/gfx/lightrig.js` 的运行时 RIG 与 JSON 一致（用 node 直接 import，不靠正则）；
+3. 代码里没有旧 key `[-0.546, 0.761, -0.349]` 的残留；
+4. 代码/工具里没有 `E:\\Integration`、`_work/` 这类队友机器的硬编码路径。
+
+输出：`reports/rig-diff.json`
+用法：在 `act2-runtime/` 下 `python tools/rig_diff.py`
 """
+from __future__ import annotations
+
 import json
+import math
 import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
-import numpy as np
+HERE = Path(__file__).resolve().parent
+RT = HERE.parent
+REPO = RT.parents[2]
+REPORTS = RT / "reports"
+REPORTS.mkdir(parents=True, exist_ok=True)
 
-REF = r"E:\Integration\_work\ref-act2-scene\act2-scene\assets\light_rig.json"
-OUT = r"E:\Integration\scenes\act2-noodles\act2-runtime\shots\light\rig-diff.json"
-rig = json.load(open(REF))
-UP = np.array(rig["up"], float)
-AMB = np.array(rig["ambient"]["colour"], float)
-KEY_C = np.array(rig["key"]["colour"], float)
-KEY_D = np.array(rig["key"]["direction"], float)
-KEY_I = float(rig["key"]["intensity"])
-SGN_C = np.array(rig["sign"]["colour"], float)
-SGN_D = np.array(rig["sign"]["direction"], float)
-SGN_I = float(rig["sign"]["intensity"])
-GN = np.array(rig["ground"]["n"], float)
-GD = float(rig["ground"]["d"])
+sys.path.insert(0, str(HERE))
+import act2_rig  # noqa: E402
 
-# 现在烘焙/运行时实际用的（embed_model_v2.py / bake_props_lit.py / config.js）
-CUR = {
-    "AMB": np.array([0.098, 0.076, 0.064]),
-    "KEY_C": np.array([0.665, 0.570, 0.546]),
-    "KEY_D": np.array([-0.546, 0.761, -0.349]),
-    "KEY_I": 1.55,
-    "SGN_C": np.array([0.92, 0.96, 1.00]),
-    "SGN_D": np.array([-0.351, 0.921, -0.170]),
-    "SGN_I": 1.40,
-}
-# config.js 的 RIG.light（另一处副本）
-CFG_LIGHT = {"dir": np.array([-0.546, 0.761, -0.349]), "intensity": 1.55}
+RIG = act2_rig.RIG
+CHECKS = []
 
 
-def ang(a, b):
-    a = a / np.linalg.norm(a)
-    b = b / np.linalg.norm(b)
-    return float(np.degrees(np.arccos(np.clip(a @ b, -1, 1))))
+def check(name, ok, detail, value=None, expected=None):
+    CHECKS.append({
+        "name": name,
+        "ok": bool(ok),
+        "detail": detail,
+        "value": value,
+        "expected": expected,
+    })
+    print(("PASS  " if ok else "FAIL  ") + name + "  " + detail)
 
 
-def lit(n, amb=AMB, kc=KEY_C, kd=KEY_D, ki=KEY_I, sc=SGN_C, sd=SGN_D, si=SGN_I):
-    lam = max(0.0, -(n @ kd))
-    sgn = max(0.0, -(n @ sd))
-    return amb + kc * lam * ki + sc * sgn * si
+def close(a, b, tol=1e-6):
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(close(x, y, tol) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) <= tol
+    return a == b
 
 
-n_up = UP                      # 桌面/地面法线 = up
-n_front = np.array([0.0, 0.0, 1.0])   # 朝 +Z 的竖面（粗略代表 NPC 正面朝向）
+def node_rig():
+    node = shutil.which("node")
+    if not node:
+        return None, "node not found"
+    js = RT / "src" / "gfx" / "lightrig.js"
+    code = (
+        "import('file:///" + js.as_posix() + "').then(m => "
+        "console.log(JSON.stringify({RIG:m.RIG, RIG_VERSION:m.RIG_VERSION || null}))"
+        ").catch(e => { console.error(String(e)); process.exit(2); })"
+    )
+    p = subprocess.run([node, "--input-type=module", "-e", code],
+                       capture_output=True, text=True, encoding="utf-8")
+    if p.returncode != 0:
+        return None, (p.stderr or p.stdout or "node import failed").strip()
+    try:
+        return json.loads(p.stdout.strip().splitlines()[-1]), None
+    except Exception as e:
+        return None, f"cannot parse node output: {e}: {p.stdout[:300]}"
 
-rows = []
-rows.append(("ambient", np.round(AMB, 4).tolist(), np.round(CUR["AMB"], 4).tolist(),
-             "一致" if np.allclose(AMB, CUR["AMB"], atol=1e-3) else "不同"))
-rows.append(("key.colour", np.round(KEY_C, 4).tolist(), np.round(CUR["KEY_C"], 4).tolist(),
-             "一致" if np.allclose(KEY_C, CUR["KEY_C"], atol=1e-3) else "不同"))
-rows.append(("key.intensity", KEY_I, CUR["KEY_I"], "一致" if abs(KEY_I - CUR["KEY_I"]) < 0.1 else "不同"))
-rows.append(("key.direction", np.round(KEY_D, 4).tolist(), np.round(CUR["KEY_D"], 4).tolist(),
-             f"相差 {ang(KEY_D, CUR['KEY_D']):.1f}°"))
-rows.append(("sign.colour", np.round(SGN_C, 4).tolist(), np.round(CUR["SGN_C"], 4).tolist(), "一致"))
-rows.append(("sign.direction", np.round(SGN_D, 4).tolist(), np.round(CUR["SGN_D"], 4).tolist(),
-             f"相差 {ang(SGN_D, CUR['SGN_D']):.2f}°"))
-rows.append(("sign.intensity", SGN_I, CUR["SGN_I"], "一致"))
 
-# 关键点积
-d_key_up = float(KEY_D @ UP)
-d_key_bake_up = float(CUR["KEY_D"] @ UP)
-d_sign_up = float(SGN_D @ UP)
-print(f"dot(key_rig , up) = {d_key_up:+.6f}   ← ≈0 表示主光与地面平行（掠射）")
-print(f"dot(key_bake, up) = {d_key_bake_up:+.6f}")
-print(f"dot(sign    , up) = {d_sign_up:+.6f}   ← ≈-0.9 表示补光近垂直向下")
-print(f"key 两版夹角 {ang(KEY_D, CUR['KEY_D']):.1f}°")
+def scan_sources():
+    """扫描运行时源码/工具，找旧 key 与硬编码路径。"""
+    roots = [RT / "src", RT / "tools", RT / "test", RT / "data", RT / "index.html", RT / "props.json"]
+    files = []
+    for r in roots:
+        if r.is_file():
+            files.append(r)
+        elif r.is_dir():
+            for p in r.rglob("*"):
+                if p.is_file() and p.suffix.lower() in {".js", ".mjs", ".json", ".html", ".py"}:
+                    if "vendor" in p.parts or "node_modules" in p.parts:
+                        continue
+                    files.append(p)
+    bad_paths = re.compile(r"E:[\\/]Integration|_work[\\/]", re.I)
+    old_key = re.compile(r"-\s*0\.546\s*,\s*0\.761\s*,\s*-\s*0\.349")
+    path_hits, key_hits = [], []
+    # rig_diff 自己/act2_rig 的注释里会提到旧 key，不能算残留；
+    # lightrig.js 的 RIG_OLD 是明确的 ?rig=old A/B 分支，由 node json-js 检查
+    # measured RIG 是否等于 v2，不在文本扫描里误伤。
+    key_skip = {"rig_diff.py", "act2_rig.py", "lightrig.js"}
+    path_skip = {"rig_diff.py"}
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            # 注释里提到旧路径/旧 key 不算运行时代码；但不要放过字符串里的真实路径。
+            code = line
+            if p.suffix.lower() in {".js", ".mjs", ".html"}:
+                code = code.split("//", 1)[0]
+            elif p.suffix.lower() == ".py":
+                code = code.split("#", 1)[0]
+            if p.name not in path_skip and bad_paths.search(code):
+                path_hits.append(f"{p.relative_to(RT)}:{i}: {line.strip()[:160]}")
+            if p.name not in key_skip and old_key.search(code):
+                key_hits.append(f"{p.relative_to(RT)}:{i}: {line.strip()[:160]}")
+    return path_hits, key_hits
 
-# 水平面（桌面/地面）与竖直面（NPC 正面）的照明预测
-for name, n in (("水平面 n=up", n_up), ("竖直面 n=+Z", n_front)):
-    rig_lit = lit(n)
-    cur_lit = lit(n, amb=CUR["AMB"], kc=CUR["KEY_C"], kd=CUR["KEY_D"], ki=CUR["KEY_I"],
-                  sc=CUR["SGN_C"], sd=CUR["SGN_D"], si=CUR["SGN_I"])
-    print(f"\n{name}:")
-    print(f"  rig  光照 {np.round(rig_lit, 3)}  lum={rig_lit @ np.array([0.2126,0.7152,0.0722]):.3f} "
-          f"R/B={rig_lit[0]/rig_lit[2]:.2f}")
-    print(f"  现在 光照 {np.round(cur_lit, 3)}  lum={cur_lit @ np.array([0.2126,0.7152,0.0722]):.3f} "
-          f"R/B={cur_lit[0]/cur_lit[2]:.2f}")
-    print(f"  比例 {np.round(cur_lit / np.maximum(rig_lit, 1e-6), 3)}（现在/rig）")
 
-# 阴影光的方向可行性（METHOD §3.2 需要 dot(lightdir, up) != 0）
-for nm, d in (("key", KEY_D), ("sign", SGN_D)):
-    den = float(d @ UP)
-    print(f"\n阴影投影分母 dot({nm}, up) = {den:+.4f}" +
-          ("  ← 除零/无穷 → 不能用" if abs(den) < 1e-3 else "  ← 可用"))
+def main():
+    print(f"rig: {act2_rig.RIG_VERSION}  {act2_rig.RIG_HASH[:16]}…")
+    print(f"repo: {REPO}")
 
-# tone curve 目标
-print("\ntone_curve 目标亮度百分位:",
-      [round(v, 4) for v in rig["tone_curve"]["luminance_percentiles"]],
-      "gamma", rig["tone_curve"]["gamma"])
-print("ground plane: n", np.round(GN, 5).tolist(), "d", GD,
-      " | 地面沿 UP 高度 =", round(float(-GD), 4))
+    # 1) JSON ↔ Python
+    py = act2_rig.summary()
+    for key, path in [
+        ("up", ["up"]),
+        ("ambient", ["ambient", "colour"]),
+        ("key.colour", ["key", "colour"]),
+        ("key.direction", ["key", "direction"]),
+        ("key.intensity", ["key", "intensity"]),
+        ("sign.colour", ["sign", "colour"]),
+        ("sign.direction", ["sign", "direction"]),
+        ("sign.intensity", ["sign", "intensity"]),
+        ("practical.colour", ["practical", "colour"]),
+        ("practical.position", ["practical", "position"]),
+        ("practical.intensity", ["practical", "intensity"]),
+        ("ground", ["ground"]),
+    ]:
+        j = RIG
+        for k in path:
+            j = j[k]
+        v = py
+        for k in path:
+            v = v[k]
+        check(f"json-python:{key}", close(j, v, 1e-6), f"{j} vs {v}", j, v)
 
-out = {
-    "rig": {"ambient": AMB.tolist(), "key": {"colour": KEY_C.tolist(), "direction": KEY_D.tolist(),
-                                             "intensity": KEY_I},
-            "sign": {"colour": SGN_C.tolist(), "direction": SGN_D.tolist(), "intensity": SGN_I},
-            "up": UP.tolist(), "ground": {"n": GN.tolist(), "d": GD},
-            "tone_curve": rig["tone_curve"]},
-    "current": {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in CUR.items()},
-    "diffs": [{"item": r[0], "rig": r[1], "current": r[2], "verdict": r[3]} for r in rows],
-    "dot_key_up": d_key_up, "dot_sign_up": d_sign_up,
-    "key_angle_deg": ang(KEY_D, CUR["KEY_D"]),
-    "illum_horizontal": {"rig": lit(n_up).tolist(),
-                         "current": lit(n_up, amb=CUR["AMB"], kc=CUR["KEY_C"], kd=CUR["KEY_D"],
-                                        ki=CUR["KEY_I"], sc=CUR["SGN_C"], sd=CUR["SGN_D"],
-                                        si=CUR["SGN_I"]).tolist()},
-    "illum_vertical_z": {"rig": lit(n_front).tolist(),
-                         "current": lit(n_front, amb=CUR["AMB"], kc=CUR["KEY_C"], kd=CUR["KEY_D"],
-                                        ki=CUR["KEY_I"], sc=CUR["SGN_C"], sd=CUR["SGN_D"],
-                                        si=CUR["SGN_I"]).tolist()},
-}
-json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-print("\nwrote", OUT)
+    # 2) JSON ↔ JS
+    js, err = node_rig()
+    if js is None:
+        check("js-import", False, f"cannot import src/gfx/lightrig.js: {err}")
+    else:
+        check("js-import", True, "src/gfx/lightrig.js imported by node")
+        jr = js.get("RIG") or {}
+        js_version = js.get("RIG_VERSION")
+        check("js-version", js_version == act2_rig.RIG_VERSION,
+              f"{js_version} vs {act2_rig.RIG_VERSION}",
+              js_version, act2_rig.RIG_VERSION)
+        pairs = [
+            ("up", ["up"]),
+            ("ambient", ["ambient", "colour"]),
+            ("key.colour", ["key", "colour"]),
+            ("key.direction", ["key", "direction"]),
+            ("key.intensity", ["key", "intensity"]),
+            ("sign.colour", ["sign", "colour"]),
+            ("sign.direction", ["sign", "direction"]),
+            ("sign.intensity", ["sign", "intensity"]),
+            ("practical.colour", ["practical", "colour"]),
+            ("practical.position", ["practical", "position"]),
+            ("practical.intensity", ["practical", "intensity"]),
+            ("ground", ["ground"]),
+        ]
+        for label, path in pairs:
+            a = RIG
+            for k in path:
+                a = a[k]
+            b = jr
+            for k in path:
+                b = b.get(k) if isinstance(b, dict) else None
+            check(f"json-js:{label}", close(a, b, 1e-5), f"{a} vs {b}", a, b)
+
+    # 3/4) 源码扫描
+    path_hits, key_hits = scan_sources()
+    check("no-hardcoded-paths", not path_hits,
+          f"{len(path_hits)} hit(s)" + ("" if not path_hits else " | " + " || ".join(path_hits[:6])),
+          path_hits)
+    check("no-legacy-key", not key_hits,
+          f"{len(key_hits)} hit(s)" + ("" if not key_hits else " | " + " || ".join(key_hits[:6])),
+          key_hits)
+
+    ok = all(c["ok"] for c in CHECKS)
+    out = {
+        "kind": "act2-rig-diff",
+        "version": act2_rig.RIG_VERSION,
+        "rigHash": act2_rig.RIG_HASH,
+        "rigPath": str(act2_rig.RIG_PATH),
+        "repo": str(REPO),
+        "checks": CHECKS,
+        "verdict": "PASS" if ok else "FAIL",
+    }
+    out_path = REPORTS / "rig-diff.json"
+    out_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"\n{out['verdict']}  wrote {out_path}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

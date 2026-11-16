@@ -1,0 +1,85 @@
+{
+  "_comment": "NPC 每实例烘焙参数（tools/bake_npc.py 读）。at / yaw 一律从 props.json 取，这里不重复写。采样间距按『最近观看距离 × 0.0043』给（≈2 倍过绘，见 N0 实测）。",
+  "_why_local_ambient": "ambientMode=local 用物体所在位置从 scene.bin 投出的环境 SH 替代全局 ambient —— 站在灯箱旁就亮、站在暗马路就暗，这是 NPC 融进环境的根。旧 bin 用的是全局常数（bake_npc_lit）。",
+  "_peak_rule": "统一高光上限：烘焙后按亮度 p99.5 把曝光归一到 0.90（bake_npc.py 自动做）。只看 p50 不够——p50 相同的两版，高光尾一厚，tone curve 就把 >0.95 那片压成死白（实测：摊主胸前一整块白）。这条规则对所有资产一致，不需要逐件手调。",
+  "_no_knee": "highlightKnee 关掉（0）：膝点压缩是制造『平白块』的元凶，改由 peak 归一处理。",
+  "_no_env_boost": "envDiffuse 用中性 1.0。之前的 1.5 是为了让 ratio 过闸而加的经验放大，会把最亮处直接打爆——不要再用 ratio 反推亮度。",
+  "defaults": {
+    "ambientMode": "sum",
+    "envDiffuse": 0.85,
+    "baseScale": 1.0,
+    "reflGain": 0.15,
+    "envSpec": 0.15,
+    "occlusion": 0.0,
+    "highlightKnee": 0.0,
+    "shoulder": 1.2,
+    "spacing": 0.018
+  },
+  "instances": {
+    "npc_sit_01": {
+      "obj": "../act2-assets/npc/obj/npc_sit.obj",
+      "spacing": 0.014,
+      "_note": "3.25 m；邻桌坐客，局部环境 L00≈0.39"
+    },
+    "npc_sit_02": {
+      "obj": "../act2-assets/npc/obj/npc_sit.obj",
+      "spacing": 0.015,
+      "_note": "3.55 m；与 sit_01 对坐，L00≈0.23"
+    },
+    "npc_phone_01": {
+      "obj": "../act2-assets/npc/obj/npc_phone.obj",
+      "spacing": 0.016,
+      "_note": "3.75 m；坐凳玩手机，L00≈0.25"
+    },
+    "npc_stand_01": {
+      "obj": "../act2-assets/npc/obj/npc_stand.obj",
+      "spacing": 0.018,
+      "_note": "4.13 m；小笼包柜台前，L00≈0.75（全场最亮）—— 旧 bin 在这里 clip95 就到 12.6%，只是被运行时 darken 掩盖"
+    },
+    "npc_stand_02": {
+      "obj": "../act2-assets/npc/obj/npc_stand.obj",
+      "spacing": 0.028,
+      "_note": "6.45 m；远处摊位旁，L00≈0.65"
+    },
+    "npc_walk_01": {
+      "obj": "../act2-assets/npc/obj/npc_walkA.obj",
+      "spacing": 0.017,
+      "_note": "3.98 m；暗马路 L00≈0.16"
+    },
+    "npc_walk_02": {
+      "obj": "../act2-assets/npc/obj/npc_walkB.obj",
+      "spacing": 0.021,
+      "_note": "4.89 m；L00≈1.07（背后有亮招牌）"
+    },
+    "npc_boss": {
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\boss_v002\\boss_v002.glb",
+      "attach": [
+        {
+          "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\boss_v002\\prop_ladle.glb",
+          "_note": "长勺 676 顶点，100% 绑 Hand.R，同骨架同 clip 同原点 → 直接并进同一个 bin，运行时不分家"
+        }
+      ],
+      "clip": "cook",
+      "frames": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
+      "spacing": 0.018,
+      "baseScale": 0.76,
+      "occlusion": 0.12,
+      "_note": "柜台后 (5.33, 2.76)，距相机 4.25 m；12 帧 cook 循环（0.25 s/帧，3 s）。腰以下被爆白柜台挡，只露上半身。baseScale 0.62：他背后就是全片最亮的柜台，按位置烘出来的环境光会把他打到 p50 0.44（比坐着的 NPC 亮 1.6 倍），在白色前会糊掉；压到 0.27 才有剪影；scale 0.90 -> 身高 1.51 m：用户按红标量的目标全身占屏约 299 px，原 1.70 m 是 333 px；cutBelow 1.02：柜台线以下直接切掉，保证坐着的观众永远看不到下半身",
+      "scale": 0.97,
+      "cutBelow": 1.12
+    }
+  }
+}

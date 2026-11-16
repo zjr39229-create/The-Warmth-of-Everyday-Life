@@ -1,0 +1,156 @@
+{
+  "kind": "act2-look-targets",
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "space": "display-referred-sRGB",
+  "regions": [
+    {
+      "id": "ground_near",
+      "label": "ground_near",
+      "kind": "scene",
+      "center": [
+        3.0711,
+        1.1889,
+        -0.3333
+      ],
+      "radius_m": 0.35,
+      "n": 7445,
+      "p16": 0.035,
+      "p50": 0.0599,
+      "p84": 0.0957,
+      "rgb": [
+        0.0874,
+        0.0665,
+        0.0625
+      ],
+      "rb": 1.3571,
+      "clip95": 0.0
+    },
+    {
+      "id": "ground_mid",
+      "label": "ground_mid",
+      "kind": "scene",
+      "center": [
+        3.5108,
+        1.1096,
+        0.3234
+      ],
+      "radius_m": 0.5,
+      "n": 31932,
+      "p16": 0.0666,
+      "p50": 0.1209,
+      "p84": 0.2235,
+      "rgb": [
+        0.1711,
+        0.1394,
+        0.1299
+      ],
+      "rb": 1.4074,
+      "clip95": 0.0
+    },
+    {
+      "id": "warm_lamp",
+      "label": "warm_lamp",
+      "kind": "scene",
+      "center": [
+        6.2942,
+        -0.3299,
+        2.7034
+      ],
+      "radius_m": 2.5,
+      "n": 35811,
+      "p16": 0.5585,
+      "p50": 0.7143,
+      "p84": 0.9038,
+      "rgb": [
+        0.7934,
+        0.713,
+        0.6312
+      ],
+      "rb": 1.2848,
+      "clip95": 0.07699
+    },
+    {
+      "id": "dark_wall",
+      "label": "dark_wall",
+      "kind": "scene",
+      "center": [
+        1.8118,
+        0.3675,
+        0.2523
+      ],
+      "radius_m": 1.5,
+      "n": 26445,
+      "p16": 0.0325,
+      "p50": 0.0526,
+      "p84": 0.0691,
+      "rgb": [
+        0.0733,
+        0.0461,
+        0.0374
+      ],
+      "rb": 2.1111,
+      "clip95": 0.0
+    },
+    {
+      "id": "table_top",
+      "label": "table_top",
+      "kind": "asset",
+      "center": [
+        3.1649,
+        0.7197,
+        -0.2808
+      ],
+      "radius_m": null,
+      "space": "world",
+      "at": null,
+      "yaw": 0.0,
+      "n": 36166,
+      "p16": 0.492,
+      "p50": 0.5968,
+      "p84": 0.6811,
+      "rgb": [
+        0.6347,
+        0.5771,
+        0.5198
+      ],
+      "rb": 1.2222,
+      "clip95": 0.00055
+    },
+    {
+      "id": "npc_torso",
+      "label": "npc_torso",
+      "kind": "asset",
+      "center": [
+        3.7969,
+        0.0974,
+        2.0894
+      ],
+      "radius_m": null,
+      "space": "local",
+      "at": [
+        3.712,
+        0.858,
+        2.326
+      ],
+      "yaw": 150.0,
+      "n": 23585,
+      "p16": 0.1294,
+      "p50": 0.3482,
+      "p84": 0.8484,
+      "rgb": [
+        0.4706,
+        0.4411,
+        0.4331
+      ],
+      "rb": 1.0227,
+      "clip95": 0.10608
+    }
+  ],
+  "notes": [
+    "scene regions are the reference; asset regions are calibration probes.",
+    "do not hard-code these values in shaders; use them in asset_lint/lookdev."
+  ]
+}

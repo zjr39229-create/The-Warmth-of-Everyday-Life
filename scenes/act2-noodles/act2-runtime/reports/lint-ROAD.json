@@ -1,0 +1,104 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "ROAD",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\prop_road.bin",
+  "role": "road",
+  "space": "local",
+  "at": [
+    5.0,
+    1.4362,
+    -2.2
+  ],
+  "yaw": 0.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+  },
+  "metrics": {
+    "points": 19251,
+    "height": 0.0,
+    "foot": 0.0008,
+    "p16": 0.0362,
+    "p50": 0.0457,
+    "p84": 0.0566,
+    "p90": 0.061,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 0.8462,
+    "median_size_m": 0.05468,
+    "coverage": null,
+    "neighbors": {
+      "n": 97872,
+      "p50": 0.19957725490196074,
+      "p16": 0.0707835294117647,
+      "p84": 0.38722418823529414,
+      "emissive_frac": 3.7037037037037037e-06
+    },
+    "ratio": 0.229
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 19251,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.0,
+      "expected": [
+        0.0,
+        0.08
+      ],
+      "note": "路面 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.0457,
+      "expected": [
+        0.01,
+        0.2
+      ],
+      "note": "资产中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": true,
+      "value": 0.229,
+      "expected": [
+        0.05,
+        0.6
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=97872",
+      "required": true
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 0.846,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    }
+  ],
+  "warnings": [],
+  "verdict": "PASS"
+}

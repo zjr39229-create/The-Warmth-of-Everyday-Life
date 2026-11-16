@@ -6,11 +6,15 @@
 """
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-SHOT = r"E:\Integration\scenes\act2-noodles\act2-runtime\shots\light"
+HERE = Path(__file__).resolve().parent
+RT = HERE.parent
+SHOT = str(RT / "shots" / "light")
+(RT / "shots" / "light").mkdir(parents=True, exist_ok=True)
 OUT = os.path.join(SHOT, "before-audit.json")
 
 

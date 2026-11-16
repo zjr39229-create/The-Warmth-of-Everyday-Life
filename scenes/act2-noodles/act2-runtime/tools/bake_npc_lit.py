@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""bake_npc_lit.py —— 用实测光照基准（light_rig.json）把 OBJ 采成 16 B 点云 bin
+"""bake_npc_lit.py —— 用实测光照基准（light_rig_v2.json）把 OBJ 采成 16 B 点云 bin
 
 与 act2-scene/tools/embed_model_v2.py 的区别（只改着色，采样/抽稀/格式/seed 完全一致）：
-  * 光照参数**从 light_rig.json 读**（运行时的唯一数据源），不再头上硬编码一份；
+  * 光照参数**从 light_rig_v2.json 读**（运行时的唯一数据源），不再头上硬编码一份；
   * `--rig measured`（默认）= 实测 key 方向（−forward，掠射）/ 强度 1.6；
     `--rig old` = 旧烘焙用的近似（key 下倾 50°、1.55），只用于 A/B；
   * 输出前打印 tone_curve 百分位校验（道具亮度 7 分位 vs 场景目标）。
@@ -26,7 +26,7 @@ except Exception:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.dirname(HERE)
-RIG_PATH = os.path.join(RUNTIME, "light_rig.json")
+RIG_PATH = os.path.join(RUNTIME, "light_rig_v2.json")
 
 LNLO, LNSC = math.log(0.0004), math.log(0.12 / 0.0004)
 
@@ -41,13 +41,20 @@ def load_rig(mode, path=RIG_PATH):
     sd = np.array(rig["sign"]["direction"], float)
     si = float(rig["sign"]["intensity"])
     up = np.array(rig["up"], float)
-    if mode == "old":          # 旧烘焙的近似（只给 A/B）
-        kd = np.array([-0.546, 0.761, -0.349])
-        ki = 1.55
+    # M0：移除旧 key 分支。需要 A/B 时用 lightrig.js 的 ?rig=old，
+    # 烘焙侧不再保留第二套方向。
+    if mode == "old":
+        raise SystemExit("bake_npc_lit: --rig old 已停用；M0 只允许 act2-look-v2")
     eye = np.array(rig["seat_eye"], float)
     tone = rig["tone_curve"]["luminance_percentiles"]
+    prac = rig.get("practical", {})
+    pc = np.array(prac.get("colour", [1.0, 0.72, 0.45]), float)
+    pp = np.array(prac.get("position", [6.081, -0.157, 2.505]), float)
+    pi = float(prac.get("intensity", 0.25))
+    pf = float(prac.get("falloff_m", 4.0))
     return dict(amb=amb, kc=kc, kd=kd, ki=ki, sc=sc, sd=sd, si=si, up=up,
-                eye=eye, tone=tone, mode=mode, ground=rig["ground"], raw=rig)
+                eye=eye, tone=tone, mode=mode, ground=rig["ground"], raw=rig,
+                pc=pc, pp=pp, pi=pi, pf=pf)
 
 
 def linear_to_srgb(x):
@@ -138,10 +145,18 @@ def shade(P, N, C, rig, spec=0.0, spec_pow=40.0):
     lam = np.maximum(-(N @ rig["kd"]), 0)[:, None]
     top = np.maximum(-(N @ rig["sd"]), 0)[:, None]
     rim = np.power(1.0 - np.maximum((N * view).sum(1), 0.0), 3.0)[:, None] * 0.35
+    # 灶台 practical：点光 + 平方衰减，只补脸/桌沿，不压平场景
+    lv = rig["pp"][None, :] - P
+    pdist = np.maximum(np.linalg.norm(lv, axis=1), 1e-6)
+    pdir = lv / pdist[:, None]
+    plam = np.maximum((N * pdir).sum(1), 0.0)[:, None]
+    patten = 1.0 / (1.0 + (pdist / max(rig["pf"], 1e-6)) ** 2)
+    practical = rig["pc"][None, :] * rig["pi"] * plam * patten[:, None]
     lit = (rig["amb"][None, :]
            + rig["kc"][None, :] * lam * rig["ki"]
            + rig["sc"][None, :] * top * rig["si"]
-           + rig["sc"][None, :] * rim)
+           + rig["sc"][None, :] * rim
+           + practical)
     out = C * lit
     if spec > 0:
         h = (-rig["kd"])[None, :] + view

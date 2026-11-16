@@ -1,0 +1,1309 @@
+{
+  "clip": "walk",
+  "sample_count": 10,
+  "frameSec": 0.1,
+  "includes_duplicate_endpoint": false,
+  "apply": false,
+  "entry": {
+    "ambientMode": "sum",
+    "envDiffuse": 0.85,
+    "baseScale": 1.0,
+    "reflGain": 0.15,
+    "envSpec": 0.15,
+    "occlusion": 0.0,
+    "highlightKnee": 0.0,
+    "shoulder": 1.2,
+    "spacing": 0.018,
+    "frames": [
+      0.0,
+      0.1,
+      0.2,
+      0.30000000000000004,
+      0.4,
+      0.5,
+      0.6000000000000001,
+      0.7000000000000001,
+      0.8,
+      0.9
+    ],
+    "glb": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\output\\human_tee_v001.glb",
+    "clip": "walk"
+  },
+  "placement_from_props": {
+    "id": "npc_walk_01",
+    "bin": "./data/npc/npc_walk_01.bin",
+    "space": "local",
+    "at": [
+      2.2,
+      0.745,
+      3.2
+    ],
+    "yaw": 0.0,
+    "dotPx": 9,
+    "note": "街上走，A/B 两帧每 0.5s 交替（同一原点）",
+    "darken": 0.82,
+    "role": "npc_street"
+  },
+  "rows": [
+    {
+      "name": "npc_walk_01_f00",
+      "points": 5775,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f00",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f00.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5775,
+          "height": 1.701,
+          "foot": -0.006,
+          "p16": 0.0787,
+          "p50": 0.2653,
+          "p84": 0.6054,
+          "p90": 0.6946,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.1364,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20513,
+            "p50": 0.0769592156862745,
+            "p16": 0.046456470588235294,
+            "p84": 0.19954117647058825,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.448
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5775,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.701,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.006,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2653,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.448,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20513",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.136,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f01",
+      "points": 5758,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f01",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f01.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5758,
+          "height": 1.6979,
+          "foot": -0.0062,
+          "p16": 0.079,
+          "p50": 0.262,
+          "p84": 0.6082,
+          "p90": 0.6932,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.1212,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20651,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19842431372549021,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.417
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5758,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6979,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0062,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.262,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.417,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20651",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.121,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f02",
+      "points": 5734,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f02",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f02.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5734,
+          "height": 1.6932,
+          "foot": -0.0061,
+          "p16": 0.0813,
+          "p50": 0.2722,
+          "p84": 0.6224,
+          "p90": 0.6944,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.0714,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20725,
+            "p50": 0.0766870588235294,
+            "p16": 0.046456470588235294,
+            "p84": 0.19815786666666668,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.55
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5734,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6932,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0061,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2722,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.55,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20725",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.071,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f03",
+      "points": 5739,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f03",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f03.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5739,
+          "height": 1.6924,
+          "foot": -0.0061,
+          "p16": 0.0778,
+          "p50": 0.269,
+          "p84": 0.6214,
+          "p90": 0.6944,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.0882,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20694,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19822685490196074,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.508
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5739,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6924,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0061,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.269,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.508,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20694",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.088,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f04",
+      "points": 5703,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f04",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f04.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5703,
+          "height": 1.6983,
+          "foot": -0.0062,
+          "p16": 0.0779,
+          "p50": 0.2632,
+          "p84": 0.616,
+          "p90": 0.6944,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.1061,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20643,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19842431372549021,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.432
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5703,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6983,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0062,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2632,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.432,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20643",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.106,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f05",
+      "points": 5776,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f05",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f05.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5776,
+          "height": 1.7016,
+          "foot": -0.006,
+          "p16": 0.0787,
+          "p50": 0.2625,
+          "p84": 0.6175,
+          "p90": 0.6941,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.0896,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20511,
+            "p50": 0.0769592156862745,
+            "p16": 0.046456470588235294,
+            "p84": 0.19954933333333327,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.411
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5776,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.7016,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.006,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2625,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.411,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20511",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.09,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f06",
+      "points": 5793,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f06",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f06.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5793,
+          "height": 1.698,
+          "foot": -0.0062,
+          "p16": 0.0781,
+          "p50": 0.2596,
+          "p84": 0.6214,
+          "p90": 0.6938,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.1231,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20606,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19819921568627452,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.384
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5793,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.698,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0062,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2596,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.384,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20606",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.123,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f07",
+      "points": 5736,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f07",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f07.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5736,
+          "height": 1.6922,
+          "foot": -0.0061,
+          "p16": 0.0787,
+          "p50": 0.2663,
+          "p84": 0.6214,
+          "p90": 0.6944,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.0896,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20637,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19812078431372548,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.472
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5736,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6922,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0061,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2663,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.472,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20637",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.09,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f08",
+      "points": 5752,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f08",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f08.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5752,
+          "height": 1.6929,
+          "foot": -0.0061,
+          "p16": 0.0794,
+          "p50": 0.2636,
+          "p84": 0.6184,
+          "p90": 0.6938,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.1045,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20652,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19809204705882355,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.438
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5752,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6929,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0061,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2636,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.438,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20652",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.104,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    },
+    {
+      "name": "npc_walk_01_f09",
+      "points": 5736,
+      "ok": false,
+      "bake_npc_exit_success": true,
+      "lint": {
+        "kind": "act2-asset-lint",
+        "asset": "npc_walk_01_f09",
+        "bin": "E:\\Grade2\\竞赛\\零杯\\human_tee_work\\revised_pipeline_checks\\walk\\npc_walk_01_f09.bin",
+        "role": "npc",
+        "space": "local",
+        "at": [
+          2.2,
+          0.745,
+          3.2
+        ],
+        "yaw": 0.0,
+        "rig": {
+          "version": "act2-look-v2",
+          "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
+        },
+        "metrics": {
+          "points": 5736,
+          "height": 1.6981,
+          "foot": -0.0062,
+          "p16": 0.0786,
+          "p50": 0.2534,
+          "p84": 0.6111,
+          "p90": 0.6946,
+          "clip95": 0.0,
+          "clip99": 0.0,
+          "rb": 1.1406,
+          "median_size_m": 0.0182,
+          "coverage": 1.022,
+          "neighbors": {
+            "n": 20573,
+            "p50": 0.07669176470588235,
+            "p16": 0.046456470588235294,
+            "p84": 0.19837292549019606,
+            "emissive_frac": 1.4814814814814815e-06
+          },
+          "ratio": 3.304
+        },
+        "obj": null,
+        "checks": [
+          {
+            "name": "points",
+            "ok": true,
+            "value": 5736,
+            "expected": ">=100",
+            "note": "点数太少，可能采样失败",
+            "required": true
+          },
+          {
+            "name": "height",
+            "ok": true,
+            "value": 1.6981,
+            "expected": [
+              0.9,
+              1.95
+            ],
+            "note": "NPC 沿 UP 向高度",
+            "required": true
+          },
+          {
+            "name": "foot-contact",
+            "ok": true,
+            "value": -0.0062,
+            "expected": "|foot| <= 0.035",
+            "note": "最低点应贴地（脚底/轮底）",
+            "required": true
+          },
+          {
+            "name": "p50",
+            "ok": true,
+            "value": 0.2534,
+            "expected": [
+              0.1,
+              0.78
+            ],
+            "note": "资产中位亮度",
+            "required": true
+          },
+          {
+            "name": "clip95",
+            "ok": true,
+            "value": 0.0,
+            "expected": "<= 0.02",
+            "note": "过曝像素占比",
+            "required": true
+          },
+          {
+            "name": "local-ratio",
+            "ok": false,
+            "value": 3.304,
+            "expected": [
+              0.55,
+              1.45
+            ],
+            "note": "资产 p50 / 邻居 p50；邻居 n=20573",
+            "required": true
+          },
+          {
+            "name": "color-cast",
+            "ok": true,
+            "value": 1.141,
+            "expected": [
+              0.7,
+              1.9
+            ],
+            "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+            "required": false
+          },
+          {
+            "name": "coverage",
+            "ok": true,
+            "value": 1.022,
+            "expected": ">=0.85",
+            "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+            "required": true
+          }
+        ],
+        "warnings": [],
+        "verdict": "FAIL"
+      }
+    }
+  ]
+}

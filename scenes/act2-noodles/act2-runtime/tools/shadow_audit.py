@@ -10,11 +10,13 @@
 """
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-D = r"E:\Integration\scenes\act2-noodles\act2-runtime\shots\light"
+HERE = Path(__file__).resolve().parent
+D = str(HERE.parent / "shots" / "light")
 LUM = np.array([0.2126, 0.7152, 0.0722])
 
 

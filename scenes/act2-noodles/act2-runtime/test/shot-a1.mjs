@@ -11,8 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 
-const require = createRequire('E:/Integration/scenes/act1-phone/act1-scene/package.json');
-const { chromium } = require('playwright-core');
+import { chromium } from './_playwright.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';

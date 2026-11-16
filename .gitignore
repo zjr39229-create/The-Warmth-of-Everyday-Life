@@ -39,3 +39,8 @@ dsh-blender-plugin/
 # 临时预览构建（不入库）
 **/index.preview.html
 
+
+# Python 工具缓存（M0 起大量用 Python 工具，不把 __pycache__ 带进仓库）
+__pycache__/
+*.pyc
+

@@ -1,0 +1,59 @@
+{
+  "pass": true,
+  "checks": {
+    "attributes": true,
+    "joint_count_20": true,
+    "bone_names": true,
+    "parents": true,
+    "budget": true,
+    "height": true,
+    "ground": true,
+    "weights": true,
+    "Col_mean": true,
+    "clips": true,
+    "no_textures": true,
+    "cook_duration": true,
+    "cook_loop": true,
+    "idle_duration": true,
+    "idle_loop": true,
+    "look_up_duration": true
+  },
+  "triangles": 9604,
+  "vertices": 4824,
+  "Col_mean": 0.5000012375496946,
+  "Col_area_weighted_mean": 0.48174925231995464,
+  "Col_max": 0.6801576012817577,
+  "clips": {
+    "cook": {
+      "duration_seconds": 3.0,
+      "endpoint_vertex_error_m": 0.0,
+      "max_vertex_motion_midpoint_m": 0.21997337751870163,
+      "loop": true
+    },
+    "idle": {
+      "duration_seconds": 3.0,
+      "endpoint_vertex_error_m": 0.0,
+      "max_vertex_motion_midpoint_m": 0.06530619339021079,
+      "loop": true
+    },
+    "look_up": {
+      "duration_seconds": 1.5,
+      "endpoint_vertex_error_m": 0.22075884277814223,
+      "max_vertex_motion_midpoint_m": 0.11289106262671167,
+      "loop": false
+    }
+  },
+  "rest_bbox_y_up": {
+    "min": [
+      -0.7647622443593763,
+      1.930679036929302e-08,
+      -0.2509780824184418
+    ],
+    "max": [
+      0.7647622443593763,
+      1.7000000476837158,
+      0.2554865777492523
+    ]
+  },
+  "scope": "Asset-only GLB contract check; no point-cloud or runtime pipeline rerun."
+}

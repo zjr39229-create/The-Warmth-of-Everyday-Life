@@ -1,0 +1,50 @@
+{
+  "id": "capsule_rig_v001",
+  "license": "Original procedural asset; no third-party model assets",
+  "author": "Project procedural bpy build",
+  "derived_from": [],
+  "generation": "Joined capsule primitives, voxel union, smoothing, decimation, hand-built 20-bone skeleton, bone-heat weights limited to 4 and normalized, rigid soles, FK animation with analytically solved planted legs.",
+  "triangles": 5200,
+  "vertices": 2602,
+  "bbox_rest_m": {
+    "min": [
+      -0.7647621631622314,
+      -0.16782568395137787,
+      0.0
+    ],
+    "max": [
+      0.7647621631622314,
+      0.11513160914182663,
+      1.7000000476837158
+    ]
+  },
+  "vertex_colors": {
+    "attribute": "Col",
+    "export": "COLOR_0",
+    "domain": "POINT",
+    "srgb_palette": {
+      "skin": "cfa987",
+      "upper": "619c9a",
+      "pants": "3d5069"
+    },
+    "regions": "head/neck and hands = skin; torso/arms = upper; hips/legs/feet = pants; flat colors only"
+  },
+  "animation": {
+    "clip": "idle",
+    "fps": 24,
+    "start_frame": 0,
+    "end_frame": 72,
+    "duration_seconds": 3,
+    "intervals": 72,
+    "endpoint_samples": 73,
+    "hip_sway_total_m": 0.02,
+    "head_yaw_degrees": 2,
+    "notes": "T-pose is rest pose. Idle has lowered arms. Frame 72 duplicates 0; playback may use 0..71 to avoid double endpoint."
+  },
+  "weights": {
+    "max_influences": 4,
+    "zero_weight_vertices": 0,
+    "max_sum_error": 1.3783574104309082e-07
+  },
+  "scope": "Only milestone 1 capsule rig; no vehicles, clothing, faces, fingers, point-cloud baking or frame OBJ sequences."
+}

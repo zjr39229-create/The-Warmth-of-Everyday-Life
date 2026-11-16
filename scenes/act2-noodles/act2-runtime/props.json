@@ -13,7 +13,8 @@
       "yaw": 0,
       "dotPx": 14,
       "note": "主角桌 = 白桌版（A1 拍板，2026-11-12）。世界坐标已烘，2.5 mm + 背面剔除 + 环境光/反射/AO；tools/bake_props_lit.py。绿桌回退用 ?table=green",
-      "drift": 1
+      "drift": 1,
+      "role": "table"
     },
     {
       "id": "B01",
@@ -28,7 +29,8 @@
       "spec": 1.0,
       "focusable": true,
       "note": "面碗（世界坐标已烘，3.5 mm，碗底 0.46 m）。3.5 mm 配 6 px 在近景漏孔 78%，先抬到 9；重采到 1.5 mm 后可回 9",
-      "dotRatio": 1.3
+      "dotRatio": 1.3,
+      "role": "bowl"
     },
     {
       "id": "PWR",
@@ -42,7 +44,8 @@
       "yaw": 44.5,
       "dotPx": 2,
       "note": "C 回合占位充电宝：140×68×16 mm，本地坐标（x 宽 / y 进深 / z 桌面法向），tools/make_props_c.py；桌面平面 y=0.0043x-0.1292z+0.6706",
-      "dotRatio": 1.3
+      "dotRatio": 1.3,
+      "role": "flat"
     },
     {
       "id": "PHN",
@@ -57,11 +60,12 @@
       "dotPx": 9,
       "visible": false,
       "note": "C 回合手机：k100.glb 离线采样（只读 act1），162.91 mm（1:1，与第一幕 GLB 一致）；屏幕朝下，点充电宝后接上并随充电宝右移",
-      "dotRatio": 1.35
+      "dotRatio": 1.35,
+      "role": "flat"
     },
     {
       "id": "npc_sit_01",
-      "bin": "./data/NPC_sit.bin",
+      "bin": "./data/npc/npc_sit_01.bin",
       "space": "local",
       "at": [
         3.712,
@@ -71,11 +75,12 @@
       "yaw": 150.0,
       "dotPx": 9,
       "note": "邻桌①，与 sit_02 对坐（docs/npc-placements.json）",
-      "darken": 0.82
+      "darken": 0.82,
+      "role": "npc"
     },
     {
       "id": "npc_sit_02",
-      "bin": "./data/NPC_sit.bin",
+      "bin": "./data/npc/npc_sit_02.bin",
       "space": "local",
       "at": [
         6.128,
@@ -85,11 +90,12 @@
       "yaw": 235.0,
       "dotPx": 9,
       "note": "邻桌①对坐",
-      "darken": 0.82
+      "darken": 0.82,
+      "role": "npc"
     },
     {
       "id": "npc_phone_01",
-      "bin": "./data/NPC_phone.bin",
+      "bin": "./data/npc/npc_phone_01.bin",
       "space": "local",
       "at": [
         6.333,
@@ -99,11 +105,12 @@
       "yaw": 300.0,
       "dotPx": 9,
       "note": "坐凳玩手机，无桌（朝背街一侧）",
-      "darken": 0.82
+      "darken": 0.82,
+      "role": "npc"
     },
     {
       "id": "npc_stand_01",
-      "bin": "./data/NPC_stand.bin",
+      "bin": "./data/npc/npc_stand_01.bin",
       "space": "local",
       "at": [
         6.2,
@@ -113,16 +120,12 @@
       "yaw": 190.0,
       "dotPx": 9,
       "note": "小笼包柜台前",
-      "darken": 0.82
+      "darken": 0.82,
+      "role": "npc"
     },
     {
       "id": "npc_walk_01",
-      "bin": "./data/NPC_walkA.bin",
-      "bins": [
-        "./data/NPC_walkA.bin",
-        "./data/NPC_walkB.bin"
-      ],
-      "frameSec": 0.5,
+      "bin": "./data/npc/npc_walk_01.bin",
       "space": "local",
       "at": [
         2.2,
@@ -132,11 +135,12 @@
       "yaw": 0.0,
       "dotPx": 9,
       "note": "街上走，A/B 两帧每 0.5s 交替（同一原点）",
-      "darken": 0.82
+      "darken": 0.82,
+      "role": "npc_street"
     },
     {
       "id": "npc_stand_02",
-      "bin": "./data/NPC_stand.bin",
+      "bin": "./data/npc/npc_stand_02.bin",
       "space": "local",
       "at": [
         4.5,
@@ -145,17 +149,13 @@
       ],
       "yaw": 160.0,
       "dotPx": 9,
+      "note": "远处摊位旁背景人影（Lead 批次 3）",
       "darken": 0.82,
-      "note": "远处摊位旁背景人影（Lead 批次 3）"
+      "role": "npc"
     },
     {
       "id": "npc_walk_02",
-      "bin": "./data/NPC_walkA.bin",
-      "bins": [
-        "./data/NPC_walkA.bin",
-        "./data/NPC_walkB.bin"
-      ],
-      "frameSec": 0.5,
+      "bin": "./data/npc/npc_walk_02.bin",
       "space": "local",
       "at": [
         5.0,
@@ -164,8 +164,9 @@
       ],
       "yaw": 20.0,
       "dotPx": 9,
+      "note": "远处街上走（A/B 0.5s）",
       "darken": 0.82,
-      "note": "远处街上走（A/B 0.5s）"
+      "role": "npc_street"
     },
     {
       "id": "TISSUE",
@@ -180,7 +181,8 @@
       "dotPx": 9,
       "dotRatio": 1.35,
       "darken": 1.0,
-      "note": "抽纸盒：程序化点云（tools/make_props_tissue.py）"
+      "note": "抽纸盒：程序化点云（tools/make_props_tissue.py）",
+      "role": "prop"
     },
     {
       "id": "SAUCER",
@@ -194,7 +196,8 @@
       "yaw": 22.0,
       "dotPx": 9,
       "dotRatio": 1.35,
-      "note": "料碟：程序化点云（tools/make_props_dish.py）"
+      "note": "料碟：程序化点云（tools/make_props_dish.py）",
+      "role": "flat"
     },
     {
       "id": "VEH",
@@ -209,7 +212,8 @@
       "dotPx": 12,
       "dotRatio": 1.35,
       "visible": false,
-      "note": "后街车辆：低模点云剪影，运行时沿后街平移（15–25s 一辆）"
+      "note": "后街车辆：低模点云剪影，运行时沿后街平移（15–25s 一辆）",
+      "role": "vehicle"
     },
     {
       "id": "ROAD",
@@ -224,7 +228,36 @@
       "dotPx": 9,
       "dotRatio": 1.35,
       "drift": 0,
-      "note": "背街车道（A 方案）：深色路面+路缘"
+      "note": "背街车道（A 方案）：深色路面+路缘",
+      "role": "road"
+    },
+    {
+      "id": "npc_boss",
+      "space": "local",
+      "at": [
+        5.14,
+        0.828,
+        2.52
+      ],
+      "yaw": 145.0,
+      "dotPx": 9,
+      "role": "npc",
+      "note": "老板：灶台后，cook 循环（boss_v002.glb）",
+      "frameSec": 0.25,
+      "bins": [
+        "./data/npc/npc_boss_f00.bin",
+        "./data/npc/npc_boss_f01.bin",
+        "./data/npc/npc_boss_f02.bin",
+        "./data/npc/npc_boss_f03.bin",
+        "./data/npc/npc_boss_f04.bin",
+        "./data/npc/npc_boss_f05.bin",
+        "./data/npc/npc_boss_f06.bin",
+        "./data/npc/npc_boss_f07.bin",
+        "./data/npc/npc_boss_f08.bin",
+        "./data/npc/npc_boss_f09.bin",
+        "./data/npc/npc_boss_f10.bin",
+        "./data/npc/npc_boss_f11.bin"
+      ]
     }
   ],
   "pending": [
@@ -246,6 +279,42 @@
         1.791
       ],
       "visibleFromClarity": 0.9
+    }
+  ],
+  "carve": [],
+  "thin": [
+    {
+      "x0": 4.86,
+      "x1": 5.42,
+      "z0": 2.47,
+      "z1": 2.9,
+      "h0": 0.8,
+      "h1": 1.75,
+      "keep": 0.0,
+      "note": "只清老板身体占的那块体积（在柜台背面之后 z>2.47），不能碰柜台本体"
+    },
+    {
+      "x0": 4.7,
+      "x1": 6.0,
+      "z0": 2.9,
+      "z1": 3.35,
+      "h0": 1.0,
+      "h1": 2.2,
+      "keep": 0.38,
+      "note": "店员/货架那堆：z 从 2.90 起，完全避开柜台（柜台到 2.45 为止）"
+    }
+  ],
+  "dense": [
+    {
+      "x0": 4.7,
+      "x1": 5.9,
+      "z0": 1.95,
+      "z1": 2.47,
+      "h0": 0.4,
+      "h1": 1.18,
+      "mult": 2,
+      "jitter": 0.004,
+      "note": "柜台正面加密 2 倍，白沿必须实心且不能被抽稀"
     }
   ]
 }

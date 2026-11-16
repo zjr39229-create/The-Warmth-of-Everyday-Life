@@ -32,17 +32,23 @@ except Exception:
     pass
 
 # ---------------------------------------------------------------- 场景常量
-# 与 act2-scene/tools/embed_model_v2.py 完全一致的网页 RIG（主光下倾 50°）
-AMB = np.array([0.098, 0.076, 0.064])
-KEY_C = np.array([0.665, 0.570, 0.546])
-KEY_D = np.array([-0.546, 0.761, -0.349]); KEY_I = 1.55
-SGN_C = np.array([0.92, 0.96, 1.00])
-SGN_D = np.array([-0.351, 0.921, -0.170]); SGN_I = 1.40
-UP = np.array([0.006258409919355812, -0.9921369857137043, -0.12500013553675077]); UP /= np.linalg.norm(UP)
-EYE0 = np.array([2.7435119061990223, 0.17552295376117266, -0.7005540315927244])
-F0 = np.array([0.7730, -0.0746, 0.6300]); F0 /= np.linalg.norm(F0)
+# 唯一来源：runtime/light_rig_v2.json（经 tools/act2_rig.py 读取）。
+# 不要再在本文件硬编码 KEY_D / SGN_D；rig_diff.py 会检查。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import act2_rig as _rig  # noqa: E402
+
+AMB = _rig.AMB
+KEY_C = _rig.KEY_C
+KEY_D = _rig.KEY_D
+KEY_I = _rig.KEY_I
+SGN_C = _rig.SGN_C
+SGN_D = _rig.SGN_D
+SGN_I = _rig.SGN_I
+UP = _rig.UP
+EYE0 = _rig.EYE0
+F0 = _rig.F0
 # 吃面姿态 P3（眼位更低更前）→ 烘焙视角取 P2/P3 中点，兼顾常态与弯腰
-EYE_BAKE = EYE0 + F0 * 0.11 - UP * 0.21
+EYE_BAKE = _rig.EYE_BAKE
 SZ_LO, SZ_HI = 0.0004, 0.12
 LN_LO, LN_HI = math.log(SZ_LO), math.log(SZ_HI)
 
@@ -370,7 +376,8 @@ def shade(P, N, M, C, args, eye):
     top = np.maximum(-(Ns @ SGN_D), 0)[:, None]
     rim = np.power(1.0 - np.maximum((Ns * view).sum(1), 0.0), 3.0)[:, None] * 0.35
     base = (AMB[None, :] + KEY_C[None, :] * lam * KEY_I
-            + SGN_C[None, :] * top * SGN_I + SGN_C[None, :] * rim) * args.base_scale
+            + SGN_C[None, :] * top * SGN_I + SGN_C[None, :] * rim
+            + _rig.practical_term(P, Ns)) * args.base_scale
 
     L = args._L
     E = irradiance_from_sh(L, Ns) * args.env_diffuse
@@ -581,6 +588,7 @@ def main():
     if a.report:
         rep = {
             "obj": a.obj, "points": int(len(P)), "spacing_m": a.spacing,
+            "rig": {"version": _rig.RIG_VERSION, "hash": _rig.RIG_HASH},
             "place": a.place, "eye": eye.tolist(),
             "env_diffuse": a.env_diffuse, "env_spec": a.env_spec,
             "refl_gain": a.refl_gain, "base_scale": a.base_scale,

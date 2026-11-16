@@ -1,0 +1,105 @@
+{
+  "stage": "blockout_v001_pending_user_review",
+  "units": "metres",
+  "obj_axes": "Z-up, forward -Y",
+  "glb_axes": "Blender automatic Y-up conversion",
+  "validation": "Export metadata only. No asset_lint, point-cloud sampling or complete acceptance checks performed.",
+  "assets": [
+    {
+      "id": "boss_cook_blockout",
+      "pose": "cook",
+      "height_m": 1.70002,
+      "bbox_m": {
+        "min": [
+          -0.39988112449645996,
+          -0.6215121746063232,
+          -2.2063559299567714e-05
+        ],
+        "max": [
+          0.39100247621536255,
+          0.1684219390153885,
+          1.6999999284744263
+        ],
+        "size": [
+          0.7908836007118225,
+          0.7899341136217117,
+          1.7000219920337258
+        ],
+        "axis_order": "XYZ"
+      },
+      "origin": "feet_ground_center",
+      "forward": "-Y",
+      "tris": 14200,
+      "materials": [],
+      "files": [
+        "npc/boss_cook_blockout.obj",
+        "npc/boss_cook_blockout.glb"
+      ],
+      "notes": "Geometry-only blockout; approval pending; no final material slots."
+    },
+    {
+      "id": "van_blockout",
+      "pose": "static",
+      "height_m": 1.55,
+      "bbox_m": {
+        "min": [
+          -0.8009999990463257,
+          -1.600000023841858,
+          0.0
+        ],
+        "max": [
+          0.8009999990463257,
+          1.600000023841858,
+          1.5499999523162842
+        ],
+        "size": [
+          1.6019999980926514,
+          3.200000047683716,
+          1.5499999523162842
+        ],
+        "axis_order": "XYZ"
+      },
+      "origin": "wheels_ground_center",
+      "forward": "-Y",
+      "tris": 1312,
+      "materials": [],
+      "files": [
+        "vehicle/van_blockout.obj",
+        "vehicle/van_blockout.glb"
+      ],
+      "notes": "Grey blockout: 3.2 m long, 1.6 m wide including mirrors, 1.55 m high. Hollow underside, real wheel-arch cuts. Glazing plaques provisional, final surface integration pending approval."
+    },
+    {
+      "id": "prop_ladle",
+      "pose": "cook_attachment",
+      "height_m": 0.35079,
+      "bbox_m": {
+        "min": [
+          0.05999999865889549,
+          -1.1299999952316284,
+          0.8550000190734863
+        ],
+        "max": [
+          0.29729267954826355,
+          -0.4709022641181946,
+          1.2057925462722778
+        ],
+        "size": [
+          0.23729268088936806,
+          0.6590977311134338,
+          0.3507925271987915
+        ],
+        "axis_order": "XYZ"
+      },
+      "origin": "feet_ground_center",
+      "forward": "-Y",
+      "tris": 310,
+      "materials": [],
+      "files": [
+        "props/prop_ladle.obj",
+        "props/prop_ladle.glb"
+      ],
+      "notes": "Shares boss ground coordinate frame; import at identity; intentionally elevated prop."
+    }
+  ]
+}

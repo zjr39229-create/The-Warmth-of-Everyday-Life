@@ -67,7 +67,9 @@ def main():
 
     lam = np.maximum(-(N @ bp.KEY_D), 0.0)[:, None]
     topw = np.maximum(-(N @ bp.SGN_D), 0.0)[:, None]
-    C = np.clip(alb * (0.62 + 0.55 * lam + 0.12 * topw), 0, 1)
+    # v2 环境光照（局部环境 SH + 软肩），与 bake_local_lit 同一条路径
+    from v2_shade import relight
+    C = relight(P, N, alb, "SAUCER", base_scale=0.5)
     bp.write_bin(a.out, P, C, np.full(len(P), a.spacing))
     print('wrote', a.out, len(P))
 

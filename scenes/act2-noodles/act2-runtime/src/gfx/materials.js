@@ -255,10 +255,13 @@ export function makeSparkleMaterial(opts = {}) {
 
 
 // ---------------------------------------------------------------- 光照基准接线
-// 单点真相：src/gfx/lightrig.js（数据源自 runtime/light_rig.json，实测反解）。
+// 单点真相：src/gfx/lightrig.js（数据源自 runtime/light_rig_v2.json，实测 + M0 practical）。
 // `?rig=old` 回退旧参数，只用于 A/B。这里只做暴露，不参与当前着色（P2/P3 才会用）。
-import { RIG, RIG_MODE, RIG_MEASURED, RIG_OLD, shade as rigShade, projectToGround } from './lightrig.js';
-export { RIG, RIG_MODE, RIG_MEASURED, RIG_OLD, rigShade, projectToGround };
+import { RIG, RIG_MODE, RIG_MEASURED, RIG_OLD, RIG_VERSION, shade as rigShade, projectToGround } from './lightrig.js';
+export { RIG, RIG_MODE, RIG_MEASURED, RIG_OLD, RIG_VERSION, rigShade, projectToGround };
 if (typeof window !== 'undefined') {
-  window.__lightrig = { mode: RIG_MODE, key: RIG.key, sign: RIG.sign, ambient: RIG.ambient };
+  window.__lightrig = {
+    version: RIG_VERSION, mode: RIG_MODE,
+    key: RIG.key, sign: RIG.sign, ambient: RIG.ambient, practical: RIG.practical,
+  };
 }

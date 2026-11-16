@@ -281,10 +281,13 @@ async function boot() {
         // 优先用现成 envmap（equirect → PMREM）；失败再退回自造环境
         let env = null;
         try {
-          const tex = await new THREE.TextureLoader().loadAsync('../../../_work/ref-act2-scene/act2-scene/assets/envmap.png');
+          // M0：环境图从当前 scene.bin 在手机位置烘出来，已入库；
+          // 不再依赖队友机器的 _work/ref-act2-scene 路径。
+          const tex = await new THREE.TextureLoader().loadAsync('./assets/env_phone.png');
           tex.mapping = THREE.EquirectangularReflectionMapping;
+          tex.colorSpace = THREE.SRGBColorSpace;
           env = pmrem.fromEquirectangular(tex).texture;
-          console.log('[pbrPhone] envmap.png → PMREM ok');
+          console.log('[pbrPhone] assets/env_phone.png → PMREM ok');
         } catch (e) {
           const envScene = new THREE.Scene();
           const mk = (col, x, y, z, sz) => {
@@ -334,10 +337,9 @@ async function boot() {
   }
 
   // 调试：?hide=ID1,ID2 隐藏指定道具（隔离识别用）
-  if (QS.has('hide')) {
-    const ids = new Set(QS.get('hide').split(','));
-    for (const rec of layout.items) if (ids.has(rec.pr && rec.pr.id)) rec.pts.visible = false;
-  }
+  // 必须走 layout.hide()：后面 applyWorld() → applyClarity(1) 会重算 visible，
+  // 直接改 pts.visible 会被它覆盖（以前就是这么被"点亮"回来的）。
+  if (QS.has('hide')) layout.hide(QS.get('hide').split(',').filter(Boolean));
   // 调试：?drift=N 全局缩放漂移（A/B 对照用）
   if (QS.has('drift')) {
     const k = +QS.get('drift');

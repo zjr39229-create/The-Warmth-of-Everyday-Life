@@ -1,7 +1,6 @@
 // 校验 lightrig.js 接线：默认 = measured，?rig=old = old
 import { createRequire } from 'node:module';
-const require = createRequire('E:/Integration/scenes/act1-phone/act1-scene/package.json');
-const { chromium } = require('playwright-core');
+import { chromium } from './_playwright.mjs';
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const BASE = process.env.ACT2_URL || 'http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/';
 const b = await chromium.launch({ executablePath: CHROME, args: ['--use-angle=d3d11', '--enable-gpu', '--disable-gpu-sandbox'] });

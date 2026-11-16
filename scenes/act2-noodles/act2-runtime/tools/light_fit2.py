@@ -7,10 +7,15 @@
 """
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 
-D = r"E:\Integration\scenes\act2-noodles\act2-runtime\data"
+HERE = Path(__file__).resolve().parent
+RT = HERE.parent
+D = str(RT / "data")
+FIT = RT / "reports" / "light-fit.json"
+OUT = RT / "reports" / "light-fit2.json"
 REC = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1")])
 a = np.fromfile(os.path.join(D, "scene.bin"), dtype=REC)
 P = a["xyz"].astype(np.float64)
@@ -20,7 +25,7 @@ UP /= np.linalg.norm(UP)
 lum = C @ np.array([0.2126, 0.7152, 0.0722])
 H = P @ UP
 
-fit = json.load(open(r"E:\Integration\docs\light-fit.json", encoding="utf-8"))
+fit = json.load(open(FIT, encoding="utf-8"))
 out = []
 for i, lamp in enumerate(fit["lamps"][:8]):
     p = np.array(lamp["pos"])
@@ -46,6 +51,5 @@ for i, lamp in enumerate(fit["lamps"][:8]):
           f"halo={np.round(hc,2)} R/B={rec['halo_r_over_b']:.2f} lum={hl:.2f} "
           f"| pool lum={pl:.2f} rgb={np.round(pc,2)} (n={rec['halo_n']}/{rec['pool_n']})")
 
-json.dump(out, open(r"E:\Integration\docs\light-fit2.json", "w", encoding="utf-8"),
-          ensure_ascii=False, indent=2)
-print("wrote docs/light-fit2.json")
+json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+print("wrote", OUT)
