@@ -88,9 +88,24 @@
       "_note": "4.13 m；小笼包柜台前。human_tee_v001（写实变体 A），12 帧 idle @0.25 s"
     },
     "npc_stand_02": {
-      "obj": "../act2-assets/npc/obj/npc_stand.obj",
-      "spacing": 0.028,
-      "_note": "6.45 m；远处摊位旁，L00≈0.65"
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_vest_v001\\human_vest_v001.glb",
+      "clip": "idle",
+      "frames": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
+      "spacing": 0.018,
+      "_note": "3.31 m；与 stand_01 并排站在柜台前。human_vest_v001（变体 C：背心+短裤+凉拖），12 帧 idle @0.25 s。间距跟 stand_01 一致：同一视距档。"
     },
     "npc_walk_01": {
       "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_tee_v001\\human_tee_v001.glb",
@@ -111,9 +126,22 @@
       "_note": "3.98 m；暗马路。human_tee_v001（写实变体 A），10 帧 walk @0.10 s"
     },
     "npc_walk_02": {
-      "obj": "../act2-assets/npc/obj/npc_walkB.obj",
-      "spacing": 0.021,
-      "_note": "4.89 m；L00≈1.07（背后有亮招牌）"
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_vest_v001\\human_vest_v001.glb",
+      "clip": "walk",
+      "frames": [
+        0.0,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        0.9
+      ],
+      "spacing": 0.02,
+      "_note": "4.22 m；中左街面，向柜台方向走。human_vest_v001（变体 C）10 帧 walk @0.10 s，原地循环无根位移"
     },
     "npc_boss": {
       "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\boss_v002\\boss_v002.glb",

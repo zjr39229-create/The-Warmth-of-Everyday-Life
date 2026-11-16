@@ -1,0 +1,18 @@
+{
+  "asset_check.json": "473dd75c9a8fdd635789699d8d8c3a2f734fb7541727836ab71489c7aedd5a85",
+  "blend_check.json": "0601c7b5efd1e240764ee8d146971763f9e926f416492be30bbee6ef2d46741f",
+  "bones.json": "39b1dd09adeb6753cd8e077d6ce7cfc46233bc77632433878fdc6c0e2c12524b",
+  "clips.json": "3cf86927d5947cf724b4a9b878ac61ac5d7c8f149ec8569712961f0b4d77f512",
+  "human_vest_v001.blend": "41c1d72ae5c58dbe9a3f668a074802e910d5feae8bff793303902564b5bedc14",
+  "human_vest_v001.glb": "9fbb40aae95d93bc5df05c74056b3bf8485e6fb1dfae1b41095e99125ca0148d",
+  "LICENSE.MakeHuman.CC0.md": "5f3ab0cf6f7ebe92efe4b83213131c617d308d164eeefd5da230373640b0c226",
+  "preview_idle.png": "03ee43942667ccc211307f5126bde5f0c3494d64a5b3294396e6fe43202d12e0",
+  "preview_idle_side.png": "1b87f74610fa60fa7492c8852ae6e6dbfb99d54f0790927625490cca75342730",
+  "preview_rest.png": "9a80c4c1bbbaf0be51942ba5496f3e061a5d21091fe7fd56bee42ef363981f9b",
+  "preview_walk.png": "7706993dc4e82e2242fd59f4e2479ed643a21cc537d7d2165e59001c27335d97",
+  "preview_walk_side.png": "efee05eb9fa2f09a88756a059c9f6eb0c81117eef16e89cff3c10882839249a6",
+  "README.md": "b7a4f8d46e13719ef1f2390924df9c2dd29d2a1add177455cc0f14122a8075dc",
+  "source.json": "237203c548868a1e9279919c35b15f6facb795aff9cd112360f84aafe0482f9d",
+  "stress_arms_60.png": "9bc6aa9e8882059766b8ce169aa3c98b9ab0170a74e019430de8f4a4adf66fb3",
+  "stress_leg_45.png": "e0572230ae95531e09af20c006d2ad0247d1eea3c151fedfa74ed33bedabdb47"
+}

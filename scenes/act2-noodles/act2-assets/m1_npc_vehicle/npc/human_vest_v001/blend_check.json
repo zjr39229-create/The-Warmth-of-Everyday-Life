@@ -1,0 +1,53 @@
+{
+  "rig_direct_append_rest_exact": true,
+  "rig_bone_names": [
+    "Root",
+    "Hips",
+    "Spine",
+    "Chest",
+    "Neck",
+    "Head",
+    "Shoulder.L",
+    "UpperArm.L",
+    "LowerArm.L",
+    "Hand.L",
+    "Shoulder.R",
+    "UpperArm.R",
+    "LowerArm.R",
+    "Hand.R",
+    "UpperLeg.L",
+    "LowerLeg.L",
+    "Foot.L",
+    "UpperLeg.R",
+    "LowerLeg.R",
+    "Foot.R"
+  ],
+  "rig_object_matrix_identity": true,
+  "mesh_object_matrix_identity": true,
+  "bone_pose_scale_max_error": 0,
+  "source_vertices": 9299,
+  "source_triangles": 18594,
+  "max_influences": 4,
+  "zero_weight_vertices": 0,
+  "area_min_m2": 1.759765666520252e-10,
+  "zero_area_triangles": 0,
+  "scene_objects": [
+    {
+      "name": "HumanVest",
+      "type": "MESH"
+    },
+    {
+      "name": "CapsuleRig",
+      "type": "ARMATURE"
+    }
+  ],
+  "hidden_objects": [],
+  "material_count": 1,
+  "color_attribute": [
+    "Col"
+  ],
+  "stress_poses": {
+    "arms": "60 degrees above horizontal T-pose on both sides",
+    "leg": "left hip flexion 45 degrees"
+  }
+}

@@ -1,0 +1,304 @@
+{
+  "_what": "human_vest_v001（变体 C）验收记录：结构 / 骨架 / 蒙皮 / 颜色 / 循环 / 动作幅度 / 落地 / 实机 lint",
+  "_how": "全部由本仓工具重算，不采信交付包自带的 asset_check.json；脚本见 .tmp/verify_vest.py、.tmp/measure_walk.py、.tmp/loop_check.py",
+  "asset": "act2-assets/m1_npc_vehicle/npc/human_vest_v001/human_vest_v001.glb",
+  "independent_check": {
+    "subject": "human_vest_v001.glb",
+    "reference": "human_tee_v001.glb",
+    "structure": {
+      "nodes": 22,
+      "meshes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "images": 0,
+      "textures": 0,
+      "skins": 1,
+      "animations": [
+        "idle",
+        "walk"
+      ],
+      "attributes": [
+        "COLOR_0",
+        "JOINTS_0",
+        "NORMAL",
+        "POSITION",
+        "WEIGHTS_0"
+      ],
+      "vertices": 10063,
+      "triangles": 18594,
+      "mode": 4
+    },
+    "rig": {
+      "joint_count": 20,
+      "names_identical": true,
+      "names": [
+        "Root",
+        "Hips",
+        "Spine",
+        "Chest",
+        "Neck",
+        "Head",
+        "Shoulder.L",
+        "UpperArm.L",
+        "LowerArm.L",
+        "Hand.L",
+        "Shoulder.R",
+        "UpperArm.R",
+        "LowerArm.R",
+        "Hand.R",
+        "UpperLeg.L",
+        "LowerLeg.L",
+        "Foot.L",
+        "UpperLeg.R",
+        "LowerLeg.R",
+        "Foot.R"
+      ],
+      "rest_max_abs_err_vs_tee": 0.0,
+      "rest_max_err_bone": "Root",
+      "parents_identical": true
+    },
+    "skin": {
+      "max_influences": 4,
+      "weightsum_max_err": 1.341104507446289e-07,
+      "zero_weight_vertices": 0,
+      "joint_index_max": 19
+    },
+    "colour": {
+      "mean_luma": 0.462673124291102,
+      "peak_luma": 0.5668848371099413,
+      "channel_peak": 0.6599984740978103,
+      "min": 0.1100022888532845
+    },
+    "clips": {
+      "idle": {
+        "duration_s": 3.0,
+        "frames": 12,
+        "height_range_m": [
+          1.694789,
+          1.69682
+        ],
+        "ground_range_m": [
+          -0.0,
+          0.0
+        ],
+        "motion_max_m": 0.030009,
+        "loop_endpoint_max_err_m": 0.0,
+        "loop_endpoint_bytes_equal": true,
+        "per_frame_motion_m": [
+          0.0,
+          0.01359,
+          0.02295,
+          0.02559,
+          0.02104,
+          0.01241,
+          0.00464,
+          0.01801,
+          0.02738,
+          0.03001,
+          0.02518,
+          0.01419
+        ]
+      },
+      "walk": {
+        "duration_s": 1.0,
+        "frames": 10,
+        "height_range_m": [
+          1.693036,
+          1.702
+        ],
+        "ground_range_m": [
+          -0.000269,
+          -0.0
+        ],
+        "motion_max_m": 0.288484,
+        "loop_endpoint_max_err_m": 0.0,
+        "loop_endpoint_bytes_equal": true,
+        "per_frame_motion_m": [
+          0.0,
+          0.08752,
+          0.1297,
+          0.19498,
+          0.2636,
+          0.28848,
+          0.25882,
+          0.24974,
+          0.20881,
+          0.11232
+        ]
+      }
+    },
+    "root": [
+      {
+        "clip": "idle",
+        "root_translation_span_m": 0.0
+      },
+      {
+        "clip": "walk",
+        "root_translation_span_m": 0.0
+      }
+    ],
+    "bbox_rest_m": {
+      "min": [
+        -0.27588,
+        -0.185349,
+        -0.0
+      ],
+      "max": [
+        0.275891,
+        0.130061,
+        1.696
+      ],
+      "size": [
+        0.551771,
+        0.31541,
+        1.696
+      ]
+    }
+  },
+  "motion_vs_existing": [
+    {
+      "variant": "A tee",
+      "clip": "idle",
+      "stride_m": 0.2100000166723428,
+      "step_m": 3.6161065072870535e-08,
+      "lift_m": 1.1661935361839681e-07,
+      "arm_swing_m": 0.04223741966936556,
+      "hip_bob_m": 0.0,
+      "hip_sway_m": 0.0,
+      "head_move_m": 0.041841334776218486
+    },
+    {
+      "variant": "A tee",
+      "clip": "walk",
+      "stride_m": 0.24999999275301021,
+      "step_m": 0.2499999927530102,
+      "lift_m": 0.04935338606808515,
+      "arm_swing_m": 0.23047595180683828,
+      "hip_bob_m": 0.00896412186531892,
+      "hip_sway_m": 0.017027024314977407,
+      "head_move_m": 0.017027024314977407
+    },
+    {
+      "variant": "C vest",
+      "clip": "idle",
+      "stride_m": 0.2100000166723428,
+      "step_m": 3.6161065072870535e-08,
+      "lift_m": 1.1661935361839681e-07,
+      "arm_swing_m": 0.04230700974512336,
+      "hip_bob_m": 0.0,
+      "hip_sway_m": 0.0,
+      "head_move_m": 0.041841334776218486
+    },
+    {
+      "variant": "C vest",
+      "clip": "walk",
+      "stride_m": 0.24999999275301021,
+      "step_m": 0.2499999927530102,
+      "lift_m": 0.04935338606808515,
+      "arm_swing_m": 0.2347283004545535,
+      "hip_bob_m": 0.00896412186531892,
+      "hip_sway_m": 0.017027024314977407,
+      "head_move_m": 0.017027024314977407
+    }
+  ],
+  "baked_instances": {
+    "npc_stand_02": {
+      "clip": "idle",
+      "frames": 12,
+      "frameSec": 0.25,
+      "spacing_m": 0.018,
+      "at": [
+        5.4,
+        0.9986,
+        1.3
+      ],
+      "yaw": 175.0,
+      "points_per_frame": [
+        5464,
+        5414,
+        5412,
+        5383,
+        5404,
+        5418,
+        5446,
+        5374,
+        5391,
+        5423,
+        5398,
+        5369
+      ],
+      "lint": {
+        "verdict": "PASS",
+        "height_m": 1.695,
+        "p50": 0.319,
+        "ratio": 0.708,
+        "clip95": 0.0
+      }
+    },
+    "npc_walk_02": {
+      "clip": "walk",
+      "frames": 10,
+      "frameSec": 0.1,
+      "spacing_m": 0.02,
+      "at": [
+        4.0,
+        0.7251,
+        3.4
+      ],
+      "yaw": 115.0,
+      "points_per_frame": [
+        4407,
+        4404,
+        4393,
+        4397,
+        4393,
+        4415,
+        4469,
+        4467,
+        4402,
+        4424
+      ],
+      "lint": {
+        "verdict": "PASS",
+        "p50": 0.313,
+        "ratio": 1.28,
+        "clip95": 0.0
+      }
+    }
+  },
+  "loop_check_bins": {
+    "npc_stand_02/idle": {
+      "step_median_mm": 6.6,
+      "step_max_mm": 8.1,
+      "wrap_mm": 8.64,
+      "verdict": "OK"
+    },
+    "npc_walk_02/walk": {
+      "step_median_mm": 9.52,
+      "step_max_mm": 18.39,
+      "wrap_mm": 18.54,
+      "verdict": "OK"
+    }
+  },
+  "silhouette_vs_A": {
+    "_band": "idle t=0, 局部 Z 1.30-1.43 m 的完整 X 跨度",
+    "human_tee_v001_m": 0.5436,
+    "human_vest_v001_m": 0.4492,
+    "delta_pct": -17.4,
+    "note": "同身高（1.696 m）、同骨架；变体 C 比 A 明显窄一圈。"
+  },
+  "region_luma_in_scene": {
+    "_how": "烘好的 bin（局部 Z 分带）亮度 p50，含 darken=0.9 之前的烘焙值",
+    "npc_stand_01/A 躯干": 0.409,
+    "npc_stand_02/C 躯干": 0.297,
+    "npc_stand_02/C 小腿(裸)": 0.397,
+    "npc_walk_02/C 躯干(不同位置)": 0.401,
+    "note": "同一资产在不同位置烘出 0.297 vs 0.401 —— local ambient 按位置生效，符合 M0 契约；背心比 A 的白 T 暗约 28%。"
+  },
+  "open_issues": [
+    "站位为技术验收位，最终构图由主创定（改 props.json 的 at / yaw 即可，无需重烘）",
+    "背心在实机偏深灰（比变体 A 的白 T 暗 28%）：预览图是 Blender 着色图，不代表 COLOR_0；若要浅色背心需调顶点色",
+    "第三只米凳 S02_B 仍空着；变体 C 没有 sit clip"
+  ],
+  "verdict": "PASS（结构/骨架/循环/落地/实机 lint 全部通过；仅站位与服装色为待定项）"
+}

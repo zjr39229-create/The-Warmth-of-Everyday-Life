@@ -1,0 +1,124 @@
+{
+  "id": "human_vest_v001",
+  "author": "MakeHuman Team; project adaptation by Codex",
+  "license": "CC0-1.0 (MakeHuman source graphical assets)",
+  "url": "https://github.com/makehumancommunity/makehuman",
+  "commit": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  "derived_from": [
+    "makehuman/data/3dobjs/base.obj",
+    "makehuman/data/targets/macrodetails/asian-male-young.target",
+    "makehuman/data/targets/macrodetails/universal-male-young-averagemuscle-averageweight.target",
+    "makehuman/data/rigs/default_weights.mhw",
+    "makehuman/data/rigs/default.mhskel"
+  ],
+  "modifications": "Official MakeHuman Asian adult male targets; mesh-only fit to unchanged capsule rig; sleeveless scoop-neck vest, shorts hem 70 mm above knee, bare simplified feet with integrated thin slide sandals; no inner covered skin; Data Transfer CapsuleMesh weights limited to 4 and normalized; idle/walk inherited motion contract.",
+  "triangles": 18594,
+  "vertices": 9299,
+  "palette_raw_linear_COLOR_0": {
+    "skin": [
+      0.66,
+      0.55,
+      0.46,
+      1
+    ],
+    "shirt": [
+      0.42,
+      0.47,
+      0.49,
+      1
+    ],
+    "pants": [
+      0.32,
+      0.34,
+      0.37,
+      1
+    ],
+    "shoes": [
+      0.19,
+      0.2,
+      0.21,
+      1
+    ],
+    "hair": [
+      0.13,
+      0.12,
+      0.11,
+      1
+    ]
+  },
+  "regions_loop_counts": {
+    "skin": 28680,
+    "shirt": 11400,
+    "pants": 10818,
+    "shoes": 2961,
+    "hair": 1923
+  },
+  "rig_source": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\m1_npc_vehicle\\npc\\capsule_rig_v001\\capsule_rig_v001.blend",
+  "clothing": {
+    "normal_offset_m": [
+      0.006999999382126691,
+      0.0070000012660799155
+    ],
+    "offset_vertices": 3856,
+    "construction": "Vest/shorts external surface +7 mm; covered skin omitted and seams welded; shoulders not inflated. Sandal sole and 55 mm broad strap integrated with bare foot, no separate skin shell."
+  },
+  "export_unit_scale_noise_canonicalized_samples": 1960,
+  "design_dimensions": {
+    "shorts_hem_z_m": 0.55,
+    "knee_joint_z_m": 0.48,
+    "shorts_hem_above_knee_m": 0.07,
+    "sole_target_thickness_m": 0.02,
+    "sandal_band_width_m": 0.055
+  },
+  "bbox_m": {
+    "min": [
+      -0.756705109829305,
+      -0.18534911183931438,
+      6.2812325995937615e-09
+    ],
+    "max": [
+      0.7567134544805683,
+      0.13022113269245217,
+      1.7000000476837158
+    ],
+    "size": [
+      1.5134185643098732,
+      0.3155702445317665,
+      1.7000000414024832
+    ]
+  },
+  "forward": "-Y",
+  "origin": "feet_ground_center",
+  "glb_vertices": 10063,
+  "weights": {
+    "method": "DATA_TRANSFER",
+    "source": "CapsuleMesh",
+    "mapping": "POLYINTERP_NEAREST",
+    "limit": 4,
+    "normalized": true,
+    "automatic_weights": false,
+    "local_refinement": "Vertices below 0.11 m assigned rigid Foot.L/R for flat planted sandals; shoulder width corrected in mesh using inverse linear blend transform, no bone rest edits."
+  },
+  "color_measured": {
+    "color_mean": 0.462673124291102,
+    "color_peak": 0.5668848371099413,
+    "channel_peak": 0.6599984740978103
+  },
+  "external_assets": [
+    {
+      "url": "https://github.com/makehumancommunity/makehuman",
+      "license": "CC0-1.0 (MakeHuman source graphical assets)",
+      "author": "MakeHuman Team",
+      "commit": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "modified": true,
+      "modifications": "Official MakeHuman Asian adult male targets; mesh-only fit to unchanged capsule rig; sleeveless scoop-neck vest, shorts hem 70 mm above knee, bare simplified feet with integrated thin slide sandals; no inner covered skin; Data Transfer CapsuleMesh weights limited to 4 and normalized; idle/walk inherited motion contract."
+    },
+    {
+      "url": "project-local:../capsule_rig_v001/capsule_rig_v001.blend",
+      "license": "User-supplied project reference; original rights unchanged",
+      "author": "Project capsule asset",
+      "modified": false,
+      "usage": "Append exact skeleton and transfer reference mesh weights"
+    }
+  ]
+}

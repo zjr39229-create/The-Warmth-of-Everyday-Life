@@ -1,0 +1,267 @@
+{
+  "triangles": 18594,
+  "vertices": 10063,
+  "height_rest_m": 1.7000000414024832,
+  "ground_rest_m": 6.281232743126037e-09,
+  "color_mean": 0.462673124291102,
+  "color_peak": 0.5668848371099413,
+  "channel_peak": 0.6599984740978103,
+  "meshes": 1,
+  "primitives": 1,
+  "materials": 1,
+  "images": 0,
+  "textures": 0,
+  "joint_count": 20,
+  "weights_sum_max_error": 1.1920928955078125e-07,
+  "zero_weight_vertices": 0,
+  "max_influences": 4,
+  "bone_rest_max_error": 3.337860099428269e-08,
+  "clips": {
+    "idle": {
+      "duration_s": 3.0,
+      "endpoint_bytes_equal": true,
+      "endpoint_max_error_m": 0.0,
+      "height_range_m": [
+        1.694789293676277,
+        1.696820472307739
+      ],
+      "ground_range_m": [
+        -1.562966239117758e-07,
+        -3.467768895496031e-08
+      ],
+      "motion_max_m": 0.03847186932444353,
+      "scale_max_error": 0.0,
+      "sample_count": 12,
+      "frameSec": 0.25,
+      "sample_times_s": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
+      "project_glb_pose_endpoint_bytes_equal": true,
+      "initial_sampling_count": 5464,
+      "points_by_spacing": {
+        "0.018": [
+          5466,
+          5412,
+          5413,
+          5381,
+          5404,
+          5413,
+          5448,
+          5376,
+          5389,
+          5425,
+          5399,
+          5369
+        ],
+        "0.028": [
+          2194,
+          2188,
+          2191,
+          2212,
+          2191,
+          2189,
+          2191,
+          2201,
+          2188,
+          2191,
+          2190,
+          2202
+        ]
+      },
+      "root_displacement_m": 0.0
+    },
+    "walk": {
+      "duration_s": 1.0,
+      "endpoint_bytes_equal": true,
+      "endpoint_max_error_m": 0.0,
+      "height_range_m": [
+        1.6931635052216583,
+        1.702000160349982
+      ],
+      "ground_range_m": [
+        -0.0002687160685572456,
+        -1.3841479505073424e-07
+      ],
+      "motion_max_m": 0.2907206060279493,
+      "scale_max_error": 0.0,
+      "sample_count": 10,
+      "frameSec": 0.1,
+      "sample_times_s": [
+        0.0,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        0.9
+      ],
+      "project_glb_pose_endpoint_bytes_equal": true,
+      "initial_sampling_count": 5434,
+      "points_by_spacing": {
+        "0.018": [
+          5431,
+          5497,
+          5470,
+          5470,
+          5503,
+          5463,
+          5462,
+          5468,
+          5471,
+          5442
+        ],
+        "0.028": [
+          2231,
+          2211,
+          2269,
+          2219,
+          2213,
+          2224,
+          2250,
+          2222,
+          2238,
+          2240
+        ]
+      },
+      "root_displacement_m": 0.0
+    }
+  },
+  "posed_shoulder_width_m": 0.4492298050988699,
+  "glb_rest_bone_max_error_m": 7.798661902404654e-08,
+  "attributes": [
+    "POSITION",
+    "NORMAL",
+    "COLOR_0",
+    "JOINTS_0",
+    "WEIGHTS_0"
+  ],
+  "blender_source_check": {
+    "rig_direct_append_rest_exact": true,
+    "rig_bone_names": [
+      "Root",
+      "Hips",
+      "Spine",
+      "Chest",
+      "Neck",
+      "Head",
+      "Shoulder.L",
+      "UpperArm.L",
+      "LowerArm.L",
+      "Hand.L",
+      "Shoulder.R",
+      "UpperArm.R",
+      "LowerArm.R",
+      "Hand.R",
+      "UpperLeg.L",
+      "LowerLeg.L",
+      "Foot.L",
+      "UpperLeg.R",
+      "LowerLeg.R",
+      "Foot.R"
+    ],
+    "rig_object_matrix_identity": true,
+    "mesh_object_matrix_identity": true,
+    "bone_pose_scale_max_error": 0,
+    "source_vertices": 9299,
+    "source_triangles": 18594,
+    "max_influences": 4,
+    "zero_weight_vertices": 0,
+    "area_min_m2": 1.759765666520252e-10,
+    "zero_area_triangles": 0,
+    "scene_objects": [
+      {
+        "name": "HumanVest",
+        "type": "MESH"
+      },
+      {
+        "name": "CapsuleRig",
+        "type": "ARMATURE"
+      }
+    ],
+    "hidden_objects": [],
+    "material_count": 1,
+    "color_attribute": [
+      "Col"
+    ],
+    "stress_poses": {
+      "arms": "60 degrees above horizontal T-pose on both sides",
+      "leg": "left hip flexion 45 degrees"
+    }
+  },
+  "bbox_rest_m": {
+    "min": [
+      -0.756705109829305,
+      -0.18534911183931438,
+      6.2812325995937615e-09
+    ],
+    "max": [
+      0.7567134544805683,
+      0.13022113269245217,
+      1.7000000476837158
+    ],
+    "size": [
+      1.5134185643098732,
+      0.3155702445317665,
+      1.7000000414024832
+    ]
+  },
+  "shoulder_measurement": "idle t=0, Blender Z 1.30–1.43 m band; entire horizontal X extent, including proximal upper arms",
+  "color_measurement": "Mean over exported COLOR_0 vertices, normalized raw linear RGB; luminance = 0.2126 R + 0.7152 G + 0.0722 B. Color seam vertices counted as exported.",
+  "visual_review": {
+    "reviewed": true,
+    "images": [
+      "preview_rest.png",
+      "preview_idle.png",
+      "preview_idle_side.png",
+      "preview_walk_side.png",
+      "stress_arms_60.png",
+      "stress_leg_45.png"
+    ],
+    "result": "抽查图中未见肩髋撕裂或衣物穿出。保留低模关节压缩；不代表全场景验收。",
+    "idle_times_s": [
+      0,
+      0.75,
+      1.5
+    ],
+    "walk_times_s": [
+      0,
+      0.3,
+      0.6
+    ]
+  },
+  "scope": "资产结构、原骨架对照、两条循环端点、规定采样时间、18/28 mm 点数和预览检查；未执行全场景烘光或运行时 asset_lint。",
+  "checks": {
+    "geometry_budget": true,
+    "height_ground": true,
+    "shoulder_width": true,
+    "one_mesh_primitive_material": true,
+    "no_textures": true,
+    "skin_color_attributes": true,
+    "original_twenty_bones": true,
+    "weights": true,
+    "color": true,
+    "transform": true,
+    "unit_bone_scale": true,
+    "clips": true,
+    "byte_exact_loops": true,
+    "root_stationary": true,
+    "idle_motion": true,
+    "foot_ground": true,
+    "no_zero_area_faces": true
+  },
+  "structural_checks_pass": true
+}
