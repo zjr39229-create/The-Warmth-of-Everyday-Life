@@ -685,6 +685,9 @@ async function boot() {
   }
   // 调试/出图：?pitch=-20&yaw=50.6 直接定机位（A8 截图工具的基础）
   if (QS.has('pitch')) lookPitch = (+QS.get('pitch')) * DEG;
+  // 出图：?fov=N 真正改渲染 FOV。以前只改了 CONFIG.fov（灵敏度用），没接到 view.fov，
+  // 所以 ?fov 一直是假参数；出俯视图时投影全错，2026-11-16 修。
+  if (QS.has('fov')) FOV_OVERRIDE = +QS.get('fov');
   if (QS.has('yaw')) view.yaw = (+QS.get('yaw')) * Math.PI / 180;
   if (QS.has('sens')) CONFIG.look.sens = +QS.get('sens');   // 鼠标灵敏度，调手感用
   if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
