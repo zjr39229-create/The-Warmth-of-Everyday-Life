@@ -111,7 +111,6 @@
     },
     {
       "id": "npc_stand_01",
-      "bin": "./data/npc/npc_stand_01.bin",
       "space": "local",
       "at": [
         6.2,
@@ -120,13 +119,32 @@
       ],
       "yaw": 190.0,
       "dotPx": 9,
-      "note": "小笼包柜台前",
+      "note": "小笼包柜台前；human_tee_v001 idle 12 帧 @0.25s（18mm 采样，约 5.7k 点/帧）",
       "darken": 0.82,
-      "role": "npc"
+      "role": "npc",
+      "clips": {
+        "idle": {
+          "frameSec": 0.25,
+          "loop": true,
+          "bins": [
+            "./data/npc/npc_stand_01_f00.bin",
+            "./data/npc/npc_stand_01_f01.bin",
+            "./data/npc/npc_stand_01_f02.bin",
+            "./data/npc/npc_stand_01_f03.bin",
+            "./data/npc/npc_stand_01_f04.bin",
+            "./data/npc/npc_stand_01_f05.bin",
+            "./data/npc/npc_stand_01_f06.bin",
+            "./data/npc/npc_stand_01_f07.bin",
+            "./data/npc/npc_stand_01_f08.bin",
+            "./data/npc/npc_stand_01_f09.bin",
+            "./data/npc/npc_stand_01_f10.bin",
+            "./data/npc/npc_stand_01_f11.bin"
+          ]
+        }
+      }
     },
     {
       "id": "npc_walk_01",
-      "bin": "./data/npc/npc_walk_01.bin",
       "space": "local",
       "at": [
         2.2,
@@ -135,9 +153,28 @@
       ],
       "yaw": 0.0,
       "dotPx": 9,
-      "note": "街上走，A/B 两帧每 0.5s 交替（同一原点）",
+      "note": "街上走；human_tee_v001 walk 10 帧 @0.10s（原地，无根位移）",
       "darken": 0.82,
-      "role": "npc_street"
+      "role": "npc_street",
+      "clips": {
+        "walk": {
+          "frameSec": 0.1,
+          "loop": true,
+          "bins": [
+            "./data/npc/npc_walk_01_f00.bin",
+            "./data/npc/npc_walk_01_f01.bin",
+            "./data/npc/npc_walk_01_f02.bin",
+            "./data/npc/npc_walk_01_f03.bin",
+            "./data/npc/npc_walk_01_f04.bin",
+            "./data/npc/npc_walk_01_f05.bin",
+            "./data/npc/npc_walk_01_f06.bin",
+            "./data/npc/npc_walk_01_f07.bin",
+            "./data/npc/npc_walk_01_f08.bin",
+            "./data/npc/npc_walk_01_f09.bin"
+          ]
+        }
+      },
+      "lintRole": "npc_street"
     },
     {
       "id": "npc_stand_02",

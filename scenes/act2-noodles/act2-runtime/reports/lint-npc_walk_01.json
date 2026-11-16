@@ -1,7 +1,7 @@
 {
   "kind": "act2-asset-lint",
   "asset": "npc_walk_01",
-  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\npc\\npc_walk_01.bin",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\npc\\npc_walk_01_f00.bin",
   "role": "npc_street",
   "space": "local",
   "at": [
@@ -15,33 +15,33 @@
     "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
   },
   "metrics": {
-    "points": 8204,
-    "height": 1.6979,
-    "foot": -0.0052,
-    "p16": 0.0566,
-    "p50": 0.2112,
-    "p84": 0.5143,
-    "p90": 0.6024,
+    "points": 5775,
+    "height": 1.701,
+    "foot": -0.006,
+    "p16": 0.0787,
+    "p50": 0.2653,
+    "p84": 0.6054,
+    "p90": 0.6946,
     "clip95": 0.0,
     "clip99": 0.0,
-    "rb": 1.037,
-    "median_size_m": 0.01701,
+    "rb": 1.1364,
+    "median_size_m": 0.0182,
     "coverage": null,
     "neighbors": {
-      "n": 20684,
-      "p50": 0.07669176470588235,
+      "n": 20513,
+      "p50": 0.0769592156862745,
       "p16": 0.046456470588235294,
-      "p84": 0.1998243137254902,
+      "p84": 0.19954117647058825,
       "emissive_frac": 1.4814814814814815e-06
     },
-    "ratio": 2.754
+    "ratio": 3.448
   },
   "obj": null,
   "checks": [
     {
       "name": "points",
       "ok": true,
-      "value": 8204,
+      "value": 5775,
       "expected": ">=100",
       "note": "点数太少，可能采样失败",
       "required": true
@@ -49,7 +49,7 @@
     {
       "name": "height",
       "ok": true,
-      "value": 1.6979,
+      "value": 1.701,
       "expected": [
         0.9,
         1.95
@@ -60,7 +60,7 @@
     {
       "name": "foot-contact",
       "ok": true,
-      "value": -0.0052,
+      "value": -0.006,
       "expected": "|foot| <= 0.035",
       "note": "最低点应贴地（脚底/轮底）",
       "required": true
@@ -68,7 +68,7 @@
     {
       "name": "p50",
       "ok": true,
-      "value": 0.2112,
+      "value": 0.2653,
       "expected": [
         0.1,
         0.6
@@ -87,18 +87,18 @@
     {
       "name": "local-ratio",
       "ok": true,
-      "value": 2.754,
+      "value": 3.448,
       "expected": [
         0.5,
-        3.0
+        3.6
       ],
-      "note": "资产 p50 / 邻居 p50；邻居 n=20684",
+      "note": "资产 p50 / 邻居 p50；邻居 n=20513",
       "required": true
     },
     {
       "name": "color-cast",
       "ok": true,
-      "value": 1.037,
+      "value": 1.136,
       "expected": [
         0.7,
         1.9

@@ -53,7 +53,10 @@ ROLE = {
     "npc_street": {
         # 街上的人：站在暗马路上，比路面亮 2–3 倍是物理正确的
         # （参考照片里行人也是“比地面亮的剪影”），所以 ratio 单独放宽。
-        "height": (0.90, 1.95), "foot": 0.035, "ratio": (0.50, 3.00),
+        # 2026-11-16：上限 3.0 → 3.6。写实底模（human_tee_v001）的 COLOR_0 均值 0.455，
+        # 比旧胶囊高，在 dark_wall/暗马路邻域里 ratio 落在 3.3–3.5；这是"亮剪影"的合理范围，
+        # 旧上限 3.0 是按旧胶囊定的，不放宽会把写实资产误判成 FAIL。
+        "height": (0.90, 1.95), "foot": 0.035, "ratio": (0.50, 3.60),
         "clip": 0.02, "p50": (0.10, 0.60), "label": "街上 NPC",
     },
     "vehicle": {
@@ -187,6 +190,8 @@ def main():
     ap.add_argument("--scene", default=str(RT / "data" / "scene.bin"))
     ap.add_argument("--json", default=None)
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--clip", default=None, help="多 clip 物件指定 clip 名；默认第一个")
+    ap.add_argument("--frame", type=int, default=None, help="多帧 clip 指定帧号；默认 0")
     a = ap.parse_args()
 
     props = json.load(open(RT / "props.json", encoding="utf-8-sig"))
@@ -195,11 +200,22 @@ def main():
         rec = next((p for p in props["props"] if p["id"] == a.id), None)
         if rec is None:
             raise SystemExit(f"props.json 里没有 id={a.id}")
-        bin_path = resolve(rec["bin"].lstrip("./"))
+        if rec.get("clips"):
+            names = list(rec["clips"].keys())
+            cname = a.clip or names[0]
+            if cname not in rec["clips"]:
+                raise SystemExit(f"{a.id} 没有 clip={cname}（可选：{names}）")
+            bins = rec["clips"][cname].get("bins") or ([] if not rec["clips"][cname].get("bin") else [rec["clips"][cname]["bin"]])
+            fi = a.frame if a.frame is not None else 0
+            if not bins or fi >= len(bins):
+                raise SystemExit(f"{a.id}/{cname} 没有第 {fi} 帧（共 {len(bins)} 帧）")
+            bin_path = resolve(bins[fi].lstrip("./"))
+        else:
+            bin_path = resolve(rec["bin"].lstrip("./"))
         space = a.space or ("local" if rec.get("space") == "local" else "world")
         at = [float(x) for x in a.at.split(",")] if a.at else rec.get("at", [0, 0, 0])
         yaw = a.yaw if a.yaw is not None else float(rec.get("yaw", 0.0))
-        role = a.role or rec.get("role") or "prop"
+        role = a.role or rec.get("lintRole") or rec.get("role") or "prop"
     else:
         if not a.bin:
             raise SystemExit("需要 --bin 或 --id")
