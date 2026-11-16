@@ -32,9 +32,24 @@
       "_note": "3.75 m；坐凳玩手机，L00≈0.25"
     },
     "npc_stand_01": {
-      "obj": "../act2-assets/npc/obj/npc_stand.obj",
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_tee_v001\\human_tee_v001.glb",
+      "clip": "idle",
+      "frames": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
       "spacing": 0.018,
-      "_note": "4.13 m；小笼包柜台前，L00≈0.75（全场最亮）—— 旧 bin 在这里 clip95 就到 12.6%，只是被运行时 darken 掩盖"
+      "_note": "4.13 m；小笼包柜台前。human_tee_v001（写实变体 A），12 帧 idle @0.25 s"
     },
     "npc_stand_02": {
       "obj": "../act2-assets/npc/obj/npc_stand.obj",
@@ -42,9 +57,22 @@
       "_note": "6.45 m；远处摊位旁，L00≈0.65"
     },
     "npc_walk_01": {
-      "obj": "../act2-assets/npc/obj/npc_walkA.obj",
-      "spacing": 0.017,
-      "_note": "3.98 m；暗马路 L00≈0.16"
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_tee_v001\\human_tee_v001.glb",
+      "clip": "walk",
+      "frames": [
+        0.0,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        0.9
+      ],
+      "spacing": 0.018,
+      "_note": "3.98 m；暗马路。human_tee_v001（写实变体 A），10 帧 walk @0.10 s"
     },
     "npc_walk_02": {
       "obj": "../act2-assets/npc/obj/npc_walkB.obj",
