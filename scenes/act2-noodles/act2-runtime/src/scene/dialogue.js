@@ -11,6 +11,7 @@ export class DialogueLabel {
     this.host = document.getElementById('dlgstack');
     this.lines = [];
     this.seq = 0;
+    this.pending = [];              // say() 的多行排队：[{text, world, at}]
     window.__dialogueLog = window.__dialogueLog || [];
   }
 
@@ -39,12 +40,35 @@ export class DialogueLabel {
     return line;
   }
 
+  /** 一条或多条台词。gapMs>0 时按时间先后逐条出（一行说完了再说下一行），
+   *  而不是一次全叠在同一个锚点上。 */
+  say(lines, world, now, gapMs = 0) {
+    const list = (typeof lines === 'string') ? [lines] : (lines || []);
+    if (!list.length) return;
+    if (gapMs <= 0 || list.length === 1) {
+      for (const t of list) if (t) this.add(t, world, now);
+      return;
+    }
+    let at = now;
+    for (const t of list) {
+      if (!t) continue;
+      this.pending.push({ text: t, world: world.clone(), at });
+      at += gapMs;
+    }
+  }
+
   hide() {
     for (const l of this.lines) l.el.remove();
     this.lines = [];
+    this.pending = [];
   }
 
   update(now, view) {
+    // 多行排队：到点的先出队
+    while (this.pending.length && now >= this.pending[0].at) {
+      const p = this.pending.shift();
+      this.add(p.text, p.world, now);
+    }
     if (!this.lines.length) return;
     const { fwd, right, up } = view.basis();
     const focal = (innerHeight * 0.5) / Math.tan(view.fov * Math.PI / 360);

@@ -151,6 +151,19 @@ def scale_obj(src, out, k):
     return out
 
 
+def resolve_role(entry, prop, cut):
+    """lint 的 role 优先级：entry.role > props.lintRole > props.role > 自动推断。
+
+    单一真相：摆位表 props.json 里写 lintRole 或 role，这里不再按 id 猜。
+    被 cutBelow 切过、却仍标成 npc 的，自动退成 npc_upper
+    —— 身高和"脚接地"两条对截断后的资产不成立。
+    """
+    role = entry.get("role") or (prop or {}).get("lintRole") or (prop or {}).get("role") or "npc"
+    if cut > 0 and role == "npc":
+        role = "npc_upper"
+    return role
+
+
 def bake_one(iid, entry, prop, cfg, tmp_dir, apply, force):
     at = ",".join(str(x) for x in prop["at"])
     yaw = float(prop.get("yaw", 0.0))
@@ -228,7 +241,7 @@ def bake_one(iid, entry, prop, cfg, tmp_dir, apply, force):
             print(f"    cutBelow {cut:.2f} m -> {len(keep)} pts（原 {len(a)}）")
 
         lint = tmp_dir / f"{name}.lint.json"
-        role = "npc_upper" if float(entry.get("cutBelow") or 0.0) > 0 else "npc"
+        role = resolve_role(entry, prop, float(entry.get("cutBelow") or 0.0))
         rc = run([sys.executable, str(HERE / "asset_lint.py"),
                   "--bin", str(bin_path), "--role", role,
                   "--at", at, "--yaw", str(yaw), "--spacing", str(spacing),

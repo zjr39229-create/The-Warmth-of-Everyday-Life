@@ -1,7 +1,14 @@
 // 摆位系统：props.json → 场景对象。
 // 加一件东西 = 加一条 json + 一个 .bin，不改代码。
+//
+// schemaVersion 2（2026-11-16）：一条 props 可以声明多段动画 clip。
+//   "clips": { "cook": { "bins": [...], "frameSec": 0.25, "loop": true },
+//              "look_up": { "bins": [...], "frameSec": 0.125, "loop": false } }
+// 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
 import { makePointMaterial } from '../gfx/materials.js';
+
+export const SCHEMA_VERSION = 2;
 
 export function geometryFromBin(buf) {
   const n = Math.floor(buf.byteLength / 16);
@@ -143,9 +150,41 @@ export function basisFromYaw(yawDeg, UP) {
   return { r, f };
 }
 
+/** 把一条 props 归一化成 clip 规格数组。
+ *  新写法：clips: { name: { bins, frameSec, loop, onEnd, fadeSec } }
+ *  旧写法：bin / bins + frameSec  →  clips.default（loop=true）
+ *  fadeSec 目前保留字段（硬切实现），>0 时只打印一次警告，不改变行为。
+ */
+export function clipSpecs(pr) {
+  const out = [];
+  if (pr.clips && typeof pr.clips === 'object') {
+    for (const [name, c] of Object.entries(pr.clips)) {
+      const bins = c.bins || (c.bin ? [c.bin] : []);
+      if (!bins.length) continue;
+      out.push({
+        name,
+        bins,
+        frameSec: c.frameSec ?? pr.frameSec ?? 0.5,
+        loop: c.loop !== false,
+        onEnd: c.onEnd ?? null,
+        fadeSec: c.fadeSec ?? 0,
+      });
+    }
+    if (out.length) return out;
+  }
+  const bins = pr.bins && pr.bins.length ? pr.bins : (pr.bin ? [pr.bin] : []);
+  if (!bins.length) return out;
+  out.push({ name: 'default', bins, frameSec: pr.frameSec ?? 0.5, loop: true, onEnd: null, fadeSec: 0 });
+  return out;
+}
+
 export class Layout {
-  constructor(stage, up) {
+  /** @param {(name:string, payload?:any)=>void} [emit] 事件出口（clip:end 等）；不传则静默 */
+  constructor(stage, up, emit) {
     this.stage = stage; this.up = up; this.items = []; this.data = null;
+    this.emit = typeof emit === 'function' ? emit : () => {};
+    this.schemaVersion = 1;
+    this.clarity = 1;
     // ?hide= 的名单。必须集中记在这里：applyClarity() 会按剧情通道重算每个
     // 物件的 visible，更新帧也会按帧号重算，任何"直接改 pts.visible"的隐藏
     // 都会被它们覆盖掉（2026-11-16 调试时踩过：hide 掉的物件又亮了）。
@@ -156,6 +195,7 @@ export class Layout {
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`${url} ${res.status}`);
     this.data = await res.json();
+    this.schemaVersion = Number(this.data.schemaVersion) || 1;
     // 街景点云（135 万点）—— props.json 里的 "scene" 字段。
     // 之前重构时漏了这一段，导致面条像浮在虚空里。
     if (this.data.scene) {
@@ -169,70 +209,138 @@ export class Layout {
   }
 
   async add(pr) {
-    // 走路 NPC：bins 数组 + frameSec，逐帧只显示一帧（同一 at/yaw/原点，不会跳位置）
-    const bins = pr.bins && pr.bins.length ? pr.bins : [pr.bin];
-    const recs = [];
-    let rec0 = null;
-    for (let fi = 0; fi < bins.length; fi++) {
-      const res = await fetch(bins[fi], { cache: 'no-store' });
-      if (!res.ok) throw new Error(`${bins[fi]} ${res.status}`);
-      const g = geometryFromBin(await res.arrayBuffer());
-      // 点云整体压暗（NPC 退进环境；不依赖场景调色）
-      if (pr.darken) {
-        const pk = g.getAttribute('aPacked');
-        const a = pk.array;
-        for (let i = 0; i < a.length; i += 4) {
-          a[i] = Math.round(a[i] * pr.darken);
-          a[i + 1] = Math.round(a[i + 1] * pr.darken);
-          a[i + 2] = Math.round(a[i + 2] * pr.darken);
+    const specs = clipSpecs(pr);
+    if (!specs.length) return null;
+
+    let owner = null;
+    for (const spec of specs) {
+      if (spec.fadeSec > 0) {
+        console.warn(`[layout] ${pr.id}/${spec.name}: fadeSec=${spec.fadeSec} 尚未实现，按硬切处理`);
+      }
+      const frames = [];
+      for (let fi = 0; fi < spec.bins.length; fi++) {
+        const res = await fetch(spec.bins[fi], { cache: 'no-store' });
+        if (!res.ok) throw new Error(`${spec.bins[fi]} ${res.status}`);
+        const g = geometryFromBin(await res.arrayBuffer());
+        // 点云整体压暗（NPC 退进环境；不依赖场景调色）
+        if (pr.darken) {
+          const pk = g.getAttribute('aPacked');
+          const a = pk.array;
+          for (let i = 0; i < a.length; i += 4) {
+            a[i] = Math.round(a[i] * pr.darken);
+            a[i + 1] = Math.round(a[i + 1] * pr.darken);
+            a[i + 2] = Math.round(a[i + 2] * pr.darken);
+          }
+          pk.needsUpdate = true;
         }
-        pk.needsUpdate = true;
+        const m = makePointMaterial();
+        if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
+        if (pr.space === 'local') {
+          const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
+          m.uniforms.uBasis.value.set(r.x, -f.x, this.up.x,
+                                      r.y, -f.y, this.up.y,
+                                      r.z, -f.z, this.up.z);
+          m.uniforms.uOrigin.value.set(pr.at[0], pr.at[1], pr.at[2]);
+        }
+        const pts = new THREE.Points(g, m);
+        pts.visible = false;          // 显隐统一交给 updateFrames / applyClarity
+        pts.userData = {
+          id: pr.id,
+          dotPx: pr.dotPx ?? 9,
+          dotRatio: pr.dotRatio ?? 0,
+          drift: pr.drift ?? 0,   // 道具默认不漂移（场景呼吸由 channels.drift 控制）
+          fade: 1,
+          role: pr.kind || 'prop',
+        };
+        this.stage.add(pts, pts.userData.role);
+        const rec = { pr, pts, mat: m, frameIndex: fi, clip: spec.name, frameCount: spec.bins.length };
+        this.items.push(rec);
+        frames.push(rec);
       }
-      const m = makePointMaterial();
-      if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
-      if (pr.space === 'local') {
-        const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
-        m.uniforms.uBasis.value.set(r.x, -f.x, this.up.x,
-                                    r.y, -f.y, this.up.y,
-                                    r.z, -f.z, this.up.z);
-        m.uniforms.uOrigin.value.set(pr.at[0], pr.at[1], pr.at[2]);
-      }
-      const pts = new THREE.Points(g, m);
-      pts.visible = fi === 0 && pr.visible !== false;
-      pts.userData = {
-        id: pr.id,
-        dotPx: pr.dotPx ?? 9,
-        dotRatio: pr.dotRatio ?? 0,
-        drift: pr.drift ?? 0,   // 道具默认不漂移（场景呼吸由 channels.drift 控制）
-        fade: 1,
-        role: pr.kind || 'prop',
+      const clip = {
+        name: spec.name, frameSec: spec.frameSec, loop: spec.loop,
+        onEnd: spec.onEnd, frames, idx: 0, acc: 0, last: undefined, done: false,
       };
-      this.stage.add(pts, pts.userData.role);
-      const rec = { pr, pts, mat: m, frameIndex: fi };
-      this.items.push(rec);
-      recs.push(rec);
-      if (fi === 0) rec0 = rec;
+      if (!owner) {
+        owner = frames[0];
+        owner.clips = {};
+        owner.clipNames = [];
+      }
+      owner.clips[spec.name] = clip;
+      owner.clipNames.push(spec.name);
     }
-    rec0.frames = recs;
-    rec0.frameSec = pr.frameSec ?? 0.5;
-    rec0._lastSwitch = 0;
-    rec0._frameIdx = 0;
-    return rec0;
+    owner.activeClip = specs[0].name;
+    return owner;
   }
 
-  /** 走路 NPC 的 A/B 帧切换（每 frameSec 只留一帧可见） */
+  /** 逐帧推进所有多帧物件；同时负责它们的可见性（applyClarity 不再碰它们）。
+   *  loop=false 的 clip 播到末帧停住，并 emit('clip:end', {id, clip}) 一次。
+   *  时间用 wall clock（nowMs）而不是 dt 累加，所以切 clip / 挂起后不会漂。
+   */
   updateFrames(nowMs) {
     const now = nowMs / 1000;
+    const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
-      if (!it.frames || it.frames.length < 2) continue;
-      if (it.pr.visible === false) continue;              // 剧情/配置关掉的，别按帧点亮
-      if (this.hidden.has(it.pr && it.pr.id)) continue;   // 调试隐藏优先，别再点亮
-      const idx = Math.floor(now / it.frameSec) % it.frames.length;
-      if (idx !== it._frameIdx) {
-        it._frameIdx = idx;
-        for (let i = 0; i < it.frames.length; i++) it.frames[i].pts.visible = (i === idx);
+      if (!it.clips) continue;                       // 只有 owner 带 clips
+      const clip = it.clips[it.activeClip];
+      if (!clip || !clip.frames.length) continue;
+      const n = clip.frames.length;
+
+      if (clip.last === undefined || !advance) clip.last = now;
+      const dt = advance ? Math.max(0, now - clip.last) : 0;
+      clip.last = now;
+
+      if (advance && n > 1 && clip.frameSec > 0) {
+        clip.acc += dt;
+        if (clip.acc >= clip.frameSec) {
+          const steps = Math.floor(clip.acc / clip.frameSec);
+          clip.acc -= steps * clip.frameSec;
+          if (clip.loop) {
+            clip.idx = (clip.idx + steps) % n;
+          } else {
+            const next = Math.min(n - 1, clip.idx + steps);
+            if (next !== clip.idx) clip.idx = next;
+            if (clip.idx === n - 1 && !clip.done) {
+              clip.done = true;
+              this.emit('clip:end', { id: it.pr.id, clip: clip.name });
+            }
+          }
+        }
+      }
+
+      const th = it.pr.visibleFromClarity ?? 0;
+      const ownerVisible =
+        it.pr.visible !== false &&
+        !this.hidden.has(it.pr.id) &&
+        this.clarity + 1e-6 >= th;
+
+      for (let i = 0; i < n; i++) clip.frames[i].pts.visible = ownerVisible && (i === clip.idx);
+      for (const [name, c] of Object.entries(it.clips)) {
+        if (name === it.activeClip) continue;
+        for (const f of c.frames) f.pts.visible = false;
       }
     }
+  }
+
+  /** 切 clip。restart=true 时从头播（即使已经是当前 clip）。 */
+  playClip(id, name, opts = {}) {
+    const it = this.getRec(id);
+    if (!it || !it.clips || !it.clips[name]) {
+      console.warn(`[layout] playClip: ${id} 没有 clip "${name}"`);
+      return false;
+    }
+    if (it.activeClip === name && !opts.restart) return true;
+    const clip = it.clips[name];
+    clip.idx = 0; clip.acc = 0; clip.last = undefined; clip.done = false;
+    it.activeClip = name;
+    return true;
+  }
+
+  /** 查询 clip 是否已播完（单次 clip 用）。 */
+  clipDone(id, name) {
+    const it = this.getRec(id);
+    const clip = it && it.clips && it.clips[name || it.activeClip];
+    return !!(clip && clip.done);
   }
 
   get(id) { const it = this.items.find(x => x.pr.id === id); return it && it.pts; }
@@ -250,9 +358,21 @@ export class Layout {
   }
 
   // 世界打开：按 visibleFromClarity 出现/消失。以后加新通道就在这里加。
+  // 多帧物件（带 clips 的 owner 及其帧）交给 updateFrames，这里跳过。
   applyClarity(c) {
+    this.clarity = c;
     for (const it of this.items) {
       if (!it.pts) continue;
+      if (it.clips) {
+        // owner：立即按 clarity 决定显隐（不等下一帧 updateFrames），帧号仍由它推进
+        const vis = it.pr.visible !== false
+          && !this.hidden.has(it.pr.id)
+          && c + 1e-6 >= (it.pr.visibleFromClarity ?? 0);
+        for (const cl of Object.values(it.clips)) for (const f of cl.frames) f.pts.visible = false;
+        const clip = it.clips[it.activeClip];
+        if (clip && clip.frames[clip.idx]) clip.frames[clip.idx].pts.visible = vis;
+        continue;
+      }
       if (it.pr.visible === false) continue;      // 显隐交给剧情状态机（C 的手机）
       if (this.hidden.has(it.pr && it.pr.id)) { it.pts.visible = false; continue; }  // ?hide 优先
       const th = it.pr.visibleFromClarity ?? 0;

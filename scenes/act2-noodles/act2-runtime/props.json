@@ -1,5 +1,6 @@
 {
-  "_comment": "第二幕摆位表。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。",
+  "schemaVersion": 2,
+  "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
     {
@@ -242,22 +243,29 @@
       "yaw": 145.0,
       "dotPx": 9,
       "role": "npc",
-      "note": "老板：灶台后，cook 循环（boss_v002.glb）",
-      "frameSec": 0.25,
-      "bins": [
-        "./data/npc/npc_boss_f00.bin",
-        "./data/npc/npc_boss_f01.bin",
-        "./data/npc/npc_boss_f02.bin",
-        "./data/npc/npc_boss_f03.bin",
-        "./data/npc/npc_boss_f04.bin",
-        "./data/npc/npc_boss_f05.bin",
-        "./data/npc/npc_boss_f06.bin",
-        "./data/npc/npc_boss_f07.bin",
-        "./data/npc/npc_boss_f08.bin",
-        "./data/npc/npc_boss_f09.bin",
-        "./data/npc/npc_boss_f10.bin",
-        "./data/npc/npc_boss_f11.bin"
-      ]
+      "lintRole": "npc_upper",
+      "note": "老板：灶台后，clip=cook 循环（boss_v002.glb）。lintRole=npc_upper 因为下半身被柜台切掉（cutBelow 1.12）。",
+      "clips": {
+        "cook": {
+          "_note": "12 帧 @0.25 s = 3 s 循环；两帧差约 4,278 px（场景静止基线 ~550 px）",
+          "frameSec": 0.25,
+          "loop": true,
+          "bins": [
+            "./data/npc/npc_boss_f00.bin",
+            "./data/npc/npc_boss_f01.bin",
+            "./data/npc/npc_boss_f02.bin",
+            "./data/npc/npc_boss_f03.bin",
+            "./data/npc/npc_boss_f04.bin",
+            "./data/npc/npc_boss_f05.bin",
+            "./data/npc/npc_boss_f06.bin",
+            "./data/npc/npc_boss_f07.bin",
+            "./data/npc/npc_boss_f08.bin",
+            "./data/npc/npc_boss_f09.bin",
+            "./data/npc/npc_boss_f10.bin",
+            "./data/npc/npc_boss_f11.bin"
+          ]
+        }
+      }
     }
   ],
   "pending": [

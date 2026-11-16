@@ -46,7 +46,7 @@ audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
 
 const view = new View(UP, EYE0, RIG.yaw);
 const stage = new Stage(canvas);
-const layout = new Layout(stage, UP);
+const layout = new Layout(stage, UP, emit);
 
 // 后期 / bloom 调试参数（A/B 用）：
 //   ?post=0            严格直出（关掉离屏与 bloom），用于"改前"对照
@@ -96,9 +96,33 @@ const channels = {
 
 const state = {
   bites: 0, busy: false, ending: false, focus: null,
-  phase: 'eat',            // eat → steam（吃完，等凝视）→ ending（推镜中）
+  phase: (CONFIG.story && CONFIG.story.initial) || 'eat',   // 默认 eat → steam → ending
   time: 0,
 };
+
+// 阶段流转统一入口。默认剧情表在 CONFIG.story；改阶段只改数据，不改这里。
+// 依赖：state.bites / state.phase；when 条件在 advancePhase 里解释。
+function setPhase(name) {
+  if (!name || state.phase === name) return false;
+  const prev = state.phase;
+  state.phase = name;
+  state.ending = name === 'ending';
+  emit('phase:enter', { phase: name, prev });
+  try { window.dispatchEvent(new CustomEvent('act2-phase', { detail: { phase: name, prev } })); } catch (e) { /* 非浏览器环境 */ }
+  return true;
+}
+
+function advancePhase(eventName) {
+  const table = (CONFIG.story && CONFIG.story.transitions) || [];
+  for (const t of table) {
+    if (t.on !== eventName) continue;
+    if (t.from && t.from !== '*' && t.from !== state.phase) continue;
+    if (t.when === 'all-bites' && state.bites < CONFIG.eat.bites) continue;
+    if (setPhase(t.to)) return t.to;
+    return null;      // 条件命中但状态没变（已经是目标阶段）
+  }
+  return null;
+}
 
 const BOWL_POS = V3(CONFIG.refs.bowl || [3.064, 0.730, -0.362]);
 const STEAM_POS = V3(CONFIG.refs.steam);
@@ -149,12 +173,9 @@ on('eat:done', () => {
 // 不能直接在 eat:done 里开新序列：director 是单序列的，eat 的前倾还没回位。
 on('eat:free', () => {
   state.busy = false;
-  if (state.bites >= CONFIG.eat.bites) {
-    state.phase = 'steam';
-    if (interact) interact.setEnabled('steam', true);
-  }
+  if (advancePhase('eat:free') === 'steam' && interact) interact.setEnabled('steam', true);
 });
-on(EVENTS.ENDING_BEGIN, () => { state.ending = true; state.phase = 'ending'; });
+on(EVENTS.ENDING_BEGIN, () => { advancePhase('ending:begin'); });
 
 // 凝视灶口：推镜 + 蒸汽升满 + 泛白停住（不转黑）
 function startGaze() {
@@ -177,6 +198,32 @@ function applyWorld() {
   vigEl.style.opacity = WORLD.vignette.toFixed(3);
   layout.applyClarity(1);
   audio.setClarity(1);
+}
+
+// ---------------------------------------------------------------- 数据归一化
+/** NPC 台词归一：string / string[] / {lines, gapMs, angle, anchorDy, once} 三种写法都认。
+ *  返回 null 表示"这个 NPC 不说话"（不进 interact 注册表）。 */
+function normalizeNpcLine(v) {
+  if (!v) return null;
+  const D = { angle: 12, anchorDy: 1.25, gapMs: 0, once: false };
+  if (typeof v === 'string') return v ? { ...D, lines: [v] } : null;
+  if (Array.isArray(v)) {
+    const lines = v.filter(x => typeof x === 'string' && x);
+    return lines.length ? { ...D, lines } : null;
+  }
+  if (typeof v === 'object') {
+    const lines = Array.isArray(v.lines) ? v.lines.filter(x => typeof x === 'string' && x)
+      : (typeof v.line === 'string' && v.line ? [v.line] : []);
+    if (!lines.length) return null;
+    return {
+      lines,
+      angle: v.angle ?? D.angle,
+      anchorDy: v.anchorDy ?? D.anchorDy,
+      gapMs: v.gapMs ?? D.gapMs,
+      once: v.once ?? D.once,
+    };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- 输入
@@ -433,7 +480,6 @@ async function boot() {
   try {
     npcLines = await (await fetch('./data/npc_dialogue.json', { cache: 'no-store' })).json();
   } catch (e) { console.warn('[npc] dialogue load failed', e); }
-
   // ---------------------------------------------------------------- B：可交互物注册表
   // 只登记「能聚焦/能触发」的东西；动作通过 onActivate 回调，注册表本身不碰状态机。
   // 光球/外壳用 window.__interact.anchors() 取落点、highlight(id,on) 点亮。
@@ -520,6 +566,10 @@ async function boot() {
   }
 
   // G：NPC 对话（每个 NPC 一句；焦点只亮最近一个，不长期满屏 outline）
+  // 台词数据两种写法都支持（见 data/npc_dialogue.json）：
+  //   旧：  "npc_sit_01": "你先吃，我不急。"
+  //   新：  "npc_sit_01": { "lines": ["…", "…"], "gapMs": 2600, "angle": 12, "anchorDy": 1.25, "once": false }
+  // 注册逻辑不认具体 NPC 名字，只认 id 前缀与数据形状 → 加 NPC 不用改这里。
   dialogueLabel = new DialogueLabel();
   {
     const registered = new Set();
@@ -527,18 +577,23 @@ async function boot() {
       const id = rec.pr && rec.pr.id;
       if (!id || !id.startsWith('npc_') || registered.has(id) || !rec.pts) continue;
       registered.add(id);
-      const line = npcLines[id];
-      if (!line) continue;
-      const item = interact.register({
+      const spec = normalizeNpcLine(npcLines[id]);
+      if (!spec) continue;
+      let spent = false;
+      const anchorBase = V3(rec.pr.at).addScaledVector(UP, spec.anchorDy);
+      const sayAt = V3(rec.pr.at).addScaledVector(UP, spec.anchorDy - 0.10);
+      interact.register({
         id,
         points: rec.pts,
-        anchor: V3(rec.pr.at).addScaledVector(UP, 1.25),
-        angle: 12,
+        anchor: anchorBase,
+        angle: spec.angle,
         label: '',   // U23：NPC 不要可交互提示大字（用户明确说多余）
         silent: true, // ③ 不发 act2-focus，避免外壳把 id 当调试标签画出来（npc_walk_01）
         onActivate: () => {
+          if (spec.once && spent) return;
+          spent = true;
           // X2：世界锚点台词（淡入上飘 + 鼠标离开停留 1s 再淡出）
-          if (dialogueLabel) dialogueLabel.add(line, V3(rec.pr.at).addScaledVector(UP, 1.15), performance.now());
+          if (dialogueLabel) dialogueLabel.say(spec.lines, sayAt, performance.now(), spec.gapMs);
         },
       });
     }
@@ -636,7 +691,7 @@ async function boot() {
   // 同步执行（不走 setTimeout）：?freeze=1 时主循环只画 3 帧就停，晚到的相机改动会没有帧可显示。
   if (QS.has('gazeEnd')) {
     state.bites = CONFIG.eat.bites;
-    state.ending = true; state.phase = 'ending';
+    setPhase('ending');
     const back = view.eye.clone().sub(STEAM_POS);
     back.addScaledVector(UP, -back.dot(UP)).normalize();
     view.eye.copy(STEAM_POS)

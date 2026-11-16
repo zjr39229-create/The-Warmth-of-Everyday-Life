@@ -95,6 +95,16 @@ export const CONFIG = {
       { type: 'emit', name: 'ending:done' },
     ],
   },
+  // 阶段表（默认剧情）。改这里 = 改阶段流转，不用动 main.js。
+  // 挂新钩子：on('phase:enter', ({phase, prev}) => …)；浏览器侧还有 'act2-phase' CustomEvent。
+  // when 目前支持：'all-bites'（bites >= eat.bites）。加新条件在 main.js 的 advancePhase 里加一个分支。
+  story: {
+    initial: 'eat',
+    transitions: [
+      { from: 'eat', on: 'eat:free', when: 'all-bites', to: 'steam' },
+      { from: '*',   on: 'ending:begin',                 to: 'ending' },
+    ],
+  },
 };
 
 export const V3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
