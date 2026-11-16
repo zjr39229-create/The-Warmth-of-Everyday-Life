@@ -45,6 +45,8 @@ const audio = createAudio({ disabled: QS.has('mute') });
 audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
 
 const view = new View(UP, EYE0, RIG.yaw);
+// 出图调试：?eye=x,y,z 把眼位钉死在世界坐标（俯视图/正视定位用；正常流程不传）
+const EYE_OVERRIDE = QS.has('eye') ? V3(QS.get('eye').split(',').map(Number)) : null;
 const stage = new Stage(canvas);
 const layout = new Layout(stage, UP, emit);
 
@@ -889,10 +891,10 @@ function loop(now) {
     view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
     view.pitch = lookPitch;                 // 俯仰归玩家（鼠标）
   }
+  if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
   // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）
   if (CLOSE_PHONE && !state.ending) {
-    const horiz = CLOSE_PHONE.clone().sub(EYE0);
-    horiz.addScaledVector(UP, -horiz.dot(UP)).normalize();
+    const horiz = CLOSE_PHONE.clone().sub(EYE0);    horiz.addScaledVector(UP, -horiz.dot(UP)).normalize();
     view.eye.copy(CLOSE_PHONE).addScaledVector(horiz, -0.16).addScaledVector(UP, 0.56);
     view.yaw = Math.atan2(horiz.x, horiz.z);
     lookPitch = -Math.atan2(0.56, 0.16);

@@ -260,6 +260,22 @@
           ]
         }
       }
+    },
+    {
+      "id": "S02",
+      "bin": "./data/S02.bin",
+      "space": "local",
+      "at": [
+        3.512,
+        0.8137,
+        2.6724
+      ],
+      "yaw": 0.0,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "note": "米色圆凳（S02_BeigeStool.glb，座面 0.30 m）。摆在 npc_sit_01 脚底原点后方 0.40 m：at = 人物 at − f×0.40（f 为人物 yaw 150° 的正前方向）。供变体 B 的 sit 坐。",
+      "role": "prop",
+      "lintRole": "stool"
     }
   ],
   "pending": [
