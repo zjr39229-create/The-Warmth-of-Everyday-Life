@@ -266,48 +266,116 @@
       "bin": "./data/S02.bin",
       "space": "local",
       "at": [
-        4.75,
-        0.9882,
-        1.35
+        2.81,
+        0.865,
+        2.23
       ],
       "yaw": 0.0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 A（0.30 m）。三列之一，服务变体 B 的 sit；位置按用户标注的俯视图大致摆放，可再调。"
+      "note": "米色圆凳 A（0.30 m）。按用户俯视图三个紫块的世界坐标放置。"
+    },
+    {
+      "id": "npc_phone_01",
+      "space": "local",
+      "at": [
+        2.81,
+        0.8146,
+        2.63
+      ],
+      "yaw": 0.0,
+      "dotPx": 9,
+      "darken": 0.82,
+      "role": "npc",
+      "note": "玩手机的顾客：坐 S02_A 米凳，human_shirt_v001 phone 12 帧 @0.25s（含 prop_phone 合并）。面朝柜台（yaw 0）。",
+      "clips": {
+        "phone": {
+          "frameSec": 0.25,
+          "loop": true,
+          "bins": [
+            "./data/npc/npc_phone_01_f00.bin",
+            "./data/npc/npc_phone_01_f01.bin",
+            "./data/npc/npc_phone_01_f02.bin",
+            "./data/npc/npc_phone_01_f03.bin",
+            "./data/npc/npc_phone_01_f04.bin",
+            "./data/npc/npc_phone_01_f05.bin",
+            "./data/npc/npc_phone_01_f06.bin",
+            "./data/npc/npc_phone_01_f07.bin",
+            "./data/npc/npc_phone_01_f08.bin",
+            "./data/npc/npc_phone_01_f09.bin",
+            "./data/npc/npc_phone_01_f10.bin",
+            "./data/npc/npc_phone_01_f11.bin"
+          ]
+        }
+      }
     },
     {
       "id": "S02_B",
       "bin": "./data/S02.bin",
       "space": "local",
       "at": [
-        3.95,
-        0.9365,
-        1.72
+        4.0,
+        0.9721,
+        1.44
       ],
       "yaw": 0.0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 B（0.30 m）。三列之一，服务变体 B 的 sit；位置按用户标注的俯视图大致摆放，可再调。"
+      "note": "米色圆凳 B（0.30 m）。按用户俯视图三个紫块的世界坐标放置。"
+    },
+    {
+      "id": "npc_sit_01",
+      "space": "local",
+      "at": [
+        5.4,
+        1.1145,
+        0.38
+      ],
+      "yaw": 0.0,
+      "dotPx": 9,
+      "darken": 0.82,
+      "role": "npc",
+      "note": "邻座顾客：坐 S02_C 米凳（0.30 m），human_shirt_v001 sit 12 帧。面朝柜台（yaw 0），凳子位于脚底后方 0.40 m。挪到右侧空地，避开柜台高光。",
+      "clips": {
+        "sit": {
+          "frameSec": 0.25,
+          "loop": true,
+          "bins": [
+            "./data/npc/npc_sit_01_f00.bin",
+            "./data/npc/npc_sit_01_f01.bin",
+            "./data/npc/npc_sit_01_f02.bin",
+            "./data/npc/npc_sit_01_f03.bin",
+            "./data/npc/npc_sit_01_f04.bin",
+            "./data/npc/npc_sit_01_f05.bin",
+            "./data/npc/npc_sit_01_f06.bin",
+            "./data/npc/npc_sit_01_f07.bin",
+            "./data/npc/npc_sit_01_f08.bin",
+            "./data/npc/npc_sit_01_f09.bin",
+            "./data/npc/npc_sit_01_f10.bin",
+            "./data/npc/npc_sit_01_f11.bin"
+          ]
+        }
+      }
     },
     {
       "id": "S02_C",
       "bin": "./data/S02.bin",
       "space": "local",
       "at": [
-        3.15,
-        0.9869,
-        1.28
+        5.4,
+        1.1649,
+        -0.02
       ],
       "yaw": 0.0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 C（0.30 m）。三列之一，服务变体 B 的 sit；位置按用户标注的俯视图大致摆放，可再调。"
+      "note": "米色圆凳 C（0.30 m）。按用户俯视图三个紫块的世界坐标放置。"
     }
   ],
   "pending": [
@@ -334,27 +402,27 @@
       "id": "highstool_A",
       "note": "粉色高凳（GPT 建模中），到位后替换",
       "at": [
-        4.72,
-        1.0421,
-        0.92
+        2.81,
+        0.9154,
+        1.83
       ]
     },
     {
       "id": "highstool_B",
       "note": "粉色高凳（GPT 建模中），到位后替换",
       "at": [
-        3.92,
-        0.9892,
-        1.3
+        4.0,
+        1.0225,
+        1.04
       ]
     },
     {
       "id": "highstool_C",
       "note": "粉色高凳（GPT 建模中），到位后替换",
       "at": [
-        3.18,
-        1.04,
-        0.86
+        5.4,
+        1.2153,
+        -0.42
       ]
     }
   ],
