@@ -1,0 +1,57 @@
+PASS 01_metric
+PASS 02_identity_transform
+PASS 03_ground
+PASS 04_origin
+PASS 05_front_contract
+PASS 06_triangles_budget
+PASS 07_oriented_closed_surface
+PASS 08_no_loose_duplicates_modifiers
+PASS 09_materials
+PASS 10_dimensions
+PASS 11_single_mesh_no_parent
+PASS 12_nonzero_faces
+{
+  "asset": "S01_PlasticStool",
+  "checks": {
+    "01_metric": true,
+    "02_identity_transform": true,
+    "03_ground": true,
+    "04_origin": true,
+    "05_front_contract": true,
+    "06_triangles_budget": true,
+    "07_oriented_closed_surface": true,
+    "08_no_loose_duplicates_modifiers": true,
+    "09_materials": true,
+    "10_dimensions": true,
+    "11_single_mesh_no_parent": true,
+    "12_nonzero_faces": true
+  },
+  "triangles": 1360,
+  "bounds_min": [
+    -0.15143842995166779,
+    -0.15143842995166779,
+    0.0
+  ],
+  "bounds_max": [
+    0.15143842995166779,
+    0.15143842995166779,
+    0.44999998807907104
+  ],
+  "measured_dimensions": [
+    0.28600001335144043,
+    0.28600001335144043,
+    0.44999998807907104
+  ],
+  "expected_dimensions": [
+    0.29,
+    0.29,
+    0.45
+  ],
+  "signed_volume": 0.0008772371294439317,
+  "duplicate_vertices": 0,
+  "notes": [
+    "Front is a declared convention for symmetric props; inspect front preview.",
+    "Closed manifold and normal consistency do not alone prove absence of arbitrary self intersections. Structural unions remove intersecting internal surfaces.",
+    "Art direction and real-scene particle acceptance remain separate gates."
+  ]
+}

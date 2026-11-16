@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>白夜教学楼 — White Night School</title>
+<style>
+  :root{
+    --ink: rgba(255,252,246,0.86);
+    --ink-dim: rgba(255,252,246,0.38);
+    --line: rgba(255,252,246,0.22);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#050506;}
+  body{font-family:"Songti SC","STSong","Noto Serif SC","Source Han Serif SC",serif; color:var(--ink);
+       cursor:default; -webkit-font-smoothing:antialiased; user-select:none;}
+  #view{position:fixed;inset:0;width:100%;height:100%;display:block;background:#050506;
+        image-rendering:auto; cursor:none;}
+  body.showcursor #view{cursor:crosshair;}
+
+  /* 手机层：独立 canvas，叠在场景之上、所有 UI 之下；不吃鼠标事件 */
+  #phone{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:5;}
+
+  /* 屏幕贴合层：位置由 JS 每帧写 matrix3d，内部按 412×892 逻辑像素排版 */
+  .screen-overlay{position:fixed;left:0;top:0;transform-origin:0 0;pointer-events:none;
+        z-index:6;overflow:hidden;border-radius:30px;}
+  .screen-overlay .so-frame{position:absolute;inset:0;border:4px dashed rgba(0,255,220,.95);border-radius:30px;}
+  .screen-overlay .so-grid{position:absolute;inset:0;
+        background-image:
+          linear-gradient(rgba(0,255,220,.20) 1px,transparent 1px),
+          linear-gradient(90deg,rgba(0,255,220,.20) 1px,transparent 1px);
+        background-size:41.2px 89.2px;}
+  .screen-overlay .so-corner{position:absolute;width:54px;height:54px;border:0 solid #ff3b6b;}
+  .screen-overlay .so-corner.tl{left:0;top:0;border-left-width:9px;border-top-width:9px;border-top-left-radius:26px;}
+  .screen-overlay .so-corner.tr{right:0;top:0;border-right-width:9px;border-top-width:9px;border-top-right-radius:26px;}
+  .screen-overlay .so-corner.bl{left:0;bottom:0;border-left-width:9px;border-bottom-width:9px;border-bottom-left-radius:26px;}
+  .screen-overlay .so-corner.br{right:0;bottom:0;border-right-width:9px;border-bottom-width:9px;border-bottom-right-radius:26px;}
+  .screen-overlay .so-cross{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;}
+  .screen-overlay .so-cross::before,.screen-overlay .so-cross::after{content:"";position:absolute;background:#ff3b6b;}
+  .screen-overlay .so-cross::before{left:50%;top:0;width:4px;height:100%;margin-left:-2px;}
+  .screen-overlay .so-cross::after{top:50%;left:0;height:4px;width:100%;margin-top:-2px;}
+  .screen-overlay .so-label{position:absolute;left:0;right:0;top:46px;text-align:center;
+        font:600 26px/1.4 ui-monospace,monospace;color:rgba(0,255,220,.92);letter-spacing:.06em;}
+
+  /* ---------------- QQ 界面（逻辑画布 412×892） ----------------
+     B1：按真机 QQ 深色模式截图（docs/refs/qq-list.jpg / qq-chat.jpg）重排。
+     原图 1200×2670 → 逻辑 412×892，比例 2.91×。 */
+  .screen-overlay .so-ui{position:absolute;inset:0;overflow:hidden;border-radius:30px;z-index:1;}
+  /* 玩手机模式：鼠标交给屏幕 UI，场景层不再吃点击 */
+  body.phone-using #view{pointer-events:none;cursor:default;}
+  /* 规格 v1：视线驱动的玩手机状态（无按 E）。HANDHELD 时隐藏系统光标、让 QQ UI 可点。 */
+  /* pointer lock 偶发丢失时的恢复提示（点击画面继续） */
+  body.lock-lost::after{content:"点击画面 继续";position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    z-index:60;padding:10px 18px;border-radius:10px;background:rgba(10,10,12,.55);color:#e8e8e8;
+    font-size:15px;letter-spacing:.12em;pointer-events:none;}
+  body.phone-handheld{cursor:none;}
+  body.phone-handheld *{cursor:none;}
+  body.phone-handheld #view{pointer-events:none;}
+  body.phone-handheld .screen-overlay .so-ui{pointer-events:auto;}
+  body.phone-using .screen-overlay .so-ui{pointer-events:auto;cursor:default;}
+  .qq-screen{position:absolute;inset:0;background:#111214;color:#e6e6e8;
+        font-family:"PingFang SC","Microsoft YaHei",-apple-system,system-ui,sans-serif;
+        -webkit-font-smoothing:antialiased;}
+  .qq-status{height:44px;display:flex;align-items:center;justify-content:space-between;
+        padding:6px 22px 0 26px;font-size:16px;font-weight:600;letter-spacing:.01em;}
+  .qq-status-right{display:flex;align-items:center;gap:7px;font-size:12px;}
+  .qq-signal{display:inline-flex;align-items:flex-end;gap:2px;height:13px;}
+  .qq-signal i{width:3px;background:#e6e6e8;border-radius:1px;display:block;}
+  .qq-signal i:nth-child(1){height:5px}.qq-signal i:nth-child(2){height:8px}
+  .qq-signal i:nth-child(3){height:11px}.qq-signal i:nth-child(4){height:13px}
+  .qq-5g{font-size:11px;font-weight:700}
+  .qq-batt{width:26px;height:13px;border:2px solid rgba(230,230,232,.8);border-radius:4px;
+        padding:2px;display:inline-block;position:relative}
+  .qq-batt::after{content:"";position:absolute;right:-5px;top:3px;width:2px;height:5px;
+        background:rgba(230,230,232,.7);border-radius:0 1px 1px 0}
+  .qq-batt-fill{display:block;height:100%;background:#ff9f43;border-radius:2px;transition:width .4s linear}
+  .qq-batt-num{font-size:12px;opacity:.8}
+  .qq-batt.low{border-color:#ff4d4f}
+  .qq-batt.low .qq-batt-fill{background:#ff4d4f}
+  .qq-batt-num.low{color:#ff4d4f;opacity:1}
+
+  /* 低电量：整块屏幕压暗 */
+  .qq-screen{transition:filter .8s ease, background .6s ease;}
+  .qq-dim{filter:brightness(.62)}
+  /* 关机：界面瞬间黑掉 */
+  .qq-dead .qq-surface,.qq-dead .qq-status,.qq-dead .qq-homebar{opacity:0;transition:opacity .35s ease}
+  .qq-dead{background:#000}
+  .qq-banner-icon.sys{background:#ff9f43}
+
+  .qq-surface{position:absolute;inset:44px 0 0 0;}
+
+  /* ---- 会话列表页 ---- */
+  .qq-home{position:absolute;inset:0;display:flex;flex-direction:column;}
+  .qq-topbar{display:flex;align-items:center;justify-content:space-between;
+        padding:4px 18px 8px 20px;flex:0 0 auto}
+  .qq-me{display:flex;align-items:center;gap:10px;min-width:0}
+  .qq-me-ava{width:42px;height:42px;border-radius:50%;background:#2a2d33;color:#c8ccd2;
+        display:grid;place-items:center;font-size:17px;font-weight:600;position:relative;flex:0 0 auto}
+  .qq-online-dot{position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;
+        background:#2fd66b;border:2px solid #111214;box-sizing:content-box}
+  .qq-me-info{min-width:0}
+  .qq-me-nick{font-size:18px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;
+        overflow:hidden;text-overflow:ellipsis}
+  .qq-me-offline{font-size:15px;font-weight:400;color:#8a8f98}
+  .qq-me-pills{display:flex;gap:6px;margin-top:4px}
+  .qq-pill{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 7px;border-radius:9px;
+        background:#24262b;color:#9aa0a8;font-size:11px;white-space:nowrap}
+  .qq-pill i{width:6px;height:6px;border-radius:50%;background:#2fd66b;display:block}
+  .qq-pill .qq-pill-dot{background:#8a8f98}
+  .qq-add{width:34px;height:34px;border:0;background:none;color:#e6e6e8;font-size:28px;font-weight:300;
+        line-height:1;cursor:pointer;flex:0 0 auto;display:grid;place-items:center}
+  .qq-search{margin:2px 18px 8px;height:42px;border-radius:21px;background:#24262b;
+        display:flex;align-items:center;justify-content:center;gap:6px;color:#7c828c;font-size:16px}
+  .qq-pad{display:flex;align-items:center;gap:10px;height:46px;padding:0 20px;color:#c8ccd2;
+        font-size:15px;border-bottom:1px solid #1b1d21;flex:0 0 auto}
+  .qq-pad-ico{width:24px;height:24px;border-radius:6px;background:#2a2d33;color:#9aa0a8;
+        display:grid;place-items:center;flex:0 0 auto}
+  .qq-pad-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .qq-pad-chev{color:#5e646e;display:grid;place-items:center}
+
+  .qq-list{flex:1;overflow-y:auto;scrollbar-width:none}
+  .qq-list::-webkit-scrollbar{display:none}
+  .qq-item{display:flex;align-items:center;gap:12px;width:100%;padding:10px 20px;
+        border:0;background:none;color:inherit;text-align:left;cursor:pointer}
+  .qq-item:active{background:#1a1c20}
+  .qq-item-ava{position:relative;flex:0 0 auto}
+  .qq-avatar{display:grid;place-items:center;color:#fff;font-size:22px;font-weight:600;flex:0 0 auto}
+  .qq-item-main{flex:1;min-width:0}
+  .qq-item-name{font-size:17px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qq-item-count{font-size:14px;color:#6f7889;margin-left:3px}
+  .qq-item-sub{font-size:14px;color:#7c828c;margin-top:3px;white-space:nowrap;
+        overflow:hidden;text-overflow:ellipsis}
+  .qq-item-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:0 0 auto}
+  .qq-item-time{font-size:12px;color:#5e646e}
+  .qq-item-mute{color:#5e646e;display:grid;place-items:center}
+  .qq-badge{position:absolute;right:-7px;top:-5px;min-width:19px;height:19px;border-radius:10px;
+        background:#ff4d4f;color:#fff;font-size:11px;font-weight:600;line-height:19px;
+        text-align:center;padding:0 5px;box-sizing:border-box;border:1.5px solid #111214}
+  .qq-tabbar{height:62px;display:flex;align-items:center;border-top:1px solid #1b1d21;
+        padding-bottom:4px;flex:0 0 auto}
+  .qq-tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:#6b7280}
+  .qq-tab.on{color:#12b7f5}
+  .qq-tab-ico{position:relative;display:block;line-height:0}
+  .qq-tab-badge{position:absolute;right:-13px;top:-4px;min-width:18px;height:18px;border-radius:9px;
+        background:#ff4d4f;color:#fff;font-size:11px;font-weight:600;line-height:18px;
+        text-align:center;padding:0 5px;box-sizing:border-box}
+  .qq-tab-label{font-size:11px;letter-spacing:.02em}
+
+  /* ---- 聊天页 ---- */
+  .qq-chat{position:absolute;inset:0;display:flex;flex-direction:column;background:#111214}
+  .qq-chat-head{height:46px;display:flex;align-items:center;gap:8px;padding:0 14px 0 6px;flex:0 0 auto}
+  .qq-back{border:0;background:none;color:#e6e6e8;padding:4px;cursor:pointer;
+        display:grid;place-items:center;flex:0 0 auto}
+  .qq-chat-unread{min-width:22px;height:22px;border-radius:50%;background:#24262b;color:#c8ccd2;
+        font-size:12px;display:grid;place-items:center;padding:0 4px;box-sizing:border-box;flex:0 0 auto}
+  .qq-chat-title{flex:1;min-width:0;font-size:17px;font-weight:600;white-space:nowrap;
+        overflow:hidden;text-overflow:ellipsis}
+  .qq-chat-members{color:#8a8f98;font-weight:400;margin-left:2px}
+  .qq-chat-ico{width:26px;display:grid;place-items:center;color:#c8ccd2;font-size:17px;flex:0 0 auto}
+  .qq-chat-menu{font-size:19px}
+  .qq-msgs{flex:1;overflow-y:auto;padding:8px 14px 10px;scrollbar-width:none}
+  .qq-msgs::-webkit-scrollbar{display:none}
+  .qq-msg{display:flex;gap:9px;align-items:flex-start}
+  .qq-msg-ava{flex:0 0 auto}
+  .qq-msg-body{max-width:76%;display:flex;flex-direction:column;align-items:flex-start}
+  .qq-msg-meta{display:flex;align-items:baseline;gap:8px;margin-bottom:3px}
+  .qq-msg-from{font-size:12px;color:#8a8f98}
+  .qq-msg-time{font-size:11px;color:#566070}
+  .qq-bubble{background:#2a2d33;border-radius:10px;border-top-left-radius:4px;
+        padding:9px 12px;font-size:16.5px;line-height:1.5;word-break:break-word}
+  .qq-bubble.task{background:#2a2d33;border:0}
+  /* 自己说的话靠右（QQ 蓝 #12b7f5） */
+  .qq-msg.me{flex-direction:row-reverse}
+  .qq-msg.me .qq-msg-body{display:flex;flex-direction:column;align-items:flex-end}
+  .qq-msg.me .qq-msg-meta{flex-direction:row-reverse}
+  .qq-msg.me .qq-bubble{background:#12b7f5;color:#fff;
+        border-top-left-radius:10px;border-top-right-radius:4px}
+  .qq-msg.me .qq-msg-from{color:#7fb8d8}
+  .qq-system{text-align:center;font-size:12px;color:#5e646e;margin:6px 0 14px}
+
+  /* 底部输入栏：结构照 QQ（胶囊输入 + 发送 + 一排图标），整体禁用（第三幕才真的打字） */
+  .qq-composer{flex:0 0 auto;padding:4px 12px 16px;background:#111214}
+  .qq-input-row{display:flex;align-items:center;gap:8px}
+  .qq-input{flex:1;height:40px;border-radius:20px;background:#24262b;display:flex;
+        align-items:center;padding:0 16px;color:#7c828c;font-size:15px}
+  .qq-send{height:34px;padding:0 16px;border-radius:8px;border:0;background:#12b7f5;
+        color:#fff;font-size:15px;font-family:inherit;opacity:.35}
+  .qq-icorow{display:flex;align-items:center;justify-content:space-between;padding:8px 6px 0}
+  .qq-ico{width:36px;height:30px;display:grid;place-items:center;color:#c8ccd2}
+
+  /* ---- B2 动效（只做"结构对"之外最便宜的几条，按 Lead 要求不过度打磨） ---- */
+  /* 进会话：从右滑入 + 淡入 */
+  /* 动效降速（用户 2026-11-12：严肃主题，不要弹跳/缩放/夸张强调）
+     规则：只做位移 + 透明度，ease-out；时长按旧值 ×1.5~2，任何 cubic-bezier 的 y 不出 1（无回弹）。 */
+  .qq-chat{animation:qqChatIn .34s cubic-bezier(.16,.84,.32,1) both}
+  @keyframes qqChatIn{from{transform:translateX(16px);opacity:0}}
+  /* 列表按压：只压背景明度，不做缩放 */
+  .qq-item{transition:background .18s ease}
+  .qq-item:active{background:#1a1d22}
+  /* 未读红点：只淡入，不缩放 */
+  .qq-badge{animation:qqBadgeIn .32s ease both}
+  @keyframes qqBadgeIn{from{opacity:0}}
+  /* 会话列表逐行进场（stagger 16ms，慢） */
+  .qq-item{animation:qqItemIn .42s cubic-bezier(.16,.84,.32,1) both}
+  .qq-item:nth-child(1){animation-delay:0ms}.qq-item:nth-child(2){animation-delay:16ms}
+  .qq-item:nth-child(3){animation-delay:32ms}.qq-item:nth-child(4){animation-delay:48ms}
+  .qq-item:nth-child(5){animation-delay:64ms}.qq-item:nth-child(6){animation-delay:80ms}
+  .qq-item:nth-child(7){animation-delay:96ms}.qq-item:nth-child(8){animation-delay:112ms}
+  .qq-item:nth-child(9){animation-delay:128ms}
+  @keyframes qqItemIn{from{opacity:0;transform:translateY(6px)}}
+  /* 聊天消息上浮淡入（慢） */
+  .qq-msg-wrap{animation:qqMsgIn .36s cubic-bezier(.16,.84,.32,1) both}
+  @keyframes qqMsgIn{from{opacity:0;transform:translateY(5px)}}
+  /* 横幅：慢速下落淡入（无弹簧、无缩放） */
+  .qq-banner{animation:qqDrop .6s cubic-bezier(.16,.84,.32,1) both}
+  @keyframes qqDrop{from{transform:translateY(-16px);opacity:0}}
+
+  /* ---------------- 滑动确认（C） ----------------
+     结构：.qq-msg-wrap（可塌陷的外壳）
+             ├ .qq-swipe-actions（右滑露出的「已读/删除」，在底层）
+             └ .qq-swipe-content（消息本体，手势只平移这一层）
+     手感：拖动时 transition:none（跟手）；松手由 JS 写 transition 做吸附/回弹。 */
+  .qq-chat{will-change:transform}
+  .qq-msgs{overscroll-behavior:none;touch-action:pan-y}
+  .qq-msg-wrap{position:relative;overflow:hidden;margin-bottom:16px;max-height:640px;
+        transition:max-height .34s cubic-bezier(.16,.84,.32,1),opacity .26s ease,margin .34s ease;}
+  .qq-msg-wrap .qq-msg{margin-bottom:0}
+  .qq-msg-wrap[data-acked="1"],.qq-msg-wrap.acked{max-height:0;opacity:0;margin-bottom:0;
+        pointer-events:none;transition-delay:.22s}
+  .qq-swipe-content{position:relative;z-index:1;background:#111214;will-change:transform;
+        touch-action:pan-y}
+  .qq-swipe-actions{position:absolute;right:0;top:0;bottom:0;z-index:0;display:flex;align-items:stretch}
+  .qq-swipe-act{width:72px;border:0;font-size:19px;font-weight:500;color:#fff;cursor:pointer;
+        justify-content:center;display:flex;align-items:center;font-family:inherit}
+  .qq-swipe-act.read{background:#12b7f5}
+  .qq-swipe-act.del{background:#ff4d4f;border-radius:0 14px 14px 0}
+  .qq-swipe-act:active{filter:brightness(.88)}
+  /* 「已读」盖章：滑到底确认时出现 */
+  .qq-stamp{position:absolute;right:26px;top:50%;z-index:3;pointer-events:none;
+        transform:translateY(-50%) rotate(-8deg);opacity:0;transition:opacity .45s ease;
+        color:#12b7f5;border:3px solid #12b7f5;border-radius:10px;
+        padding:4px 14px;font-size:26px;font-weight:700;letter-spacing:.08em;
+        text-shadow:0 0 12px rgba(18,183,245,.35);}
+  /* 盖章：只淡入 + 轻微上浮；不缩放、不回弹、不旋转抖动 */
+  .qq-msg-wrap.committing .qq-stamp{animation:stampIn .5s cubic-bezier(.16,.84,.32,1) forwards}
+  @keyframes stampIn{
+    0%{opacity:0;transform:translateY(calc(-50% - 5px)) rotate(-8deg)}
+    100%{opacity:1;transform:translateY(-50%) rotate(-8deg)}
+  }
+  .qq-msg-wrap.acked .qq-stamp{opacity:0}
+  .qq-acked{margin-top:8px;font-size:15px;color:#5d6677;letter-spacing:.02em}
+  .qq-swipe-hint{font-size:14px;color:#5d6677;text-align:center;padding:0 0 14px;letter-spacing:.02em}
+
+  .qq-banner{position:absolute;top:56px;left:16px;right:16px;z-index:20;display:flex;gap:14px;
+        align-items:flex-start;padding:16px 16px 20px;border:0;border-radius:24px;text-align:left;
+        background:rgba(30,37,48,.97);color:#e6e6e8;cursor:pointer;
+        box-shadow:0 14px 40px rgba(0,0,0,.55);animation:qqDrop .6s cubic-bezier(.16,.84,.32,1) both;}
+  @keyframes qqIn{from{transform:translateY(-12px);opacity:0}}
+  .qq-banner-icon{width:46px;height:46px;border-radius:14px;background:#12b7f5;color:#fff;
+        display:grid;place-items:center;font-size:24px;font-weight:700;flex:0 0 auto}
+  .qq-banner-main{flex:1;min-width:0}
+  .qq-banner-head{display:flex;justify-content:space-between;font-size:14px;color:#8b93a3}
+  .qq-banner-title{font-size:21px;font-weight:600;margin-top:3px}
+  .qq-banner-body{font-size:18px;color:#b9c2d0;margin-top:3px;line-height:1.4}
+  .qq-banner-x{font-size:26px;color:#6f7889;padding:0 4px;line-height:1}
+  .qq-homebar{position:absolute;left:50%;bottom:5px;width:134px;height:5px;margin-left:-67px;
+        border-radius:3px;background:rgba(232,236,242,.35)}
+
+  /* 屏幕玻璃反光（A2）：PMREM 预渲染的反射图，层序在 UI 之上、灰尘之下。
+     ★ 关键：.so-ui 有自己的 z-index:1 堆叠上下文，所以横幅/状态栏等再高的 z-index
+     也会被关在这一层里 —— 物理上它们都在显示屏上，必须被玻璃和灰尘压住。
+     mix-blend-mode: screen —— 玻璃反射是加法（反射光叠加在显示光上），物理正确。
+     外层四周 overscan 10%（画布 120%），给视差位移留余量，任何角度都不会露边。 */
+  .screen-overlay .so-glass{position:absolute;left:-10%;top:-10%;width:120%;height:120%;
+        pointer-events:none;z-index:8;mix-blend-mode:screen;opacity:0;
+        transition:opacity .6s ease;will-change:transform;}
+  .screen-overlay .so-glass canvas{position:absolute;inset:0;width:100%;height:100%;display:block;
+        transition:opacity .16s linear;}
+
+  /* 屏幕玻璃上的灰尘：必须在 UI 之上（玻璃盖在显示层外面） */
+  .screen-overlay .so-dust{position:absolute;inset:0;background-size:100% 100%;background-repeat:no-repeat;
+        pointer-events:none;z-index:10;opacity:.9;}
+
+  /* ---------- loading ---------- */
+  #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        background:#07070a;transition:opacity 1.1s ease;z-index:40;}
+  #boot .mark{width:34px;height:34px;border:1px solid rgba(255,250,240,.32);border-radius:50%;
+        position:relative;animation:spin 5.5s linear infinite;}
+  #boot .mark::after{content:"";position:absolute;left:50%;top:-2px;width:3px;height:3px;margin-left:-1.5px;
+        background:rgba(255,245,225,.9);border-radius:50%;box-shadow:0 0 10px 2px rgba(255,235,200,.45);}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #boot .hint{margin-top:26px;font-size:11px;letter-spacing:.42em;color:var(--ink-dim);padding-left:.42em;}
+  #boot.gone{opacity:0;pointer-events:none;}
+
+  /* ---------- start ---------- */
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        z-index:30;background:radial-gradient(120% 90% at 50% 46%, rgba(10,10,12,.05) 0%, rgba(6,6,8,.55) 72%, rgba(4,4,6,.9) 100%);
+        opacity:0;pointer-events:none;transition:opacity 1.4s ease;}
+  #start.show{opacity:1;pointer-events:auto;}
+  #start .title{font-size:15px;letter-spacing:.64em;padding-left:.64em;color:rgba(255,251,244,.78);
+        font-weight:400;margin-bottom:14px;text-shadow:0 0 24px rgba(255,235,205,.25);}
+  #start .sub{font-size:10px;letter-spacing:.5em;padding-left:.5em;color:rgba(255,251,244,.28);margin-bottom:52px;}
+  #start .enter{font-size:12px;letter-spacing:.3em;padding-left:.3em;color:rgba(255,251,244,.62);
+        border:1px solid rgba(255,250,242,.16);border-radius:999px;padding:13px 38px 13px 41px;
+        cursor:pointer;transition:all .6s ease;background:rgba(255,250,242,.02);}
+  #start .enter:hover{border-color:rgba(255,250,242,.4);color:rgba(255,251,244,.92);
+        background:rgba(255,250,242,.055);box-shadow:0 0 40px rgba(255,230,190,.08);}
+  #start .keys{margin-top:30px;font-size:9px;letter-spacing:.34em;padding-left:.34em;color:rgba(255,251,244,.17);}
+  #start.gone{opacity:0;pointer-events:none;}
+
+  /* ---------- debug ---------- */
+  #debug{position:fixed;left:10px;top:10px;z-index:60;font:10px/1.5 ui-monospace,monospace;
+       color:rgba(160,255,190,.75);background:rgba(0,0,0,.45);padding:8px 10px;border:1px solid rgba(120,255,170,.15);
+       white-space:pre;display:none;pointer-events:none;}
+  body.debug #debug{display:block;}
+
+  /* 第一幕结束：没有配置第二幕地址时，停在全黑 */
+  body.act1-ended::after{
+    content:"第一幕 · 完"; position:fixed; inset:0; z-index:99; display:grid; place-items:center;
+    background:#000; color:rgba(255,250,240,.42); font:400 14px/1 "Songti SC","STSong",serif;
+    letter-spacing:.7em; padding-left:.7em; animation:endedIn 1.4s ease both;}
+  @keyframes endedIn{from{opacity:0}}
+</style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <canvas id="phone"></canvas>
+
+  <div id="boot">
+    <div class="mark"></div>
+    <div class="hint">正在进入</div>
+  </div>
+
+  <div id="start">
+    <div class="title">白 夜 教 学 楼</div>
+    <div class="sub">WHITE NIGHT SCHOOL</div>
+    <div class="enter" id="enterBtn">点 击 进 入</div>
+    <div class="keys">W A S D 移动　·　鼠标 视角　·　Q 举起手机　·　E 看手机</div>
+  </div>
+
+  <div id="debug"></div>
+
+<!--__BUNDLE__-->
+</body>
+</html>

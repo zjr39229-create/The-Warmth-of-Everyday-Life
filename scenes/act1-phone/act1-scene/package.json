@@ -1,0 +1,20 @@
+{
+  "name": "white-night-school",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Liminal walking simulator - infinite white school",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "shot": "node test/shot.mjs",
+    "fps": "node test/fps.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.25.10",
+    "playwright-core": "^1.56.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.187.0"
+  }
+}

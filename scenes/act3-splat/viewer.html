@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>第三幕 · 市井烟火</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- 场景内 DOM 覆盖层：气泡 / 输入 / 标题（都在外壳 wash 之下、canvas 之上） -->
+<div id="ui">
+  <div id="bubbles"></div>
+  <div id="replybar" aria-hidden="true">
+    <div class="reply-inner">
+      <input id="reply" type="text" maxlength="40" autocomplete="off" autocapitalize="off"
+             spellcheck="false" enterkeyhint="send" aria-label="回复" placeholder="直接打字回复…">
+    </div>
+    <div class="reply-hint" id="replyHint">回车发送</div>
+  </div>
+  <div id="tapHint">点击放下手机</div>
+  <div id="title">
+    <div class="t">市井烟火</div>
+    <div class="line"><i></i></div>
+  </div>
+</div>
+
+<!-- 就绪探针：外壳 shell.js 以 #pick display:none 判就绪；加载完先渲染首帧再隐藏 -->
+<div id="pick"><div class="pick-inner"><span id="pickText">载入点云…</span><span id="pickPct"></span></div></div>
+<div id="err"></div>
+<div id="hud"></div>
+
+<script>
+  // 早期错误显示（模块加载前）
+  window.addEventListener('error', (e) => {
+    const el = document.getElementById('err');
+    if (el) el.textContent = (e.message || 'error') + '\n' + (e.filename || '') + ':' + (e.lineno || '');
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const el = document.getElementById('err');
+    if (el) el.textContent = 'promise: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason);
+  });
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

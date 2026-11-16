@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>外壳开发控制台 → shell/index.html?dev=1</title>
+<style>
+  html,body{margin:0;height:100%;background:#050505;color:#bbb;
+    font:13px/1.8 -apple-system,"Microsoft YaHei",sans-serif;display:grid;place-items:center}
+  a{color:#9fd8b4}
+</style>
+<script>
+  // 开发控制台就是 shell/index.html 的 dev 面板；本页只做转发，方便记地址。
+  var extra = location.search.replace(/^\?/, '');
+  location.replace('./index.html?dev=1' + (extra ? '&' + extra : ''));
+</script>
+</head>
+<body>
+  <div>正在进入开发控制台… 若没有自动跳转，请点 <a href="./index.html?dev=1">这里</a>。</div>
+</body>
+</html>

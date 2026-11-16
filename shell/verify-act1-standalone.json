@@ -1,0 +1,37 @@
+{
+  "kind": "act1-standalone",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "size": 7622502,
+    "mtime": "2026-11-12T17:36:33.118Z",
+    "md5": "6ADCF7924E0B8DF5F137B7BF4BA6A91F"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "独立运行可见「点击进入」（display=flex, pe=auto）"
+    },
+    {
+      "ok": true,
+      "label": "独立运行进入按钮区域命中起始层（hit=enterBtn；整层可点）"
+    },
+    {
+      "ok": true,
+      "label": "无外壳注入节点（injected=false, iframes=0）"
+    },
+    {
+      "ok": true,
+      "label": "独立运行点击后进入（gone=true, injected=false）"
+    },
+    {
+      "ok": true,
+      "label": "剧情时间已开始（story.started=true, battery=20.79）"
+    }
+  ],
+  "shots": [
+    "shell/screenshots/27-act1-standalone-start.png",
+    "shell/screenshots/27-act1-standalone-playing.png"
+  ],
+  "errors": []
+}

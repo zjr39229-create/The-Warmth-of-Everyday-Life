@@ -1,0 +1,33 @@
+{
+ "count": 1369418,
+ "recSize": 16,
+ "scaleRange": [
+  0.0004,
+  0.12
+ ],
+ "unit": "metre",
+ "source": "VID_20261109_093645.mp4 (212 frames, single continuous take)",
+ "colour": "re-sampled from 212 source frames, per-channel median over ~17 views",
+ "bbox": [
+  [
+   -15.728654557418825,
+   -8.548274685668947,
+   -22.1425491645813
+  ],
+  [
+   17.83400561141968,
+   8.050314704322815,
+   2.4936529083251955
+  ]
+ ],
+ "scale_from_colmap": 0.5098,
+ "start_cam": {
+  "pos": [
+   -0.612,
+   -0.026,
+   2.793
+  ],
+  "yaw": 176.9,
+  "pitch": 0.9
+ }
+}

@@ -1,0 +1,1017 @@
+{
+  "kind": "fullflow-e2e",
+  "startedAt": "2026-11-13T13:30:27.076Z",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "file": "scenes/act1-phone/act1-scene/index.html",
+    "size": 7621886,
+    "mtime": "2026-11-13T13:29:53.156Z",
+    "md5": "A84732A53D2B564564A1E974F68F0988"
+  },
+  "walkMode": true,
+  "checks": [
+    {
+      "ok": true,
+      "label": "act1 已进入播放（battery=20.54456666666673）"
+    },
+    {
+      "ok": true,
+      "label": "WALK 真实输入走到楼梯间触发 trip（beat=2, 耗时=14.2s, 路径=17m）"
+    },
+    {
+      "ok": true,
+      "label": "WALK 无持续卡住（stuckEvents=0）"
+    },
+    {
+      "ok": true,
+      "label": "WALK 路径长度合理（17m，10–600）"
+    },
+    {
+      "ok": true,
+      "label": "WALK 光球不在移动方向身后 >15m（maxBehind=0.0m, 身后样本=0）"
+    },
+    {
+      "ok": true,
+      "label": "转场 1：act1 → act2 由场景 postMessage 触发（duration=1800 hold=1200）"
+    },
+    {
+      "ok": true,
+      "label": "act1→act2：无 loading/fatal UI（0；startcardHidden=true）"
+    },
+    {
+      "ok": true,
+      "label": "act1→act2 contextLoss=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "入场进行中：玩家不可交互（focus=null, activate()=false, elapsed=0.05s）"
+    },
+    {
+      "ok": true,
+      "label": "对准并触发充电宝（等价对准后按 E；focus=powerbank）"
+    },
+    {
+      "ok": true,
+      "label": "充电完成（charge.state=ready，?chargeSec=2 加速）"
+    },
+    {
+      "ok": true,
+      "label": "act3 预载期间不推进时间轴（started=false, t=0, phase=idle）"
+    },
+    {
+      "ok": true,
+      "label": "对准并触发手机（focus=phone）→ act2 自己 camera.enter"
+    },
+    {
+      "ok": true,
+      "label": "取景框对齐 screenRect（{\"x\":290.39261739272746,\"y\":135.63816315562394,\"w\":82.74721903949165,\"h\":182.97635251764837}）"
+    },
+    {
+      "ok": true,
+      "label": "act2-shot 照片已存外壳（chars=85223，≈63917 B）"
+    },
+    {
+      "ok": true,
+      "label": "转场 2：act2 → act3 由真实 camera 事件触发（act2-camera-enter → act2-shot → act2-whiteout → act2-camera-exit）"
+    },
+    {
+      "ok": true,
+      "label": "act2→act3：无 loading/fatal UI（0；startcardHidden=true）"
+    },
+    {
+      "ok": true,
+      "label": "act2→act3 contextLoss=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "camera 退出后取景 UI 已收起"
+    },
+    {
+      "ok": true,
+      "label": "act3 实收 photo（len=85223，prefix=data:image/jpeg;base64,/，from=act2）"
+    },
+    {
+      "ok": true,
+      "label": "照片链路字节一致：act2-shot 85223 → act3 85223"
+    },
+    {
+      "ok": true,
+      "label": "act3 手机屏幕显示的就是这张照片（src=data:image/jpeg;base64,/… len=85223）"
+    },
+    {
+      "ok": true,
+      "label": "屏幕 img.src 长度 = act2-shot 照片长度（85223）"
+    },
+    {
+      "ok": true,
+      "label": "act3 真键盘输入（reply.value=\"好\"）"
+    },
+    {
+      "ok": true,
+      "label": "Enter 发送 → 等来对方回复 → phase=tap"
+    },
+    {
+      "ok": true,
+      "label": "点击画面 → 标题出现"
+    },
+    {
+      "ok": true,
+      "label": "转场 3：act3 end 消息到达（ends=1）"
+    },
+    {
+      "ok": true,
+      "label": "外壳进入结束态（state.ended=true）"
+    },
+    {
+      "ok": true,
+      "label": "结束黑场（wash.color=black, opacity=1)"
+    },
+    {
+      "ok": true,
+      "label": "全程 contextLoss=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "测试脚本主动调 Shell.go/flash/endShow = 0（{\"go\":0,\"flash\":0,\"endShow\":0}）"
+    },
+    {
+      "ok": true,
+      "label": "转场顺序 act1→act2→act3→end（act1→act2@postMessage transition ; act2→act3@act2-camera-exit event ; act3→end@postMessage end）"
+    },
+    {
+      "ok": true,
+      "label": "预载命中率 1（attempts=2, hits=2）"
+    },
+    {
+      "ok": true,
+      "label": "iframe 数量不泄漏（max=2, 各阶段=1/2/1）"
+    },
+    {
+      "ok": true,
+      "label": "最终 iframe 数=entries 数（1）"
+    },
+    {
+      "ok": true,
+      "label": "shellErrors=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "结束态可重开（reload → 「进入」→ act1 ready）"
+    }
+  ],
+  "shots": [
+    "shell/screenshots/fullflow-walk/01-act1-ready.png",
+    "shell/screenshots/fullflow-walk/02-act1-playing.png",
+    "shell/screenshots/fullflow-walk/02b-act1-walk-trip.png",
+    "shell/screenshots/fullflow-walk/04-act1-to-black.png",
+    "shell/screenshots/fullflow-walk/05-act2-ready.png",
+    "shell/screenshots/fullflow-walk/05b-act2-entry-done.png",
+    "shell/screenshots/fullflow-walk/06-act2-powerbank.png",
+    "shell/screenshots/fullflow-walk/07-act2-camera.png",
+    "shell/screenshots/fullflow-walk/08-act2-shot.png",
+    "shell/screenshots/fullflow-walk/09-act2-whiteout.png",
+    "shell/screenshots/fullflow-walk/09b-white-transition.png",
+    "shell/screenshots/fullflow-walk/10-act3-ready.png",
+    "shell/screenshots/fullflow-walk/11-act3-photo.png",
+    "shell/screenshots/fullflow-walk/12-act3-typing.png",
+    "shell/screenshots/fullflow-walk/13-act3-title.png",
+    "shell/screenshots/fullflow-walk/14-end-black.png",
+    "shell/screenshots/fullflow-walk/15-restart-act1.png"
+  ],
+  "notes": [
+    "iframe counts: [{\"at\":\"act1-ready\",\"count\":1,\"ids\":[\"frame-act1\"],\"entries\":[\"act1\"]},{\"at\":\"act2-ready\",\"count\":2,\"ids\":[\"frame-act1\",\"frame-act2\"],\"entries\":[\"act1\",\"act2\"]},{\"at\":\"act3-ready\",\"count\":1,\"ids\":[\"frame-act3\"],\"entries\":[\"act3\"]}]"
+  ],
+  "transitions": [
+    {
+      "from": "act1",
+      "to": "act2",
+      "by": "postMessage transition",
+      "lastTransition": {
+        "from": "act1",
+        "next": "act2",
+        "to": "black",
+        "duration": 1800,
+        "hold": 1200,
+        "queued": false,
+        "t": 1794576651789
+      },
+      "atMs": 24780
+    },
+    {
+      "from": "act2",
+      "to": "act3",
+      "by": "act2-camera-exit event",
+      "camEvents": [
+        "act2-camera-enter",
+        "act2-shot",
+        "act2-whiteout",
+        "act2-camera-exit"
+      ],
+      "atMs": 39303
+    },
+    {
+      "from": "act3",
+      "to": "end",
+      "by": "postMessage end",
+      "atMs": 55414
+    }
+  ],
+  "readyMs": {
+    "act1": 5249,
+    "act2": 21303,
+    "act3": 13026,
+    "end": 56253
+  },
+  "preload": {
+    "attempts": 2,
+    "hits": 2,
+    "misses": 0,
+    "transitions": 2,
+    "hitRate": 1,
+    "next": null,
+    "last": {
+      "actId": "act3",
+      "from": "act2",
+      "preloadedReady": true,
+      "preloadAttempted": true,
+      "waitMs": 2,
+      "hit": true,
+      "at": 1794576666620
+    },
+    "notReady": {}
+  },
+  "photoChain": {
+    "act2Shot": {
+      "chars": 85223,
+      "approxBytes": 63917,
+      "last": {
+        "from": "act2",
+        "at": 1794576664242,
+        "bytes": 85223,
+        "width": null,
+        "height": null
+      }
+    },
+    "act3Received": {
+      "len": 85223,
+      "prefix": "data:image/jpeg;base64,/",
+      "from": "act2",
+      "at": 12552.400000000373
+    },
+    "screen": {
+      "src": "data:image/jpeg;base64,/",
+      "len": 85223,
+      "hasPhoto": true
+    }
+  },
+  "iframeCounts": [
+    {
+      "at": "act1-ready",
+      "count": 1,
+      "ids": [
+        "frame-act1"
+      ],
+      "entries": [
+        "act1"
+      ]
+    },
+    {
+      "at": "act2-ready",
+      "count": 2,
+      "ids": [
+        "frame-act1",
+        "frame-act2"
+      ],
+      "entries": [
+        "act1",
+        "act2"
+      ]
+    },
+    {
+      "at": "act3-ready",
+      "count": 1,
+      "ids": [
+        "frame-act3"
+      ],
+      "entries": [
+        "act3"
+      ]
+    }
+  ],
+  "contextLoss": {
+    "total": 0,
+    "restored": 0,
+    "byAct": {},
+    "events": []
+  },
+  "shellErrors": [],
+  "sceneErrors": [
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg"
+  ],
+  "testCalls": {
+    "go": 0,
+    "flash": 0,
+    "endShow": 0
+  },
+  "timing": {
+    "totalMs": 56253
+  },
+  "readyAtMs": {
+    "act1": 5249,
+    "act2": 26552,
+    "act3": 39578
+  },
+  "walk": {
+    "ok": true,
+    "reason": null,
+    "beat": 2,
+    "cutscenes": 1,
+    "stuckEvents": 0,
+    "elapsedMs": 14175,
+    "sampleCount": 31,
+    "pathLen": 17.2,
+    "orb": {
+      "median": 26.01,
+      "min": 5.9,
+      "max": 26.11,
+      "inRangeRatio": 0.48,
+      "frontRatio": 1
+    },
+    "samples": [
+      {
+        "t": 0,
+        "x": 12.92,
+        "y": 16.8,
+        "z": 20.68,
+        "beat": 0,
+        "state": 0,
+        "orb": {
+          "x": 16,
+          "z": 15.36
+        },
+        "orbDist": 6.15,
+        "front": true,
+        "tx": 12.92,
+        "tz": 19.27,
+        "yaw": 0,
+        "vx": 0,
+        "vz": -1.64
+      },
+      {
+        "t": 6753,
+        "x": 12.92,
+        "y": 16.8,
+        "z": 20.4,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 15.36
+        },
+        "orbDist": 5.91,
+        "front": true,
+        "tx": 12.92,
+        "tz": 19.16,
+        "yaw": 0,
+        "vx": 0,
+        "vz": -1.42
+      },
+      {
+        "t": 7007,
+        "x": 12.92,
+        "y": 16.8,
+        "z": 19.86,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 14.57
+        },
+        "orbDist": 6.12,
+        "front": true,
+        "tx": 12.92,
+        "tz": 18.5,
+        "yaw": 0,
+        "vx": 0,
+        "vz": -2.45
+      },
+      {
+        "t": 7257,
+        "x": 13.05,
+        "y": 16.8,
+        "z": 19.27,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 13.79
+        },
+        "orbDist": 6.23,
+        "front": true,
+        "tx": 13.72,
+        "tz": 18.5,
+        "yaw": -0.67,
+        "vx": 1.23,
+        "vz": -2.13
+      },
+      {
+        "t": 7507,
+        "x": 13.34,
+        "y": 16.8,
+        "z": 18.83,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 13
+        },
+        "orbDist": 6.41,
+        "front": true,
+        "tx": 14.66,
+        "tz": 18.5,
+        "yaw": -1.25,
+        "vx": 0,
+        "vz": -1.24
+      },
+      {
+        "t": 7758,
+        "x": 13.36,
+        "y": 16.8,
+        "z": 18.64,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 13
+        },
+        "orbDist": 6.22,
+        "front": true,
+        "tx": 14.67,
+        "tz": 18.5,
+        "yaw": -1.43,
+        "vx": 0.7,
+        "vz": -0.48
+      },
+      {
+        "t": 8008,
+        "x": 13.84,
+        "y": 16.8,
+        "z": 18.56,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 12.5
+        },
+        "orbDist": 6.43,
+        "front": true,
+        "tx": 15.22,
+        "tz": 18.5,
+        "yaw": -1.52,
+        "vx": 2.38,
+        "vz": -0.19
+      },
+      {
+        "t": 8258,
+        "x": 14.46,
+        "y": 16.8,
+        "z": 18.54,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16,
+          "z": 12
+        },
+        "orbDist": 6.71,
+        "front": true,
+        "tx": 16,
+        "tz": 18.54,
+        "yaw": -1.57,
+        "vx": 2.54,
+        "vz": -0.03
+      },
+      {
+        "t": 8507,
+        "x": 15.08,
+        "y": 16.8,
+        "z": 18.49,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 16.8,
+          "z": 12
+        },
+        "orbDist": 6.71,
+        "front": true,
+        "tx": 16,
+        "tz": 17.74,
+        "yaw": -0.95,
+        "vx": 2.29,
+        "vz": -0.82
+      },
+      {
+        "t": 8757,
+        "x": 15.58,
+        "y": 16.8,
+        "z": 18.12,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 17.6,
+          "z": 12
+        },
+        "orbDist": 6.45,
+        "front": true,
+        "tx": 16,
+        "tz": 17.52,
+        "yaw": -0.65,
+        "vx": 1.7,
+        "vz": -1.84
+      },
+      {
+        "t": 9008,
+        "x": 15.82,
+        "y": 16.8,
+        "z": 17.56,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 18.4,
+          "z": 12
+        },
+        "orbDist": 6.13,
+        "front": true,
+        "tx": 16,
+        "tz": 16.17,
+        "yaw": -0.15,
+        "vx": 0.57,
+        "vz": -2.45
+      },
+      {
+        "t": 9258,
+        "x": 15.91,
+        "y": 16.8,
+        "z": 16.93,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 19.2,
+          "z": 12
+        },
+        "orbDist": 5.93,
+        "front": true,
+        "tx": 16,
+        "tz": 15.76,
+        "yaw": -0.08,
+        "vx": 0.26,
+        "vz": -2.53
+      },
+      {
+        "t": 9508,
+        "x": 15.95,
+        "y": 16.8,
+        "z": 16.3,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 20,
+          "z": 12
+        },
+        "orbDist": 5.9,
+        "front": true,
+        "tx": 16,
+        "tz": 15.11,
+        "yaw": -0.04,
+        "vx": 0.13,
+        "vz": -2.55
+      },
+      {
+        "t": 9757,
+        "x": 15.97,
+        "y": 16.8,
+        "z": 15.66,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 20.8,
+          "z": 12
+        },
+        "orbDist": 6.06,
+        "front": true,
+        "tx": 15.98,
+        "tz": 14.44,
+        "yaw": -0.01,
+        "vx": 0.04,
+        "vz": -2.55
+      },
+      {
+        "t": 10007,
+        "x": 15.98,
+        "y": 16.8,
+        "z": 15.02,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 21.6,
+          "z": 12
+        },
+        "orbDist": 6.38,
+        "front": true,
+        "tx": 15.99,
+        "tz": 13.74,
+        "yaw": -0.01,
+        "vx": 0.03,
+        "vz": -2.55
+      },
+      {
+        "t": 10256,
+        "x": 15.99,
+        "y": 16.8,
+        "z": 14.38,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 41.99,
+          "z": 12
+        },
+        "orbDist": 26.11,
+        "front": true,
+        "tx": 16,
+        "tz": 13,
+        "yaw": -0.01,
+        "vx": 0.03,
+        "vz": -2.55
+      },
+      {
+        "t": 10508,
+        "x": 15.99,
+        "y": 16.8,
+        "z": 13.75,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 41.99,
+          "z": 12
+        },
+        "orbDist": 26.06,
+        "front": true,
+        "tx": 16,
+        "tz": 12.5,
+        "yaw": -0.01,
+        "vx": 0.02,
+        "vz": -2.55
+      },
+      {
+        "t": 10757,
+        "x": 16.22,
+        "y": 16.8,
+        "z": 13.32,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 42.22,
+          "z": 12
+        },
+        "orbDist": 26.03,
+        "front": true,
+        "tx": 17.67,
+        "tz": 13.28,
+        "yaw": -1.5,
+        "vx": 2.05,
+        "vz": -0.65
+      },
+      {
+        "t": 11008,
+        "x": 16.82,
+        "y": 16.8,
+        "z": 13.24,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 42.82,
+          "z": 12
+        },
+        "orbDist": 26.03,
+        "front": true,
+        "tx": 18.16,
+        "tz": 13.16,
+        "yaw": -1.51,
+        "vx": 2.5,
+        "vz": -0.21
+      },
+      {
+        "t": 11258,
+        "x": 17.03,
+        "y": 16.8,
+        "z": 13.2,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 43.03,
+          "z": 12
+        },
+        "orbDist": 26.03,
+        "front": true,
+        "tx": 18.49,
+        "tz": 13.11,
+        "yaw": -1.51,
+        "vx": 1.85,
+        "vz": -0.17
+      },
+      {
+        "t": 11508,
+        "x": 17.61,
+        "y": 16.8,
+        "z": 13.15,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 43.61,
+          "z": 12
+        },
+        "orbDist": 26.03,
+        "front": true,
+        "tx": 18.95,
+        "tz": 13.07,
+        "yaw": -1.51,
+        "vx": 2.49,
+        "vz": -0.16
+      },
+      {
+        "t": 11757,
+        "x": 18.24,
+        "y": 16.8,
+        "z": 13.12,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 44.24,
+          "z": 12
+        },
+        "orbDist": 26.02,
+        "front": true,
+        "tx": 19.59,
+        "tz": 13.03,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 12008,
+        "x": 18.87,
+        "y": 16.8,
+        "z": 13.08,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 44.87,
+          "z": 12
+        },
+        "orbDist": 26.02,
+        "front": true,
+        "tx": 20.24,
+        "tz": 12.99,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 12257,
+        "x": 19.51,
+        "y": 16.8,
+        "z": 13.04,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 45.51,
+          "z": 12
+        },
+        "orbDist": 26.02,
+        "front": true,
+        "tx": 20.89,
+        "tz": 12.95,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 12508,
+        "x": 20.14,
+        "y": 16.8,
+        "z": 13,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 46.14,
+          "z": 12
+        },
+        "orbDist": 26.02,
+        "front": true,
+        "tx": 21.46,
+        "tz": 12.91,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 12757,
+        "x": 20.78,
+        "y": 16.8,
+        "z": 12.96,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 46.78,
+          "z": 12
+        },
+        "orbDist": 26.02,
+        "front": true,
+        "tx": 22.11,
+        "tz": 12.87,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 13009,
+        "x": 21.42,
+        "y": 16.8,
+        "z": 12.92,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 47.42,
+          "z": 12
+        },
+        "orbDist": 26.02,
+        "front": true,
+        "tx": 22.76,
+        "tz": 12.83,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 13257,
+        "x": 22.05,
+        "y": 16.8,
+        "z": 12.88,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 48.05,
+          "z": 12
+        },
+        "orbDist": 26.01,
+        "front": true,
+        "tx": 23.41,
+        "tz": 12.79,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 13509,
+        "x": 22.69,
+        "y": 16.8,
+        "z": 12.84,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 48.69,
+          "z": 12
+        },
+        "orbDist": 26.01,
+        "front": true,
+        "tx": 24.07,
+        "tz": 12.75,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 13757,
+        "x": 23.33,
+        "y": 16.8,
+        "z": 12.8,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 49.33,
+          "z": 12
+        },
+        "orbDist": 26.01,
+        "front": true,
+        "tx": 24.63,
+        "tz": 12.71,
+        "yaw": -1.51,
+        "vx": 2.54,
+        "vz": -0.16
+      },
+      {
+        "t": 14007,
+        "x": 23.96,
+        "y": 16.8,
+        "z": 12.78,
+        "beat": 2,
+        "state": 2,
+        "orb": {
+          "x": 49.96,
+          "z": 12
+        },
+        "orbDist": 26.01,
+        "front": true,
+        "tx": 25.23,
+        "tz": 13.08,
+        "yaw": -1.78,
+        "vx": 2.52,
+        "vz": 0.22
+      }
+    ],
+    "maxBehind": 0,
+    "behindSamples": 0
+  },
+  "act1Trip": {
+    "mode": "input-walk",
+    "cutscenes": 1,
+    "fallbackDirectTrip": false
+  },
+  "act2Intro": {
+    "has": true,
+    "active": true,
+    "elapsed": 0.05,
+    "focus": null,
+    "direct": false,
+    "waitMs": 5561
+  },
+  "act3Preload": {
+    "started": false,
+    "t": 0,
+    "phase": "idle",
+    "ready": true
+  },
+  "finalSnapshot": {
+    "current": "act3",
+    "ended": true,
+    "sceneStats": {
+      "transitions": 1,
+      "ends": 1,
+      "lastTransition": {
+        "from": "act1",
+        "next": "act2",
+        "to": "black",
+        "duration": 1800,
+        "hold": 1200,
+        "queued": false,
+        "t": 1794576651789
+      },
+      "lastEndAt": 1794576680821
+    },
+    "contextLoss": 0,
+    "preload": {
+      "attempts": 2,
+      "hits": 2,
+      "misses": 0,
+      "transitions": 2,
+      "hitRate": 1,
+      "next": null,
+      "last": {
+        "actId": "act3",
+        "from": "act2",
+        "preloadedReady": true,
+        "preloadAttempted": true,
+        "waitMs": 2,
+        "hit": true,
+        "at": 1794576666620
+      },
+      "notReady": {}
+    },
+    "photo": {
+      "received": 1,
+      "forwarded": 1,
+      "has": true,
+      "from": "act2",
+      "last": {
+        "from": "act2",
+        "at": 1794576664242,
+        "bytes": 85223,
+        "width": null,
+        "height": null
+      }
+    }
+  },
+  "finishedAt": "2026-11-13T13:31:25.025Z",
+  "result": "PASS"
+}

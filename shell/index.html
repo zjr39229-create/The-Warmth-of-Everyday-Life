@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="icon" href="data:,">
+<title>缝合演出 · 外壳 v0.1</title>
+<style>
+  :root{
+    --ink: rgba(255,252,246,.88);
+    --dim: rgba(255,252,246,.34);
+    --line: rgba(255,252,246,.14);
+    --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+    --sans: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;
+    cursor:none; -webkit-font-smoothing:antialiased; user-select:none}
+  body.ring-off{cursor:auto}
+  body.ring-off *{cursor:auto}
+
+  /* ---------------- 场景容器（iframe 全屏） ---------------- */
+  #stage{position:fixed;inset:0;z-index:0;background:#000}
+  #stage iframe{
+    position:absolute;inset:0;width:100%;height:100%;border:0;display:block;
+    background:#000; pointer-events:auto;
+  }
+  /* 转场期间屏蔽 iframe 指针事件（契约 §2：防误触） */
+  body.is-transitioning #stage iframe{pointer-events:none !important}
+  #stage iframe:not([data-active]){ }
+
+  /* ---------------- 覆盖层 ----------------
+     层序（下 → 上）：iframe < 字幕 < wash < orb < cursor < 起始页 < dev
+     · wash 在 orb 下面：转场盖住场景，但光球能"穿过"黑/白保持连续（验收要求）
+     · 字幕在 wash 下面：纯色转场时字幕一起被吞掉
+  ------------------------------------------------ */
+  #subtitle{position:fixed;inset:0;z-index:20;pointer-events:none;overflow:hidden}
+  .sub-line{
+    position:absolute;transform:translate(-50%,-50%);white-space:nowrap;
+    color:#fff;opacity:0;filter:blur(7px);letter-spacing:.04em;
+    text-shadow:0 0 18px rgba(0,0,0,.55), 0 0 46px rgba(0,0,0,.35);
+    will-change:opacity,filter,transform;
+  }
+  .sub-line.hei{font-family:var(--sans);font-weight:800;font-size:42px;
+    transition:opacity .26s ease, filter .26s ease, transform .26s ease}
+  .sub-line.song{font-family:"Songti SC","STSong","Noto Serif SC",serif;font-weight:600;font-size:46px;
+    transition:opacity .9s ease, filter .9s ease, transform .9s ease}
+  .sub-line.in{opacity:1;filter:blur(0)}
+  .sub-line.out{opacity:0;filter:blur(10px)}
+
+  #wash{position:fixed;inset:0;z-index:30;pointer-events:none;background:#000;opacity:0;will-change:opacity}
+
+  #orb{position:fixed;inset:0;width:100%;height:100%;z-index:40;pointer-events:none;display:block}
+
+  /* ---------------- 白色 1px 圆环光标（全局唯一） ---------------- */
+  #cursor{position:fixed;left:0;top:0;width:0;height:0;z-index:50;pointer-events:none;will-change:transform}
+  #cursor i{
+    position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;
+    display:block;border-radius:50%;
+    border:1px solid rgba(255,255,255,.92);
+    filter:drop-shadow(0 0 1px rgba(0,0,0,.55));
+  }
+  #cursor.off{display:none}
+
+  /* ---------------- 起始页 ---------------- */
+  #startcard{
+    position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;
+    background:radial-gradient(120% 90% at 50% 44%, rgba(14,14,16,.55) 0%, rgba(5,5,6,.93) 68%, #030303 100%);
+    color:var(--ink);font-family:var(--sans);
+    transition:opacity .9s ease;
+  }
+  #startcard.leaving{opacity:0;pointer-events:none}
+  #startcard.gone{display:none}
+  #startcard .mark{
+    width:38px;height:38px;border:1px solid rgba(255,250,240,.3);border-radius:50%;
+    position:relative;animation:spin 6s linear infinite;margin-bottom:34px;
+  }
+  #startcard .mark::after{
+    content:"";position:absolute;left:50%;top:-2px;width:3px;height:3px;margin-left:-1.5px;
+    background:rgba(255,245,225,.92);border-radius:50%;box-shadow:0 0 12px 2px rgba(255,235,200,.5);
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #startcard .eyebrow{font-size:10px;letter-spacing:.58em;padding-left:.58em;color:var(--dim);margin-bottom:20px}
+  #startcard h1{font-size:26px;font-weight:400;letter-spacing:.5em;padding-left:.5em;margin:0 0 22px}
+  #startcard .sub{font-size:11px;line-height:2;letter-spacing:.2em;color:var(--dim);margin-bottom:48px}
+  #startcard .enter{
+    cursor:none;font-family:inherit;font-size:12px;letter-spacing:.36em;padding-left:.36em;
+    color:rgba(255,251,244,.72);background:rgba(255,250,242,.02);
+    border:1px solid rgba(255,250,242,.18);border-radius:999px;padding:14px 42px;
+    transition:all .5s ease;
+  }
+  body:not(.ring-off) #startcard .enter{cursor:none}
+  #startcard .enter:hover{border-color:rgba(255,250,242,.45);color:rgba(255,251,244,.95);
+    background:rgba(255,250,242,.05);box-shadow:0 0 46px rgba(255,230,190,.08)}
+  #startcard .enter:disabled{opacity:.45}
+  /* 启动层唯一：装饰内容不接指针，只有「进入」按钮可点 */
+  #startcard .mark,#startcard .eyebrow,#startcard h1,#startcard .sub,#startcard .note,#startStatus{pointer-events:none}
+  #startcard .enter{pointer-events:auto}
+  #startcard .note{margin-top:34px;font-size:10px;line-height:2;letter-spacing:.22em;color:rgba(255,252,246,.2)}
+  #startStatus{margin-top:16px;height:16px;font-size:10px;letter-spacing:.24em;color:rgba(255,236,200,.5);
+    font-family:var(--mono)}
+
+  /* ---------------- dev 控制台 ---------------- */
+  #devbtn{
+    display:none;position:fixed;left:12px;bottom:12px;z-index:71;
+    font:10px/1 var(--mono);letter-spacing:.16em;color:rgba(180,255,210,.75);
+    background:rgba(0,0,0,.55);border:1px solid rgba(120,255,170,.2);border-radius:6px;
+    padding:8px 10px;cursor:pointer
+  }
+  #devbtn.active{color:#bfffd8;border-color:rgba(120,255,170,.5)}
+  body.dev #devbtn{display:block}
+  #devpanel{
+    display:none;position:fixed;left:12px;top:12px;z-index:70;width:430px;max-height:calc(100vh - 64px);
+    overflow:auto;padding:12px 14px 10px;border-radius:10px;pointer-events:auto;
+    background:rgba(6,8,8,.86);border:1px solid rgba(120,255,170,.22);
+    box-shadow:0 20px 60px rgba(0,0,0,.55);backdrop-filter:blur(6px);
+    font:11px/1.6 var(--mono);color:rgba(200,255,220,.85)
+  }
+  body.dev #devpanel.open{display:block}
+  #devpanel .devhead{display:flex;align-items:center;justify-content:space-between;
+    color:#bfffd8;letter-spacing:.24em;font-size:10px;margin-bottom:10px}
+  #devpanel .devhead button{background:none;border:0;color:rgba(200,255,220,.6);font:16px/1 var(--mono);cursor:pointer}
+  .devrow{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0}
+  .devrow .lbl{width:36px;flex:0 0 auto;color:rgba(160,220,180,.45);letter-spacing:.1em}
+  #devpanel button[data-action],
+  #devpanel #devReload{
+    font:10px/1.4 var(--mono);color:rgba(220,255,232,.9);background:rgba(40,70,52,.45);
+    border:1px solid rgba(120,255,170,.25);border-radius:5px;padding:5px 8px;cursor:pointer;
+  }
+  #devpanel button[data-action]:hover{background:rgba(60,110,78,.55);border-color:rgba(120,255,170,.5)}
+  #devstate{margin:10px 0 6px;padding:8px 10px;border-radius:6px;background:rgba(0,0,0,.45);
+    border:1px solid rgba(120,255,170,.12);color:rgba(190,255,215,.8);white-space:pre-wrap;font-size:10px}
+  .devlog-title{margin-top:8px;color:rgba(160,220,180,.4);font-size:9px;letter-spacing:.2em}
+  #devlog{margin:4px 0 0;font-size:9px;line-height:1.5;color:rgba(170,220,190,.55);
+    white-space:pre-wrap;max-height:96px;overflow:hidden}
+  .devfoot{margin-top:8px;font-size:9px;color:rgba(160,220,180,.35);letter-spacing:.08em}
+
+  /* ---------------- 相机页取景 UI（第二幕，z=24：iframe 之上、字幕 20 之上、wash 30 之下） ---------------- */
+  #camera-overlay{position:fixed;inset:0;z-index:24;pointer-events:none;display:none;
+    font-family:"Songti SC","STSong","Noto Serif SC","Source Han Serif SC",serif}
+  #camera-overlay.on{display:block}
+  #camera-overlay .cam-hairline{position:absolute;border:1px solid rgba(255,255,255,.8);box-sizing:border-box;
+    filter:drop-shadow(0 0 3px rgba(0,0,0,.65))}
+  #camera-overlay .cam-corner{position:absolute;border:0 solid rgba(255,255,255,.96);filter:drop-shadow(0 0 2px rgba(0,0,0,.6))}
+  #camera-overlay .cam-corner.tl{border-left-width:1px;border-top-width:1px}
+  #camera-overlay .cam-corner.tr{border-right-width:1px;border-top-width:1px}
+  #camera-overlay .cam-corner.bl{border-left-width:1px;border-bottom-width:1px}
+  #camera-overlay .cam-corner.br{border-right-width:1px;border-bottom-width:1px}
+  #camera-overlay .cam-grid i{position:absolute;background:rgba(255,255,255,.16)}
+  #camera-overlay .cam-grid i.v{width:1px}
+  #camera-overlay .cam-grid i.h{height:1px}
+  #camera-overlay .cam-shutter{position:absolute;border-radius:50%;background:rgba(0,0,0,.18);
+    border:1px solid rgba(255,255,255,.92);pointer-events:auto;cursor:none;padding:0;
+    filter:drop-shadow(0 0 3px rgba(0,0,0,.55));transition:opacity .2s ease,transform .2s ease}
+  #camera-overlay .cam-shutter span{position:absolute;inset:6px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.85);background:rgba(255,255,255,.10)}
+  #camera-overlay .cam-shutter:hover{transform:scale(1.06)}
+  #camera-overlay .cam-shutter.shot{opacity:.22;pointer-events:none}
+  #camera-overlay .cam-flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .08s ease}
+  #camera-overlay .cam-flash.on{opacity:.92}
+  #camera-overlay .cam-hint{position:absolute;color:rgba(255,250,240,.92);font-size:12px;letter-spacing:.34em;
+    text-shadow:0 0 14px rgba(0,0,0,.55),0 1px 2px rgba(0,0,0,.5);white-space:nowrap}
+
+  #fatal{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:80;display:none;
+    padding:10px 18px;border-radius:8px;background:rgba(80,10,10,.9);color:#ffd7d7;
+    font:11px/1.6 var(--mono);pointer-events:none}
+</style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="subtitle"></div>
+  <div id="camera-overlay"></div>
+  <div id="wash"></div>
+  <canvas id="orb"></canvas>
+  <div id="cursor"><i></i></div>
+
+  <div id="startcard">
+    <div class="mark"></div>
+    <div class="eyebrow">INTEGRATION · SHELL v0.1</div>
+    <h1>三 幕 连 排</h1>
+    <div class="sub">第一幕 白夜教学楼　→　第二幕 夜市点云　→　第三幕 梧桐大道</div>
+    <button class="enter" id="enterBtn">进 入</button>
+    <div class="note">鼠标会被替换成白色圆环 · 进入后场景内可能还需点击一次以锁定视角</div>
+    <div id="startStatus"></div>
+  </div>
+
+  <button id="devbtn">DEV</button>
+  <div id="devpanel">
+    <div class="devhead"><span>SHELL DEV</span><button id="devClose" title="关闭">×</button></div>
+    <div class="devrow"><span class="lbl">切幕</span>
+      <button data-action="go" data-act="act1" data-to="black">黑→第一幕</button>
+      <button data-action="go" data-act="act2" data-to="black">黑→第二幕</button>
+      <button data-action="go" data-act="act3" data-to="white">白→第三幕</button>
+      <button data-action="end">黑场结束</button>
+    </div>
+    <div class="devrow"><span class="lbl">转场</span>
+      <button data-action="flash" data-to="black">黑场</button>
+      <button data-action="flash" data-to="white">白场</button>
+    </div>
+    <div class="devrow"><span class="lbl">光球</span>
+      <button data-action="orb">路径 demo</button>
+      <button data-action="orbAcross">跨幕 demo</button>
+      <button data-action="orbPulse">脉冲</button>
+      <button data-action="orbHide">隐藏</button>
+    </div>
+    <div class="devrow"><span class="lbl">交互</span>
+      <button data-action="orbAttach" data-id="bowl">吸附碗</button>
+      <button data-action="orbAttach" data-id="steam">吸附蒸汽</button>
+      <button data-action="orbDetach">解除吸附</button>
+    </div>
+    <div class="devrow"><span class="lbl">音频</span>
+      <button data-action="audioBed">环境床</button>
+      <button data-action="audioUI">UI 音</button>
+      <button data-action="audioSfx">SFX</button>
+      <button data-action="audioStop">全停</button>
+      <button data-action="audioMute">静音</button>
+    </div>
+    <div class="devrow"><span class="lbl">其他</span>
+      <button data-action="cursor">圆环 开/关</button>
+      <button data-action="act1enter">替 act1 点进入</button>
+      <button data-action="subtitle">字幕样例</button>
+    </div>
+    <pre id="devstate"></pre>
+    <div class="devlog-title">LOG</div>
+    <pre id="devlog"></pre>
+    <div class="devfoot">键：1/2/3 切幕 · B 黑 · W 白 · O 光球 · P 跨幕光球 · C 圆环 · ` 面板</div>
+  </div>
+
+  <div id="fatal"></div>
+
+  <script type="module" src="./shell.js?v=20261113b"></script>
+</body>
+</html>

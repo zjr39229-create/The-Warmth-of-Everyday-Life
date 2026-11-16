@@ -1,0 +1,43 @@
+{
+  "coverageReferenceRadius": 0.084,
+  "coverageUnit": "percent of XY projected upward soup area / reference opening area",
+  "brothDropReferenceZ": 0.052,
+  "states": [
+    {
+      "id": "S0",
+      "strands": 30,
+      "brothDrop": 0.0,
+      "brothHeight": 0.052,
+      "brothRadius": 0.08000000294776242,
+      "coverage": 90.6382,
+      "foodLowering": 0
+    },
+    {
+      "id": "S1",
+      "strands": 22,
+      "brothDrop": 0.006999999999999999,
+      "brothHeight": 0.045,
+      "brothRadius": 0.07500000298023224,
+      "coverage": 79.6625,
+      "foodLowering": 0.003
+    },
+    {
+      "id": "S2",
+      "strands": 14,
+      "brothDrop": 0.022,
+      "brothHeight": 0.03,
+      "brothRadius": 0.060000001663195884,
+      "coverage": 50.984,
+      "foodLowering": 0.006
+    },
+    {
+      "id": "S3",
+      "strands": 5,
+      "brothDrop": 0.0392,
+      "brothHeight": 0.0128,
+      "brothRadius": 0.028552064018509054,
+      "coverage": 4.0682,
+      "foodLowering": 0.002
+    }
+  ]
+}

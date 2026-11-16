@@ -1,0 +1,79 @@
+WALK 真实输入测试：楼梯段 _route 上下起点来回切（给 act1-world 的原始证据）
+==========================================================================
+环境：shell/index.html?autostart=1&r=...，act1 iframe，真实输入 W + 虚拟转向，无传送；
+      story.battery=1 只跳过 120s 等待。playwright 640x360 / Chrome headless / D3D11。
+
+一、旧 canonical 66525C0B（BEATS zOff=0；楼梯处）
+------------------------------------------------
+同一位置 (x≈37.8, z≈16.5, feet≈16.4) 附近，连续两个控制 tick：
+
+  route n=4   first={x:36, y:14.0,  z:12}  last={x:60, y:14.0, z:12}
+              target≈{x:40.8, z:12}       yaw≈-0.57   （朝下层/走廊，正确方向）
+  route n=14  first={x:36, y:18.2,  z:12}  last={x:60, y:14.0, z:12}
+              target≈{x:37.1, z:19.5}     yaw≈ 2.91   （朝上层/楼梯口，反向）
+
+下一 tick 又切回 n=4 / yaw≈-0.56，再下一 tick 又 n=14 / yaw≈2.92；
+bot 在两个 yaw 之间来回，玩家基本停在 (37.8,16.4,16.5)，stuckEvents 持续增长。
+关键：n14 与 n4 的 first/last 在 (x,z) 上完全重叠，只是 y 起点不同（18.2 vs 14.0）。
+
+原始片段（DBG）：
+  t=22 {"p":[37.4,16.3,16.8],"yaw":2.99,"route":{"n":4,"first":{"x":36,"y":14.0,"z":12},"last":{"x":60,"y":14.0,"z":12}},"target":[36.9,19.6]}
+  t=23 {"p":[37.8,16.5,16.4],"yaw":2.92,"route":{"n":14,"first":{"x":36,"y":18.2,"z":12},"last":{"x":60,"y":14.0,"z":12}},"target":[37.1,19.5]}
+  t=25 {"p":[37.9,16.3,16.7],"yaw":-0.56,"route":{"n":4,"first":{"x":36,"y":14.0,"z":12},"last":{"x":60,"y":14.0,"z":12}},"target":[40.8,12]}
+  t=27 {"p":[37.8,16.5,16.4],"yaw":2.91,"route":{"n":14,"first":{"x":36,"y":18.2,"z":12},"last":{"x":60,"y":14.0,"z":12}},"target":[37.1,19.5]}
+
+二、新 canonical CF879589（时间驱动；任意楼梯 trip）
+----------------------------------------------------
+SHELL_WALK=1 fullflow 报告 shell/verify-fullflow-walk.json：
+  ok=false, beat=2, state=2(FINAL), cutscenes=1, elapsed=210s,
+  stuckEvents=137, pathLen≈154m, sampleCount=786
+  最后采样：x=23.39, feet=16.8, z≈16.95；orb=(15.86,y?,12) 距离≈9.0m，front=false
+  210s 内始终没有进入 world.isOnStairs（battery<=1，若进入会立即 trip）。
+旧 66525C0B 上同一 bot（hybrid：走廊跟 _route、出走廊跟光球）曾 92.4s 走完:
+  beat=2, cutscenes=3, pathLen=172m, trip=true，fullflow WALK 40/40（135s）。
+
+三、建议修复点
+------------
+1) _route 在楼梯段只允许一个方向：要么固定从当前脚下的楼层节点起算（不要交替出现
+   y=18.2 的上层起点和 y=14.0 的下层起点），要么给 walk 测试一个稳定的只读有序
+   walkPath（世界点数组，含 y，按向下顺序）。
+2) 若保留两条候选 route，请按“feet 单调下降”裁剪：当前 feet≈16.4 时只接受
+   first.y <= feet 的 route（n4），拒绝 first.y=18.2 的上层 route（n14）。
+3) 修好后 ping 我 md5，我用 SHELL_WALK=1 复跑；gate 已按 Lead 指示改为
+   trip 到达 + stuckEvents<=8 + 路径长度合理 + 光球不在身后 >15m。
+
+四、新 canonical D188FB71：walkPath 修好了，但光球在 walkPath 反方向
+------------------------------------------------------------
+真机（standalone act1，battery=1，8s 后）：
+  player=(12.9,16.8,20.8)  state=2 beat=2
+  walkPath 共 95 点，前 8 点：
+    (12.9,18.2,20.8) -> (8,18.2,12) -> (4,18.2,12) -> (0,18.2,12) -> (-4,18.2,12) -> (-8,...) -> (-12,...) -> (-16,...)
+    walkPathLast=(-324,14,12)
+  orb=(38.9,18.2,12.7)  <-- 在玩家 +x 26m，而 walkPath/移动方向是 -x
+结果：WALK bot trip 25.6s、stuck=0、路径 43m（走 walkPath 正确）；
+     但光球在移动方向身后，maxBehind=61.96m（59 个样本）——gate 失败。
+结论：orb 的程序化位置不能固定 player.x+26，应按 walkPath 切线（本例应为 player.x-26 或沿 route 方向）放在前方。
+
+
+五、canonical 982A656F：源码已改成 walkPath+8m，但运行时 orb 仍停在 player.x+26（新样本）
+----------------------------------------------------------------------------------------
+WALK=1 fullflow：trip 26.8s / stuck=0 / path42m（walkPath 已能走通）；
+但 orb 轨迹样本：player x=12.5 时 orb x=38.52（=player.x+26），
+玩家沿 walkPath 向 -x 走，orb 在 +x，maxBehind=62.1m / 60 样本。
+源码 orb.js:211 已注释“不能再用 camera fwd 初始化”，target 取 walkPath 前 8m；
+但运行时仍出现 +x 固定偏移，疑似 _dir/_walkCache/_initPos 残留
+（spawn camera 朝 +x 时先建 +x route，之后 walkPath 变 -x 但 orb pos 没跟到新 target）。
+
+六、canonical 6A7B94ED：纯 walkPath 卡在教室门洞（几何）
+-------------------------------------------------------
+WALK=1：210s 未 trip；p=(14.04,16.80,18.37) 完全静止（vx=vz=0，yaw=0）；
+walkPath：[(12.9,18.2,20.8),(16,18.2,13),(16,18.2,12),(16,17.6,12),(20,17.6,12),...]
+该点 collidersNear(1.5m)：
+  walk:  x0..24 y15.95..16.25 z10.17..23.9
+  walk:  x0..24 y16.50..16.80 z10.17..23.9
+  wall:  x13.676..14.284 y16.8..17.55 z14.540..18.041
+  wall:  x14.366..14.874 y16.8..17.68 z14.542..18.043
+  wall:  x13.676..14.284 y16.8..17.55 z18.990..22.491
+  wall:  x14.366..14.874 y16.8..17.68 z18.992..22.493
+→ 玩家在 z18.04..18.99 的门洞内，x14.04 落在两道墙的 x 区间；yaw0 沿 -z 被 z18.04 墙挡，横向 ±x 也在墙体 x 区间/角落卡死。
+同一 canonical 在 (16.0,16.8,17.05)（door B 中心）yaw0 + W 可顺畅穿过 z17→12，所以是这处门洞/墙段的缺口位置问题。

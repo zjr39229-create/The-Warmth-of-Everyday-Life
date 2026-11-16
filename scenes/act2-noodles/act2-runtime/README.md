@@ -1,0 +1,315 @@
+# 第二幕运行时 · 人间烟火
+
+点云互动场景第二幕：小吃街夜摊。玩家坐在座位上、不移动，只能转头；
+吃三碗面（三口），每吃一口世界亮一点；吃完后灶口蒸汽持续升起，
+凝视蒸汽即推镜转场，最后停在白屏。
+
+## 启动
+
+```bat
+:: 仓库根目录
+启动第二幕.bat
+```
+
+等价于：
+
+```bash
+python -m http.server 8123 --bind 127.0.0.1
+# 浏览器打开 http://127.0.0.1:8123/act2-runtime/
+```
+
+首屏要下载约 21 MB 点云（`data/scene.bin`），2–5 秒白屏正常。
+
+## 操作
+
+| 操作 | 效果 |
+|---|---|
+| 点击画面 | 锁定鼠标（`ESC` 退出） |
+| 移动鼠标 | 转头，准星固定在正中 |
+| 对准面碗 + `E` | 吃一口，共三口 |
+| 吃完后抬头、对准灶口 + `E` | 凝视 → 5.5 s 推镜 → 蒸汽升满 → 泛白收尾 |
+
+指针锁定被浏览器拒绝时，退回「按住左键拖动」也能转视角。
+
+## URL 调试参数
+
+| 参数 | 作用 |
+|---|---|
+| `?demo=1` | 自动跑完三口 + 凝视 + 结尾 |
+| `?state=0..3` | 直接锁定面条某一态 |
+| `?tour=1` | 每 1.6 s 轮播四态 |
+| `?pitch=-48&yaw=50.6` | 固定机位出图 |
+| `?lean=0..1` | 锁定弯腰姿态（1 = 吃面 P3） |
+| `?steam=0..1` | 蒸汽强度强制值（回归脚本的 A3 单帧用 `?steam=1`） |
+| `?steamDepth=0` | 诊断：关掉蒸汽的软粒子遮挡/in-scatter |
+| `?steamFlip=1` | 诊断：翻转蒸汽的深度采样方向 |
+| `?steamDebug=1` | 诊断：把蒸汽的遮挡率直接输出成灰图 |
+| `?gaze=1` | 跳过三口，直接跑结尾 |
+| `?gazeEnd=1` | 定格在推镜终点（单帧看落点） |
+| `?speed=N` | 时间缩放 |
+| `?sens=N` | 鼠标灵敏度（弧度/像素） |
+| `?dot=N` `?size=N` | 强制所有物件点径上限 / 全局点径倍率 |
+| `?mute=1` | 关音频 |
+| `?post=0` | 关后期与 bloom，严格直出（A/B 对比用） |
+| `?bloom=0` | 走离屏合成但不加 bloom |
+| `?bloomStrength=N` | bloom 强度，默认 0.25（0.15 克制 / 0.25 默认 / 0.40 偏强） |
+| `?bloomThr / ?bloomKnee / ?bloomRadius / ?bloomWide` | bloom 细节：亮部阈值 0.88 / 膝宽 0.16 / 模糊半径 1.2 / 宽晕权重 0.25 |
+| `?freeze=1` | 冻结时间（drift/呼吸不动），保证同机位对比图逐像素可比 |
+| `?hud=0` | 隐藏左上 HUD |
+| `?world=mid\|p99\|open\|old` | 亮度档：open = 默认（曝光 1.05）；mid/p99 = 降曝光档；old = 改前暗世界（只给 A/B） |
+| `?curve=0..1` | 胶片 S 曲线强度：0 关 / 0.25 弱 / **0.45 默认** / 0.65 强（只压暗中间调与暗部，1.0 不动） |
+| `?rolloff=0` `?rolloffKnee=0.9` | 关高光柔滚降 / 调滚降膝点（>1.0 不再硬切白） |
+| `?table=green` | A1 回退：运行时载入绿桌版 `T01_table_lit.bin`、隐藏白桌（同几何同点位，只差反照率）。**默认是白桌（带纹理）** |
+| `?table=flat` | 白桌·无纹理版 `T01_table_lit_white_flat.bin`：桌面纹理 A/B 的 before（与默认只差纹理，阴影相同） |
+| `?outline=0` | B 对照：关掉可交互物的白 1px outline（同机位 A/B） |
+| `?highlight=<id>` | B 调试：强制点亮某个可交互物（`bowl` / `steam`），模拟光球吸附 |
+| `?prompt=0` | 外壳接管字幕层时关掉第二幕本地提示文案（宋体兜底） |
+| `?steamIntensity=N` | 蒸汽浓度倍率，默认 1.0；1.4 = +40% 对比版（不设默认） |
+| `?chargeSec=N` | C：充满所需真实秒数（默认 120 = 2 分钟；0 = 接上后立即到点） |
+| `?chargeAuto=1` | C 调试/出图：boot 后自动开始充电（不用点） |
+| `?camera=1` | 第三批调试：直接进入相机取景页（跳过 C） |
+| `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
+
+> 世界亮度恒定（设计 §5.4）。**曝光保持 1.05 不动，画面"调暗"走合成阶段的胶片 S 曲线**
+> （`gfx/post.js` 的 `uCurve`）：亮部（招牌/灯箱）保持原亮度，只压地面与暗部。
+
+## 代码结构
+
+```
+src/
+├─ main.js          接线：状态机（eat → steam → ending）、输入、焦点、调试参数
+├─ core/config.js   全部参数：RIG、姿态、吃面节奏、gaze、结尾步骤
+├─ core/bus.js      事件总线
+├─ gfx/materials.js 点云着色器 + 蒸汽着色器
+├─ gfx/stage.js     View（相机模型）+ Stage（每帧 uniform）+ PostFX 接入
+├─ gfx/post.js      后期：离屏 RT / bloom / 高光滚降 / 胶片 S 曲线
+├─ scene/layout.js  props.json → 场景对象；按 clarity 控制可见性
+├─ scene/noodles.js BinNoodles：四态加载与交叉过渡
+├─ scene/shadow.js  碗的接触阴影烘进桌面点色
+├─ play/director.js 时间轴引擎：aim / ramp / wash / emit / dolly / parallel
+└─ play/demo.js     ?demo=1 的调度脚本
+test/               director 7 项 + audio 10 项断言（node 直接跑）
+tools/              bake_props_lit.py（环境光烘焙）/ table_gradient.py（A1 梯度验收图）
+```
+
+## 点径规则（渲染的核心约束）
+
+```
+点径 = clamp(3 × 屏上间距, 1.1 × 屏上间距, 每物件 dotPx)
+屏上间距 = 焦距 × 该点世界尺寸 ÷ 深度
+```
+
+- 下界保证**不漏孔**：采样不够密时，引擎拒绝把点画得更细（只会"没变细"，不会碎）；
+- 上界给每件东西自己的粗细：面条 5 px、碗 9 px、桌面 14 px；
+- 于是"近处细、远处粗"是自动的。
+
+## 数据从哪来
+
+`data/*.bin` 由 `act2-scene/tools/embed_model_v2.py` 从 `act2-assets/obj/*.obj` 采样，
+16 字节/点：`xyz f32×3 + rgb u8×3 + size u8`。
+
+主角桌（A1）改由本目录的 `tools/bake_props_lit.py` 烘焙：在 v2 采样基础上加了
+**环境光嵌入**（从 `data/scene.bin` 在该桌位置投影一张 equirect 环境图 → SH 漫反射 +
+反射方向上的塑料 sheen）、简化 AO、2.5 mm 近景重采样；同一份采样同时输出绿/白两版
+（同 seed、同抽稀，点位完全一致，A/B 只差颜色）。
+
+A1-fix（2026-11-12）再补两件事，都在同一个烘焙里：
+- **碗的接触阴影/AO**：从 `data/B01_bowl.bin` 实测碗底心 / 平面半径 / 高度，
+  再按主光方向投圆柱阴影 + 碗底边缘的接触 AO 环；运行时不再用 `scene/shadow.js`
+  的解析圆柱（那套手填坐标 + 无接触环，换白桌后能看出"影子和碗分离"）。
+- **桌面纹理**：反照率上加低频污渍/磨损（~40cm）+ 中频斑块（~13cm）+ 每点颗粒，
+  保持点云像素风；`?table=flat` 是无纹理版，只用于 A/B。
+
+```bash
+# 在 act2-runtime/ 下
+python tools/bake_props_lit.py \
+    --obj ../act2-assets/obj/T01_FoldingTable.obj \
+    --scene data/scene.bin --extra data/B01_bowl.bin \
+    --place 3.162,1.176,-0.223,44.5 --spacing 0.0025 --cull \
+    --bowl data/B01_bowl.bin --shadow-strength 0.62 --contact-strength 0.55 \
+    --texture-strength 1.0 \
+    --out data/T01_table_lit.bin \
+    --out-white data/T01_table_lit_white.bin \
+    --out-white-flat data/T01_table_lit_white_flat.bin \
+    --white-base 0.30,0.29,0.26 --refl-gain 2.2 \
+    --report data/T01_table_lit.json
+
+# 顶面光照梯度验收图（不是截图；把烘焙色投到 2D 网格再低通）
+python tools/table_gradient.py --place 3.162,1.176,-0.223,44.5 \
+    --before data/T01_table.bin --after data/T01_table_lit.bin \
+    --after-white data/T01_table_lit_white.bin --out shots/a1-top-gradient.png
+```
+
+`props.json` 支持两种坐标：世界烘死（`at:[0,0,0]`）与本地坐标 + `at/yaw` 变换。
+A1 拍板（2026-11-12）：**默认白桌**（`props.json` 的 T01 → `T01_table_lit_white.bin`）；
+`?table=green` 载入绿桌版回退（同几何同点位、只差反照率），等用户实机看过再决定删不删绿版。
+
+## A3 蒸汽（粒子半透明 + 遮挡 + 参与光照合成）
+
+- 两层粒子（`CONFIG.steam`：hot 520 / cool 900），速度/尺寸/寿命分层；
+- 蒸汽单独一个 `stage.steamScene` → `PostFX.steamRT`（pre-multiplied alpha），再合回 sceneRT，
+  顺序在 **bloom 之前**（参与辉光）；
+- 软粒子遮挡：片元采样 `sceneRT.depthTexture`（与点云同一套线性深度映射），按
+  `sceneZ - steamZ` 做 `smoothstep` → 被柜台/遮挡物挡住的汽消失，交界面柔和；
+- in-scatter：采样场景色混入汽，避免纯加白；
+- 浓度滑块 `CONFIG.steam.intensity`（默认 1.0，`?steamIntensity=1.4` 出 +40% 对比版，不设默认）；
+- 验收图与门禁数字见 `shots/a3/README.md`（`sign_edge_energy_on_off` 0.864、
+  `steam_self_edge_frac` 0.890、蒸汽新增 ≥0.98 纯白 0.0003%）。
+
+## B 交互注册表 + 白 outline
+
+- `src/scene/interact.js`：注册表（`register/update/highlight/anchors/activate/outlineItems`），
+  焦点由视线夹角自动判定，动作走 `onActivate` 回调，注册表本身不碰状态机；
+- `src/gfx/outline.js` + `post.js` 合成段：把 focus ∪ highlight 的点云物件用**共享 uniform** 的
+  mask 材质重画到剪影 RT，再在合成里做「外扩 − mask」→ 1 物理像素白线 + 微弱 sin 闪烁；
+- 第二幕不再画准星/光标（`#cross` 已删，鼠标白环由外壳统一提供）；提示文案改宋体，
+  `#prompt` 只是本地兜底，外壳接管时用 `?prompt=0` 关掉；
+- 运行时接口（外壳/光球）：`window.__interact.anchors()` 给屏幕坐标、
+  `highlight(id,on)` 点亮、`activate()` 触发焦点、`window` 事件 `act2-focus` 给字幕层；
+  详见 `shots/b/README.md`；
+
+### 技术债：NPC 台词走场景侧 `DialogueLabel`（局部偏离统一字幕层）
+第二幕 NPC 台词用场景侧 `src/scene/dialogue.js`（世界锚点跟随镜头 + 出现 0.4s 淡入上飘 +
+鼠标离开停留 1.0s 再 0.5s 淡出 + ±2mm 漂浮）。原因：外壳 `shared/subtitle-core.js` 目前缺
+**世界锚点跟随 / 离开停留 / 上飘消失** 三项能力。将来若要统一字幕，需把这三项加进
+`shared/subtitle-core.js`，再删掉本文件的 `DialogueLabel`；**这条局部偏离不要扩散到第三幕**。
+> 将来统一字幕时，**把第三幕的标题/气泡也纳入同一体系**（否则两边各一套会越走越散）。
+
+### 后街车辆的可见性（重要）
+后街车辆**只在玩家抬头视角可见**（`pitch≈-8°` 一带；默认 startPitch=−48° 是俯身看碗，此时
+后街完全在画面外，**不是没做车**）。因此：
+- 车辆必须**和声音配对**（远去的车声），否则低头吃面的玩家永远不知道有车经过；
+- **不要用默认俯身机位截图验收"车没做"**；验收机位：`?pitch=-8&yaw=20`。
+- 当前路径（Lead 拍板 B）：`from (0, 0.625, 4.0) → to (9, 0.679, 4.0)`，
+  y 按地面公式 `y=1.129+0.006x−0.126z`，ease-in（起步略慢、出画前不减速）。
+- 验收图/数字：`shots/b/`（outline 2542 px、线宽中位数 1.0 px；蒸汽 +40% 变化 1.9% 像素）。
+
+## C 充电宝 / 手机时间线
+
+- 资产：`tools/make_props_c.py` 生成两件**本地坐标**道具（x 宽 / y 进深 / z 桌面法向，原点=底面中心）：
+  - `data/C_powerbank.bin`：占位充电宝，140×68×16 mm **中灰塑料**圆角方块 + USB-A/USB-C 银框口 + 顶面 LED 电量窗 + 电源键，16.5k 点；
+  - `data/C_k100_phone.bin`：k100.glb 离线采样（**只读 act1**），**162.91 mm（1:1）**，48.2k 点；albedo 按第一幕
+    `TUNE_WHITE` 映射（白背板/铝框/银倒角/相机平台），并且**屏幕朝下扣在充电宝上**——桌前看到的是白色背板，
+    和第一幕同一部白手机；第三批"拿起来"时再翻转露屏幕；
+  - 手机屏幕物理尺寸 **72.73×157.49 mm（宽高比 0.4618，取自 GLB 屏幕面）**；
+- `src/scene/charge.js`：**独立状态机**（不塞 director）：`idle → attach(手机接上) → slide(右移 8.5 cm) → charging → ready`；
+  计时用 `performance.now()` 绝对时间（不吃 `?speed` 的 dt），`?chargeSec=N` 改秒数、`?chargeAuto=1` 自动开始；
+- 移动只改 `uOrigin`，且在同一帧 `stage.frame` 之前更新 → outline 的 mask 与主渲染不会差一帧；
+- 到点后：两者上方白色粒子高光（加法混合的 sparkle，420 点，`depthTest=false` 覆盖层），
+  `phone` 交互项 enable（`anchors()` 从这一刻开始返回）；
+- **不引入亮度变化**：时间线不碰 exposure/fog/curve，只做局部高光（见 `shots/c/README.md` 的 charging/ready 中位 luma 对照，Δ0.00027）。
+- **第三批接口/状态机草图**（抽纸/凳子/料碟/点 NPC/相机页转场，只设计不实现）：`BATCH3.md`。
+
+## 相机页转场（第三批第一项，主链路 v0.1）
+
+- 设计/时序/职责：`CAMERA_TRANSITION.md`（Lead + shell-orchestrator 已确认契约）；
+- `src/scene/camera.js`：独立状态机 `idle → picking(0.9s) → camera → shutter(0.35s) → frozen`；
+  手机在眼前 **0.34 m、略偏右下、屏幕略转向一侧**（这样相机页里看得到手机本体，不只是取景框）；
+  手机位相机每帧渲到 **phoneRT（480×1039，按手机屏幕物理 72.73×157.49 mm ≈ 0.4618，不是 16:9）**；
+- **取景渲染用它自己的投影参数**：`applyUniforms(view, …, {w:RT_W,h:RT_H})` → focal 用 RT 高度、
+  W/H 用 RT 尺寸（之前复用主视口导致画面纵向拉伸，已修）；
+- 手机屏幕是 `sampler2D phoneRT` 的 quad（**真实场景第二次渲染，没有假画面**）；
+- 快门：`act2-shutter` 事件 / `__act2.camera.shutter()` 双入口幂等（`state!=='camera'` 时 no-op），
+  冻结 + 160ms 白闪（`post.js` 的 `uFlash`）+ 把那一帧读回成 JPEG dataURL；
+- 事件：`act2-camera-enter {screenRect, aspect, rt, cornerRadius}`、`act2-shot {t, frozen, photo, rt, aspect}`；
+- 已验证：A1 机位 `screenRect ≈ (581,273,165,366)` CSS px（640×360 下 ≈ (288,170,94,209)），
+  photo dataURL ≈ 110–121 KB；真实流程（C ready → activate phone）截图 `shots/camera/cam-realflow.png` 看得到手机本体+屏幕取景；
+- **未做**：背景失焦（DOF）、粒子鸟群、压黑、泛白、`act2-whiteout`/`act2-camera-exit`——下一段按
+  `CAMERA_TRANSITION.md` §3 接（外壳已在等这两个事件）。
+
+回归：
+```bash
+python -m http.server 8124 --bind 127.0.0.1   # 仓库根
+pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act2-visual -Command "node test/shot-a3.mjs"
+pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act2-visual -Command "node test/shot-c.mjs"
+python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/regress.json
+```
+
+## 已知未完成
+
+- **蒸汽**：A3 已重做并过门禁（两层 ≈1420 粒子 + 场景深度软粒子遮挡 + in-scatter，见 `gfx/materials.js`）；推镜终点构图仍偏差；
+- **面条近景**：仍是 2.2 mm 采样，计划改 1.0 mm + 点径 5；
+- **第三轮资产未接入**：12 段面条、新汤面、挑面动画（6 个 GLB）还在 `act2-assets` 里；
+- 街景 LOD（距离抽稀 + 尺寸补偿）未移植；音频素材未到，全程静音。
+
+## 已知问题（接受，不改）
+
+- **左大灯箱过曝**（画面左侧那块白色灯箱）：**采样时就烧进去了**——`scene.bin` 里该区域
+  中位 luma 0.959、15.2% 的通道在原始采样时就是 255。后处理的高光滚降只能把残留色斑
+  拉开一点层次，**恢复不出内容**。重采 `scene.bin` 成本太高且会牵动整条烘焙链，本轮接受。
+  若最终画面里它太抢眼，便宜的替代方案是：运行时在灯箱位置贴一张**预渲染灯箱面片**
+  （朝相机的 quad），不动点云——先记着，**不在本轮做**。
+- 右侧小灯箱（中位 luma 0.81）原始数据有内容，中档曲线 + 高光滚降下可读。
+
+
+
+## 背街车辆（A 方案）与场景数据限制
+本场景为**局部表面扫描**，无采集到后街路面。车辆置于玩家**背街带**（车道 z∈[−3.9,−0.5]，中心线 z=−2.2，x=12→−2），
+并配合车流声（udio play/stop car_pass）；后街车道的真实还原需要**场景源工程重排**（B1，后续任务）。
+详见 docs/第二幕-空间布局.md §2.2。
+
+
+## 手机渲染（PBR 默认启用）
+- 桌面/拿起/相机页的手机是 **PBR 网格**（GLTFLoader + envmap PMREM 反射），**不是点云**；点云手机仅在 PBR 失败时兜底显示。
+- 调试开关：?pbrOff=1 关闭 PBR（此时**回退点云手机**，用于对照/排障）；?freeze=1 截图取证时 PBR 会**同步加载**后再渲染，保证 freeze 图里手机存在。
+- 性能：1280×720 下 PBR on/off 稳态 ~60fps（干净机器 −0.2%）；GLB 懒加载（ready 后 1.2s，不拖入场）。
+- 校准结论：PBR 手机与点云手机的屏幕 bbox 中心差 0.9%/1.8%、宽度比 1.063（**用屏幕空间分割**；THREE.Box3().setFromObject 因 GLB 内含超大辅助节点会得到错误 bbox，**不要再试 3D bbox**）。
+
+### 可见性/开关类状态：每帧统一裁决
+**任何“可见性/开关”类状态，都要有一个“每帧统一裁决”的地方；分散在多个入口做门控一定会漏。**
+（本轮第 3 次踩坑：手机点云可见性、音乐 bus 增益、drift 覆盖。入口会越加越多、总有漏的；统一在 loop 里裁决一次最可靠。）
+
+
+## 交接状态（act2-runtime 封板，2026-11-14）
+
+### 当前 build
+- 静态 ES module site，无构建步骤；入口 `scenes/act2-noodles/act2-runtime/index.html`，由仓库根 `python -m http.server 8124` 服务；
+- three.js r187（vendored，`vendor/three/`）+ 自定义点云着色器 + 后处理；
+- 验收脚本：`E:\Integration\_work\tools\run-browser-test.ps1 -Name act2-visual -Command "node test/xxx.mjs"`（串行锁 + 真实 GPU）。
+
+### 已实现（可用）
+- **入场**：activate 门控 5.6s 眩晕恢复；`?preload=1` 不跑 rAF；
+- **点云场景/道具**：所有点道具按 `dotRatio`（目标 1.30–1.35，禁止固定像素）；drift 逐物件（道具 0 / 桌面 1）；
+- **手机（PBR 默认启用）**：GLTFLoader + PMREM 环境（`assets/env_ground.png`、envmap）；懒加载 ready 后 1.2s；拿起/翻转/相机页/快门全通；照片 `rt=480×1039`、dataURL >60KB；`?pbrOff=1` 回退点云；
+- **NPC 台词**：多行队列（上限 3、各自 born/fade/remove、不依赖 focus）；NPC 无提示大字，`silent` 不发 focus 事件；
+- **背街车辆（A 方案）**：车道 z∈[−3.9,−0.5]、中心线 z=−2.2、x 12→−2；深色路面 + 路缘 + 车底暗部 + 车灯竖向倒影 + 尾灯红；车流声起止 + pan（x 12→−2 ↔ pan −0.8→+0.8）；
+- **相机/转场**：`act2-camera-enter → act2-shot → act2-whiteout → act2-camera-exit`。
+
+### 未完成 / 交接事项
+1. **P3 地面湿反射**（npc-assets 在跑，本目录不再改动）：
+   - 接入：`applyGroundReflection()`（`main.js` 第 264 行，async fire-and-forget，失败跳过）；env 用 `assets/env_ground.png`；颜色回写按字节偏移、自检 45/255 一致；
+   - 下一步：出 A/B 图（`?refl=0` 对照）；若两轮不稳或近景过亮/偏色，**建议标暂缓**并保留 `?refl=0`；
+   - 状态：`window.__groundrefl.stage === 'env-loaded'` 表示成功。
+2. **马路语义（数据限制，已明写）**：场景是局部表面扫描，未采集到后街路面；车辆暂放玩家背街带 z≈−2.2 并配车流声；真实后街车道需 **B1 场景源工程重排**（后续任务）。见 `docs/第二幕-空间布局.md`。
+3. **车辆造型**：当前“远景剪影”（投影车长约 120px，验收区间 100–180px）；轮拱/车窗已加强，近看仍偏方块——要近景需重做 v5 模型（非阻塞）。
+4. **NPC 台词内容**：7 句短台词 + 3 行队列已通；扩写/语气停顿属内容迭代。
+5. **光照专项**（白灯箱过曝高光滚降）由光照组负责，不在本目录。
+
+### 调试开关（URL 参数）
+| 参数 | 含义 |
+|---|---|
+| `?pbrOff=1` | 关闭 PBR 手机，回退点云手机（对照/排障） |
+| `?pbrPhone=1` | 等价默认（兼容保留） |
+| `?freeze=1` | 只渲染 3 帧后停（截图取证；PBR 同步加载） |
+| `?preload=1` | 预载不启动，等 activate |
+| `?noIntro=1` | 跳过入场 |
+| `?hud=0` | 隐藏 HUD |
+| `?camera=1` / `?cameraShot=1` | 直接进取景 / 1.6s 后自动快门 |
+| `?vehicleNow=1` | 车立即出场 |
+| `?hide=ID1,ID2` | 隐藏指定道具 |
+| `?drift=N` | 覆盖场景漂移系数 |
+| `?refl=0` | 关闭地面湿反射 |
+| `?shadow=0` | 关闭地面接触阴影 |
+| `?rig=old` | 光照 rig 旧版对照 |
+| `?pitch=..&yaw=..` | 固定机位 |
+| `?gaze=1` / `?gazeEnd=1` | 抬头看街 / 固定落点 |
+| `?steam=N` / `?steamDebug=1` | 蒸汽强度 / 调试 |
+| `?chargeSec=N` / `?chargeAuto=1` | 充电时长 / 自动充电 |
+| `?highlight=ID` | 强制点亮某交互（outline） |
+| `?demo=1` / `?tour=1` | 演示 / 巡览 |
+| `?phoneClose=1` / `?phoneFov=N` | 手机近景机位 / 收窄 FOV |
+| `?mute=1` | 静音 |
+| `?sens=N` / `?lean=N` / `?curve=N` | 灵敏度 / 倾身 / 曲线覆盖 |
+
+### 工程经验
+**任何“可见性/开关”类状态，都要有一个“每帧统一裁决”的地方；分散在多个入口做门控一定会漏。**

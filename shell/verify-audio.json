@@ -1,0 +1,854 @@
+{
+  "kind": "audio-assets",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "size": 7649795,
+    "mtime": "2026-11-14T02:36:53.912Z",
+    "md5": "D21A7D0B8060934571BFFA02CB8D8799"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "AudioContext 已 running（unlocked=true, state=running）"
+    },
+    {
+      "ok": true,
+      "label": "真实素材加载 10/10（判据 ≥5）"
+    },
+    {
+      "ok": true,
+      "label": "全部素材 decode 成功、duration>0（失败 0：）"
+    },
+    {
+      "ok": true,
+      "label": "U9 RMS 探针就绪（master=1, buses={\"bgm\":1,\"ambient\":1,\"ui\":1,\"sfx\":1}）"
+    },
+    {
+      "ok": true,
+      "label": "U9 act1_roomtone 链路响度比 1.00（raw=0.0097, chain=0.0097；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 act1_outside 链路响度比 1.00（raw=0.0051, chain=0.0051；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 act1_footsteps 链路响度比 1.00（raw=0.0167, chain=0.0167；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 act1_bump 链路响度比 1.00（raw=0.0053, chain=0.0053；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 act1_phone_unlock 链路响度比 1.00（raw=0.0043, chain=0.0043；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 act1_tension 链路响度比 1.00（raw=0.1036, chain=0.1036；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 bgm_act3 链路响度比 1.00（raw=0.0400, chain=0.0400；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 particles_scatter 链路响度比 1.00（raw=0.0184, chain=0.0184；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 whoosh_white 链路响度比 1.00（raw=0.0072, chain=0.0072；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 ui_ring 链路响度比 1.00（raw=0.0080, chain=0.0080；目标 0.7–1.4）"
+    },
+    {
+      "ok": true,
+      "label": "U9 全部 10 个素材响度比在 0.7–1.4（10/10）"
+    },
+    {
+      "ok": true,
+      "label": "U-PAN 分声道探针就绪"
+    },
+    {
+      "ok": true,
+      "label": "U-PAN pan=-1 声像正确（L=0.0219, R=0.0000, R/L=0.000, panner=true）"
+    },
+    {
+      "ok": true,
+      "label": "U-PAN pan=0 声像正确（L=0.0144, R=0.0144, |L/R|=0.00dB, panner=true）"
+    },
+    {
+      "ok": true,
+      "label": "U-PAN pan=1 声像正确（L=0.0000, R=0.0233, L/R=0.000, panner=true）"
+    },
+    {
+      "ok": true,
+      "label": "U-PAN setPan(id,-1) 动态生效（state.pan=-1, L=0.0000, R=0.0000）"
+    },
+    {
+      "ok": true,
+      "label": "第一幕三张床都是真实 buffer（act1_roomtone,act1_outside,act1_tension）"
+    },
+    {
+      "ok": true,
+      "label": "无程序化兜底节点（全部真实素材）"
+    },
+    {
+      "ok": true,
+      "label": "ui_ring 真实素材播放（{\"bus\":\"ui\",\"id\":\"ui_ring\",\"kind\":\"buffer\",\"loop\":false,\"duration\":0.29,\"gain\":0.076,\"pan\":0,\"hasPanner\":true,\"source\":null,\"rate\":null}）"
+    },
+    {
+      "ok": true,
+      "label": "播放 act1_roomtone → kind=buffer duration=65.03s"
+    },
+    {
+      "ok": true,
+      "label": "播放 act1_outside → kind=buffer duration=58.84s"
+    },
+    {
+      "ok": true,
+      "label": "播放 act1_footsteps → kind=buffer duration=0.46s"
+    },
+    {
+      "ok": true,
+      "label": "播放 act1_bump → kind=buffer duration=1.36s"
+    },
+    {
+      "ok": true,
+      "label": "播放 act1_phone_unlock → kind=buffer duration=2.71s"
+    },
+    {
+      "ok": true,
+      "label": "播放 act1_tension → kind=buffer duration=24.77s"
+    },
+    {
+      "ok": true,
+      "label": "播放 bgm_act3 → kind=buffer duration=102.48s"
+    },
+    {
+      "ok": true,
+      "label": "播放 particles_scatter → kind=buffer duration=33.9s"
+    },
+    {
+      "ok": true,
+      "label": "播放 whoosh_white → kind=buffer duration=12.48s"
+    },
+    {
+      "ok": true,
+      "label": "播放 ui_ring → kind=buffer duration=0.29s"
+    },
+    {
+      "ok": true,
+      "label": "恢复第一幕 ambient 床"
+    },
+    {
+      "ok": true,
+      "label": "whoosh_white 白场素材可播放（camera whiteout 调用）"
+    },
+    {
+      "ok": true,
+      "label": "act2 临时街景床（street←act1_outside, kitchen←act1_roomtone, voices←act1_roomtone, music←bgm_act3）"
+    },
+    {
+      "ok": true,
+      "label": "TEMP_MAP 带 source/rate/duration（[{\"id\":\"street\",\"src\":\"act1_outside\",\"rate\":1.15},{\"id\":\"kitchen\",\"src\":\"act1_roomtone\",\"rate\":0.8},{\"id\":\"voices\",\"src\":\"act1_roomtone\",\"rate\":1.12},{\"id\":\"music\",\"src\":\"bgm_act3\",\"rate\":0.72}]）"
+    },
+    {
+      "ok": true,
+      "label": "act2 无程序化蜂鸣（缺素材静音）"
+    },
+    {
+      "ok": true,
+      "label": "act2 吃面音 TEMP_MAP（{\"bus\":\"sfx\",\"id\":\"bite1\",\"kind\":\"mapped\",\"loop\":false,\"duration\":0.5,\"gain\":0,\"pan\":0,\"hasPanner\":true,\"source\":\"act1_footsteps\",\"rate\":0.92}）"
+    }
+  ],
+  "shots": [
+    "E:\\Integration\\shell\\screenshots\\24-audio.png",
+    "E:\\Integration\\shell\\screenshots\\26-audio-act2.png"
+  ],
+  "ids": [
+    "act1_roomtone",
+    "act1_outside",
+    "act1_footsteps",
+    "act1_bump",
+    "act1_phone_unlock",
+    "act1_tension",
+    "bgm_act3",
+    "particles_scatter",
+    "whoosh_white",
+    "ui_ring"
+  ],
+  "loaded": {
+    "act1_roomtone": {
+      "id": "act1_roomtone",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 65.03,
+      "error": null
+    },
+    "act1_outside": {
+      "id": "act1_outside",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 58.84,
+      "error": null
+    },
+    "act1_footsteps": {
+      "id": "act1_footsteps",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 0.46,
+      "error": null
+    },
+    "act1_bump": {
+      "id": "act1_bump",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 1.36,
+      "error": null
+    },
+    "act1_phone_unlock": {
+      "id": "act1_phone_unlock",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 2.71,
+      "error": null
+    },
+    "act1_tension": {
+      "id": "act1_tension",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 24.77,
+      "error": null
+    },
+    "bgm_act3": {
+      "id": "bgm_act3",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 102.48,
+      "error": null
+    },
+    "particles_scatter": {
+      "id": "particles_scatter",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 33.9,
+      "error": null
+    },
+    "whoosh_white": {
+      "id": "whoosh_white",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 12.48,
+      "error": null
+    },
+    "ui_ring": {
+      "id": "ui_ring",
+      "loaded": true,
+      "bytes": 0,
+      "duration": 0.29,
+      "error": null
+    }
+  },
+  "active": [
+    {
+      "bus": "ambient",
+      "id": "act1_roomtone",
+      "kind": "buffer",
+      "loop": true,
+      "duration": 65.03,
+      "gain": 0.001,
+      "pan": 0,
+      "hasPanner": true,
+      "source": null,
+      "rate": null
+    },
+    {
+      "bus": "ambient",
+      "id": "act1_outside",
+      "kind": "buffer",
+      "loop": true,
+      "duration": 58.84,
+      "gain": 0.001,
+      "pan": 0,
+      "hasPanner": true,
+      "source": null,
+      "rate": null
+    },
+    {
+      "bus": "ambient",
+      "id": "act1_tension",
+      "kind": "buffer",
+      "loop": true,
+      "duration": 24.77,
+      "gain": 0,
+      "pan": 0,
+      "hasPanner": true,
+      "source": null,
+      "rate": null
+    }
+  ],
+  "errors": [],
+  "rms": {
+    "offline": {
+      "act1_footsteps": 0.02064504493530656,
+      "act1_bump": 0.0053179159133235135,
+      "act1_phone_unlock": 0.004298407245132151,
+      "ui_ring": 0.007949964967490267,
+      "whoosh_white": 0.007176402822867774,
+      "particles_scatter": 0.018447953958490935,
+      "act1_tension": 0.1036159933145916,
+      "act1_outside": 0.0050881072620510715,
+      "act1_roomtone": 0.009732153964834333,
+      "bgm_act3": 0.04004793351936413
+    },
+    "assets": [
+      {
+        "id": "act1_roomtone",
+        "bus": "ambient",
+        "offlineRms": 0.0097,
+        "inGameRms": 0.0097,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "act1_outside",
+        "bus": "ambient",
+        "offlineRms": 0.0051,
+        "inGameRms": 0.0051,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "act1_footsteps",
+        "bus": "sfx",
+        "offlineRms": 0.0167,
+        "inGameRms": 0.0167,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "act1_bump",
+        "bus": "sfx",
+        "offlineRms": 0.0053,
+        "inGameRms": 0.0053,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "act1_phone_unlock",
+        "bus": "sfx",
+        "offlineRms": 0.0043,
+        "inGameRms": 0.0043,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "act1_tension",
+        "bus": "ambient",
+        "offlineRms": 0.1036,
+        "inGameRms": 0.1036,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "bgm_act3",
+        "bus": "bgm",
+        "offlineRms": 0.04,
+        "inGameRms": 0.04,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "particles_scatter",
+        "bus": "sfx",
+        "offlineRms": 0.0184,
+        "inGameRms": 0.0184,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "whoosh_white",
+        "bus": "sfx",
+        "offlineRms": 0.0072,
+        "inGameRms": 0.0072,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      },
+      {
+        "id": "ui_ring",
+        "bus": "ui",
+        "offlineRms": 0.008,
+        "inGameRms": 0.008,
+        "ratio": 1,
+        "master": 1,
+        "busGain": 1
+      }
+    ]
+  },
+  "pan": {
+    "0": {
+      "pan": 0,
+      "nodePan": 0,
+      "hasPanner": true,
+      "l": 0.014430869619627923,
+      "r": 0.014430869619627923
+    },
+    "1": {
+      "pan": 1,
+      "nodePan": 1,
+      "hasPanner": true,
+      "l": 9.575763233820563e-9,
+      "r": 0.023307115818744836
+    },
+    "-1": {
+      "pan": -1,
+      "nodePan": -1,
+      "hasPanner": true,
+      "l": 0.021891870545061174,
+      "r": 0
+    },
+    "setPan": {
+      "changed": true,
+      "nodePan": -1,
+      "l": 0.000035671772829427594,
+      "r": 0
+    }
+  },
+  "playResults": [
+    {
+      "id": "act1_roomtone",
+      "node": {
+        "bus": "ambient",
+        "id": "act1_roomtone",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 65.03,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "act1_outside",
+      "node": {
+        "bus": "ambient",
+        "id": "act1_outside",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 58.84,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "act1_footsteps",
+      "node": {
+        "bus": "sfx",
+        "id": "act1_footsteps",
+        "kind": "buffer",
+        "loop": false,
+        "duration": 0.46,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "act1_bump",
+      "node": {
+        "bus": "sfx",
+        "id": "act1_bump",
+        "kind": "buffer",
+        "loop": false,
+        "duration": 1.36,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "act1_phone_unlock",
+      "node": {
+        "bus": "sfx",
+        "id": "act1_phone_unlock",
+        "kind": "buffer",
+        "loop": false,
+        "duration": 2.71,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "act1_tension",
+      "node": {
+        "bus": "ambient",
+        "id": "act1_tension",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 24.77,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "bgm_act3",
+      "node": {
+        "bus": "bgm",
+        "id": "bgm_act3",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 102.48,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "particles_scatter",
+      "node": {
+        "bus": "sfx",
+        "id": "particles_scatter",
+        "kind": "buffer",
+        "loop": false,
+        "duration": 33.9,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "whoosh_white",
+      "node": {
+        "bus": "sfx",
+        "id": "whoosh_white",
+        "kind": "buffer",
+        "loop": false,
+        "duration": 12.48,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    },
+    {
+      "id": "ui_ring",
+      "node": {
+        "bus": "ui",
+        "id": "ui_ring",
+        "kind": "buffer",
+        "loop": false,
+        "duration": 0.29,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    }
+  ],
+  "restored": {
+    "unlocked": true,
+    "running": true,
+    "act": "act1",
+    "muted": false,
+    "ctxState": "running",
+    "sampleRate": 44100,
+    "buses": {
+      "bgm": 1,
+      "ambient": 1,
+      "ui": 1,
+      "sfx": 1
+    },
+    "assets": [
+      {
+        "id": "act1_roomtone",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 65.03,
+        "error": null
+      },
+      {
+        "id": "act1_outside",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 58.84,
+        "error": null
+      },
+      {
+        "id": "act1_footsteps",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 0.46,
+        "error": null
+      },
+      {
+        "id": "act1_bump",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 1.36,
+        "error": null
+      },
+      {
+        "id": "act1_phone_unlock",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 2.71,
+        "error": null
+      },
+      {
+        "id": "act1_tension",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 24.77,
+        "error": null
+      },
+      {
+        "id": "bgm_act3",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 102.48,
+        "error": null
+      },
+      {
+        "id": "particles_scatter",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 33.9,
+        "error": null
+      },
+      {
+        "id": "whoosh_white",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 12.48,
+        "error": null
+      },
+      {
+        "id": "ui_ring",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 0.29,
+        "error": null
+      }
+    ],
+    "loadedCount": 10,
+    "loaded": [
+      "act1_roomtone",
+      "act1_outside",
+      "act1_footsteps",
+      "act1_bump",
+      "act1_phone_unlock",
+      "act1_tension",
+      "bgm_act3",
+      "particles_scatter",
+      "whoosh_white",
+      "ui_ring"
+    ],
+    "buffers": [
+      "act1_footsteps",
+      "act1_bump",
+      "act1_phone_unlock",
+      "ui_ring",
+      "whoosh_white",
+      "particles_scatter",
+      "act1_tension",
+      "act1_outside",
+      "act1_roomtone",
+      "bgm_act3"
+    ],
+    "active": [
+      {
+        "bus": "ambient",
+        "id": "act1_roomtone",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 65.03,
+        "gain": 0.001,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      },
+      {
+        "bus": "ambient",
+        "id": "act1_outside",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 58.84,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      },
+      {
+        "bus": "ambient",
+        "id": "act1_tension",
+        "kind": "buffer",
+        "loop": true,
+        "duration": 24.77,
+        "gain": 0,
+        "pan": 0,
+        "hasPanner": true,
+        "source": null,
+        "rate": null
+      }
+    ],
+    "tempMap": [
+      "street",
+      "kitchen",
+      "voices",
+      "music",
+      "bite1",
+      "bite2",
+      "bite3"
+    ],
+    "tempMapNote": "TEMP_MAP：第二幕真实素材未到，用现有 10 个 ogg 变调/低通临时映射；缺的静音",
+    "lastError": null,
+    "log": [
+      {
+        "t": 11270,
+        "msg": "stop bgm/bgm_act3"
+      },
+      {
+        "t": 11272,
+        "msg": "play(buffer) sfx/particles_scatter 33.9s"
+      },
+      {
+        "t": 11272,
+        "msg": "stop sfx/particles_scatter"
+      },
+      {
+        "t": 11280,
+        "msg": "play(buffer) sfx/whoosh_white 12.48s"
+      },
+      {
+        "t": 11280,
+        "msg": "stop sfx/whoosh_white"
+      },
+      {
+        "t": 11287,
+        "msg": "stop ui/ui_ring"
+      },
+      {
+        "t": 11287,
+        "msg": "play(buffer) ui/ui_ring 0.29s"
+      },
+      {
+        "t": 11287,
+        "msg": "stop ui/ui_ring"
+      },
+      {
+        "t": 11296,
+        "msg": "play(buffer) ambient/act1_roomtone 65.03s"
+      },
+      {
+        "t": 11296,
+        "msg": "play(buffer) ambient/act1_outside 58.84s"
+      },
+      {
+        "t": 11297,
+        "msg": "play(buffer) ambient/act1_tension 24.77s"
+      },
+      {
+        "t": 11297,
+        "msg": "sceneEnter(act1) 3 层床"
+      }
+    ]
+  },
+  "act2Beds": [
+    {
+      "bus": "ambient",
+      "id": "street",
+      "kind": "mapped",
+      "loop": true,
+      "duration": 51.16,
+      "gain": 0,
+      "pan": 0,
+      "hasPanner": true,
+      "source": "act1_outside",
+      "rate": 1.15
+    },
+    {
+      "bus": "ambient",
+      "id": "kitchen",
+      "kind": "mapped",
+      "loop": true,
+      "duration": 81.29,
+      "gain": 0,
+      "pan": 0,
+      "hasPanner": true,
+      "source": "act1_roomtone",
+      "rate": 0.8
+    },
+    {
+      "bus": "ambient",
+      "id": "voices",
+      "kind": "mapped",
+      "loop": true,
+      "duration": 58.06,
+      "gain": 0,
+      "pan": 0,
+      "hasPanner": true,
+      "source": "act1_roomtone",
+      "rate": 1.12
+    },
+    {
+      "bus": "bgm",
+      "id": "music",
+      "kind": "mapped",
+      "loop": true,
+      "duration": 142.33,
+      "gain": 0,
+      "pan": 0,
+      "hasPanner": true,
+      "source": "bgm_act3",
+      "rate": 0.72
+    }
+  ],
+  "act2Bite": {
+    "bus": "sfx",
+    "id": "bite1",
+    "kind": "mapped",
+    "loop": false,
+    "duration": 0.5,
+    "gain": 0,
+    "pan": 0,
+    "hasPanner": true,
+    "source": "act1_footsteps",
+    "rate": 0.92
+  }
+}

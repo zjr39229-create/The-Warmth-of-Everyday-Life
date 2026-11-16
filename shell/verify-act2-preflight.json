@@ -1,0 +1,87 @@
+{
+  "kind": "act2-preflight",
+  "at": "2026-11-14T05:18:28.822Z",
+  "build": {
+    "act1": {
+      "file": "scenes/act1-phone/act1-scene/index.html",
+      "md5": "EBCDDA04C1BD9617873C1362B38F489E",
+      "mtime": "2026-11-14T02:59:25.813Z"
+    },
+    "act2Index": {
+      "file": "scenes/act2-noodles/act2-runtime/index.html",
+      "md5": "708391F3F8664231092EC750931E037D",
+      "mtime": "2026-11-13T13:21:43.256Z"
+    },
+    "act2Main": {
+      "file": "scenes/act2-noodles/act2-runtime/src/main.js",
+      "md5": "5ED6DBBEC45755A6F09FFCAD0771B425",
+      "mtime": "2026-11-14T02:48:47.766Z"
+    }
+  },
+  "chromeBaseline": 0,
+  "errors": [
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    },
+    {
+      "type": "console",
+      "msg": "Failed to load resource: the server responded with a status of 404 (File not found)"
+    }
+  ],
+  "pass": true,
+  "contended": false,
+  "hook": {
+    "hasAct2": true,
+    "hasInteract": true,
+    "hasStage": true,
+    "timingsReady": true,
+    "readyState": "complete",
+    "prompt": "吃 面"
+  },
+  "failed": false
+}

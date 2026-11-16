@@ -1,0 +1,80 @@
+{
+  "view": "640x360",
+  "gpu": "d3d11",
+  "checks": [
+    {
+      "ok": true,
+      "label": "默认 auto=1（readySoftMs=5000）"
+    },
+    {
+      "ok": true,
+      "label": "act1 加载→activate webglcontextlost=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "收到 transition 自动切到 act2"
+    },
+    {
+      "ok": true,
+      "label": "黑场等待期间 act2 iframe 未以 opacity:1 露出（min wash=0.92）"
+    },
+    {
+      "ok": true,
+      "label": "act1→act2 期间 webglcontextlost=0"
+    },
+    {
+      "ok": true,
+      "label": "忙时排队的第二条 transition 被执行（白场 → act3）"
+    },
+    {
+      "ok": true,
+      "label": "黑场等待期间 act3 iframe 未以 opacity:1 露出（min wash=0.00）"
+    },
+    {
+      "ok": true,
+      "label": "act2→act3 期间 webglcontextlost=0"
+    },
+    {
+      "ok": true,
+      "label": "收到 end 自动黑场收尾"
+    },
+    {
+      "ok": true,
+      "label": "?auto=0 报告 auto=false"
+    },
+    {
+      "ok": true,
+      "label": "?auto=0 忽略 transition（仍停 act1）"
+    }
+  ],
+  "samples": {
+    "act2Transition": {
+      "samples": 12,
+      "violation": null,
+      "minWashWhileTargetNotCurrent": 0.9198009814814815,
+      "sawLoading": true
+    },
+    "act3Transition": {
+      "samples": 16,
+      "violation": null,
+      "minWashWhileTargetNotCurrent": 0.0004900665184449849,
+      "sawLoading": true
+    }
+  },
+  "contextLoss": {
+    "afterAct1": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    },
+    "final": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    }
+  },
+  "errors": [],
+  "shellErrors": []
+}

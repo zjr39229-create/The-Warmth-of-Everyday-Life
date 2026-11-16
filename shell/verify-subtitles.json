@@ -1,0 +1,223 @@
+{
+  "kind": "subtitle-parity-visual",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "size": 7576401,
+    "mtime": "2026-11-12T15:38:22.563Z",
+    "md5": "6358992588A5F5491D30C39F6BD46A9F"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "外壳字幕 core=1.1.0 styles=hei/song（新版：无描边/明度自适应/降速）"
+    },
+    {
+      "ok": true,
+      "label": "第一幕 hei 发射（{\"ok\":true,\"rootId\":\"act-subs\",\"cls\":\"Subtitles\"}）"
+    },
+    {
+      "ok": true,
+      "label": "外壳层存在 song 行（晚上吃夜宵来不来？）"
+    },
+    {
+      "ok": true,
+      "label": "第一幕层存在 hei 行（你 在 看 什 么）"
+    },
+    {
+      "ok": true,
+      "label": "层序 #subtitle(z=20) < #wash(z=30)"
+    },
+    {
+      "ok": true,
+      "label": "无描边/无阴影（song shadow=none stroke=0px rgba(18, 20, 24, 0.92)；hei shadow=none stroke=0px rgb(24, 26, 30)）"
+    },
+    {
+      "ok": true,
+      "label": "亮背景自动深色字（color=rgba(18, 20, 24, 0.92), luma=0.08）"
+    },
+    {
+      "ok": true,
+      "label": "外壳 song 行在逐帧变化（transform/opacity/filter）"
+    },
+    {
+      "ok": true,
+      "label": "第一幕 hei 行在逐帧变化（transform/opacity/filter）"
+    },
+    {
+      "ok": true,
+      "label": "同 id 重发替换旧行（1→2）"
+    },
+    {
+      "ok": true,
+      "label": "暗背景浅色字（tone:light 显式；color=rgba(253, 248, 238, 0.94), luma=0.97）"
+    },
+    {
+      "ok": true,
+      "label": "暗底同帧无描边/无阴影（暗底 song=alpha-light, hei=alpha-light）"
+    },
+    {
+      "ok": true,
+      "label": "act2 暗底 auto 浅色字（color=rgba(253, 248, 238, 0.94), luma=0.97, render=alpha-light）"
+    },
+    {
+      "ok": true,
+      "label": "act2 暗底无描边/无阴影（shadow=none, stroke=0px rgba(253, 248, 238, 0.94)）"
+    }
+  ],
+  "samples": {
+    "t320": {
+      "lines": [
+        {
+          "cls": "act-sub-line act-sub-song",
+          "text": "晚上吃夜宵来不来？",
+          "transform": "translate3d(201.2px, 71.4px, 0px)",
+          "opacity": "0.127",
+          "filter": "blur(2.63px)",
+          "color": "rgba(18, 20, 24, 0.92)",
+          "textShadow": "none",
+          "textStroke": "0px rgba(18, 20, 24, 0.92)",
+          "render": "alpha-dark",
+          "fontFamily": "\"Songti SC\", STSong, SimSun, \"Noto Serif SC\", \"Source Han Serif SC\", serif",
+          "fontWeight": "600",
+          "fontSize": "24px"
+        }
+      ],
+      "zSub": "20",
+      "zWash": "30",
+      "act1": [
+        {
+          "cls": "act-sub-line act-sub-hei",
+          "text": "你 在 看 什 么",
+          "transform": "translate3d(181.2px, 189.4px, 0px)",
+          "opacity": "0.131",
+          "filter": "blur(0.59px)",
+          "color": "rgb(24, 26, 30)",
+          "textShadow": "none",
+          "textStroke": "0px rgb(24, 26, 30)",
+          "render": "multiply",
+          "fontFamily": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", SimHei, sans-serif",
+          "fontWeight": "900",
+          "fontSize": "48px",
+          "rootId": "act-subs"
+        }
+      ]
+    },
+    "t620": {
+      "lines": [
+        {
+          "cls": "act-sub-line act-sub-song",
+          "text": "晚上吃夜宵来不来？",
+          "transform": "translate3d(201.2px, 69.7px, 0px)",
+          "opacity": "0.831",
+          "filter": "blur(0.56px)",
+          "color": "rgba(18, 20, 24, 0.92)",
+          "textShadow": "none",
+          "textStroke": "0px rgba(18, 20, 24, 0.92)",
+          "render": "alpha-dark",
+          "fontFamily": "\"Songti SC\", STSong, SimSun, \"Noto Serif SC\", \"Source Han Serif SC\", serif",
+          "fontWeight": "600",
+          "fontSize": "24px"
+        }
+      ],
+      "zSub": "20",
+      "zWash": "30",
+      "act1": [
+        {
+          "cls": "act-sub-line act-sub-hei",
+          "text": "你 在 看 什 么",
+          "transform": "translate3d(181.2px, 184.3px, 0px)",
+          "opacity": "0.761",
+          "filter": "blur(0.52px)",
+          "color": "rgb(24, 26, 30)",
+          "textShadow": "none",
+          "textStroke": "0px rgb(24, 26, 30)",
+          "render": "multiply",
+          "fontFamily": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", SimHei, sans-serif",
+          "fontWeight": "900",
+          "fontSize": "48px",
+          "rootId": "act-subs"
+        }
+      ]
+    },
+    "dark": {
+      "lines": [
+        {
+          "cls": "act-sub-line act-sub-song",
+          "text": "夜宵来不来",
+          "transform": "translate3d(254px, 70.2px, 0px)",
+          "opacity": "0.665",
+          "filter": "blur(1.05px)",
+          "color": "rgba(253, 248, 238, 0.94)",
+          "textShadow": "none",
+          "textStroke": "0px rgba(253, 248, 238, 0.94)",
+          "render": "alpha-light",
+          "fontFamily": "\"Songti SC\", STSong, SimSun, \"Noto Serif SC\", \"Source Han Serif SC\", serif",
+          "fontWeight": "600",
+          "fontSize": "24px"
+        }
+      ],
+      "zSub": "20",
+      "zWash": "30",
+      "act1": [
+        {
+          "cls": "act-sub-line act-sub-hei",
+          "text": "你 在 看 什 么",
+          "transform": "translate3d(181.2px, 179.1px, 0px)",
+          "opacity": "0.513",
+          "filter": "blur(0.55px)",
+          "color": "rgba(250, 250, 252, 0.93)",
+          "textShadow": "none",
+          "textStroke": "0px rgba(250, 250, 252, 0.93)",
+          "render": "alpha-light",
+          "fontFamily": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", SimHei, sans-serif",
+          "fontWeight": "900",
+          "fontSize": "48px",
+          "rootId": "act-subs"
+        }
+      ]
+    },
+    "act2": {
+      "lines": [
+        {
+          "cls": "act-sub-line act-sub-song",
+          "text": "夜市暗底浅字",
+          "transform": "translate3d(240.8px, 149.8px, 0px)",
+          "opacity": "0.519",
+          "filter": "blur(1.48px)",
+          "color": "rgba(253, 248, 238, 0.94)",
+          "textShadow": "none",
+          "textStroke": "0px rgba(253, 248, 238, 0.94)",
+          "render": "alpha-light",
+          "fontFamily": "\"Songti SC\", STSong, SimSun, \"Noto Serif SC\", \"Source Han Serif SC\", serif",
+          "fontWeight": "600",
+          "fontSize": "24px"
+        }
+      ],
+      "zSub": "20",
+      "zWash": "30",
+      "act1": "err:TypeError: Cannot read properties of null (reading 'contentDocument')"
+    }
+  },
+  "shots": [
+    "E:\\Integration\\shell\\screenshots\\19b-subtitles-bright.png",
+    "E:\\Integration\\shell\\screenshots\\19-subtitles-frame.png",
+    "E:\\Integration\\shell\\screenshots\\19c-subtitles-dark.png"
+  ],
+  "parity": {
+    "shell": {
+      "cls": "act-sub-line act-sub-song",
+      "fontFamily": "\"Songti SC\", STSong, SimSun, \"Noto Serif SC\", \"Source Han Serif SC\", serif",
+      "fontWeight": "600",
+      "fontSize": "24px"
+    },
+    "act1": {
+      "cls": "act-sub-line act-sub-hei",
+      "fontFamily": "\"Source Han Sans SC\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", SimHei, sans-serif",
+      "fontWeight": "900",
+      "fontSize": "48px",
+      "rootId": "act-subs"
+    }
+  },
+  "errors": []
+}

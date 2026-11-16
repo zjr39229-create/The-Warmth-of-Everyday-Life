@@ -1,0 +1,232 @@
+{
+  "kind": "story-driven",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "file": "scenes/act1-phone/act1-scene/index.html",
+    "size": 7459223,
+    "mtime": "2026-11-12T10:18:15.275Z",
+    "md5": "88CCF57EA4E635C70727079C2F3DA3C6"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "auto=1（scene 消息驱动）"
+    },
+    {
+      "ok": true,
+      "label": "GPU 自检 NVIDIA（ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Laptop GPU (0x00002D59) Direct3D11 vs_5_0 ps_5_0, D3D11)）"
+    },
+    {
+      "ok": true,
+      "label": "真实点击外壳「进入」→ act1 ready"
+    },
+    {
+      "ok": true,
+      "label": "外壳 AudioContext 已解锁（ctx=running）"
+    },
+    {
+      "ok": true,
+      "label": "act1 播放期间后台预载 act2 已 ready（9ms）"
+    },
+    {
+      "ok": true,
+      "label": "调用 act1 __TEST.narrative.triggerTrip()（{\"ok\":true,\"state\":3}）"
+    },
+    {
+      "ok": true,
+      "label": "scene transition：act1 → act2（to=black）"
+    },
+    {
+      "ok": true,
+      "label": "场景 payload 时长归一化：duration=1800ms（原 1.8s）、hold=1200ms"
+    },
+    {
+      "ok": true,
+      "label": "外壳收到消息后自动：黑场 → 加载/激活 act2 → 揭开"
+    },
+    {
+      "ok": true,
+      "label": "黑场期间 act2 iframe 未以 opacity:1 露出（loading 时 max wash=0.00）"
+    },
+    {
+      "ok": true,
+      "label": "全程 webglcontextlost=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "预载命中：last.hit=true waitMs=1 hitRate=1"
+    },
+    {
+      "ok": true,
+      "label": "切幕后 audio.act=act2（sceneEnter 已切到 act2）"
+    },
+    {
+      "ok": true,
+      "label": "测试脚本主动调用 Shell.go/flash/endShow = 0（{\"go\":0,\"flash\":0,\"endShow\":0,\"washTransition\":1}）"
+    },
+    {
+      "ok": true,
+      "label": "?dev=0：dev UI 不出现（{\"bodyDev\":false,\"panel\":false,\"btn\":false}）"
+    }
+  ],
+  "notes": [
+    "triggerTrip → act2 ready 总耗时 4.1s"
+  ],
+  "sceneStats": {
+    "transitions": 1,
+    "ends": 0,
+    "lastTransition": {
+      "from": "act1",
+      "next": "act2",
+      "to": "black",
+      "duration": 1800,
+      "hold": 1200,
+      "queued": false,
+      "t": 1794478891297
+    },
+    "lastEndAt": null
+  },
+  "contextLoss": {
+    "afterAct2": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    }
+  },
+  "shellErrors": [],
+  "sceneErrors": [
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg"
+  ],
+  "shots": [
+    "E:\\Integration\\shell\\screenshots\\16-story-act1.png",
+    "E:\\Integration\\shell\\screenshots\\17-story-black.png",
+    "E:\\Integration\\shell\\screenshots\\18-story-act2.png"
+  ],
+  "gpuInfo": {
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Laptop GPU (0x00002D59) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "preloadBefore": {
+    "attempts": 1,
+    "hits": 0,
+    "misses": 0,
+    "transitions": 0,
+    "hitRate": null,
+    "next": {
+      "ready": true,
+      "ms": 334
+    },
+    "last": null,
+    "notReady": {}
+  },
+  "preload": {
+    "attempts": 2,
+    "hits": 1,
+    "misses": 0,
+    "transitions": 1,
+    "hitRate": 1,
+    "next": {
+      "ready": true,
+      "ms": 311
+    },
+    "last": {
+      "actId": "act2",
+      "from": "act1",
+      "preloadedReady": true,
+      "preloadAttempted": true,
+      "waitMs": 1,
+      "hit": true,
+      "at": 1794478894927
+    },
+    "notReady": {}
+  },
+  "audio": {
+    "unlocked": true,
+    "running": true,
+    "act": "act2",
+    "muted": false,
+    "ctxState": "running",
+    "buses": {
+      "bgm": 0.5,
+      "ambient": 0.42,
+      "ui": 0.6,
+      "sfx": 0.7
+    },
+    "active": [
+      {
+        "bus": "ambient",
+        "id": "ambient_act2",
+        "kind": "procedural",
+        "loop": true
+      },
+      {
+        "bus": "bgm",
+        "id": "bgm_act2",
+        "kind": "procedural",
+        "loop": true
+      }
+    ],
+    "lastError": null,
+    "log": [
+      {
+        "t": 3446,
+        "msg": "stop bgm/bgm_act1"
+      },
+      {
+        "t": 3447,
+        "msg": "play ambient/ambient_act1"
+      },
+      {
+        "t": 3447,
+        "msg": "play bgm/bgm_act1"
+      },
+      {
+        "t": 3447,
+        "msg": "sceneEnter(act1)"
+      },
+      {
+        "t": 9335,
+        "msg": "stop ambient/ambient_act1"
+      },
+      {
+        "t": 9335,
+        "msg": "stop bgm/bgm_act1"
+      },
+      {
+        "t": 9335,
+        "msg": "sceneExit(act1)"
+      },
+      {
+        "t": 11148,
+        "msg": "play ambient/ambient_act2"
+      },
+      {
+        "t": 11149,
+        "msg": "play bgm/bgm_act2"
+      },
+      {
+        "t": 11149,
+        "msg": "sceneEnter(act2)"
+      }
+    ]
+  },
+  "testCalls": {
+    "go": 0,
+    "flash": 0,
+    "endShow": 0,
+    "washTransition": 1
+  },
+  "how": "act1 outro postMessage → sceneStats.transitions=1；测试脚本调用 Shell.go=0"
+}

@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""bake_local_lit.py —— 按道具**自身位置**取局部环境再烘（P1b）
+
+为什么：`light_rig.json` 的 ambient 是"远离店面的暗部地面"的**全局**拟合值；
+NPC/道具分布在灯箱旁、摊前、街上，局部光环境差很多。用全局值 → 物体比邻居暗/亮 3–4×
+→ "贴上去"。本工具对每件道具：在它自己的世界位置从 scene.bin 投 equirect 环境图 →
+SH 漫反射 + 环境镜面，再叠加 rig 的主光/补光（与 bake_props_lit 对桌面同一套）。
+
+局部环境取不到时（点太少）自动回退到全局 rig（--fallback global）。
+
+用法（在 act2-runtime/ 下）：
+    python tools/bake_local_lit.py --obj ../act2-assets/npc/obj/npc_sit.obj \
+        --bin data/NPC_sit.bin --at 3.712,0.858,2.326 --yaw 150 --spacing 0.008 \
+        --out E:/Integration/.tmp/light/NPC_sit_local.bin
+"""
+import argparse
+import json
+import os
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import bake_props_lit as bp   # noqa: E402  复用环境图/SH/着色
+
+REC = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1")])
+LUM = np.array([0.2126, 0.7152, 0.0722])
+UP = bp.UP
+
+# —— 实测光照基准（唯一数据源：runtime/light_rig.json），不用 bp 里硬编码的旧方向
+_RIG = json.load(open(os.path.join(RT, "light_rig.json"), encoding="utf-8"))
+AMB = np.array(_RIG["ambient"]["colour"], float)
+KEY_C = np.array(_RIG["key"]["colour"], float)
+KEY_D = np.array(_RIG["key"]["direction"], float)
+KEY_I = float(_RIG["key"]["intensity"])
+SGN_C = np.array(_RIG["sign"]["colour"], float)
+SGN_D = np.array(_RIG["sign"]["direction"], float)
+SGN_I = float(_RIG["sign"]["intensity"])
+
+
+def basis_from_yaw(yaw_deg):
+    a = np.radians(yaw_deg)
+    f = np.array([np.sin(a), 0.0, np.cos(a)])
+    f = f - UP * (f @ UP)
+    f /= np.linalg.norm(f)
+    r = np.cross(UP, f)
+    r /= np.linalg.norm(r)
+    return r, f
+
+
+def to_world(P, at, yaw):
+    r, f = basis_from_yaw(yaw)
+    return np.asarray(at, float)[None, :] + P[:, :1] * r + P[:, 1:2] * (-f) + P[:, 2:3] * UP
+
+
+def to_local(W, at, yaw):
+    r, f = basis_from_yaw(yaw)
+    d = W - np.asarray(at, float)[None, :]
+    return np.stack([d @ r, d @ (-f), d @ UP], axis=1)
+
+
+def occluded_mask(W, N, scene_paths, r0=0.9, r1=1.6, emissive=0.85):
+    """粗遮挡：沿法线方向 r0..r1 内是否有场景点 → 这些方向被挡（用于压暗凹陷区）"""
+    S = None
+    for p in scene_paths:
+        if not os.path.exists(p):
+            continue
+        a = np.fromfile(p, dtype=REC)
+        Sp = a["xyz"].astype(np.float64)
+        S = Sp if S is None else np.vstack([S, Sp])
+    if S is None:
+        return np.zeros(len(W))
+    occ = np.zeros(len(W))
+    for k in range(0, len(W), 4000):
+        sl = slice(k, k + 4000)
+        q = W[sl] + N[sl] * r0
+        dd = np.linalg.norm(S[None, :, :] - q[:, None, :], axis=2)
+        occ[sl] = (dd.min(1) < (r1 - r0)).astype(float)
+    return occ
+
+
+def shade_local(Pw, Nw, C, L, env_spec, frame, base_scale=1.0, env_diffuse=1.0,
+                refl_gain=0.15, env_spec_gain=0.3, ambient_mode="local",
+                highlight_knee=0.0):
+    """道具着色：全局 rig 的方向光 + rig 的 ambient + **局部环境 SH 漫反射** + 弱环境镜面。
+
+    与 bake_props_lit.shade 的差别（桌面专用项不适用于人/小道具）：
+      * 没有 under-AO（桌面背面 0.45 压暗），没有桌面纹理/法线扰动、没有边缘压暗；
+      * refl_gain / env_spec 默认很低（布料/塑料都不是镜子），避免过曝灯箱在道具上烧出白斑。
+    """
+    eye = np.asarray(bp.EYE_BAKE)
+    view = eye[None, :] - Pw
+    view /= np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-9)
+    lam = np.maximum(-(Nw @ KEY_D), 0)[:, None]
+    top = np.maximum(-(Nw @ SGN_D), 0)[:, None]
+    rim = np.power(1.0 - np.maximum((Nw * view).sum(1), 0.0), 3.0)[:, None] * 0.35
+    E = bp.irradiance_from_sh(L, Nw) * env_diffuse
+    if ambient_mode == "local":      # 用局部环境**替代**全局 ambient（物理正确）
+        amb = E
+    elif ambient_mode == "sum":      # 全局 + 局部（双计，bake_props_lit 对桌面的做法）
+        amb = AMB[None, :] + E
+    else:                            # global：不用局部环境（旧行为）
+        amb = AMB[None, :]
+    base = (amb + KEY_C[None, :] * lam * KEY_I
+            + SGN_C[None, :] * top * SGN_I + SGN_C[None, :] * rim) * base_scale
+    R = view - 2.0 * (view * Nw).sum(1)[:, None] * Nw
+    R /= np.maximum(np.linalg.norm(R, axis=1, keepdims=True), 1e-9)
+    refl = bp.sample_env(env_spec, R, *frame) * env_spec_gain
+    ndv = np.clip((Nw * view).sum(1), 0, 1)[:, None]
+    sheen = refl * refl_gain * (0.55 + 0.45 * np.power(1.0 - ndv, 3))
+    out = C * base + sheen
+    if highlight_knee > 0.0:         # 高光软肩：压掉点云过曝白斑（不改变暗部）
+        k = highlight_knee
+        over = np.maximum(out - k, 0.0) / max(1.0 - k, 1e-6)
+        out = np.where(out > k, k + (1.0 - k) * (1.0 - np.exp(-over)), out)
+    return np.clip(out, 0.0, 1.0)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--obj", required=True)
+    ap.add_argument("--bin", default=None, help="原 bin（只用于命名/对比，不参与计算）")
+    ap.add_argument("--at", required=True, help="世界坐标 x,y,z（props.json 的 at）")
+    ap.add_argument("--yaw", type=float, default=0.0)
+    ap.add_argument("--spacing", type=float, default=0.008)
+    ap.add_argument("--size", type=float, default=None)
+    ap.add_argument("--env-diffuse", type=float, default=0.85)
+    ap.add_argument("--base-scale", type=float, default=0.92)
+    ap.add_argument("--refl-gain", type=float, default=1.2)
+    ap.add_argument("--env-spec", type=float, default=0.6)
+    ap.add_argument("--occlusion", type=float, default=0.0,
+                    help="凹陷压暗强度（0=关；NPC 建议 0.10–0.20）")
+    ap.add_argument("--ambient-mode", default="local", choices=["local", "sum", "global"])
+    ap.add_argument("--highlight-knee", type=float, default=0.0,
+                    help="高光软肩膝点（0=关；0.85–0.9 可压掉过曝白斑）")
+    ap.add_argument("--fallback", default="global", choices=["global"])
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--report", default=None)
+    ap.add_argument("--scene", default=os.path.join(RT, "data", "scene.bin"))
+    a = ap.parse_args()
+
+    at = np.array([float(x) for x in a.at.split(",")])
+    V, F, fmats, cols, vc = bp.load_obj(a.obj)
+    rng = np.random.default_rng(39229)
+    P, N, C, M = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng)
+    P, N, C, M = bp.voxel_thin(P, N, C, M, a.spacing)
+    print(f"  {os.path.basename(a.obj)}: {len(P):,} pts @ {a.spacing*1000:.1f} mm")
+    Pw = to_world(P, at, a.yaw)
+    Nw = np.stack([N @ np.array(basis_from_yaw(a.yaw)[0]),
+                   N @ np.array(-basis_from_yaw(a.yaw)[1]),
+                   N @ UP], axis=1)
+    Nw /= np.maximum(np.linalg.norm(Nw, axis=1, keepdims=True), 1e-9)
+
+    # 局部环境：在道具中心（离地 60% 高度）投 equirect
+    top = float((Pw @ UP).max())
+    ctr = Pw.mean(0)
+    env, env_spec, frame = bp.build_env([a.scene], ctr)
+    L = bp.env_sh(env, *frame)
+    E = bp.irradiance_from_sh(L, Nw)
+    print(f"  局部环境 L00={np.round(L[:, 0], 3).tolist()}  "
+          f"irradiance mean={np.round(E.mean(0), 3).tolist()}")
+
+    out = shade_local(Pw, Nw, C, L, env_spec, frame,
+                      base_scale=a.base_scale, env_diffuse=a.env_diffuse,
+                      refl_gain=a.refl_gain, env_spec_gain=a.env_spec,
+                      ambient_mode=a.ambient_mode, highlight_knee=a.highlight_knee)
+    if a.occlusion > 0:
+        occ = occluded_mask(Pw, Nw, [a.scene])
+        out = out * (1.0 - a.occlusion * occ)[:, None]
+        print(f"  occlusion: {occ.mean()*100:.1f}% 点被判为凹陷")
+    out = np.clip(out, 0, 1)
+
+    # 回本地坐标写 bin
+    Pl = to_local(Pw, at, a.yaw)
+    size = a.size or a.spacing
+    t = (np.log(size) - np.log(0.0004)) / (np.log(0.12) - np.log(0.0004))
+    sb = np.clip(np.rint(t * 254) + 1, 1, 255).astype(np.uint8)
+    rec = np.empty(len(Pl), dtype=REC)
+    rec["xyz"] = Pl.astype(np.float32)
+    rec["rgb"] = (out * 255).astype(np.uint8)
+    rec["s"] = sb
+    open(a.out, "wb").write(rec.tobytes())
+    lum = out @ LUM
+    print(f"  wrote {a.out}: {len(Pl):,} pts  mean rgb {np.round(out.mean(0)*255,0).astype(int).tolist()}"
+          f"  p50 {np.percentile(lum,50):.3f} p90 {np.percentile(lum,90):.3f}"
+          f"  clip>0.95 {float((lum>0.95).mean())*100:.1f}%")
+    if a.report:
+        json.dump({"obj": a.obj, "at": at.tolist(), "yaw": a.yaw,
+                   "points": int(len(Pl)), "spacing": a.spacing,
+                   "env_L0": L[:, 0].tolist(), "irradiance_mean": E.mean(0).tolist(),
+                   "prop_p50": float(np.percentile(lum, 50)),
+                   "prop_p90": float(np.percentile(lum, 90)),
+                   "clip956": float((lum > 0.95).mean()),
+                   "env_diffuse": a.env_diffuse, "base_scale": a.base_scale,
+                   "ambient_mode": a.ambient_mode, "highlight_knee": a.highlight_knee},
+                  open(a.report, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+        print("  report →", a.report)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,906 @@
+// 第二幕运行时 —— 只做接线，具体逻辑在 core / gfx / scene / play 里。
+// 扩展方式：
+//   加资产   → props.json 加一条
+//   加节奏   → CONFIG.eat / CONFIG.ending 改数据
+//   加转场   → CONFIG.ending.steps 加一步，或 director.register 新 type
+//   加通道   → CONFIG.world 加一行，stage.frame 自动应用
+import * as THREE from 'three';
+import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides } from './core/config.js';
+import { on, emit, EVENTS } from './core/bus.js';
+import { View, Stage } from './gfx/stage.js';
+import { makeSteamMaterial } from './gfx/materials.js';
+import { Layout, basisFromYaw } from './scene/layout.js';
+import { applyGroundShadows } from './gfx/groundshadow.js';
+import { applyGroundReflection } from './gfx/groundreflection.js';
+import { BinNoodles } from './scene/noodles.js';
+import { Interactables } from './scene/interact.js';
+import { ChargeTimeline, makeChargeSparkle } from './scene/charge.js';
+import { CameraMode } from './scene/camera.js';
+import { EntryIntro } from './scene/entry.js';
+import { PaperBurst } from './scene/tissue.js';
+import { SaucerFx } from './scene/dish.js';
+import { Vehicle } from './scene/vehicle.js';
+import { DialogueLabel } from './scene/dialogue.js';
+// 碗的接触阴影/AO 已移到离线烘焙（tools/bake_props_lit.py 从碗点云实测底心/半径/高度），
+// 运行时不再用 shadow.js 的解析圆柱（那套会因手填坐标/无接触环而"影子和碗分离"）。
+import { Director, installDefaultSteps } from './play/director.js';
+import { runDemo } from './play/demo.js';
+import { createAudio } from './audio/index.js';
+
+// ---------------------------------------------------------------- 上下文
+const canvas = document.getElementById('c');
+const hud = document.getElementById('hud');
+const promptEl = document.getElementById('prompt');
+const washEl = document.getElementById('wash');
+const vigEl = document.getElementById('vig');
+
+applyOverrides();
+
+const QS = new URLSearchParams(location.search);
+const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
+const demoLines = [];
+
+// 音频：可用 ?mute=1 关掉；没有音频文件时自动静默
+const audio = createAudio({ disabled: QS.has('mute') });
+audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
+
+const view = new View(UP, EYE0, RIG.yaw);
+const stage = new Stage(canvas);
+const layout = new Layout(stage, UP);
+
+// 后期 / bloom 调试参数（A/B 用）：
+//   ?post=0            严格直出（关掉离屏与 bloom），用于"改前"对照
+//   ?bloom=0           走离屏但不加 bloom（只有合成 pass）
+//   ?bloomStrength=N   0..1，默认 0.25（0.15 克制 / 0.40 偏强）
+//   ?bloomThr / ?bloomKnee / ?bloomRadius / ?bloomWide  细节调参
+//   ?rolloff=0         关掉高光滚降（默认 1 开）；?rolloffKnee=0.9 调膝点
+//   ?curve=0..1        胶片 S 曲线强度：0=关，弱 0.25 / 中 0.45（默认）/ 强 0.65
+//   ?world=mid|p99|open|old   亮度档（默认 open：曝光 1.05 + 曲线压暗；old = 改前档，只给 A/B）
+//   ?freeze=1          冻结时间（drift 不动），保证同机位对比图逐像素可比
+const WORLD_KEY = QS.get('world') || 'open';
+const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
+{
+  const bloomOff = QS.get('bloom') === '0' || QS.get('post') === '0';
+  const strength = QS.has('bloomStrength') ? +QS.get('bloomStrength') : (bloomOff ? 0 : 0.25);
+  stage.post.enabled = QS.get('post') !== '0';
+  stage.post.configure({
+    strength,
+    // bloom 阈值跟曝光联动：0.838 = 0.88 / 1.05，即"世界全开"档的标定值换算到当前曝光。
+    // 曲线只压中间调、不动亮部，所以默认 open 档下阈值仍是 0.88。
+    threshold: QS.has('bloomThr') ? +QS.get('bloomThr') : 0.838 * WORLD.exposure,
+    knee: QS.has('bloomKnee') ? +QS.get('bloomKnee') : undefined,
+    radius: QS.has('bloomRadius') ? +QS.get('bloomRadius') : undefined,
+    wide: QS.has('bloomWide') ? +QS.get('bloomWide') : undefined,
+    rolloff: QS.get('rolloff') === '0' ? 0 : 1,
+    rolloffKnee: QS.has('rolloffKnee') ? +QS.get('rolloffKnee') : undefined,
+    curve: QS.has('curve') ? +QS.get('curve') : undefined,
+  });
+}
+const FREEZE = QS.has('freeze');
+// B 出 A/B：?outline=0 关掉白 outline（同机位对照）
+stage.outlineEnabled = QS.get('outline') !== '0';
+// ?steamDepth=0：关掉软粒子的深度遮挡/散射（诊断用，对比"有/无深度"的观感差异）
+stage.post.steamDepth = QS.get('steamDepth') !== '0';
+if (QS.get('hud') === '0') hud.style.display = 'none';   // 出对比图时藏 HUD
+// ?prompt=0：外壳接管字幕层时，关掉本场景自带的提示文案
+const HIDE_PROMPT = QS.get('prompt') === '0';
+
+const channels = {
+  lean: 0,               // 0 = 常态姿态, 1 = 吃面弯腰
+  steam: 0,              // 蒸汽强度
+  drift: 1,
+  fog: WORLD.fog,
+  exposure: WORLD.exposure,
+  far: WORLD.far,
+};
+
+const state = {
+  bites: 0, busy: false, ending: false, focus: null,
+  phase: 'eat',            // eat → steam（吃完，等凝视）→ ending（推镜中）
+  time: 0,
+};
+
+const BOWL_POS = V3(CONFIG.refs.bowl || [3.064, 0.730, -0.362]);
+const STEAM_POS = V3(CONFIG.refs.steam);
+
+let noodles = null;
+let steamPts = null;
+let interact = null;       // B：可交互物注册表（boot 里建）
+let charge = null;         // C：充电宝/手机时间线（boot 里建）
+let sparkle = null;        // C：充好电后的白色粒子高光
+let camera = null;         // 第三批：相机页转场（取景 RT + 屏幕 quad）
+let intro = null;          // 入场状态机（§5.1）
+let paperBurst = null;     // 抽纸的纸屑反馈
+let saucerFx = null;       // 料碟撒料的飞行/落料
+let vehicle = null;        // 后街车辆
+let dialogueLabel = null;  // NPC 台词（世界锚点）
+
+// ---------------------------------------------------------------- 演出
+const director = new Director({
+  camera: view,
+  channels,
+  up: UP,
+  refs: { steam: STEAM_POS, bowl: BOWL_POS },
+  emit: (name, payload) => emit(name, payload),
+  wash: (color, p) => { washEl.style.background = color; washEl.style.opacity = String(p); },
+});
+installDefaultSteps(director);
+
+// 吃面时间轴：节奏全在数据里
+const eatSteps = () => [
+  { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in },
+  { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
+  { type: 'emit', name: 'eat:swap' },
+  { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
+  { type: 'emit', name: 'eat:done' },
+  { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
+  { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out },
+  { type: 'emit', name: 'eat:free' },
+];
+
+on('eat:swap', () => { if (noodles) noodles.setState(noodles.state + 1); });
+on('eat:done', () => {
+  state.bites++;
+  // 世界亮度不再随吃面变化（设计 §5.4）；这里只推进咬数与面条状态。
+  emit(EVENTS.BITE, { index: state.bites, total: CONFIG.eat.bites });
+  if (interact && state.bites >= CONFIG.eat.bites) interact.setEnabled('bowl', false);
+});
+// 最后一口"回位"结束后才进入蒸汽阶段。
+// 不能直接在 eat:done 里开新序列：director 是单序列的，eat 的前倾还没回位。
+on('eat:free', () => {
+  state.busy = false;
+  if (state.bites >= CONFIG.eat.bites) {
+    state.phase = 'steam';
+    if (interact) interact.setEnabled('steam', true);
+  }
+});
+on(EVENTS.ENDING_BEGIN, () => { state.ending = true; state.phase = 'ending'; });
+
+// 凝视灶口：推镜 + 蒸汽升满 + 泛白停住（不转黑）
+function startGaze() {
+  if (state.ending) return;
+  state.busy = true;
+  state.focus = null;
+  promptEl.classList.remove('on');
+  emit(EVENTS.ENDING_BEGIN);
+  director.play(CONFIG.ending.steps, () => {
+    document.title = 'END';
+    notifyParentTransition();
+  });
+}
+
+// 世界亮度恒定：开场即"全开"，之后不再变化。
+// 保留 layout.applyClarity / audio.setClarity 的调用，避免留下中途断掉的接线。
+function applyWorld() {
+  // ?freeze=1 时关掉暗角的 1.2 s CSS 过渡：对比图必须逐像素可复现
+  if (FREEZE) vigEl.style.transition = 'none';
+  vigEl.style.opacity = WORLD.vignette.toFixed(3);
+  layout.applyClarity(1);
+  audio.setClarity(1);
+}
+
+// ---------------------------------------------------------------- 输入
+// 视角：标准 FPS 逻辑——点一下画面锁定指针，之后鼠标动多少就转多少。
+// 没锁定时保留拖拽作为兜底（浏览器拒绝 pointerlock 时还能玩）。
+// B：鼠标白环由外壳统一提供，本场景不再自己画准星/光标。
+const DEG = Math.PI / 180;
+let lookPitch = CONFIG.startPitch * DEG;     // 玩家自己的俯仰，与姿态插值分开存
+let FOV_OVERRIDE = 0;                        // ?phoneClose 等调试机位用（0 = 用姿态 FOV）
+let CLOSE_PHONE = null;                      // ?phoneClose=1 时把眼位抬到手机上方俯视
+let drag = false, px = 0, py = 0;
+let skipMove = false;                        // 刚锁定指针时浏览器会甩一个大 delta，丢掉它
+
+const locked = () => document.pointerLockElement === canvas;
+
+function lookBy(dx, dy) {
+  if (state.busy || state.ending) return;
+  const k = CONFIG.look.sens * (view.fov / CONFIG.fov);   // FOV 收窄时同步放慢
+  // fwd = (sin yaw, …, cos yaw)：yaw 增大 = 转向 +X = 屏幕右。
+  // 所以鼠标右移（dx>0）必须让 yaw 增大，否则左右是反的。
+  view.yaw += dx * k;
+  lookPitch -= dy * k;
+  lookPitch = Math.max(CONFIG.look.pitchMin, Math.min(CONFIG.look.pitchMax, lookPitch));
+}
+
+canvas.addEventListener('click', () => {
+  const hadFocus = !!(interact && interact.focus);
+  if (!locked()) {
+    const r = canvas.requestPointerLock?.();
+    if (r && r.catch) r.catch(() => {});          // 新版 Chrome 返回 Promise
+    // 第一下点击：既锁指针，也触发已经聚焦的物件（避免"点了没反应"）
+    if (hadFocus) onClickActivate();
+    return;
+  }
+  onClickActivate();
+});
+canvas.addEventListener('mousedown', e => { drag = true; px = e.clientX; py = e.clientY; });
+addEventListener('mouseup', () => { drag = false; });
+addEventListener('mousemove', e => {
+  if (locked()) {
+    if (skipMove) { skipMove = false; return; }
+    lookBy(e.movementX || 0, e.movementY || 0);
+    return;
+  }
+  if (!drag || state.busy || state.ending) return;
+  lookBy(e.clientX - px, e.clientY - py);
+  px = e.clientX; py = e.clientY;
+});
+document.addEventListener('pointerlockchange', () => {
+  const on = locked();
+  document.body.classList.toggle('locked', on);
+  skipMove = on;
+});
+document.addEventListener('pointerlockerror', () => {
+  const el = document.getElementById('lock');
+  if (el) el.textContent = '浏览器拒绝了指针锁定　·　按住鼠标左键拖动也能转视角';
+});
+// X1：交互一律鼠标左键（不再有 E 键）。未锁指针时第一下点击只锁指针。
+function onClickActivate() {
+  if (state.busy || state.ending) return;
+  if (camera && camera.active) { camera.shutter(performance.now()); return; }
+  if (interact) interact.activate();
+}
+
+// 第三批：外壳转发快门（与 __act2.camera.shutter() 双入口幂等：state!=='camera' 时不生效）
+addEventListener('act2-shutter', () => {
+  if (camera) camera.shutter(performance.now());
+});
+
+function startEat() {
+  state.busy = true;
+  promptEl.classList.remove('on');
+  state.focus = null;
+  if (interact) interact.clearFocus();
+  director.play(eatSteps());
+}
+
+// ---------------------------------------------------------------- 启动
+async function boot() {
+  await layout.load('./props.json');
+  // P2：地面接触阴影（加载时一次性；?shadow=0 = 完全不改点色，用于干净 A/B）
+  applyGroundShadows(layout);
+  // P3：地面湿反射（加载时一次性；?refl=0 = 不加反射，干净 A/B）
+  // P3 地面反射：初版有颜色错乱 bug（见 shots/light/P3-README.md），先从启动路径摘掉
+  applyGroundReflection(layout);
+  // ① PBR 手机（默认启用；?pbrOff=1 用于对照/排障，届时手机位置为空）
+  window.__phnRec = layout.getRec('PHN');
+  window.__timings = window.__timings || {};
+  window.__timings.ready = performance.now();
+  // PBR 默认启用时才隐藏点云；pbrOff 时点云手机保留作为回退
+  if (!QS.has('pbrOff') && window.__phnRec) window.__phnRec.pts.visible = false;
+  if (!QS.has('pbrOff')) {
+    // 懒加载：场景就绪后再载 3MB GLB，避免拖慢入场；freeze 取证时同步加载
+    const loadPbr = async () => {
+      try {
+        const t0 = performance.now();
+        const { GLTFLoader } = await import('../vendor/three/loaders/GLTFLoader.js');
+        const loader = new GLTFLoader();
+        const gltf = await loader.loadAsync('../../../scenes/act1-phone/act1-scene/assets/k100.glb');
+        const root = gltf.scene;
+        const pmrem = new THREE.PMREMGenerator(stage.renderer);
+        // 优先用现成 envmap（equirect → PMREM）；失败再退回自造环境
+        let env = null;
+        try {
+          const tex = await new THREE.TextureLoader().loadAsync('../../../_work/ref-act2-scene/act2-scene/assets/envmap.png');
+          tex.mapping = THREE.EquirectangularReflectionMapping;
+          env = pmrem.fromEquirectangular(tex).texture;
+          console.log('[pbrPhone] envmap.png → PMREM ok');
+        } catch (e) {
+          const envScene = new THREE.Scene();
+          const mk = (col, x, y, z, sz) => {
+            const m = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
+            m.position.set(x, y, z); m.lookAt(0, 0, 0); envScene.add(m);
+          };
+          mk(0xffd7a8, -2, 1, 1, 3); mk(0x8899bb, 2, 0.5, -1, 2); mk(0x442211, 0, -1, 0, 4);
+          env = pmrem.fromScene(envScene, 0.05).texture;
+          console.log('[pbrPhone] envmap fallback (procedural)');
+        }
+        const lights = new THREE.Group();
+        lights.add(new THREE.AmbientLight(0xffe6cc, 0.35));
+        const key = new THREE.DirectionalLight(0xffd9b0, 1.2); key.position.set(3, 4, -2); lights.add(key);
+        const fill = new THREE.PointLight(0x9fb6d8, 0.8, 8); fill.position.set(-2, 2, 2); lights.add(fill);
+        stage.scene.add(lights);
+        root.traverse((o) => {
+          if (o.isMesh && o.material) {
+            o.material.envMap = env; o.material.envMapIntensity = 0.9;
+            o.material.needsUpdate = true;
+          }
+        });
+        const screenDir = UP.clone().negate().normalize();
+        const f = new THREE.Vector3(0, 0, 1);
+        const r = new THREE.Vector3().crossVectors(screenDir, f).normalize();
+        const f2 = new THREE.Vector3().crossVectors(r, screenDir).normalize();
+        const m4 = new THREE.Matrix4().makeBasis(r, f2, screenDir);
+        root.quaternion.setFromRotationMatrix(m4);
+        const phn = layout.getRec('PHN');
+        root.position.copy(phn ? V3(phn.pr.at) : new THREE.Vector3(3.24, 0.729, -0.472));
+        root.userData.phoneRoot = true;
+        stage.scene.add(root);
+        if (phn) {
+          phn.pts.visible = false;
+          window.__phnRec = phn;
+        }
+        window.__pbrPhone = root;
+        window.__timings.pbrLoaded = performance.now();
+        console.log('[pbrPhone] loaded', root.children.length, 'in', Math.round(performance.now() - t0), 'ms');
+      } catch (e) {
+        console.warn('[pbrPhone] failed', e);
+        // 失败兜底：恢复点云手机，避免桌面上"手机消失"
+        if (window.__phnRec) window.__phnRec.pts.visible = true;
+      }
+    };
+    if (FREEZE) await loadPbr();          // freeze 只渲染 3 帧：必须先把 PBR 载入
+    else setTimeout(loadPbr, 1200);
+  }
+
+  // 调试：?hide=ID1,ID2 隐藏指定道具（隔离识别用）
+  if (QS.has('hide')) {
+    const ids = new Set(QS.get('hide').split(','));
+    for (const rec of layout.items) if (ids.has(rec.pr && rec.pr.id)) rec.pts.visible = false;
+  }
+  // 调试：?drift=N 全局缩放漂移（A/B 对照用）
+  if (QS.has('drift')) {
+    const k = +QS.get('drift');
+    for (const rec of layout.items) if (rec.mat) rec.mat.uniforms.uDrift.value *= k;
+  }
+  // 面条：Astra 的真资产（四态 × 面/汤/配料/残渣）
+  const noodleCfg = await (await fetch('./noodles.json', { cache: 'no-store' })).json();
+  noodles = new BinNoodles(stage, BOWL_POS, UP, noodleCfg);
+  await noodles.load();
+
+  // 调试：?state=0..3 直接看某一态；?tour=1 每 1.6 秒轮播
+  if (QS.has('state')) noodles.setState(+QS.get('state') || 0);
+  if (QS.has('tour')) {
+    let k = +QS.get('state') || 0;
+    setInterval(() => { k = (k + 1) % 4; noodles.setState(k); }, 1600);
+  }
+
+  // 桌面色/阴影都在离线烘焙里（tools/bake_props_lit.py）：
+  //   默认 = 白桌（带桌面纹理 + 碗的接触阴影/AO）；?table=green 绿桌回退；
+  //   ?table=flat 白桌·无纹理版（纹理 A/B 的 before，跟默认只差纹理）。
+  const tableMode = QS.get('table');
+  if (tableMode === 'green' || tableMode === 'flat') {
+    const base = layout.get('T01');
+    if (base) base.visible = false;
+    const bin = tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin';
+    await layout.add({ id: 'T01_alt', bin, at: [0, 0, 0], yaw: 0, dotPx: 14, kind: 'prop' });
+  }
+  const table = layout.get(tableMode === 'green' || tableMode === 'flat' ? 'T01_alt' : 'T01');
+  if (table) console.log('[table] mode =', tableMode || 'white(textured)');
+
+  // 蒸汽几何（A3：两层粒子 + 软粒子/遮挡/散射，材质见 gfx/materials.js 的 STEAM_*）
+  //   hot  = 灶口热核：小、快、亮、上升快
+  //   cool = 外围冷雾：大、慢、淡、扩散大
+  const steamCfg = CONFIG.steam || {};
+  const N_HOT = steamCfg.hot ?? 520, N_COOL = steamCfg.cool ?? 900;
+  const N = N_HOT + N_COOL;
+  const arr = new Float32Array(N * 3), layer = new Float32Array(N);
+  const rng = mulberrySeq(777);
+  let k = 0;
+  for (let i = 0; i < N; i++) {
+    const hot = i < N_HOT;
+    const spread = hot ? 0.16 : 0.40;                    // 横向分布（world 单位，后面乘 grow）
+    arr[k*3] = (rng() - 0.5) * 2 * spread;
+    arr[k*3+1] = (rng() - 0.5) * 2 * spread;
+    arr[k*3+2] = hot ? (0.030 + rng() * 0.045) : (0.055 + rng() * 0.080);  // 基础尺寸
+    layer[k] = hot ? 0 : 1;
+    k++;
+  }
+  const steamGeo = new THREE.BufferGeometry();
+  steamGeo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  steamGeo.setAttribute('aLayer', new THREE.BufferAttribute(layer, 1));
+  steamGeo.boundingSphere = new THREE.Sphere(STEAM_POS.clone(), 6);
+  steamPts = new THREE.Points(steamGeo, makeSteamMaterial(STEAM_POS, {
+    soft: steamCfg.soft ?? 0.22,
+    scatter: steamCfg.scatter ?? 0.22,
+    warm: steamCfg.warm ?? [1.0, 0.96, 0.90],
+    intensity: steamCfg.intensity ?? 1.0,
+  }));
+  steamPts.frustumCulled = false;
+  // 蒸汽浓度滑块（CONFIG.steam.intensity），?steamIntensity=N 覆盖（出对比图用，不改默认）
+  if (QS.has('steamIntensity')) {
+    steamPts.material.uniforms.uIntensity.value = +QS.get('steamIntensity');
+  }
+  // 诊断：?steamDebug=1 输出遮挡率灰图；?steamFlip=1 翻转深度采样方向（排查朝向）
+  if (QS.has('steamDebug')) steamPts.material.uniforms.uDebug.value = 1;
+  if (QS.has('steamFlip')) steamPts.material.uniforms.uFlipDepth.value = 1;
+  stage.add(steamPts, 'steam');
+
+  // D0：两张拼桌（接缝）+ 远处一张：复用 T01 的世界坐标点云，克隆材质并平移
+  const t01 = layout.get('T01');
+  if (t01) {
+    const UPv = UP;
+    const dir = new THREE.Vector3().crossVectors(UPv, new THREE.Vector3(Math.sin(44.5 * Math.PI / 180), 0, Math.cos(44.5 * Math.PI / 180))).normalize();
+    const addTable = (offset) => {
+      const m = t01.material.clone();
+      m.uniforms.uOrigin.value.copy(t01.material.uniforms.uOrigin.value).add(offset);
+      const pts = new THREE.Points(t01.geometry, m);
+      pts.frustumCulled = false;
+      pts.userData = { id: 'table_dup', dotPx: 9, drift: 1, fade: 1, role: 'prop' };
+      stage.add(pts, 'prop');
+      return pts;
+    };
+    // 第二张：与主角桌并排（沿桌宽方向 0.61 m，留一条接缝）
+    addTable(dir.multiplyScalar(0.61));
+    // 远处第三张
+    addTable(new THREE.Vector3(0.8, -0.55, 4.4));
+  }
+
+  // NPC 对话数据（短句，一句一个；外壳用 act2-focus 的 label 走宋体字幕）
+  let npcLines = {};
+  try {
+    npcLines = await (await fetch('./data/npc_dialogue.json', { cache: 'no-store' })).json();
+  } catch (e) { console.warn('[npc] dialogue load failed', e); }
+
+  // ---------------------------------------------------------------- B：可交互物注册表
+  // 只登记「能聚焦/能触发」的东西；动作通过 onActivate 回调，注册表本身不碰状态机。
+  // 光球/外壳用 window.__interact.anchors() 取落点、highlight(id,on) 点亮。
+  interact = new Interactables();
+  interact.register({
+    id: 'bowl',
+    points: layout.get('B01'),                                  // 碗点云 → 画白 outline
+    anchor: BOWL_POS.clone().addScaledVector(UP, 0.09),         // 碗沿中心
+    angle: CONFIG.eat.promptAngle,
+    label: '吃 面',
+    onActivate: () => { if (state.bites < CONFIG.eat.bites && !state.busy) startEat(); },
+  });
+  interact.register({
+    id: 'steam',
+    points: [],                                                 // 蒸汽是特效，不进 outline
+    anchor: STEAM_POS.clone().addScaledVector(UP, 0.55),        // 灶口蒸汽柱中部
+    angle: CONFIG.gaze.steamAngle,
+    label: '凝 视',
+    enabled: false,
+    onActivate: () => { if (state.phase === 'steam' && !state.ending) startGaze(); },
+  });
+  // D：抽纸盒（点一下抽一张，最多 3 次；纸屑上抛 + 白 outline + 宋体提示）
+  const tisRec = layout.getRec('TISSUE');
+  if (tisRec) {
+    paperBurst = new PaperBurst();
+    stage.add(paperBurst.pts, 'prop');
+    let pulls = 0;
+    window.__tissuePulls = 0;
+    interact.register({
+      id: 'tissue',
+      points: tisRec.pts,
+      anchor: V3(tisRec.pr.at).addScaledVector(UP, 0.07),
+      angle: 8,
+      label: '抽 纸',
+      onActivate: () => {
+        if (pulls >= 3) return;
+        pulls++;
+        window.__tissuePulls = pulls;
+        paperBurst.pull(performance.now(), V3(tisRec.pr.at).addScaledVector(UP, 0.055));
+        if (pulls >= 3) interact.setEnabled('tissue', false);
+      },
+    });
+  }
+
+  // E：料碟（点一下，辣椒/葱花粒子飞进碗里，碗内料永久增加）
+  const sauRec = layout.getRec('SAUCER');
+  if (sauRec) {
+    saucerFx = new SaucerFx();
+    stage.add(saucerFx.fly, 'prop');
+    stage.add(saucerFx.persist, 'prop');
+    window.__saucerUses = 0;
+    let uses = 0;
+    interact.register({
+      id: 'saucer',
+      points: sauRec.pts,
+      anchor: V3(sauRec.pr.at).addScaledVector(UP, 0.03),
+      angle: 8,
+      label: '加 料',
+      onActivate: () => {
+        if (uses >= 5) return;
+        uses++;
+        window.__saucerUses = uses;
+        saucerFx.sprinkle(performance.now(),
+          V3(sauRec.pr.at).addScaledVector(UP, 0.020),
+          BOWL_POS.clone().addScaledVector(UP, 0.055));
+      },
+    });
+  }
+
+  // F：后街车辆（15–25s 一辆，偶尔驶过；头尾灯是夜景唯一强光点）
+  const vehRec = layout.getRec('VEH');
+  if (vehRec) {
+    vehicle = new Vehicle(vehRec, {
+      from: new THREE.Vector3(12.0, 1.4782, -2.2),
+      to: new THREE.Vector3(-2.0, 1.3942, -2.2),
+      dur: 6.0,
+      forceNow: QS.has('vehicleNow'),
+    });
+    stage.add(vehicle.pts, 'prop');
+    stage.add(vehicle.shadow, 'prop');
+    stage.add(vehicle.reflection, 'prop');
+    window.__vehicle = vehicle;
+    window.__timings = window.__timings || {}; window.__timings.vehicle = performance.now();
+  }
+
+  // G：NPC 对话（每个 NPC 一句；焦点只亮最近一个，不长期满屏 outline）
+  dialogueLabel = new DialogueLabel();
+  {
+    const registered = new Set();
+    for (const rec of layout.items) {
+      const id = rec.pr && rec.pr.id;
+      if (!id || !id.startsWith('npc_') || registered.has(id) || !rec.pts) continue;
+      registered.add(id);
+      const line = npcLines[id];
+      if (!line) continue;
+      const item = interact.register({
+        id,
+        points: rec.pts,
+        anchor: V3(rec.pr.at).addScaledVector(UP, 1.25),
+        angle: 12,
+        label: '',   // U23：NPC 不要可交互提示大字（用户明确说多余）
+        silent: true, // ③ 不发 act2-focus，避免外壳把 id 当调试标签画出来（npc_walk_01）
+        onActivate: () => {
+          // X2：世界锚点台词（淡入上飘 + 鼠标离开停留 1s 再淡出）
+          if (dialogueLabel) dialogueLabel.add(line, V3(rec.pr.at).addScaledVector(UP, 1.15), performance.now());
+        },
+      });
+    }
+  }
+
+  window.__interact = interact;                                 // 外壳/光球读写入口
+  if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);   // 出图调试
+
+  // ---------------------------------------------------------------- C：充电宝 / 手机时间线
+  // 独立状态机（不进 director）：点击 → 手机接上 → 右移 → 等真实 2 分钟 → 白色粒子高光。
+  const pwrRec = layout.getRec('PWR');
+  const phnRec = layout.getRec('PHN');
+  if (pwrRec && phnRec) {
+    const { r } = basisFromYaw(pwrRec.pr.yaw, UP);
+    const slideDir = r.clone().multiplyScalar(-1);              // 屏幕右 ≈ 桌面 -r
+    const chargeSec = QS.has('chargeSec') ? Math.max(0, +QS.get('chargeSec')) : 120;
+    sparkle = makeChargeSparkle(pwrRec);
+    stage.add(sparkle, 'prop');
+    charge = new ChargeTimeline({
+      chargeMs: chargeSec * 1000,
+      up: UP,
+      slideDir,
+      slideDist: 0.085,                                       // 右移到桌侧（约 8.5 cm，屏幕上 ~80px）
+      onReady: () => {
+        interact.setEnabled('phone', true);
+        // 出图调试：到点后按 ?highlight=<id> 强制点亮（boot 时 phone 还没 enable，会被 no-op）
+        if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);
+        // 到点：两者亮起白色粒子高光（sparkle 已在时间线里 visible=true）
+        window.dispatchEvent(new CustomEvent('act2-charge-ready', { detail: { id: 'phone' } }));
+      },
+    });
+    charge.bind({ power: pwrRec, phone: phnRec, sparkle });
+    interact.register({
+      id: 'powerbank',
+      points: pwrRec.pts,
+      anchor: charge.centers().power,
+      angle: 10,
+      label: '充 电',
+      onActivate: () => {
+        if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
+      },
+    });
+    interact.register({
+      id: 'phone',
+      points: phnRec.pts,
+      anchor: charge.centers().phone,
+      angle: 10,
+      label: '拿 起 手 机',
+      enabled: false,
+      onActivate: () => {
+        window.dispatchEvent(new CustomEvent('act2-phone-pickup', { detail: { id: 'phone' } }));
+        if (camera) camera.enter(performance.now());
+      },
+    });
+    if (QS.has('chargeAuto')) {
+      setTimeout(() => {
+        if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
+      }, 300);
+    }
+  }
+
+  // 第三批：相机页转场（手机在 C 的 props 里；取景 RT/屏幕 quad 在 CameraMode 内）
+  if (phnRec) {
+    camera = new CameraMode({ phoneRec: phnRec, up: UP, scene: stage.scene });
+    stage.cameraMode = camera;
+  }
+
+  stage.resize();
+  document.getElementById('load').style.display = 'none';
+  // 入场：黑场→手机边缘反光→模糊+色散→浮现（截图/调试可跳过）
+  intro = (FREEZE || QS.has('noIntro')) ? null : new EntryIntro({ up: UP });
+  // 预载时不在隐藏 iframe 里自播：等外壳 activate（{v:1,type:'activate',act:'act2'}）。
+  if (intro) {
+    const PRELOAD = QS.has('preload');
+    if (!PRELOAD) intro.start();
+    window.addEventListener('message', (ev) => {
+      const d = ev.data;
+      if (!d || d.v !== 1) return;
+      if (d.type === 'activate' && (!d.act || d.act === 'act2')) intro.start();
+    });
+  }
+  // 调试/出图：?pitch=-20&yaw=50.6 直接定机位（A8 截图工具的基础）
+  if (QS.has('pitch')) lookPitch = (+QS.get('pitch')) * DEG;
+  if (QS.has('yaw')) view.yaw = (+QS.get('yaw')) * Math.PI / 180;
+  if (QS.has('sens')) CONFIG.look.sens = +QS.get('sens');   // 鼠标灵敏度，调手感用
+  if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
+  // ?gaze=1 直接跳到结尾（跳过三口），用来单独验证推镜与白屏
+  if (QS.has('gaze')) {
+    setTimeout(() => {
+      state.bites = CONFIG.eat.bites;
+      startGaze();
+    }, 600);
+  }
+  // ?gazeEnd=1 定格在推镜终点（蒸汽拉满），用来单帧看落点。
+  // 同步执行（不走 setTimeout）：?freeze=1 时主循环只画 3 帧就停，晚到的相机改动会没有帧可显示。
+  if (QS.has('gazeEnd')) {
+    state.bites = CONFIG.eat.bites;
+    state.ending = true; state.phase = 'ending';
+    const back = view.eye.clone().sub(STEAM_POS);
+    back.addScaledVector(UP, -back.dot(UP)).normalize();
+    view.eye.copy(STEAM_POS)
+      .addScaledVector(back, CONFIG.gaze.dollyDist)
+      .addScaledVector(UP, CONFIG.gaze.dollyDy);
+    const b = view.bearingTo(STEAM_POS);
+    view.yaw = b.yaw; view.pitch = b.pitch;
+    channels.steam = 1;
+    promptEl.classList.remove('on');
+  }
+  // ?steam=N 放在 gaze/gazeEnd 之后：这样 ?gazeEnd=1&steam=0 能出"同一落点、无汽"的对照
+  if (QS.has('steam')) channels.steam = +QS.get('steam');    // ?steam=1 蒸汽拉满，单独看粒子
+  // 相机页出图/联调：?camera=1 直接进取景；?cameraShot=1 进相机后自动按快门
+  if (QS.has('camera')) {
+    if (interact) interact.setEnabled('phone', true);
+    if (phnRec && !window.__pbrPhone) phnRec.pts.visible = true;   // 仅 PBR 不可用时才回退点云
+    if (camera) camera.enter(performance.now());
+    if (QS.has('cameraShot')) {
+      setTimeout(() => { if (camera) camera.shutter(performance.now()); }, 1600);
+    }
+  }
+  // ?phoneClose=1：把机位对准手机、长焦拉近，给跨幕一致性审计拍特写（配合 ?freeze=1&hud=0）
+  if (QS.has('phoneClose') && phnRec) {
+    const tgt = charge ? charge.centers().phone : new THREE.Vector3(...phnRec.pr.at);
+    const b = view.bearingTo(tgt);
+    view.yaw = b.yaw; lookPitch = b.pitch;
+    FOV_OVERRIDE = QS.has('phoneFov') ? +QS.get('phoneFov') : 26;
+    CLOSE_PHONE = tgt.clone();
+  }
+  // 点径调试：?dot=N 强制所有物件上限；?size=N 乘全局点径（1 = 原始）
+  if (QS.has('dot') || QS.has('size')) {
+    const d = QS.has('dot') ? +QS.get('dot') : null;
+    const s = QS.has('size') ? +QS.get('size') : null;
+    for (const pts of stage.points) {
+      if (d !== null) pts.userData.dotPx = d;
+      if (s !== null && pts.material.uniforms.uSizeMul) pts.material.uniforms.uSizeMul.value = s;
+    }
+  }
+  // 可验证的读数：场景点数必须是 135 万，否则就是没加载
+  const stats = {
+    scene: layout.scenePoints || 0,
+    props: stage.points.length,
+    total: stage.points.reduce((s, p) => s + p.geometry.getAttribute('position').count, 0),
+  };
+  window.__stats = stats;
+  // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例
+  window.__act2 = {
+    view, state, stage,
+    get interact() { return interact; },
+    get charge() { return charge; },
+    get camera() { return camera; },
+    get intro() { return intro; },
+    startIntro: () => { if (intro) intro.start(); },
+    startEat,
+  };
+  console.log('[boot] 场景点', stats.scene.toLocaleString(), '｜对象', stats.props, '｜总点数', stats.total.toLocaleString());
+  window.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || d.v !== 1) return;
+    if (d.type === 'activate' && (!d.act || d.act === 'act2')) {
+      resetTimeline();
+      if (intro) intro.start();
+      startLoop();
+    } else if (d.type === 'pause') {
+      loopPaused = true;
+    }
+  });
+  document.addEventListener('visibilitychange', () => { loopPaused = document.hidden; });
+
+  applyWorld();          // 世界亮度恒定（设计 §5.4）：档位由 ?world= 决定，默认 mid
+  emit(EVENTS.READY);
+  if (QS.has('preload')) startStandby(); else startLoop();
+
+  if (QS.has('demo')) {
+    runDemo({
+      startEat, startGaze, state,
+      log: (line) => { demoLines.push(line); if (demoLines.length > 3) demoLines.shift(); },
+    }).catch(e => console.error('[demo]', e));
+  }
+}
+
+function mulberrySeq(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+
+// 凝视转场结束：通知外壳做「白场 → 激活第三幕 → 揭开」。
+// 独立运行时 window.parent === window，直接跳过。
+function notifyParentTransition() {
+  const payload = { to: 'white', duration: 500, hold: 0, next: 'act3' };
+  try {
+    window.dispatchEvent(new CustomEvent('act2-transition-request', { detail: payload }));
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ v: 1, type: 'transition', act: 'act2', payload }, '*');
+    }
+  } catch (e) {
+    console.warn('[act2] transition postMessage failed', e);
+  }
+}
+
+// ---------------------------------------------------------------- 主循环 / 生命周期
+// 预载：不启动 rAF（否则 state.time、NPC 帧、蒸汽相位会在隐藏 iframe 里跑）；
+// 收到 activate 才归零并启动 loop；pause 时暂停（标签页切走也暂停）。
+let loopStarted = false;
+let loopPaused = false;
+
+function startLoop() {
+  if (loopStarted) return;
+  loopStarted = true;
+  loopPaused = false;
+  requestAnimationFrame(loop);
+}
+
+function resetTimeline() {
+  state.time = 0;
+  if (layout) layout.updateFrames(0);
+  if (noodles) noodles.setState(0);
+}
+
+function startStandby() {
+  // 预载时只画一帧待机画面，用来保证尺寸/上下文就绪
+  try { stage.frame(view, channels, 0); } catch (e) { console.warn('[preload] standby frame', e); }
+}
+let last = performance.now(), acc = 0, frames = 0;
+let frozenFrames = 0;
+
+function loop(now) {
+  if (loopPaused) { requestAnimationFrame(loop); return; }
+  // ?freeze=1：时间停在 0（drift/呼吸都不动），渲染 3 帧后停掉 rAF。
+  // 这样出图脚本不会空转，也不会每帧白跑一遍后期 RT；正常播放不受影响。
+  if (FREEZE) {
+    if (++frozenFrames <= 3) requestAnimationFrame(loop);
+  } else {
+    requestAnimationFrame(loop);
+  }
+  // 时间停在 0，drift/呼吸都不动 → A/B 对比图逐像素稳定
+  const dt = FREEZE ? 0 : Math.min(0.05, (now - last) / 1000) * SPEED;
+  last = now;
+  state.time += dt;
+
+  director.update(dt);
+  audio.tick(dt);
+  if (noodles) noodles.update(dt);
+
+  // 吃完之后，灶口自己冒汽（常驻强度，带一点呼吸），一直等玩家来看
+  if (state.phase === 'steam' && !state.ending) {
+    const tgt = CONFIG.gaze.steamIdle * (1 + CONFIG.gaze.breathe * Math.sin(state.time * 0.9));
+    channels.steam += (tgt - channels.steam) * Math.min(1, dt * CONFIG.gaze.idleLerp);
+  }
+
+  // 姿态：由 lean 通道驱动，眼睛沿 UP 前移下沉。
+  // 结尾的推镜由 director 接管相机，这里就别再覆盖它。
+  const A = CONFIG.posture.A, B = CONFIG.posture.B, l = channels.lean;
+  if (!state.ending) {
+    view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
+    view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
+    view.pitch = lookPitch;                 // 俯仰归玩家（鼠标）
+  }
+  // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）
+  if (CLOSE_PHONE && !state.ending) {
+    const horiz = CLOSE_PHONE.clone().sub(EYE0);
+    horiz.addScaledVector(UP, -horiz.dot(UP)).normalize();
+    view.eye.copy(CLOSE_PHONE).addScaledVector(horiz, -0.16).addScaledVector(UP, 0.56);
+    view.yaw = Math.atan2(horiz.x, horiz.z);
+    lookPitch = -Math.atan2(0.56, 0.16);
+    view.pitch = lookPitch;
+    view.fov = FOV_OVERRIDE || 26;
+  }
+  // 点径不随姿态缩放：看得更清只能靠 FOV 收窄 + 漂移减小，不能靠把点画小
+  channels.drift = 1 - 0.75 * l;
+
+  // 交互（B）：注册表每帧算焦点、驱动白 outline；光球/外壳通过 interact.anchors() 取落点。
+  // 走路 NPC：A/B 两帧每 frameSec 交替（同一原点，只切 visible）
+  layout.updateFrames(performance.now());
+  if (paperBurst) paperBurst.update(performance.now(), view);
+  if (saucerFx) saucerFx.update(performance.now(), view);
+  if (vehicle) vehicle.update(performance.now());
+  // PBR 手机：位姿跟随点云手机动画（拿起/翻转/相机页仍走原 CameraMode）
+  if (window.__pbrPhone && window.__phnRec) {
+    const u = window.__phnRec.mat.uniforms;
+    const m3 = u.uBasis.value;
+    const e = m3.elements;
+    const m4 = new THREE.Matrix4().set(
+      e[0], e[3], e[6], u.uOrigin.value.x,
+      e[1], e[4], e[7], u.uOrigin.value.y,
+      e[2], e[5], e[8], u.uOrigin.value.z,
+      0, 0, 0, 1);
+    window.__pbrPhone.position.copy(u.uOrigin.value);
+    window.__pbrPhone.quaternion.setFromRotationMatrix(m4);
+    window.__pbrPhone.visible = true;
+    // 任何流程（拿起/相机页/充电）都不得再把点云手机显示出来
+    window.__phnRec.pts.visible = false;
+  }
+  if (dialogueLabel) dialogueLabel.update(performance.now(), view);
+
+  // 入场状态机：黑场 / 模糊 / 色散（真实后处理，不是 CSS 蒙版）
+  const introOn = !!(intro && intro.active);
+  if (intro) {
+    const fx = intro.update(performance.now(), view);
+    stage.post.setEntry(fx.black, fx.blur, fx.chrom, fx.rot, fx.vig);
+  } else {
+    stage.post.setEntry(0, 0, 0);
+  }
+
+  const camOn = !!(camera && camera.active);
+  if (interact && (camOn || introOn)) {
+    // 相机模式 / 入场：关闭所有可交互焦点/outline/提示
+    interact.clearFocus();
+    stage.outlineItems = [];
+    promptEl.classList.remove('on');
+    state.focus = null;
+  } else if (interact) {
+    // C：充电时间线先更新（uOrigin 在 stage.frame 前写好，outline mask 同帧同步）
+    if (charge) {
+      charge.update(performance.now());
+      const c = charge.centers();
+      const ip = interact.get('powerbank'); if (ip) ip.anchor.copy(c.power);
+      const ih = interact.get('phone'); if (ih) ih.anchor.copy(c.phone);
+    }
+    interact.update(view, { w: innerWidth, h: innerHeight });
+    const f = (state.busy || state.ending) ? null : interact.focus;
+    if (!HIDE_PROMPT) {
+      // U23：label 为空（NPC）时不显示提示框；NPC 靠 outline 微亮作为"可点"的暗示
+      const show = !!(f && f.label);
+      promptEl.classList.toggle('on', show);
+      promptEl.textContent = show ? f.label : '';
+    }
+    state.focus = f ? f.id : null;
+    stage.outlineItems = (f || interact.highlights.size) ? interact.outlineItems() : [];
+    // 外壳字幕层：焦点变化事件（宋体文案由外壳渲染；本场景的 #prompt 只是兜底）
+    const fid = f ? f.id : null;
+    if (fid !== window.__lastFocusId) {
+      window.__lastFocusId = fid;
+      window.dispatchEvent(new CustomEvent('act2-focus', {
+        detail: { id: fid, label: f ? f.label : '' },
+      }));
+    }
+  } else {
+    stage.outlineItems = [];
+  }
+
+  stage.frame(view, channels, state.time);
+  if (intro) intro.render(stage.renderer);
+
+  frames++; acc += dt;
+  if (acc > 0.4) {
+    const st = window.__stats || {};
+    hud.textContent = `${(frames/acc).toFixed(0)} fps　吃面 ${state.bites}/${CONFIG.eat.bites}　`
+      + `世界 恒亮(${WORLD_KEY} exp ${WORLD.exposure})　FOV ${view.fov.toFixed(0)}°`
+      + `　Bloom ${stage.post.enabled ? stage.post.strength.toFixed(2) : 'off'}`
+      + `　Rolloff ${stage.post.rolloff ? 'on' : 'off'}　曲线 ${stage.post.params.curve.toFixed(2)}`
+      + `\n蒸汽 ${(channels.steam*100).toFixed(0)}%　阶段 ${state.phase}`
+      + `\n场景 ${(st.scene||0).toLocaleString()} 点　总计 ${(st.total||0).toLocaleString()} 点`
+      + (demoLines.length ? '\n' + demoLines.join('\n') : '');
+    frames = 0; acc = 0;
+  }
+}
+
+addEventListener('resize', () => stage.resize());
+boot().catch(e => {
+  document.getElementById('load').textContent = '载入失败：' + e.message;
+  console.error(e);
+});
+

@@ -1,0 +1,41 @@
+{
+  "stack_offsets_m": [
+    0.0,
+    0.11,
+    0.22
+  ],
+  "stack_height_m": 0.52,
+  "profile_shell_intersections": [],
+  "min_radial_clearance_m": 0.0024452075342465684,
+  "note": "Geometry overlap check only; not structural load/stack stability certification.",
+  "S02": {
+    "centre_hole_clear": true,
+    "bottom_open": true,
+    "first_surface_from_bottom_at_r60mm": 0.2957017421722412,
+    "components_z_bounds": [
+      [
+        0.0,
+        0.30000001192092896
+      ]
+    ]
+  },
+  "S02_STACK3": {
+    "centre_hole_clear": true,
+    "bottom_open": true,
+    "first_surface_from_bottom_at_r60mm": 0.2957017421722412,
+    "components_z_bounds": [
+      [
+        0.0,
+        0.30000001192092896
+      ],
+      [
+        0.10999999940395355,
+        0.4100000262260437
+      ],
+      [
+        0.2199999988079071,
+        0.5200000405311584
+      ]
+    ]
+  }
+}

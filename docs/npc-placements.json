@@ -1,0 +1,183 @@
+{
+  "_comment": "第二幕夜市 NPC 摆位草案（npc-assets 出，act2-visual 复核后生效）。世界坐标：第二幕场景坐标，UP≈(0.006,-0.992,-0.125)（≈ −Y 向上，不是 Y-up！）。at = NPC 本地原点（两踝中点正下方地面）的世界坐标；yaw = 绕 UP 的朝向角（度），0 = 朝 +Z，90 = 朝 +X。bin 是本地坐标（space:\"local\"）。",
+  "coordinate_note": {
+    "up": [
+      0.006258,
+      -0.992137,
+      -0.125
+    ],
+    "table_T01": {
+      "at": [
+        3.162,
+        1.176,
+        -0.223
+      ],
+      "yaw": 44.5,
+      "height_m": 0.46
+    },
+    "bowl": {
+      "at": [
+        3.064,
+        0.73,
+        -0.362
+      ]
+    },
+    "player_eye": {
+      "at": [
+        2.7435,
+        0.1755,
+        -0.7006
+      ]
+    },
+    "ground_h_along_up": -1.12,
+    "note": "地面到眼位 ≈1.05 m、地面到桌面 ≈0.46 m（与 SCENE_FACTS 一致）。不要把世界 y=0.745（桌面 y 坐标）当成桌面高度。"
+  },
+  "placements": [
+    {
+      "id": "npc_sit_01",
+      "pose": "npc_sit",
+      "placement": "table",
+      "at": [
+        2.6,
+        0.996,
+        1.1
+      ],
+      "yaw": 55.0,
+      "note": "邻桌①，与 sit_02 对坐；桌 0.46 + 凳 0.45",
+      "bin": "data/NPC_sit.bin"
+    },
+    {
+      "id": "npc_sit_02",
+      "pose": "npc_sit",
+      "placement": "table",
+      "at": [
+        3.3,
+        0.949,
+        1.4
+      ],
+      "yaw": 235.0,
+      "note": "邻桌①对坐",
+      "bin": "data/NPC_sit.bin"
+    },
+    {
+      "id": "npc_phone_01",
+      "pose": "npc_phone",
+      "placement": "table",
+      "at": [
+        3.6,
+        1.093,
+        0.4
+      ],
+      "yaw": 300.0,
+      "note": "坐凳玩手机，无桌（朝背街一侧）",
+      "bin": "data/NPC_phone.bin"
+    },
+    {
+      "id": "npc_sit_03",
+      "pose": "npc_sit",
+      "placement": "table",
+      "at": [
+        2.2,
+        0.903,
+        1.9
+      ],
+      "yaw": 120.0,
+      "note": "邻桌②，两人桌的另一侧",
+      "bin": "data/NPC_sit.bin"
+    },
+    {
+      "id": "npc_phone_02",
+      "pose": "npc_phone",
+      "placement": "table",
+      "at": [
+        3.3,
+        0.868,
+        2.3
+      ],
+      "yaw": 20.0,
+      "note": "坐凳玩手机，朝摊位方向背对玩家",
+      "bin": "data/NPC_phone.bin"
+    },
+    {
+      "id": "npc_stand_01",
+      "pose": "npc_stand",
+      "placement": "stall",
+      "at": [
+        6.2,
+        0.994,
+        1.4
+      ],
+      "yaw": 190.0,
+      "note": "小笼包柜台前（bao 在 6.257,-0.015,1.791）",
+      "bin": "data/NPC_stand.bin"
+    },
+    {
+      "id": "npc_stand_02",
+      "pose": "npc_stand",
+      "placement": "stall",
+      "at": [
+        5.9,
+        0.771,
+        3.0
+      ],
+      "yaw": 215.0,
+      "note": "摊前等餐，需和摊位实体核一下别站进柜台",
+      "bin": "data/NPC_stand.bin"
+    },
+    {
+      "id": "npc_stand_03",
+      "pose": "npc_stand",
+      "placement": "street",
+      "at": [
+        1.2,
+        0.726,
+        3.2
+      ],
+      "yaw": 45.0,
+      "note": "街边站着看手机/等人",
+      "bin": "data/NPC_stand.bin"
+    },
+    {
+      "id": "npc_walk_01",
+      "pose": "npc_walkA",
+      "placement": "street",
+      "at": [
+        2.2,
+        0.745,
+        3.2
+      ],
+      "yaw": 0.0,
+      "note": "街上走（A/B 两帧交替 0.4–0.6 s），朝 +Z 远离",
+      "frames": [
+        "npc_walkA",
+        "npc_walkB"
+      ],
+      "frame_hz": "0.4–0.6 s 交替",
+      "bins": [
+        "data/NPC_walkA.bin",
+        "data/NPC_walkB.bin"
+      ]
+    },
+    {
+      "id": "npc_walk_02",
+      "pose": "npc_walkA",
+      "placement": "street",
+      "at": [
+        2.6,
+        0.541,
+        4.8
+      ],
+      "yaw": 175.0,
+      "note": "街上走，朝 −Z 迎面",
+      "frames": [
+        "npc_walkA",
+        "npc_walkB"
+      ],
+      "frame_hz": "0.4–0.6 s 交替",
+      "bins": [
+        "data/NPC_walkA.bin",
+        "data/NPC_walkB.bin"
+      ]
+    }
+  ]
+}

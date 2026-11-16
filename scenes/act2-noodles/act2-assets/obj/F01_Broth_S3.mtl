@@ -1,0 +1,12 @@
+# Blender 5.0.1 MTL File: 'Round3_State_S2.blend'
+# www.blender.org
+
+newmtl M_BrothOpaque.003
+Ns 78.399986
+Ka 1.000000 1.000000 1.000000
+Kd 0.100482 0.036306 0.005423
+Ks 0.050000 0.050000 0.050000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2

@@ -1,0 +1,251 @@
+{
+  "_comment": "第二幕摆位表。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。",
+  "scene": "./data/scene.bin",
+  "props": [
+    {
+      "id": "T01",
+      "bin": "./data/T01_table_lit_white.bin",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "yaw": 0,
+      "dotPx": 14,
+      "note": "主角桌 = 白桌版（A1 拍板，2026-11-12）。世界坐标已烘，2.5 mm + 背面剔除 + 环境光/反射/AO；tools/bake_props_lit.py。绿桌回退用 ?table=green",
+      "drift": 1
+    },
+    {
+      "id": "B01",
+      "bin": "./data/B01_bowl.bin",
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "yaw": 0,
+      "dotPx": 9,
+      "spec": 1.0,
+      "focusable": true,
+      "note": "面碗（世界坐标已烘，3.5 mm，碗底 0.46 m）。3.5 mm 配 6 px 在近景漏孔 78%，先抬到 9；重采到 1.5 mm 后可回 9",
+      "dotRatio": 1.3
+    },
+    {
+      "id": "PWR",
+      "bin": "./data/C_powerbank.bin",
+      "space": "local",
+      "at": [
+        3.24,
+        0.7452,
+        -0.47
+      ],
+      "yaw": 44.5,
+      "dotPx": 2,
+      "note": "C 回合占位充电宝：140×68×16 mm，本地坐标（x 宽 / y 进深 / z 桌面法向），tools/make_props_c.py；桌面平面 y=0.0043x-0.1292z+0.6706",
+      "dotRatio": 1.3
+    },
+    {
+      "id": "PHN",
+      "bin": "./data/C_k100_phone.bin",
+      "space": "local",
+      "at": [
+        3.2401,
+        0.7293,
+        -0.472
+      ],
+      "yaw": 44.5,
+      "dotPx": 9,
+      "visible": false,
+      "note": "C 回合手机：k100.glb 离线采样（只读 act1），162.91 mm（1:1，与第一幕 GLB 一致）；屏幕朝下，点充电宝后接上并随充电宝右移",
+      "dotRatio": 1.35
+    },
+    {
+      "id": "npc_sit_01",
+      "bin": "./data/NPC_sit.bin",
+      "space": "local",
+      "at": [
+        3.712,
+        0.858,
+        2.326
+      ],
+      "yaw": 150.0,
+      "dotPx": 9,
+      "note": "邻桌①，与 sit_02 对坐（docs/npc-placements.json）",
+      "darken": 0.82
+    },
+    {
+      "id": "npc_sit_02",
+      "bin": "./data/NPC_sit.bin",
+      "space": "local",
+      "at": [
+        6.128,
+        1.214,
+        -0.382
+      ],
+      "yaw": 235.0,
+      "dotPx": 9,
+      "note": "邻桌①对坐",
+      "darken": 0.82
+    },
+    {
+      "id": "npc_phone_01",
+      "bin": "./data/NPC_phone.bin",
+      "space": "local",
+      "at": [
+        6.333,
+        1.221,
+        -0.425
+      ],
+      "yaw": 300.0,
+      "dotPx": 9,
+      "note": "坐凳玩手机，无桌（朝背街一侧）",
+      "darken": 0.82
+    },
+    {
+      "id": "npc_stand_01",
+      "bin": "./data/NPC_stand.bin",
+      "space": "local",
+      "at": [
+        6.2,
+        0.994,
+        1.4
+      ],
+      "yaw": 190.0,
+      "dotPx": 9,
+      "note": "小笼包柜台前",
+      "darken": 0.82
+    },
+    {
+      "id": "npc_walk_01",
+      "bin": "./data/NPC_walkA.bin",
+      "bins": [
+        "./data/NPC_walkA.bin",
+        "./data/NPC_walkB.bin"
+      ],
+      "frameSec": 0.5,
+      "space": "local",
+      "at": [
+        2.2,
+        0.745,
+        3.2
+      ],
+      "yaw": 0.0,
+      "dotPx": 9,
+      "note": "街上走，A/B 两帧每 0.5s 交替（同一原点）",
+      "darken": 0.82
+    },
+    {
+      "id": "npc_stand_02",
+      "bin": "./data/NPC_stand.bin",
+      "space": "local",
+      "at": [
+        4.5,
+        0.463,
+        5.5
+      ],
+      "yaw": 160.0,
+      "dotPx": 9,
+      "darken": 0.82,
+      "note": "远处摊位旁背景人影（Lead 批次 3）"
+    },
+    {
+      "id": "npc_walk_02",
+      "bin": "./data/NPC_walkA.bin",
+      "bins": [
+        "./data/NPC_walkA.bin",
+        "./data/NPC_walkB.bin"
+      ],
+      "frameSec": 0.5,
+      "space": "local",
+      "at": [
+        5.0,
+        0.705,
+        3.6
+      ],
+      "yaw": 20.0,
+      "dotPx": 9,
+      "darken": 0.82,
+      "note": "远处街上走（A/B 0.5s）"
+    },
+    {
+      "id": "TISSUE",
+      "bin": "./data/prop_tissue.bin",
+      "space": "local",
+      "at": [
+        3.335,
+        0.732,
+        -0.215
+      ],
+      "yaw": 18.0,
+      "dotPx": 9,
+      "dotRatio": 1.35,
+      "darken": 1.0,
+      "note": "抽纸盒：程序化点云（tools/make_props_tissue.py）"
+    },
+    {
+      "id": "SAUCER",
+      "bin": "./data/prop_saucer.bin",
+      "space": "local",
+      "at": [
+        3.01,
+        0.7199,
+        -0.285
+      ],
+      "yaw": 22.0,
+      "dotPx": 9,
+      "dotRatio": 1.35,
+      "note": "料碟：程序化点云（tools/make_props_dish.py）"
+    },
+    {
+      "id": "VEH",
+      "bin": "./data/prop_vehicle.bin",
+      "space": "local",
+      "at": [
+        12.0,
+        1.4782,
+        -2.2
+      ],
+      "yaw": 0.0,
+      "dotPx": 12,
+      "dotRatio": 1.35,
+      "visible": false,
+      "note": "后街车辆：低模点云剪影，运行时沿后街平移（15–25s 一辆）"
+    },
+    {
+      "id": "ROAD",
+      "bin": "./data/prop_road.bin",
+      "space": "local",
+      "at": [
+        5.0,
+        1.4362,
+        -2.2
+      ],
+      "yaw": 0.0,
+      "dotPx": 9,
+      "dotRatio": 1.35,
+      "drift": 0,
+      "note": "背街车道（A 方案）：深色路面+路缘"
+    }
+  ],
+  "pending": [
+    {
+      "id": "bottle",
+      "note": "桌上那瓶水，等 Astra 建模",
+      "at": [
+        3.182,
+        0.689,
+        -0.035
+      ]
+    },
+    {
+      "id": "bao",
+      "note": "柜台边的小笼包蒸笼，等 Astra 建模",
+      "at": [
+        6.257,
+        -0.015,
+        1.791
+      ],
+      "visibleFromClarity": 0.9
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+// 相机模型 + 渲染舞台。
+// View 只负责"眼睛在哪、看哪、多大视角"，与 three 的相机无关（投影是我们自己算的）。
+import * as THREE from 'three';
+import { PostFX } from './post.js';
+import { OutlinePass } from './outline.js';
+
+export class View {
+  constructor(up, eye0, yaw0) {
+    this.up = up.clone().normalize();
+    this.eyeBase = eye0.clone();
+    this.yaw = yaw0;
+    this.pitch = 0;
+    this.fov = 50;
+    this.eye = eye0.clone();
+  }
+
+  setPose(eye, yaw, pitch, fov) {
+    this.eye.copy(eye); this.yaw = yaw; this.pitch = pitch;
+    if (fov !== undefined) this.fov = fov;
+  }
+
+  basis() {
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const fwd = new THREE.Vector3(sy * cp, -sp, cy * cp).normalize();
+    const right = new THREE.Vector3().crossVectors(fwd, this.up).normalize();
+    const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+    return { fwd, right, up };
+  }
+
+  bearingTo(p) {
+    const d = p.clone().sub(this.eye);
+    const upc = d.dot(this.up);
+    const horiz = Math.sqrt(Math.max(1e-6, d.lengthSq() - upc * upc));
+    return { yaw: Math.atan2(d.x, d.z), pitch: -Math.atan2(-upc, horiz) };
+  }
+
+  // 供 director 的 aim 用：k=0 不动，k=1 到位
+  easeTo(yaw, pitch, k) {
+    let dy = yaw - this.yaw;
+    while (dy > Math.PI) dy -= 2 * Math.PI;
+    while (dy < -Math.PI) dy += 2 * Math.PI;
+    this.yaw += dy * k;
+    this.pitch += (pitch - this.pitch) * k;
+  }
+
+  angleTo(p) {
+    const b = this.bearingTo(p);
+    const { fwd } = this.basis();
+    const d = p.clone().sub(this.eye).normalize();
+    return Math.acos(Math.max(-1, Math.min(1, d.dot(fwd)))) * 180 / Math.PI;
+  }
+}
+
+export class Stage {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas, antialias: false, alpha: false, depth: true,
+      powerPreference: 'high-performance', preserveDrawingBuffer: false,
+    });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    this.renderer.setClearColor(0x050505, 1);
+    this.scene = new THREE.Scene();
+    // 蒸汽单独一个 scene：它要采样场景深度做软粒子，所以不能和点云一起画
+    this.steamScene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);  // 只为了让 three 能渲染
+    this.points = [];    // 需要每帧刷 uniform 的点云
+    this.post = new PostFX(this.renderer);   // 后期：离屏 + bloom（可 ?post=0 关闭）
+    // B：可交互物白 outline（main 每帧把 interact.outlineItems() 塞进来）
+    this.outline = new OutlinePass(this.renderer);
+    this.outlineItems = [];
+    this.outlineEnabled = true;      // B 出 A/B 时用 ?outline=0 关掉
+    this.cameraMode = null;          // 第三批：相机页转场（main 里建）
+  }
+
+  add(pts, role = 'prop') {
+    pts.frustumCulled = false;
+    if (!pts.userData.role) pts.userData.role = role;
+    if (role === 'steam') this.steamScene.add(pts);
+    else this.scene.add(pts);
+    this.points.push(pts);
+    return pts;
+  }
+
+  resize(renderScale = 1) {
+    const w = innerWidth, h = innerHeight;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5) * renderScale);
+    this.renderer.setSize(w, h, false);
+    this.canvas.style.width = w + 'px';
+    this.canvas.style.height = h + 'px';
+    this.post.setSize(this.canvas.width, this.canvas.height);
+    this.outline.setSize(this.canvas.width, this.canvas.height);
+  }
+
+  // 每帧调用：把 view + 通道值写进所有材质
+  /** 把 view + 通道值写进所有点云材质（主渲染与手机取景渲染共用） */
+  /**
+   * 把 view + 通道值写进所有点云材质（主渲染与手机取景渲染共用）。
+   * vp 可以是另一个视口（手机取景 RT）：投影的 focal 必须用该视口自己的高度，
+   * W/H 也必须是该视口的尺寸——否则取景画面会被拉伸（第二次渲染必须用它的投影参数）。
+   */
+  applyUniforms(view, channels, time, vp = null) {
+    const w = vp ? vp.w : this.canvas.width;
+    const h = vp ? vp.h : this.canvas.height;
+    const dpr = vp && vp.dpr !== undefined ? vp.dpr : this.renderer.getPixelRatio();
+    const focal = h * 0.5 / Math.tan(view.fov * Math.PI / 360);
+    const { fwd, right, up } = view.basis();
+    for (const pts of this.points) {
+      const u = pts.material.uniforms;
+      if (!u || !u.uEye) continue;
+      u.uEye.value.copy(view.eye);
+      u.uRight.value.copy(right); u.uUp.value.copy(up); u.uFwd.value.copy(fwd);
+      u.uFocal.value = focal; u.uW.value = w; u.uH.value = h; u.uDpr.value = dpr;
+      u.uTime.value = time;
+      if (u.uFog) {
+        u.uFog.value = channels.fog;
+        u.uExposure.value = channels.exposure;
+        u.uFar.value = channels.far;
+        u.uDotPx.value = pts.userData.dotPx ?? 9;
+        if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
+        u.uDrift.value = (channels.drift ?? 1) * (pts.userData.drift ?? 1);
+        u.uFade.value = pts.userData.fade ?? 1;
+      }
+      if (u.uSteam) {
+        u.uSteam.value = channels.steam ?? 0;
+        if (u.uFar) u.uFar.value = channels.far;
+      }
+    }
+  }
+
+  frame(view, channels, time) {
+    // 相机模式：先摆好手机（镜像到眼前），再刷主视角 uniform
+    if (this.cameraMode && this.cameraMode.active) this.cameraMode.update(performance.now(), view);
+    this.applyUniforms(view, channels, time);
+    // 出图：默认走后期（离屏 + bloom）；?post=0 时严格直出，供 A/B 对比
+    const hasSteam = !!(this.steamScene.children.length && (channels.steam ?? 0) > 0.001);
+    if (this.post && this.post.enabled) {
+      // 相机模式：先用手机位相机把同一场景渲进 phoneRT（隐藏手机与屏幕 quad）
+      if (this.cameraMode && this.cameraMode.active) {
+        this.cameraMode.renderViewfinder(this.renderer, this.scene, this.points,
+          (v, vp) => this.applyUniforms(v, channels, time, vp), view);
+        this.cameraMode.updatePost(performance.now(), view);
+      }
+      // B：先把可交互物画进 mask，再交给合成 pass 做 1px 白 outline
+      let outline = null;
+      if (this.outlineItems.length && this.outlineEnabled) {
+        this.outline.render(this.outlineItems);
+        outline = { texture: this.outline.texture, texelX: this.outline.texelX, texelY: this.outline.texelY };
+      }
+      this.post.setFlash(this.cameraMode ? this.cameraMode.flash : 0);
+      let cameraFx = null;
+      if (this.cameraMode && this.cameraMode.active) {
+        cameraFx = {
+          dof: this.cameraMode.dof, phoneRect: this.cameraMode.phoneRectUV(view),
+          dark: this.cameraMode.dark, bloomMul: this.cameraMode.bloomMul,
+        };
+      }
+      this.post.render(this.scene, this.camera, hasSteam ? this.steamScene : null, { outline, time, cameraFx });
+      if (this.cameraMode && this.cameraMode.active) this.cameraMode.renderBirdsOverlay(this.renderer);
+    } else {
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, this.camera);
+      // 直出时蒸汽走真深度测试（有遮挡；没有软边，仅作 A/B 兜底）
+      if (hasSteam) {
+        for (const o of this.steamScene.children) {
+          const u = o.material && o.material.uniforms;
+          if (u && u.uUseDepth) u.uUseDepth.value = 0;   // 直出：不做深度采样
+        }
+        this.renderer.render(this.steamScene, this.camera);
+      }
+    }
+  }
+}

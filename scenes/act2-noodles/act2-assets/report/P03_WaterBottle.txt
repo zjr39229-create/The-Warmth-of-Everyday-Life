@@ -1,0 +1,85 @@
+PASS 01_metric
+PASS 02_identity_transform
+PASS 03_ground
+PASS 04_origin
+PASS 05_front_contract
+PASS 06_triangles_budget
+PASS 07_oriented_closed_surface
+PASS 08_no_loose_duplicates_modifiers
+PASS 09_materials
+PASS 10_dimensions
+PASS 11_single_mesh_no_parent
+PASS 12_nonzero_faces
+PASS 13_no_component_above_height
+PASS 14_exact_height
+{
+  "asset": "P03_WaterBottle",
+  "checks": {
+    "01_metric": true,
+    "02_identity_transform": true,
+    "03_ground": true,
+    "04_origin": true,
+    "05_front_contract": true,
+    "06_triangles_budget": true,
+    "07_oriented_closed_surface": true,
+    "08_no_loose_duplicates_modifiers": true,
+    "09_materials": true,
+    "10_dimensions": true,
+    "11_single_mesh_no_parent": true,
+    "12_nonzero_faces": true,
+    "13_no_component_above_height": true,
+    "14_exact_height": true
+  },
+  "triangles": 1728,
+  "bounds_min": [
+    -0.027499999850988388,
+    -0.027499999850988388,
+    0.0
+  ],
+  "bounds_max": [
+    0.027499999850988388,
+    0.027499999850988388,
+    0.1899999976158142
+  ],
+  "measured_dimensions": [
+    0.054999999701976776,
+    0.054999999701976776,
+    0.1899999976158142
+  ],
+  "expected_dimensions": [
+    0.055,
+    0.055,
+    0.19
+  ],
+  "signed_volume": 0.0003591882399824602,
+  "duplicate_vertices": 0,
+  "notes": [
+    "Front is a declared convention for symmetric props; inspect front preview.",
+    "Closed manifold and normal consistency do not alone prove absence of arbitrary self intersections. Structural unions remove intersecting internal surfaces.",
+    "Art direction and real-scene particle acceptance remain separate gates."
+  ],
+  "checked_asset_spec": {
+    "name": "P03_WaterBottle",
+    "diameter": 0.055,
+    "height": 0.19,
+    "budget": 3000,
+    "colour": [
+      0.78,
+      0.85,
+      0.9
+    ],
+    "roughness": 0.65,
+    "label_z": [
+      0.07,
+      0.119
+    ],
+    "source": "\u5e736.jpg",
+    "world_position_from_DSH": [
+      3.182,
+      0.689,
+      -0.035
+    ],
+    "world_placement_owner": "DSH; user confirmed; bottom-centre local origin"
+  },
+  "asset_spec_sha256": "1dce50f4b3fb737b9212c44284eb1cd34b27d3f0a5dc5698543811cbd7cf7f94"
+}

@@ -1,0 +1,144 @@
+{
+  "kind": "pointerlock",
+  "at": "2026-11-14T02:55:17.624Z",
+  "url": "http://127.0.0.1:8134/shell/index.html",
+  "build": {
+    "file": "scenes/act1-phone/act1-scene/index.html",
+    "size": 7649795,
+    "mtime": "2026-11-14T02:36:53.912Z",
+    "md5": "D21A7D0B8060934571BFFA02CB8D8799"
+  },
+  "chromeBaseline": 0,
+  "steps": [
+    {
+      "k": "enterButtons",
+      "v": 1
+    },
+    {
+      "k": "act1Frame",
+      "v": "http://127.0.0.1:8134/scenes/act1-phone/act1-scene/index.html?v=mwftc9zb"
+    },
+    {
+      "k": "state0",
+      "v": {
+        "locked": false,
+        "inputLocked": false,
+        "keysEnabled": false,
+        "pitch": -0.55,
+        "ix": {
+          "state": "continuous",
+          "phoneIn": 0,
+          "phoneInTarget": 0,
+          "wInteract": 0,
+          "share": 0,
+          "camShareX": 0.05,
+          "camShareY": 0.35,
+          "armed": false,
+          "liftAcc": 0,
+          "cursorCy": -3.013,
+          "dropAcc": 0,
+          "edgeHint": 0,
+          "sink": 0,
+          "stuckCount": 0,
+          "cursorShareX": 0.95,
+          "cursorShareY": 0.65,
+          "cursorAlpha": 0,
+          "phoneOpacity": 0,
+          "clarityPhone": 0,
+          "clarityBg": 1,
+          "cursorMode": "hidden",
+          "cursor": {
+            "x": 0,
+            "y": 0
+          },
+          "dofStrength": null,
+          "pitch": -0.55,
+          "locked": false
+        },
+        "allow": "fullscreen; autoplay; encrypted-media; pointer-lock"
+      }
+    },
+    {
+      "k": "canvasBox",
+      "v": {
+        "x": 640,
+        "y": 360,
+        "w": 1280,
+        "h": 720
+      }
+    },
+    {
+      "k": "afterCanvasClick",
+      "v": {
+        "locked": true,
+        "inputLocked": true,
+        "pitch": -0.5235987755982988
+      }
+    },
+    {
+      "k": "afterMouseUp",
+      "v": {
+        "locked": true,
+        "inputLocked": true,
+        "pitch": -0.3310186624342865,
+        "targetPitch": -0.329069765788729,
+        "lookOverride": false,
+        "ix": {
+          "state": "continuous",
+          "phoneIn": 0.25,
+          "phoneInTarget": 0.212,
+          "wInteract": 0,
+          "share": 0.703,
+          "camShareX": 0.718,
+          "camShareY": 0.953,
+          "armed": false,
+          "liftAcc": 0,
+          "cursorCy": 0.669,
+          "dropAcc": 0,
+          "edgeHint": 0,
+          "sink": 0,
+          "stuckCount": 0,
+          "cursorShareX": 0.282,
+          "cursorShareY": 0.047,
+          "cursorAlpha": 0.259,
+          "phoneOpacity": 0.921,
+          "clarityPhone": 0.25,
+          "clarityBg": 0.75,
+          "cursorMode": "screen",
+          "cursor": {
+            "x": 722,
+            "y": 601
+          },
+          "dofStrength": 0.010001279109807134,
+          "pitch": -0.331,
+          "locked": true
+        },
+        "pitchBefore": -0.5235987755982988,
+        "deltaPitch": 0.1925801131640123
+      }
+    }
+  ],
+  "contended": false,
+  "errs": [
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)",
+    "console: Failed to load resource: the server responded with a status of 404 (File not found)"
+  ],
+  "result": {
+    "locked": true,
+    "pitchBefore": -0.5235987755982988,
+    "pitchAfter": -0.3310186624342865,
+    "deltaPitch": 0.193,
+    "pass": true
+  },
+  "pass": true
+}

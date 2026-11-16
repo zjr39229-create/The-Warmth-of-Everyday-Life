@@ -1,0 +1,484 @@
+{
+  "version": "3.0-broth-patches-12-sides",
+  "units": "metres",
+  "up": "+Z",
+  "front": "-Y",
+  "origin": "bottom-centre",
+  "revision_note": "2026-11-11：实拍照片为造型最高优先级；与DSH尺寸冲突先询问用户。用户确认T01高460、S02单只300/叠三520；粉凳竖放作小桌。",
+  "S01": {
+    "name": "S01_PlasticStool",
+    "diameter": 0.29,
+    "height": 0.45,
+    "seat_thickness": 0.022,
+    "hole_diameter": 0.045,
+    "shell": 0.003,
+    "skirt_depth": 0.05,
+    "leg_width": 0.028,
+    "leg_depth": 0.035,
+    "splay_degrees": 6,
+    "segments": 48,
+    "budget": 4000,
+    "colour": [
+      0.76,
+      0.29,
+      0.4
+    ],
+    "roughness": 0.38
+  },
+  "T01": {
+    "name": "T01_FoldingTable",
+    "width": 1.2,
+    "depth": 0.6,
+    "height": 0.46,
+    "top_thickness": 0.03,
+    "seam": 0.006,
+    "tube": 0.025,
+    "corner_radius": 0.025,
+    "budget": 6000,
+    "colour": [
+      0.165,
+      0.231,
+      0.04125
+    ],
+    "colour_before": [
+      0.3,
+      0.42,
+      0.075
+    ],
+    "colour_multiplier": 0.55,
+    "roughness": 0.72,
+    "steel_colour": [
+      0.64,
+      0.66,
+      0.67
+    ],
+    "steel_roughness": 0.35,
+    "rim": 0.003,
+    "leg_top_x": 0.47,
+    "leg_top_y": 0.22,
+    "leg_bottom_x": 0.5,
+    "leg_bottom_y": 0.25,
+    "brace_heights": [
+      0.0575,
+      0.3066666666666667
+    ],
+    "diagonal_start_height": 0.3066666666666667,
+    "frame_reference_height": 0.72,
+    "frame_reference_top_thickness": 0.03,
+    "rail_embed": 0.006,
+    "leg_embed": 0.009,
+    "vertex_colour": {
+      "layer": "Col",
+      "seed": 39229,
+      "patch_count": 30,
+      "patch_diameter_range": [
+        0.05,
+        0.15
+      ],
+      "light_multiplier": 1.1,
+      "edge_multiplier": 0.95,
+      "colour_space": "sRGB palette converted to linear for Col; GLB multiplies white base by Col",
+      "topology_note": "Coplanar tessellation only, no dirt geometry or displacement"
+    }
+  },
+  "S02": {
+    "name": "S02_BeigeStool",
+    "diameter": 0.28,
+    "base_diameter": 0.31,
+    "height": 0.3,
+    "shell": 0.003,
+    "hole_diameter": 0.04,
+    "hole_collar_depth": 0.012,
+    "segments": 48,
+    "budget": 4000,
+    "colour": [
+      0.73,
+      0.7,
+      0.62
+    ],
+    "roughness": 0.22,
+    "stack_step": 0.11,
+    "source_photos": [
+      "MVIMG_20261103_184925.jpg",
+      "MVIMG_20261103_184929.jpg",
+      "MVIMG_20261103_184938.jpg"
+    ],
+    "estimated_dimensions": [
+      "base_diameter",
+      "hole_diameter",
+      "edge_round"
+    ],
+    "note": "User correction: reference foreground is ONE stool; smooth near-cylindrical frustum, no middle rib or projecting cap. Height 300 mm retained. Plastic nonmetallic material.",
+    "coat": 0.12,
+    "coat_roughness": 0.2,
+    "ior": 1.46,
+    "edge_round": 0.004
+  },
+  "S02_STACK3": {
+    "name": "S02_BeigeStool_Stack3",
+    "source_asset": "S02",
+    "count": 3,
+    "diameter": 0.28,
+    "hole_diameter": 0.04,
+    "height": 0.52,
+    "budget": 4000
+  },
+  "B01": {
+    "name": "B01_NoodleBowl",
+    "diameter": 0.2,
+    "height": 0.085,
+    "wall": 0.004,
+    "foot_diameter": 0.07,
+    "foot_height": 0.008,
+    "lip_flare": 0.003,
+    "segments": 96,
+    "budget": 8000,
+    "colour": [
+      0.055,
+      0.049,
+      0.045
+    ],
+    "roughness": 1.0,
+    "coat": 0.0,
+    "metallic": 0.0,
+    "ior": 1.45,
+    "specular_ior_level": 0.08,
+    "material_description": "User-confirmed rough matte black nonmetallic bowl; exact composite unknown; reference highlights came from phone flash"
+  },
+  "sampling": {
+    "hero_table_spacing": 0.003,
+    "background_table_spacing": 0.012,
+    "near_stool_spacing": 0.006,
+    "background_stool_spacing": 0.012,
+    "bowl_spacing": 0.0035,
+    "utensil_spacing": 0.002,
+    "visibility": "fixed-camera front-facing plus occlusion filtering; integration-owned",
+    "seed": 39229
+  },
+  "preview": {
+    "resolution": 640,
+    "samples": 32
+  },
+  "F01": {
+    "coordinate_contract": "B01 bowl-local coordinates, shared origin at bowl bottom; elevated components retain their Z offsets",
+    "bowl_asset": "B01_NoodleBowl",
+    "seed": 39229,
+    "initial_broth_z": 0.065,
+    "gap_side": "-Y / camera-facing side",
+    "gap_threshold_y": [
+      -0.075,
+      -0.035,
+      -0.008,
+      0.012
+    ],
+    "noodle_radius": 0.00115,
+    "radial_segments": 12,
+    "length_segments": 48,
+    "states": [
+      {
+        "name": "S0",
+        "noodle_count": 30,
+        "noodle_ids": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29
+        ],
+        "broth_drop": 0.0,
+        "beef": 7,
+        "meatballs": 3,
+        "eggs": 2,
+        "leaves": 3
+      },
+      {
+        "name": "S1",
+        "noodle_count": 22,
+        "noodle_ids": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29
+        ],
+        "broth_drop": 0.004,
+        "beef": 5,
+        "meatballs": 2,
+        "eggs": 1,
+        "leaves": 2
+      },
+      {
+        "name": "S2",
+        "noodle_count": 14,
+        "noodle_ids": [
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29
+        ],
+        "broth_drop": 0.012,
+        "beef": 2,
+        "meatballs": 1,
+        "eggs": 0,
+        "leaves": 1
+      },
+      {
+        "name": "S3",
+        "noodle_count": 5,
+        "noodle_ids": [
+          25,
+          26,
+          27,
+          28,
+          29
+        ],
+        "broth_drop": 0.03,
+        "beef": 0,
+        "meatballs": 0,
+        "eggs": 0,
+        "leaves": 0
+      }
+    ],
+    "noodles_colour": [
+      0.83,
+      0.67,
+      0.39
+    ],
+    "noodles_roughness": 0.25,
+    "broth_colour": [
+      0.35,
+      0.21,
+      0.065
+    ],
+    "broth_ior": 1.333,
+    "broth_roughness": 0.72,
+    "broth_transmission": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "state_method": "Delete strand IDs, redraw individual remaining paths, widen same-side gap, lower liquid and redistribute/remove garnish; no object scale changes",
+    "submerged_target_fraction": 0.3,
+    "source_script": "../../noodle_build.py; procedural interwoven curves and garnish concept adapted to existing 200 mm B01 bowl",
+    "broth_surface_z": [
+      0.052,
+      0.045,
+      0.03,
+      0.0128
+    ],
+    "broth_radius": [
+      0.08,
+      0.075,
+      0.06,
+      0.03
+    ],
+    "coverage_reference_radius": 0.084,
+    "broth_geometry": "S0-S2 opaque disk surface; S3 four separate irregular shallow pools, clear centre",
+    "path_contract": "Keep legacy initial_broth_z and broth_drop solely as frozen noodle/garnish layout anchors; actual soup uses broth_surface_z.",
+    "broth_specular_ior_level": 0.05,
+    "food_lowering_m": [
+      0,
+      0.003,
+      0.006,
+      0.002
+    ],
+    "food_lowering_note": "User requested noodles and toppings to sink slightly with soup. Offsets relative to round 3, S0 unchanged. User owns acceptance."
+  },
+  "F02": {
+    "name": "F02_LiftedNoodles",
+    "strand_count": 5,
+    "source_ids": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "radius": 0.00115,
+    "length_segments": 48,
+    "lengths": [
+      0.185,
+      0.193,
+      0.201,
+      0.209,
+      0.217
+    ],
+    "chopsticks_length": 0.235,
+    "chopsticks_tip_radius": 0.0014,
+    "chopsticks_tail_radius": 0.003,
+    "note": "Chopsticks included only as the minimum action driver; no hand or arm model.",
+    "radial_segments": 12
+  },
+  "A_F02_Lift": {
+    "duration_seconds": 3.6,
+    "fps": 24,
+    "frame_start": 0,
+    "exact_end_frame": 86.4,
+    "events": {
+      "enter": 0.4,
+      "touch_broth": 0.9,
+      "pinch": 1.1,
+      "noodles_out_of_frame": 2.2,
+      "retreat_complete": 2.9,
+      "end": 3.6
+    },
+    "key_times": [
+      0,
+      0.4,
+      0.65,
+      0.9,
+      1.1,
+      1.35,
+      1.6,
+      1.9,
+      2.2,
+      2.55,
+      2.9,
+      3.6
+    ],
+    "export": "glTF 2.0 morph weights + object translation/quaternion; exact fractional keyframes; no Python handlers",
+    "camera": {
+      "position": [
+        0,
+        -0.42,
+        0.59
+      ],
+      "target": [
+        0,
+        0,
+        0.065
+      ],
+      "vertical_fov_degrees": 35,
+      "aspect": 1.7777777778
+    },
+    "coordinate_note": "Add table-top Z=0.46 to the entire bowl-local group to obtain eye height 1.05 m.",
+    "variants": [
+      "A_F02_Lift",
+      "A_F02_Lift_Left",
+      "A_F02_Lift_S1",
+      "A_F02_Lift_S1_Left",
+      "A_F02_Lift_S2",
+      "A_F02_Lift_S2_Left"
+    ],
+    "lifting_remainders": {
+      "S0": 25,
+      "S1": 17,
+      "S2": 9
+    },
+    "lifting_source_ids": {
+      "S0": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "S1": [
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "S2": [
+        16,
+        17,
+        18,
+        19,
+        20
+      ]
+    },
+    "component_scale": [
+      1,
+      1,
+      1
+    ],
+    "state_transition": "Play once, clamp at 3.6 s. Swap S0->S1->S2->S3 after 2.9 s while lift mesh is outside frame. Never loop visibly. Each animation GLB contains only the five lifted strands and two sticks."
+  },
+  "P03": {
+    "name": "P03_WaterBottle",
+    "diameter": 0.055,
+    "height": 0.19,
+    "budget": 3000,
+    "colour": [
+      0.78,
+      0.85,
+      0.9
+    ],
+    "roughness": 0.65,
+    "label_z": [
+      0.07,
+      0.119
+    ],
+    "source": "平6.jpg",
+    "world_position_from_DSH": [
+      3.182,
+      0.689,
+      -0.035
+    ],
+    "world_placement_owner": "DSH; user confirmed; bottom-centre local origin",
+    "body_colour": [
+      0.8,
+      0.8,
+      0.8
+    ],
+    "label_colour": [
+      0.24,
+      0.48,
+      0.7
+    ]
+  }
+}

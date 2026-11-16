@@ -1,0 +1,15 @@
+{
+  "P03_WaterBottle": {
+    "GLB_COLOR_0": true,
+    "OBJ_vertex_RGB": true,
+    "unique_colours": 9,
+    "PASS": true
+  },
+  "T01_FoldingTable": {
+    "GLB_COLOR_0": true,
+    "OBJ_vertex_RGB": true,
+    "unique_colours": 289,
+    "PASS": true
+  },
+  "states_match_exported_broth": true
+}

@@ -1,0 +1,958 @@
+{
+  "viewport": "640x360",
+  "gpu": "d3d11",
+  "shots": [
+    "E:\\Integration\\shell\\screenshots\\00-startcard.png",
+    "E:\\Integration\\shell\\screenshots\\01-act1.png",
+    "E:\\Integration\\shell\\screenshots\\02-act1-playing.png",
+    "E:\\Integration\\shell\\screenshots\\03-orb-demo-act1.png",
+    "E:\\Integration\\shell\\screenshots\\04-orb-act1.png",
+    "E:\\Integration\\shell\\screenshots\\05-orb-into-black.png",
+    "E:\\Integration\\shell\\screenshots\\06-black-hold-orb.png",
+    "E:\\Integration\\shell\\screenshots\\07-act2-orb-reveal.png",
+    "E:\\Integration\\shell\\screenshots\\08-act2.png",
+    "E:\\Integration\\shell\\screenshots\\11-cursor-act2.png",
+    "E:\\Integration\\shell\\screenshots\\09-white.png",
+    "E:\\Integration\\shell\\screenshots\\10-act3.png",
+    "E:\\Integration\\shell\\screenshots\\12-cursor-act3.png",
+    "E:\\Integration\\shell\\screenshots\\13-end-black.png"
+  ],
+  "snapshots": {
+    "act1": {
+      "current": "act1",
+      "busy": false,
+      "demoBusy": false,
+      "auto": true,
+      "readySoftMs": 5000,
+      "pendingScene": {
+        "transition": null,
+        "end": false
+      },
+      "wash": {
+        "opacity": 0,
+        "busy": false,
+        "phase": "idle",
+        "color": "black"
+      },
+      "orb": {
+        "visible": false,
+        "alpha": 0,
+        "x": 0,
+        "y": 0,
+        "attached": null,
+        "demoRunning": false
+      },
+      "cursor": {
+        "enabled": true,
+        "locked": false,
+        "x": 384,
+        "y": 216
+      },
+      "entries": [
+        {
+          "id": "act1",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "1"
+        },
+        {
+          "id": "act2",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "0"
+        }
+      ],
+      "contextLoss": {
+        "total": 0,
+        "restored": 0,
+        "byAct": {},
+        "events": []
+      },
+      "sceneStats": {
+        "transitions": 0,
+        "ends": 0,
+        "lastTransition": null,
+        "lastEndAt": null
+      },
+      "audio": {
+        "unlocked": true,
+        "running": true,
+        "act": "act1",
+        "muted": false,
+        "ctxState": "running",
+        "buses": {
+          "bgm": 0.5,
+          "ambient": 0.42,
+          "ui": 0.6,
+          "sfx": 0.7
+        },
+        "active": [
+          {
+            "bus": "ambient",
+            "id": "ambient_act1",
+            "kind": "procedural",
+            "loop": true
+          },
+          {
+            "bus": "bgm",
+            "id": "bgm_act1",
+            "kind": "procedural",
+            "loop": true
+          }
+        ],
+        "lastError": null,
+        "log": [
+          {
+            "t": 3269,
+            "msg": "play ambient/ambient_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "play bgm/bgm_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "sceneEnter(act1)"
+          },
+          {
+            "t": 3271,
+            "msg": "stop ambient/ambient_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "stop bgm/bgm_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "play ambient/ambient_act1"
+          },
+          {
+            "t": 3272,
+            "msg": "play bgm/bgm_act1"
+          },
+          {
+            "t": 3272,
+            "msg": "sceneEnter(act1)"
+          }
+        ]
+      },
+      "preload": {
+        "attempts": 1,
+        "hits": 0,
+        "misses": 0,
+        "transitions": 0,
+        "hitRate": null,
+        "next": {
+          "ready": true,
+          "ms": 373
+        },
+        "last": null,
+        "notReady": {}
+      },
+      "sceneUrls": {
+        "act1": "../scenes/act1-phone/act1-scene/index.html",
+        "act2": "../scenes/act2-noodles/act2-runtime/?preload=1"
+      },
+      "fps": 57.51685838952793
+    },
+    "blackHold": {
+      "current": "act2",
+      "busy": false,
+      "demoBusy": true,
+      "auto": true,
+      "readySoftMs": 5000,
+      "pendingScene": {
+        "transition": null,
+        "end": false
+      },
+      "wash": {
+        "opacity": 1,
+        "busy": true,
+        "phase": "hold",
+        "color": "black"
+      },
+      "orb": {
+        "visible": true,
+        "alpha": 0.9995491608797726,
+        "x": 320,
+        "y": 165.6,
+        "attached": null,
+        "demoRunning": false
+      },
+      "cursor": {
+        "enabled": true,
+        "locked": false,
+        "x": 320,
+        "y": 180
+      },
+      "entries": [
+        {
+          "id": "act2",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "1"
+        },
+        {
+          "id": "act3",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "0"
+        }
+      ],
+      "contextLoss": {
+        "total": 0,
+        "restored": 0,
+        "byAct": {},
+        "events": []
+      },
+      "sceneStats": {
+        "transitions": 0,
+        "ends": 0,
+        "lastTransition": null,
+        "lastEndAt": null
+      },
+      "audio": {
+        "unlocked": true,
+        "running": true,
+        "act": "act2",
+        "muted": false,
+        "ctxState": "running",
+        "buses": {
+          "bgm": 0.5,
+          "ambient": 0.42,
+          "ui": 0.6,
+          "sfx": 0.7
+        },
+        "active": [
+          {
+            "bus": "ambient",
+            "id": "ambient_act2",
+            "kind": "procedural",
+            "loop": true
+          },
+          {
+            "bus": "bgm",
+            "id": "bgm_act2",
+            "kind": "procedural",
+            "loop": true
+          }
+        ],
+        "lastError": null,
+        "log": [
+          {
+            "t": 3271,
+            "msg": "stop ambient/ambient_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "stop bgm/bgm_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "play ambient/ambient_act1"
+          },
+          {
+            "t": 3272,
+            "msg": "play bgm/bgm_act1"
+          },
+          {
+            "t": 3272,
+            "msg": "sceneEnter(act1)"
+          },
+          {
+            "t": 25893,
+            "msg": "stop ambient/ambient_act1"
+          },
+          {
+            "t": 25893,
+            "msg": "stop bgm/bgm_act1"
+          },
+          {
+            "t": 25893,
+            "msg": "play ambient/ambient_act2"
+          },
+          {
+            "t": 25894,
+            "msg": "play bgm/bgm_act2"
+          },
+          {
+            "t": 25894,
+            "msg": "sceneEnter(act2)"
+          }
+        ]
+      },
+      "preload": {
+        "attempts": 2,
+        "hits": 0,
+        "misses": 0,
+        "transitions": 0,
+        "hitRate": null,
+        "next": {
+          "ready": true,
+          "ms": 214
+        },
+        "last": null,
+        "notReady": {}
+      },
+      "sceneUrls": {
+        "act2": "../scenes/act2-noodles/act2-runtime/?preload=1",
+        "act3": "../scenes/act3-splat/viewer.html?preload=1"
+      },
+      "fps": 52.28505034856723
+    },
+    "act2": {
+      "current": "act2",
+      "busy": false,
+      "demoBusy": false,
+      "auto": true,
+      "readySoftMs": 5000,
+      "pendingScene": {
+        "transition": null,
+        "end": false
+      },
+      "wash": {
+        "opacity": 0,
+        "busy": false,
+        "phase": "idle",
+        "color": "black"
+      },
+      "orb": {
+        "visible": false,
+        "alpha": 0,
+        "x": 320,
+        "y": 198.00000000000003,
+        "attached": null,
+        "demoRunning": false
+      },
+      "cursor": {
+        "enabled": true,
+        "locked": false,
+        "x": 352,
+        "y": 208
+      },
+      "entries": [
+        {
+          "id": "act2",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "1"
+        },
+        {
+          "id": "act3",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "0"
+        }
+      ],
+      "contextLoss": {
+        "total": 0,
+        "restored": 0,
+        "byAct": {},
+        "events": []
+      },
+      "sceneStats": {
+        "transitions": 0,
+        "ends": 0,
+        "lastTransition": null,
+        "lastEndAt": null
+      },
+      "audio": {
+        "unlocked": true,
+        "running": true,
+        "act": "act2",
+        "muted": false,
+        "ctxState": "running",
+        "buses": {
+          "bgm": 0.5,
+          "ambient": 0.42,
+          "ui": 0.6,
+          "sfx": 0.7
+        },
+        "active": [
+          {
+            "bus": "ambient",
+            "id": "ambient_act2",
+            "kind": "procedural",
+            "loop": true
+          },
+          {
+            "bus": "bgm",
+            "id": "bgm_act2",
+            "kind": "procedural",
+            "loop": true
+          }
+        ],
+        "lastError": null,
+        "log": [
+          {
+            "t": 3271,
+            "msg": "stop ambient/ambient_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "stop bgm/bgm_act1"
+          },
+          {
+            "t": 3271,
+            "msg": "play ambient/ambient_act1"
+          },
+          {
+            "t": 3272,
+            "msg": "play bgm/bgm_act1"
+          },
+          {
+            "t": 3272,
+            "msg": "sceneEnter(act1)"
+          },
+          {
+            "t": 25893,
+            "msg": "stop ambient/ambient_act1"
+          },
+          {
+            "t": 25893,
+            "msg": "stop bgm/bgm_act1"
+          },
+          {
+            "t": 25893,
+            "msg": "play ambient/ambient_act2"
+          },
+          {
+            "t": 25894,
+            "msg": "play bgm/bgm_act2"
+          },
+          {
+            "t": 25894,
+            "msg": "sceneEnter(act2)"
+          }
+        ]
+      },
+      "preload": {
+        "attempts": 2,
+        "hits": 0,
+        "misses": 0,
+        "transitions": 0,
+        "hitRate": null,
+        "next": {
+          "ready": true,
+          "ms": 214
+        },
+        "last": null,
+        "notReady": {}
+      },
+      "sceneUrls": {
+        "act2": "../scenes/act2-noodles/act2-runtime/?preload=1",
+        "act3": "../scenes/act3-splat/viewer.html?preload=1"
+      },
+      "fps": 59.96131528046419
+    },
+    "act3": {
+      "current": "act3",
+      "busy": false,
+      "demoBusy": false,
+      "auto": true,
+      "readySoftMs": 5000,
+      "pendingScene": {
+        "transition": null,
+        "end": false
+      },
+      "wash": {
+        "opacity": 0,
+        "busy": false,
+        "phase": "idle",
+        "color": "white"
+      },
+      "orb": {
+        "visible": false,
+        "alpha": 0,
+        "x": 320,
+        "y": 198.00000000000003,
+        "attached": null,
+        "demoRunning": false
+      },
+      "cursor": {
+        "enabled": true,
+        "locked": false,
+        "x": 281,
+        "y": 180
+      },
+      "entries": [
+        {
+          "id": "act3",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "1"
+        }
+      ],
+      "contextLoss": {
+        "total": 0,
+        "restored": 0,
+        "byAct": {},
+        "events": []
+      },
+      "sceneStats": {
+        "transitions": 0,
+        "ends": 0,
+        "lastTransition": null,
+        "lastEndAt": null
+      },
+      "audio": {
+        "unlocked": true,
+        "running": true,
+        "act": "act3",
+        "muted": false,
+        "ctxState": "running",
+        "buses": {
+          "bgm": 0.5,
+          "ambient": 0.42,
+          "ui": 0.6,
+          "sfx": 0.7
+        },
+        "active": [
+          {
+            "bus": "ambient",
+            "id": "ambient_act3",
+            "kind": "procedural",
+            "loop": true
+          },
+          {
+            "bus": "bgm",
+            "id": "bgm_act3",
+            "kind": "procedural",
+            "loop": true
+          }
+        ],
+        "lastError": null,
+        "log": [
+          {
+            "t": 25893,
+            "msg": "stop bgm/bgm_act1"
+          },
+          {
+            "t": 25893,
+            "msg": "play ambient/ambient_act2"
+          },
+          {
+            "t": 25894,
+            "msg": "play bgm/bgm_act2"
+          },
+          {
+            "t": 25894,
+            "msg": "sceneEnter(act2)"
+          },
+          {
+            "t": 35797,
+            "msg": "stop ambient/ambient_act2"
+          },
+          {
+            "t": 35798,
+            "msg": "stop bgm/bgm_act2"
+          },
+          {
+            "t": 35798,
+            "msg": "sceneExit(act2)"
+          },
+          {
+            "t": 36909,
+            "msg": "play ambient/ambient_act3"
+          },
+          {
+            "t": 36909,
+            "msg": "play bgm/bgm_act3"
+          },
+          {
+            "t": 36909,
+            "msg": "sceneEnter(act3)"
+          }
+        ]
+      },
+      "preload": {
+        "attempts": 2,
+        "hits": 1,
+        "misses": 0,
+        "transitions": 1,
+        "hitRate": 1,
+        "next": null,
+        "last": {
+          "actId": "act3",
+          "from": "act2",
+          "preloadedReady": true,
+          "preloadAttempted": true,
+          "waitMs": 1,
+          "hit": true,
+          "at": 1794478947674
+        },
+        "notReady": {}
+      },
+      "sceneUrls": {
+        "act3": "../scenes/act3-splat/viewer.html?preload=1"
+      },
+      "fps": 59.98800239952024
+    },
+    "end": {
+      "current": "act3",
+      "busy": false,
+      "demoBusy": false,
+      "auto": true,
+      "readySoftMs": 5000,
+      "pendingScene": {
+        "transition": null,
+        "end": false
+      },
+      "wash": {
+        "opacity": 1,
+        "busy": false,
+        "phase": "idle",
+        "color": "black"
+      },
+      "orb": {
+        "visible": false,
+        "alpha": 0,
+        "x": 320,
+        "y": 198.00000000000003,
+        "attached": null,
+        "demoRunning": false
+      },
+      "cursor": {
+        "enabled": true,
+        "locked": false,
+        "x": 281,
+        "y": 180
+      },
+      "entries": [
+        {
+          "id": "act3",
+          "ready": true,
+          "timedOut": false,
+          "ended": false,
+          "error": "",
+          "opacity": "1"
+        }
+      ],
+      "contextLoss": {
+        "total": 0,
+        "restored": 0,
+        "byAct": {},
+        "events": []
+      },
+      "sceneStats": {
+        "transitions": 0,
+        "ends": 0,
+        "lastTransition": null,
+        "lastEndAt": null
+      },
+      "audio": {
+        "unlocked": true,
+        "running": true,
+        "act": "act3",
+        "muted": false,
+        "ctxState": "running",
+        "buses": {
+          "bgm": 0.5,
+          "ambient": 0.42,
+          "ui": 0.6,
+          "sfx": 0.7
+        },
+        "active": [],
+        "lastError": null,
+        "log": [
+          {
+            "t": 35797,
+            "msg": "stop ambient/ambient_act2"
+          },
+          {
+            "t": 35798,
+            "msg": "stop bgm/bgm_act2"
+          },
+          {
+            "t": 35798,
+            "msg": "sceneExit(act2)"
+          },
+          {
+            "t": 36909,
+            "msg": "play ambient/ambient_act3"
+          },
+          {
+            "t": 36909,
+            "msg": "play bgm/bgm_act3"
+          },
+          {
+            "t": 36909,
+            "msg": "sceneEnter(act3)"
+          },
+          {
+            "t": 38889,
+            "msg": "stop ambient/ambient_act3"
+          },
+          {
+            "t": 38889,
+            "msg": "stop bgm/bgm_act3"
+          },
+          {
+            "t": 38889,
+            "msg": "sceneExit(act3)"
+          },
+          {
+            "t": 38889,
+            "msg": "stopAll"
+          }
+        ]
+      },
+      "preload": {
+        "attempts": 2,
+        "hits": 1,
+        "misses": 0,
+        "transitions": 1,
+        "hitRate": 1,
+        "next": null,
+        "last": {
+          "actId": "act3",
+          "from": "act2",
+          "preloadedReady": true,
+          "preloadAttempted": true,
+          "waitMs": 1,
+          "hit": true,
+          "at": 1794478947674
+        },
+        "notReady": {}
+      },
+      "sceneUrls": {
+        "act3": "../scenes/act3-splat/viewer.html?preload=1"
+      },
+      "fps": 59.98452012383864
+    }
+  },
+  "notes": [
+    "wait act1 ready + 起始页退场 3.3s",
+    "wait 光球在第一幕出现 0.0s",
+    "wait 黑场盖下来（光球仍在画面上） 1.6s",
+    "wait 黑场全实 + 光球在黑里重新亮起 1.9s",
+    "wait act2 从黑里揭开 + 光球仍在 2.5s",
+    "wait 白场全实 1.1s",
+    "wait act3 就绪 0.0s",
+    "wait 黑场结束（保持全黑） 1.5s"
+  ],
+  "renderer": {
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Laptop GPU (0x00002D59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "vendor": "Google Inc. (NVIDIA)"
+  },
+  "contextLoss": {
+    "afterAct1ReadyAndActivate": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    },
+    "sceneUrls": {
+      "act1": "../scenes/act1-phone/act1-scene/index.html"
+    },
+    "final": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    }
+  },
+  "audio": {
+    "unlocked": true,
+    "running": true,
+    "act": "act1",
+    "muted": false,
+    "ctxState": "running",
+    "buses": {
+      "bgm": 0.5,
+      "ambient": 0.42,
+      "ui": 0.6,
+      "sfx": 0.7
+    },
+    "active": [
+      {
+        "bus": "ambient",
+        "id": "ambient_act1",
+        "kind": "procedural",
+        "loop": true
+      },
+      {
+        "bus": "bgm",
+        "id": "bgm_act1",
+        "kind": "procedural",
+        "loop": true
+      }
+    ],
+    "lastError": null,
+    "log": [
+      {
+        "t": 3269,
+        "msg": "play ambient/ambient_act1"
+      },
+      {
+        "t": 3271,
+        "msg": "play bgm/bgm_act1"
+      },
+      {
+        "t": 3271,
+        "msg": "sceneEnter(act1)"
+      },
+      {
+        "t": 3271,
+        "msg": "stop ambient/ambient_act1"
+      },
+      {
+        "t": 3271,
+        "msg": "stop bgm/bgm_act1"
+      },
+      {
+        "t": 3271,
+        "msg": "play ambient/ambient_act1"
+      },
+      {
+        "t": 3272,
+        "msg": "play bgm/bgm_act1"
+      },
+      {
+        "t": 3272,
+        "msg": "sceneEnter(act1)"
+      }
+    ]
+  },
+  "preloadAtAct1": {
+    "attempts": 1,
+    "hits": 0,
+    "misses": 0,
+    "transitions": 0,
+    "hitRate": null,
+    "next": {
+      "ready": true,
+      "ms": 373
+    },
+    "last": null,
+    "notReady": {}
+  },
+  "preloadAfterAct2": {
+    "attempts": 2,
+    "hits": 0,
+    "misses": 0,
+    "transitions": 0,
+    "hitRate": null,
+    "next": {
+      "ready": true,
+      "ms": 214
+    },
+    "last": null,
+    "notReady": {}
+  },
+  "errors": [],
+  "http404": [
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[http 404] http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg"
+  ],
+  "sceneErrors": [
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg"
+  ],
+  "shellErrors": [],
+  "logs": [
+    "[log] [shell] shell 已启动（正常模式）",
+    "[log] [shell] shell 已启动（正常模式）",
+    "[warning] Allow attribute will take precedence over 'allowfullscreen'.",
+    "[log] [shell] load(act1) → ../scenes/act1-phone/act1-scene/index.html",
+    "[log] [glass] mode = static strength = 1",
+    "[log] [phone] loaded in 110ms, 104358 tris, screen_area=true",
+    "[log] [shell] 已注入 act1（探针 + 圆环 + 消息协议就绪）",
+    "[log] [shell] act1 就绪（0.9s）",
+    "[log] [audio] play ambient/ambient_act1",
+    "[log] [audio] play bgm/bgm_act1",
+    "[log] [audio] sceneEnter(act1)",
+    "[log] [shell] activate(act1)",
+    "[log] [audio] stop ambient/ambient_act1",
+    "[log] [audio] stop bgm/bgm_act1",
+    "[log] [audio] play ambient/ambient_act1",
+    "[log] [audio] play bgm/bgm_act1",
+    "[log] [audio] sceneEnter(act1)",
+    "[log] [shell] 进入第一幕",
+    "[log] [shell] 后台预载 act2（隐藏 iframe，preload=1，不激活）",
+    "[log] [shell] load(act2 · preload) → ../scenes/act2-noodles/act2-runtime/?preload=1",
+    "[log] [shell] 已注入 act2（探针 + 圆环 + 消息协议就绪）",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "[log] [audio] 就绪：4 层 / 6 个事件（缺失 12 个文件）",
+    "[log] [table] mode = white(textured)",
+    "[log] [boot] 场景点 1,350,000 ｜对象 20 ｜总点数 1,554,846",
+    "[log] [shell] act2 就绪（0.3s）",
+    "[log] [shell] 预载 act2 ready（373ms）",
+    "[log] [shell] 光球 demo：路径飞行 + 两次吸附",
+    "[log] [shell] 光球 demo：第一幕出现",
+    "[log] [shell] 光球 demo：飞向黑场",
+    "[log] [audio] stop ambient/ambient_act1",
+    "[log] [audio] stop bgm/bgm_act1",
+    "[log] [audio] play ambient/ambient_act2",
+    "[log] [audio] play bgm/bgm_act2",
+    "[log] [audio] sceneEnter(act2)",
+    "[log] [shell] activate(act2)",
+    "[log] [shell] destroy(act1)",
+    "[log] [shell] 光球 demo：黑场里在 act2 重新亮起",
+    "[log] [shell] 后台预载 act3（隐藏 iframe，preload=1，不激活）",
+    "[log] [shell] load(act3 · preload) → ../scenes/act3-splat/viewer.html?preload=1",
+    "[log] [shell] 已注入 act3（探针 + 圆环 + 消息协议就绪）",
+    "[log] [shell] 收到 act3 ready",
+    "[log] [shell] 预载 act3 ready（214ms）",
+    "[log] [shell] 光球 demo：吸附到 act2 手机（演示锚点）",
+    "[log] [audio] stop ambient/ambient_act2",
+    "[log] [audio] stop bgm/bgm_act2",
+    "[log] [audio] sceneExit(act2)",
+    "[log] [audio] play ambient/ambient_act3",
+    "[log] [audio] play bgm/bgm_act3",
+    "[log] [audio] sceneEnter(act3)",
+    "[log] [shell] activate(act3)",
+    "[log] [shell] 转场 act2→act3：预载命中，黑场里等待 1ms（累计 hits=1 misses=0）",
+    "[log] [shell] destroy(act2)",
+    "[log] [audio] stop ambient/ambient_act3",
+    "[log] [audio] stop bgm/bgm_act3",
+    "[log] [audio] sceneExit(act3)",
+    "[log] [audio] stopAll",
+    "[log] [shell] 全剧结束（黑场保持）"
+  ]
+}

@@ -1,0 +1,264 @@
+import * as THREE from 'three';
+
+// ---------------------------------------------------------------- 点云
+// 点径三级策略：下界守"不漏孔"，上界给每件东西自己的粗细。
+//   下界 lo = sPx = focal·scale/z  —— 屏幕上相邻两点的间距（scale 是烘死的采样间距）
+//   上界 hi = uDotPx               —— props.json / noodles.json 里每件一个
+//   自然值 = 3·sPx                 —— 1×1 过绘，留一点余量
+// 于是"近处细、远处粗"是自动的：z 变大 → sPx 变大 → 点跟着变大。
+// 把 uDotPx 调得比 sPx 还小也不会碎：引擎会把点径抬回间距，只是"没变细"。
+export const POINT_VERT = /* glsl */`
+precision highp float;
+in vec3 position;
+in vec4 aPacked;
+uniform vec3 uEye, uRight, uUp, uFwd;
+uniform mat3 uBasis;
+uniform vec3 uOrigin;
+uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio;
+uniform float uTime, uDrift, uFog, uExposure, uFade, uFar;
+out vec4 vCol;
+const float LNLO = -7.824046, LNSC = 5.703782;
+void main(){
+  vec3 p = uBasis * position + uOrigin;
+  float t = aPacked.a;
+  float scale = exp(LNLO + t * LNSC);          // 这个点负责的世界尺寸（= 采样间距）
+  float ph = fract(sin(dot(position, vec3(12.9898,78.233,37.719))) * 43758.5453) * 6.2831;
+
+  // 状态交叉过渡：按确定性哈希逐点丢弃，不缩小点。
+  // 缩点会让点小于采样间距，过渡的 0.25 s 里整碗面会变成雪花。
+  if (uFade < 0.999 && ph * 0.159155 > uFade) {
+    gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
+  }
+
+  // U24：近景保留 30% 漂浮（不是 0），1.3–5.3m 线性恢复到原值
+  vec3 q0 = p - uEye; float z0 = dot(q0, uFwd);
+  float driftAmp = 0.012 * mix(0.18, 1.0, clamp((z0 - 1.3) / 4.0, 0.0, 1.0));
+  p += uDrift * driftAmp * vec3(sin(uTime*0.7 + ph),
+                             sin(uTime*0.9 + ph*1.7) * 0.6,
+                             sin(uTime*1.1 + ph*2.3));
+  vec3 q = p - uEye;
+  float z = dot(q, uFwd);
+  if (z <= 0.05) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
+  vec2 scr = vec2(uFocal * dot(q,uRight) / z, uFocal * dot(q,uUp) / z);
+  gl_Position = vec4(scr.x/(uW*0.5), scr.y/(uH*0.5),
+                     clamp((z-0.1)/(uFar-0.1)*2.0-1.0, -1.0, 1.0), 1.0);
+
+  float sPx = uFocal * scale / z;              // 屏幕上相邻两点的间距（物理 px）
+  // 上限：uDotRatio>0 时按「点径≈间距的倍数」给（道具清晰度），否则用 uDotPx
+  float cap = (uDotRatio > 0.0) ? sPx * uDotRatio * uDpr : uDotPx * uDpr;
+  float lo  = sPx * 1.1;                       // 下界：略大于间距，保证不透黑
+  float ps  = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul;
+  gl_PointSize = ps;
+
+  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  vCol = vec4(c, ps > 0.01 ? 1.0 : 0.0);
+}`;
+
+export const POINT_FRAG = /* glsl */`
+precision highp float;
+in vec4 vCol;
+out vec4 o;
+void main(){ if (vCol.a < 0.5) discard; o = vec4(vCol.rgb, 1.0); }`;
+
+export function makePointMaterial() {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: POINT_VERT, fragmentShader: POINT_FRAG,
+    uniforms: {
+      uEye: { value: new THREE.Vector3() },
+      uRight: { value: new THREE.Vector3(1,0,0) },
+      uUp: { value: new THREE.Vector3(0,1,0) },
+      uFwd: { value: new THREE.Vector3(0,0,1) },
+      uBasis: { value: new THREE.Matrix3() },
+      uOrigin: { value: new THREE.Vector3() },
+      uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 },
+      uSizeMul: { value: 1.1 }, uDpr: { value: 1 }, uDotPx: { value: 9 }, uDotRatio: { value: 0 },
+      uTime: { value: 0 }, uDrift: { value: 1 }, uFog: { value: 0.1 },
+      uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
+    },
+    depthTest: true, depthWrite: true, blending: THREE.NoBlending, transparent: false,
+  });
+}
+
+// ---------------------------------------------------------------- 蒸汽
+// A3：从「一坨加法亮光」改成「半透明粒子 + 有遮挡 + 参与光照合成」。
+//   - 粒子：约 1400 个，分两层（热核 small/fast + 冷雾 large/slow），顶点尺寸随 life 长；
+//   - 遮挡：渲染在独立 steamRT，片元里采样 A2 场景的 depthTexture，按视深差做
+//     软粒子淡出（有物体挡在前面就吃掉；贴近交界面柔和过渡）；
+//   - 光照合成：片元采样场景色做 in-scatter（汽背后是亮的就偏亮），再混一个暖色 tint，
+//     输出 pre-multiplied alpha；最后由 PostFX 合回场景并参与 bloom；
+//   - ?post=0 直出时退回真深度测试（有遮挡但无软过渡）。
+export const STEAM_VERT = /* glsl */`
+precision highp float;
+in vec3 position;          // x, y = 横向偏移, z = 基础尺寸
+in float aLayer;           // 0 = 热核（小、快、亮）, 1 = 冷雾（大、慢、淡）
+uniform vec3 uEye, uRight, uUp, uFwd, uPot;
+uniform float uFocal, uW, uH, uDpr, uTime, uSteam, uFar, uIntensity;
+out float vA;
+out float vZ;
+out float vLife;
+out float vLayer;
+out float vTint;
+void main(){
+  float phase = fract(sin(dot(position.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  float speed = mix(0.17, 0.075, aLayer);
+  float life = fract(uTime * speed + phase + position.x * 0.7);
+  float rise = mix(2.4, 1.6, aLayer);
+  float grow = mix(0.35, 0.95, aLayer) + mix(0.80, 1.25, aLayer) * life;
+  vec3 p = uPot + uUp * (life * rise)
+         + uRight * (position.x * grow) + uFwd * (position.y * grow);
+  vec3 q = p - uEye; float z = dot(q, uFwd);
+  if (z <= 0.05) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0;
+    vA = 0.0; vZ = 1e6; vLife = 0.0; vLayer = aLayer; vTint = 0.0; return;
+  }
+  vec2 scr = vec2(uFocal * dot(q, uRight) / z, uFocal * dot(q, uUp) / z);
+  gl_Position = vec4(scr.x / (uW * 0.5), scr.y / (uH * 0.5),
+                     clamp((z - 0.1) / (uFar - 0.1) * 2.0 - 1.0, -1.0, 1.0), 1.0);
+  float size = position.z * (mix(0.5, 0.9, aLayer) + mix(2.2, 3.0, aLayer) * life);
+  gl_PointSize = clamp(uFocal * size / z, 1.5, 140.0) * uDpr;
+  vA = pow(sin(3.14159 * life), 1.2) * uSteam * uIntensity * mix(1.35, 0.70, aLayer);
+  vZ = z;
+  vLife = life;
+  vLayer = aLayer;
+  // 每个粒子自己的亮度/色温抖动，让单粒子边缘可读（不再是均匀一坨）
+  vTint = fract(sin(dot(position.xy, vec2(41.3, 289.1)) + aLayer * 7.7) * 43758.5453);
+}`;
+
+export const STEAM_FRAG = /* glsl */`
+precision highp float;
+in float vA;
+in float vZ;
+in float vLife;
+in float vLayer;
+in float vTint;
+uniform sampler2D uDepth;   // A2 场景深度（自定义线性映射：depth = (z-0.1)/(far-0.1)）
+uniform sampler2D uScene;   // A2 场景颜色（in-scatter 用）
+uniform float uW, uH, uSoft, uScatter, uFar, uUseDepth, uFlipDepth, uDebug;
+uniform vec3 uWarm;
+out vec4 o;
+void main(){
+  vec2 d = gl_PointCoord - 0.5;
+  float a = smoothstep(0.5, 0.06, length(d)) * vA;
+  if (a < 0.002) discard;
+
+  vec2 uv = gl_FragCoord.xy / vec2(uW, uH);
+  if (uFlipDepth > 0.5) uv.y = 1.0 - uv.y;
+  float occ = 1.0;
+  vec3 sceneC = vec3(0.0);
+  if (uUseDepth > 0.5) {
+    // 解出场景在该像素的视深（与点云着色器同一套线性映射）
+    float sceneZ = texture(uDepth, uv).r * (uFar - 0.1) + 0.1;
+    // 软粒子：汽在物体前面 → 正常；贴近交界面 → 淡出；被挡住 → 消失
+    occ = smoothstep(0.0, uSoft, sceneZ - vZ);
+    if (uDebug > 0.5) { o = vec4(vec3(occ), 1.0); return; }   // 诊断：输出遮挡率
+    a *= occ;
+    if (a < 0.002) discard;
+    // 参与光照：背后场景的亮度/颜色进入汽的散射（in-scatter）
+    sceneC = texture(uScene, uv).rgb;
+  }
+  vec3 scat = min(sceneC * 1.8, vec3(1.0));
+  vec3 col = mix(uWarm, scat, uScatter * step(0.5, uUseDepth))
+           * (0.85 + 0.50 * vLife) * mix(1.0, 0.90, vLayer)
+           * (0.65 + 0.70 * vTint);
+
+  o = vec4(col * a, a);   // pre-multiplied alpha
+}`;
+
+export function makeSteamMaterial(pot, opts = {}) {
+  const m = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: STEAM_VERT, fragmentShader: STEAM_FRAG,
+    uniforms: {
+      uEye: { value: new THREE.Vector3() },
+      uRight: { value: new THREE.Vector3() },
+      uUp: { value: new THREE.Vector3() },
+      uFwd: { value: new THREE.Vector3() },
+      uPot: { value: pot.clone() },
+      uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 }, uDpr: { value: 1 },
+      uTime: { value: 0 }, uSteam: { value: 0 }, uFar: { value: 60 },
+      uIntensity: { value: opts.intensity ?? 1.0 },
+      uDepth: { value: null }, uScene: { value: null },
+      uSoft: { value: opts.soft ?? 0.22 },
+      uScatter: { value: opts.scatter ?? 0.22 },
+      uUseDepth: { value: 0 },
+      uFlipDepth: { value: 0 },
+      uDebug: { value: 0 },
+      uWarm: { value: new THREE.Vector3(...(opts.warm || [1.0, 0.96, 0.90])) },
+    },
+    transparent: true, depthWrite: false,
+    // 直出（?post=0）时用真深度测试兜底；走后处理时 steamRT 无深度，测试恒通过
+    depthTest: true,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendEquationAlpha: THREE.AddEquation,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  });
+  // PostFX 把场景深度/颜色接进来；直出时纹理为空，采样返回 0 → 场景深度 0.1，
+  // 汽几乎总在它前面，occ≈1，不会误伤（仍有真深度测试兜底）。
+  m.userData.isSteam = true;
+  return m;
+}
+
+// ---------------------------------------------------------------- C：充电完成高光
+// 白色粒子高光：加法混合的软圆点，跟随充电宝的 uBasis/uOrigin（直接复用同一组 uniform 对象），
+// 每点一个随机相位做闪烁。只在"充好电"后 visible=true，不改变任何全局亮度/曝光。
+export const SPARKLE_VERT = /* glsl */`
+precision highp float;
+in vec3 position;
+in vec2 aSprite;          // x = 0..1 随机相位, y = 尺寸倍率
+uniform vec3 uEye, uRight, uUp, uFwd;
+uniform mat3 uBasis;
+uniform vec3 uOrigin;
+uniform float uFocal, uW, uH, uDpr, uTime;
+out float vA;
+void main(){
+  vec3 p = uBasis * position + uOrigin;
+  vec3 q = p - uEye; float z = dot(q, uFwd);
+  if (z <= 0.05) { gl_Position = vec4(2.0,2.0,2.0,1.0); gl_PointSize = 0.0; vA = 0.0; return; }
+  vec2 scr = vec2(uFocal * dot(q, uRight) / z, uFocal * dot(q, uUp) / z);
+  gl_Position = vec4(scr.x / (uW * 0.5), scr.y / (uH * 0.5), 0.0, 1.0);
+  gl_PointSize = clamp(3.8 * aSprite.y * uDpr, 1.6, 16.0);
+  vA = 0.35 + 0.65 * abs(sin(uTime * 2.3 + aSprite.x * 6.2831));
+}`;
+
+export const SPARKLE_FRAG = /* glsl */`
+precision highp float;
+in float vA;
+out vec4 o;
+void main(){
+  float d = length(gl_PointCoord - 0.5);
+  float a = smoothstep(0.5, 0.05, d) * vA;
+  o = vec4(vec3(1.0, 0.97, 0.90) * a, a);
+}`;
+
+export function makeSparkleMaterial(opts = {}) {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: SPARKLE_VERT,
+    fragmentShader: SPARKLE_FRAG,
+    uniforms: {
+      uEye: { value: new THREE.Vector3() },
+      uRight: { value: new THREE.Vector3() },
+      uUp: { value: new THREE.Vector3() },
+      uFwd: { value: new THREE.Vector3() },
+      uBasis: { value: new THREE.Matrix3() },
+      uOrigin: { value: new THREE.Vector3() },
+      uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 }, uDpr: { value: 1 },
+      uTime: { value: 0 },
+    },
+    transparent: true, depthWrite: false, depthTest: false,   // 高光覆盖层：不让场景深度遮掉
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+
+// ---------------------------------------------------------------- 光照基准接线
+// 单点真相：src/gfx/lightrig.js（数据源自 runtime/light_rig.json，实测反解）。
+// `?rig=old` 回退旧参数，只用于 A/B。这里只做暴露，不参与当前着色（P2/P3 才会用）。
+import { RIG, RIG_MODE, RIG_MEASURED, RIG_OLD, shade as rigShade, projectToGround } from './lightrig.js';
+export { RIG, RIG_MODE, RIG_MEASURED, RIG_OLD, rigShade, projectToGround };
+if (typeof window !== 'undefined') {
+  window.__lightrig = { mode: RIG_MODE, key: RIG.key, sign: RIG.sign, ambient: RIG.ambient };
+}

@@ -1,0 +1,41 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.log
+
+# 本地暂存（原始分支包、审计报告、一次性脚本）
+_work/
+!docs/
+
+# 三维中间产物
+*.ply
+*.npz
+*.blend1
+*.blend2
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 审计报告与草稿（本地）
+_notes/
+
+
+# Blender 插件仓库（独立 git，不入本仓）
+dsh-blender-plugin/
+
+
+# 各场景的本地临时目录（构建中间产物/探针脚本）
+**/.tmp/
+**/.tmp
+
+
+# 未处理的原始音频源（体积大，不入库；处理后的放 asset/ogg 或场景 audio 目录）
+*.WAV
+*.wav
+
+
+# 临时预览构建（不入库）
+**/index.preview.html
+

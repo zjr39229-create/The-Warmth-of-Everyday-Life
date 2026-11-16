@@ -1,0 +1,49 @@
+{
+  "kind": "orb-motion",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "size": 7576401,
+    "mtime": "2026-11-12T15:38:22.563Z",
+    "md5": "6358992588A5F5491D30C39F6BD46A9F"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "淡入变慢：200ms 后 alpha=0.38（旧实现会接近 1）"
+    },
+    {
+      "ok": true,
+      "label": "pulse() 无视觉脉冲（pulseEnergy=0）"
+    },
+    {
+      "ok": true,
+      "label": "光球 scale 不变（1）"
+    },
+    {
+      "ok": true,
+      "label": "飞行时长 ≈1.7×：请求 1000ms → 实际 1795ms"
+    },
+    {
+      "ok": true,
+      "label": "无回弹/overshoot（最大进度 1）"
+    },
+    {
+      "ok": true,
+      "label": "淡出变慢：200ms 后 alpha=0.51（仍在淡出中）"
+    }
+  ],
+  "shots": [
+    "E:\\Integration\\shell\\screenshots\\25-orb-slow.png"
+  ],
+  "timing": {
+    "dur": 1795,
+    "samples": 27,
+    "maxProgress": 1,
+    "to": [
+      480,
+      151.2
+    ]
+  },
+  "errors": []
+}

@@ -1,0 +1,400 @@
+{
+  "kind": "fullflow-e2e",
+  "startedAt": "2026-11-12T17:42:08.317Z",
+  "view": "1280x720",
+  "gpu": "d3d11",
+  "build": {
+    "file": "scenes/act1-phone/act1-scene/index.html",
+    "size": 7622502,
+    "mtime": "2026-11-12T17:36:33.118Z",
+    "md5": "6ADCF7924E0B8DF5F137B7BF4BA6A91F"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "act1 已进入播放（battery=20.630833333333335）"
+    },
+    {
+      "ok": true,
+      "label": "act1 真实走位：3 段过场 + 走进楼梯间触发 trip（fallback=false）"
+    },
+    {
+      "ok": true,
+      "label": "转场 1：act1 → act2 由场景 postMessage 触发（duration=1800 hold=1200）"
+    },
+    {
+      "ok": true,
+      "label": "act1→act2：无 loading/fatal UI（0；startcardHidden=true）"
+    },
+    {
+      "ok": true,
+      "label": "act1→act2 contextLoss=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "入场进行中：玩家不可交互（focus=null, activate()=false, elapsed=0.12s）"
+    },
+    {
+      "ok": true,
+      "label": "对准并触发充电宝（等价对准后按 E；focus=powerbank）"
+    },
+    {
+      "ok": true,
+      "label": "充电完成（charge.state=ready，?chargeSec=2 加速）"
+    },
+    {
+      "ok": true,
+      "label": "act3 预载期间不推进时间轴（started=false, t=0, phase=idle）"
+    },
+    {
+      "ok": true,
+      "label": "对准并触发手机（focus=phone）→ act2 自己 camera.enter"
+    },
+    {
+      "ok": true,
+      "label": "取景框对齐 screenRect（{\"x\":580.7852347854549,\"y\":271.2763263112479,\"w\":165.4944380789833,\"h\":365.95270503529673}）"
+    },
+    {
+      "ok": true,
+      "label": "act2-shot 照片已存外壳（chars=104243，≈78182 B）"
+    },
+    {
+      "ok": true,
+      "label": "转场 2：act2 → act3 由真实 camera 事件触发（act2-camera-enter → act2-shot → act2-whiteout → act2-camera-exit）"
+    },
+    {
+      "ok": true,
+      "label": "act2→act3：无 loading/fatal UI（0；startcardHidden=true）"
+    },
+    {
+      "ok": true,
+      "label": "act2→act3 contextLoss=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "camera 退出后取景 UI 已收起"
+    },
+    {
+      "ok": true,
+      "label": "act3 实收 photo（len=104243，prefix=data:image/jpeg;base64,/，from=act2）"
+    },
+    {
+      "ok": true,
+      "label": "照片链路字节一致：act2-shot 104243 → act3 104243"
+    },
+    {
+      "ok": true,
+      "label": "act3 手机屏幕显示的就是这张照片（src=data:image/jpeg;base64,/… len=104243）"
+    },
+    {
+      "ok": true,
+      "label": "屏幕 img.src 长度 = act2-shot 照片长度（104243）"
+    },
+    {
+      "ok": true,
+      "label": "act3 真键盘输入（reply.value=\"好\"）"
+    },
+    {
+      "ok": true,
+      "label": "Enter 发送 → 等来对方回复 → phase=tap"
+    },
+    {
+      "ok": true,
+      "label": "点击画面 → 标题出现"
+    },
+    {
+      "ok": true,
+      "label": "转场 3：act3 end 消息到达（ends=1）"
+    },
+    {
+      "ok": true,
+      "label": "外壳进入结束态（state.ended=true）"
+    },
+    {
+      "ok": true,
+      "label": "结束黑场（wash.color=black, opacity=1)"
+    },
+    {
+      "ok": true,
+      "label": "全程 contextLoss=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "测试脚本主动调 Shell.go/flash/endShow = 0（{\"go\":0,\"flash\":0,\"endShow\":0}）"
+    },
+    {
+      "ok": true,
+      "label": "转场顺序 act1→act2→act3→end（act1→act2@postMessage transition ; act2→act3@act2-camera-exit event ; act3→end@postMessage end）"
+    },
+    {
+      "ok": true,
+      "label": "预载命中率 1（attempts=2, hits=2）"
+    },
+    {
+      "ok": true,
+      "label": "iframe 数量不泄漏（max=2, 各阶段=1/2/1）"
+    },
+    {
+      "ok": true,
+      "label": "最终 iframe 数=entries 数（1）"
+    },
+    {
+      "ok": true,
+      "label": "shellErrors=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "结束态可重开（reload → 「进入」→ act1 ready）"
+    }
+  ],
+  "shots": [
+    "shell/screenshots/fullflow-1280/01-act1-ready.png",
+    "shell/screenshots/fullflow-1280/02-act1-playing.png",
+    "shell/screenshots/fullflow-1280/03-act1-trip.png",
+    "shell/screenshots/fullflow-1280/04-act1-to-black.png",
+    "shell/screenshots/fullflow-1280/05-act2-ready.png",
+    "shell/screenshots/fullflow-1280/05b-act2-entry-done.png",
+    "shell/screenshots/fullflow-1280/06-act2-powerbank.png",
+    "shell/screenshots/fullflow-1280/07-act2-camera.png",
+    "shell/screenshots/fullflow-1280/08-act2-shot.png",
+    "shell/screenshots/fullflow-1280/09-act2-whiteout.png",
+    "shell/screenshots/fullflow-1280/09b-white-transition.png",
+    "shell/screenshots/fullflow-1280/10-act3-ready.png",
+    "shell/screenshots/fullflow-1280/11-act3-photo.png",
+    "shell/screenshots/fullflow-1280/12-act3-typing.png",
+    "shell/screenshots/fullflow-1280/13-act3-title.png",
+    "shell/screenshots/fullflow-1280/14-end-black.png",
+    "shell/screenshots/fullflow-1280/15-restart-act1.png"
+  ],
+  "notes": [
+    "iframe counts: [{\"at\":\"act1-ready\",\"count\":1,\"ids\":[\"frame-act1\"],\"entries\":[\"act1\"]},{\"at\":\"act2-ready\",\"count\":2,\"ids\":[\"frame-act1\",\"frame-act2\"],\"entries\":[\"act1\",\"act2\"]},{\"at\":\"act3-ready\",\"count\":1,\"ids\":[\"frame-act3\"],\"entries\":[\"act3\"]}]"
+  ],
+  "transitions": [
+    {
+      "from": "act1",
+      "to": "act2",
+      "by": "postMessage transition",
+      "lastTransition": {
+        "from": "act1",
+        "next": "act2",
+        "to": "black",
+        "duration": 1800,
+        "hold": 1200,
+        "queued": false,
+        "t": 1794505352052
+      },
+      "atMs": 23815
+    },
+    {
+      "from": "act2",
+      "to": "act3",
+      "by": "act2-camera-exit event",
+      "camEvents": [
+        "act2-camera-enter",
+        "act2-shot",
+        "act2-whiteout",
+        "act2-camera-exit"
+      ],
+      "atMs": 38205
+    },
+    {
+      "from": "act3",
+      "to": "end",
+      "by": "postMessage end",
+      "atMs": 54516
+    }
+  ],
+  "readyMs": {
+    "act1": 5678,
+    "act2": 19913,
+    "act3": 13042,
+    "end": 55365
+  },
+  "preload": {
+    "attempts": 2,
+    "hits": 2,
+    "misses": 0,
+    "transitions": 2,
+    "hitRate": 1,
+    "next": null,
+    "last": {
+      "actId": "act3",
+      "from": "act2",
+      "preloadedReady": true,
+      "preloadAttempted": true,
+      "waitMs": 2,
+      "hit": true,
+      "at": 1794505366782
+    },
+    "notReady": {}
+  },
+  "photoChain": {
+    "act2Shot": {
+      "chars": 104243,
+      "approxBytes": 78182,
+      "last": {
+        "from": "act2",
+        "at": 1794505364432,
+        "bytes": 104243,
+        "width": null,
+        "height": null
+      }
+    },
+    "act3Received": {
+      "len": 104243,
+      "prefix": "data:image/jpeg;base64,/",
+      "from": "act2",
+      "at": 12467.90000000596
+    },
+    "screen": {
+      "src": "data:image/jpeg;base64,/",
+      "len": 104243,
+      "hasPhoto": true
+    }
+  },
+  "iframeCounts": [
+    {
+      "at": "act1-ready",
+      "count": 1,
+      "ids": [
+        "frame-act1"
+      ],
+      "entries": [
+        "act1"
+      ]
+    },
+    {
+      "at": "act2-ready",
+      "count": 2,
+      "ids": [
+        "frame-act1",
+        "frame-act2"
+      ],
+      "entries": [
+        "act1",
+        "act2"
+      ]
+    },
+    {
+      "at": "act3-ready",
+      "count": 1,
+      "ids": [
+        "frame-act3"
+      ],
+      "entries": [
+        "act3"
+      ]
+    }
+  ],
+  "contextLoss": {
+    "total": 0,
+    "restored": 0,
+    "byAct": {},
+    "events": []
+  },
+  "shellErrors": [],
+  "sceneErrors": [
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (Not Found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg"
+  ],
+  "testCalls": {
+    "go": 0,
+    "flash": 0,
+    "endShow": 0
+  },
+  "timing": {
+    "totalMs": 55365
+  },
+  "readyAtMs": {
+    "act1": 5678,
+    "act2": 25591,
+    "act3": 38633
+  },
+  "act1Trip": {
+    "mode": "stair-walk",
+    "cutscenes": 3,
+    "fallbackDirectTrip": false,
+    "stairTarget": {
+      "x": -36,
+      "z": 14.68,
+      "f": 1,
+      "kind": "stair"
+    }
+  },
+  "act2Intro": {
+    "has": true,
+    "active": true,
+    "elapsed": 0.12,
+    "focus": null,
+    "direct": false,
+    "waitMs": 5278
+  },
+  "act3Preload": {
+    "started": false,
+    "t": 0,
+    "phase": "idle",
+    "ready": true
+  },
+  "finalSnapshot": {
+    "current": "act3",
+    "ended": true,
+    "sceneStats": {
+      "transitions": 1,
+      "ends": 1,
+      "lastTransition": {
+        "from": "act1",
+        "next": "act2",
+        "to": "black",
+        "duration": 1800,
+        "hold": 1200,
+        "queued": false,
+        "t": 1794505352052
+      },
+      "lastEndAt": 1794505381191
+    },
+    "contextLoss": 0,
+    "preload": {
+      "attempts": 2,
+      "hits": 2,
+      "misses": 0,
+      "transitions": 2,
+      "hitRate": 1,
+      "next": null,
+      "last": {
+        "actId": "act3",
+        "from": "act2",
+        "preloadedReady": true,
+        "preloadAttempted": true,
+        "waitMs": 2,
+        "hit": true,
+        "at": 1794505366782
+      },
+      "notReady": {}
+    },
+    "photo": {
+      "received": 1,
+      "forwarded": 1,
+      "has": true,
+      "from": "act2",
+      "last": {
+        "from": "act2",
+        "at": 1794505364432,
+        "bytes": 104243,
+        "width": null,
+        "height": null
+      }
+    }
+  },
+  "finishedAt": "2026-11-12T17:43:05.622Z",
+  "result": "PASS"
+}

@@ -1,0 +1,76 @@
+{
+  "kind": "camera-live",
+  "view": "640x360",
+  "gpu": "d3d11",
+  "build": {
+    "size": 7572900,
+    "mtime": "2026-11-12T10:54:12.387Z",
+    "md5": "1BF1A33642B54EDFF5F2429D729E6CBA"
+  },
+  "checks": [
+    {
+      "ok": true,
+      "label": "参数透传：act2 URL 含 camera=1（../scenes/act2-noodles/act2-runtime/?hud=0&prompt=0&camera=1&preload=1）"
+    },
+    {
+      "ok": true,
+      "label": "取景框 aspect≈0.4618（实测 0.4522，目标 0.4618）"
+    },
+    {
+      "ok": true,
+      "label": "act2 camera.state=camera（\"camera\"）"
+    },
+    {
+      "ok": true,
+      "label": "外壳取景框与 act2 screenRect 对齐（外壳 {\"x\":290.3926173927273,\"y\":135.63816315562434,\"w\":82.747219039492,\"h\":182.97635251764825} vs act2 {\"x\":290.3926173927275,\"y\":134.1412252942198,\"w\":82.74721903949194,\"h\":182.94873727459344}）"
+    },
+    {
+      "ok": true,
+      "label": "呼吸后 aspect 仍稳定（0.4522）"
+    },
+    {
+      "ok": true,
+      "label": "外壳快门 → act2 收到 act2-shutter → act2-shot（UI 冻结）"
+    },
+    {
+      "ok": true,
+      "label": "外壳收到真实照片（bytes=94947）"
+    }
+  ],
+  "shots": [
+    "E:\\Integration\\shell\\screenshots\\21-camera-live.png"
+  ],
+  "live": {
+    "state": "camera",
+    "rect": {
+      "x": 290.3926173927275,
+      "y": 134.1412252942198,
+      "w": 82.74721903949194,
+      "h": 182.94873727459344
+    },
+    "aspect": 0.4522972952543207,
+    "rt": [
+      480,
+      1039
+    ]
+  },
+  "shot": {
+    "photo": {
+      "received": 1,
+      "forwarded": 0,
+      "has": true,
+      "from": "act2",
+      "last": {
+        "from": "act2",
+        "at": 1794482693712,
+        "bytes": 94947,
+        "width": null,
+        "height": null
+      }
+    },
+    "camAfter": {
+      "state": "shutter"
+    }
+  },
+  "errors": []
+}

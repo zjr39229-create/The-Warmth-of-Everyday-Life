@@ -1,0 +1,499 @@
+{
+  "kind": "devconsole",
+  "at": "2026-11-14T05:22:15.464Z",
+  "build": {
+    "file": "scenes/act1-phone/act1-scene/index.html",
+    "size": 7649997,
+    "mtime": "2026-11-14T02:59:25.813Z",
+    "md5": "EBCDDA04C1BD9617873C1362B38F489E"
+  },
+  "chromeBaseline": 0,
+  "view": "640x360",
+  "gpu": "d3d11",
+  "renderer": {
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Laptop GPU (0x00002D59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "vendor": "Google Inc. (NVIDIA)"
+  },
+  "gpuWarning": false,
+  "checks": [
+    {
+      "ok": true,
+      "label": "冷启动：进入按钮命中（hit=enterBtn, z=60, pe=auto, iframes=0）"
+    },
+    {
+      "ok": true,
+      "label": "冷启动：装饰层不接指针（orb/wash/cursor/subtitle=none/none/none/none）"
+    },
+    {
+      "ok": true,
+      "label": "冷启动：一次点击进入 act1（startcard=none, act1#start=none）"
+    },
+    {
+      "ok": true,
+      "label": "外壳进入第一幕（autostart）"
+    },
+    {
+      "ok": true,
+      "label": "参数透传：act1 URL 含 glass=0（../scenes/act1-phone/act1-scene/index.html?glass=0&hud=0&v=mwfylebp）"
+    },
+    {
+      "ok": true,
+      "label": "加载→activate 期间 webglcontextlost=0（实测 0）"
+    },
+    {
+      "ok": true,
+      "label": "GPU 自检：renderer 含 NVIDIA（d3d11 模式）"
+    },
+    {
+      "ok": true,
+      "label": "dev 面板默认展开"
+    },
+    {
+      "ok": true,
+      "label": "DEV 悬浮按钮可见"
+    },
+    {
+      "ok": true,
+      "label": "圆环按钮：关"
+    },
+    {
+      "ok": true,
+      "label": "圆环按钮：再开"
+    },
+    {
+      "ok": true,
+      "label": "cursor 消息：visible:false → 全局环隐藏（HANDHELD）"
+    },
+    {
+      "ok": true,
+      "label": "cursor 消息：visible:true → 全局环恢复（PHONE_DOWN）"
+    },
+    {
+      "ok": true,
+      "label": "字幕样例按钮（core=1.1.0, styles=hei/song）"
+    },
+    {
+      "ok": true,
+      "label": "字幕 core 版本 1.1.0/两套 STYLES 来自 shared/subtitle-core.js（无描边/明度自适应）"
+    },
+    {
+      "ok": true,
+      "label": "音频总线：环境床已开（ctx=running nodes=3 act=act1）"
+    },
+    {
+      "ok": true,
+      "label": "音频总线：UI 音节点已创建"
+    },
+    {
+      "ok": true,
+      "label": "音频总线：全停后无活动节点"
+    },
+    {
+      "ok": true,
+      "label": "audio 别名：payload 用 {name:\"ui_ring\"} 也能播放"
+    },
+    {
+      "ok": true,
+      "label": "photo 别名：payload 用 {dataUrl:\"data:...\"} 也能被外壳接收"
+    },
+    {
+      "ok": true,
+      "label": "黑场按钮：wash=black 且盖满"
+    },
+    {
+      "ok": true,
+      "label": "转场期间 iframe pointer-events=none（实测 none）"
+    },
+    {
+      "ok": true,
+      "label": "白场按钮：wash=white 且盖满"
+    },
+    {
+      "ok": true,
+      "label": "切幕按钮：黑→第二幕（act2 ready）"
+    },
+    {
+      "ok": true,
+      "label": "切幕自动恢复全局环（即使上一幕没收光标）"
+    },
+    {
+      "ok": true,
+      "label": "参数透传：act2 URL 含 hud=0（../scenes/act2-noodles/act2-runtime/?glass=0&hud=0&preload=1&v=mwfylebp）"
+    },
+    {
+      "ok": true,
+      "label": "切幕后 act1 已销毁（释放 WebGL 上下文）"
+    },
+    {
+      "ok": true,
+      "label": "act2 __interact 已就绪（轮询）"
+    },
+    {
+      "ok": true,
+      "label": "anchors 含 bowl（ids=[\"bowl\",\"tissue\",\"saucer\",\"npc_sit_01\",\"npc_sit_02\",\"npc_phone_01\",\"npc_stand_01\",\"npc_walk_01\",\"npc_stand_02\",\"npc_walk_02\",\"powerbank\"]）"
+    },
+    {
+      "ok": true,
+      "label": "关键 anchors 在 viewport 内（[{\"id\":\"bowl\",\"x\":285.7,\"y\":140.8},{\"id\":\"powerbank\",\"x\":411.5,\"y\":135}]；场景 props/npc 锚点 11 个，NPC 可在屏外）"
+    },
+    {
+      "ok": true,
+      "label": "光球吸附 bowl + act2 highlight(true)"
+    },
+    {
+      "ok": true,
+      "label": "解除吸附 → highlight 成对清除"
+    },
+    {
+      "ok": true,
+      "label": "act2-focus → 外壳宋体字幕（[{\"text\":\"E　　吃 面\",\"cls\":\"act-sub-line act-sub-song\"}]）"
+    },
+    {
+      "ok": true,
+      "label": "空 label 不回退 id（npc_walk_01 不出现在字幕）"
+    },
+    {
+      "ok": true,
+      "label": "外壳接管后 act2 #prompt 已隐藏"
+    },
+    {
+      "ok": true,
+      "label": "光球 demo 按钮：光球出现"
+    },
+    {
+      "ok": true,
+      "label": "dev 面板关闭按钮"
+    },
+    {
+      "ok": true,
+      "label": "DEV 悬浮按钮可重新展开面板"
+    }
+  ],
+  "shellErrors": [],
+  "sceneNoise": [
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/street.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/kitchen.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/voices.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/music.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_focus.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/ui_blur.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_1.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_2.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/bite_3.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/clarity.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_in.ogg",
+    "[console] Failed to load resource: the server responded with a status of 404 (File not found) @http://127.0.0.1:8134/scenes/act2-noodles/act2-runtime/audio/steam_out.ogg"
+  ],
+  "errors": [],
+  "contextLoss": {
+    "afterAct1": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    },
+    "end": {
+      "total": 0,
+      "restored": 0,
+      "byAct": {},
+      "events": []
+    }
+  },
+  "contended": false,
+  "audio": {
+    "unlocked": true,
+    "running": true,
+    "act": "act1",
+    "muted": false,
+    "ctxState": "running",
+    "sampleRate": 44100,
+    "buses": {
+      "bgm": 1,
+      "ambient": 1,
+      "ui": 1,
+      "sfx": 1
+    },
+    "assets": [
+      {
+        "id": "act1_roomtone",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 65.03,
+        "error": null
+      },
+      {
+        "id": "act1_outside",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 58.84,
+        "error": null
+      },
+      {
+        "id": "act1_footsteps",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 0.46,
+        "error": null
+      },
+      {
+        "id": "act1_bump",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 1.36,
+        "error": null
+      },
+      {
+        "id": "act1_phone_unlock",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 2.71,
+        "error": null
+      },
+      {
+        "id": "act1_tension",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 24.77,
+        "error": null
+      },
+      {
+        "id": "bgm_act3",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 102.48,
+        "error": null
+      },
+      {
+        "id": "particles_scatter",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 33.9,
+        "error": null
+      },
+      {
+        "id": "whoosh_white",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 12.48,
+        "error": null
+      },
+      {
+        "id": "ui_ring",
+        "loaded": true,
+        "bytes": 0,
+        "duration": 0.29,
+        "error": null
+      }
+    ],
+    "loadedCount": 10,
+    "loaded": [
+      "act1_roomtone",
+      "act1_outside",
+      "act1_footsteps",
+      "act1_bump",
+      "act1_phone_unlock",
+      "act1_tension",
+      "bgm_act3",
+      "particles_scatter",
+      "whoosh_white",
+      "ui_ring"
+    ],
+    "buffers": [
+      "act1_footsteps",
+      "act1_phone_unlock",
+      "act1_bump",
+      "ui_ring",
+      "whoosh_white",
+      "particles_scatter",
+      "act1_tension",
+      "act1_outside",
+      "act1_roomtone",
+      "bgm_act3"
+    ],
+    "active": [],
+    "tempMap": [
+      "street",
+      "kitchen",
+      "voices",
+      "music",
+      "bite1",
+      "bite2",
+      "bite3"
+    ],
+    "tempMapNote": "TEMP_MAP：第二幕真实素材未到，用现有 10 个 ogg 变调/低通临时映射；缺的静音",
+    "lastError": null,
+    "log": [
+      {
+        "t": 3716,
+        "msg": "sceneEnter(act1) 3 层床"
+      },
+      {
+        "t": 3920,
+        "msg": "play(buffer) ui/ui_ring 0.29s"
+      },
+      {
+        "t": 3920,
+        "msg": "stop ui/ui_ring"
+      },
+      {
+        "t": 3920,
+        "msg": "play(buffer) ui/ui_ring 0.29s"
+      },
+      {
+        "t": 4084,
+        "msg": "stop ui/ui_ring"
+      },
+      {
+        "t": 4084,
+        "msg": "play(buffer) ui/ui_ring 0.29s"
+      },
+      {
+        "t": 4084,
+        "msg": "stop ambient/act1_roomtone"
+      },
+      {
+        "t": 4084,
+        "msg": "stop ambient/act1_outside"
+      },
+      {
+        "t": 4084,
+        "msg": "stop ambient/act1_tension"
+      },
+      {
+        "t": 4084,
+        "msg": "stop ui/ui_ring"
+      },
+      {
+        "t": 4084,
+        "msg": "stopAll"
+      },
+      {
+        "t": 4085,
+        "msg": "sceneExit(act1)"
+      }
+    ]
+  },
+  "preloadAfterAct2": {
+    "attempts": 1,
+    "hits": 1,
+    "misses": 0,
+    "transitions": 1,
+    "hitRate": 1,
+    "next": null,
+    "last": null,
+    "notReady": {}
+  },
+  "interact": {
+    "ready": true,
+    "timedOut": false,
+    "ids": [
+      "bowl",
+      "tissue",
+      "saucer",
+      "npc_sit_01",
+      "npc_sit_02",
+      "npc_phone_01",
+      "npc_stand_01",
+      "npc_walk_01",
+      "npc_stand_02",
+      "npc_walk_02",
+      "powerbank"
+    ],
+    "focus": {
+      "id": "npc_walk_01",
+      "label": ""
+    },
+    "highlighted": [],
+    "anchors": [
+      {
+        "id": "bowl",
+        "label": "吃 面",
+        "x": 285.7,
+        "y": 140.8,
+        "visible": true
+      },
+      {
+        "id": "tissue",
+        "label": "抽 纸",
+        "x": 308.1,
+        "y": 33.5,
+        "visible": true
+      },
+      {
+        "id": "saucer",
+        "label": "加 料",
+        "x": 219.6,
+        "y": 173.6,
+        "visible": true
+      },
+      {
+        "id": "npc_sit_01",
+        "label": "",
+        "x": -335.5,
+        "y": -504.8,
+        "visible": true
+      },
+      {
+        "id": "npc_sit_02",
+        "label": "",
+        "x": 745.1,
+        "y": -458.5,
+        "visible": true
+      },
+      {
+        "id": "npc_phone_01",
+        "label": "",
+        "x": 755.6,
+        "y": -450,
+        "visible": true
+      },
+      {
+        "id": "npc_stand_01",
+        "label": "",
+        "x": 352,
+        "y": -414.3,
+        "visible": true
+      },
+      {
+        "id": "npc_walk_01",
+        "label": "",
+        "x": -1760.1,
+        "y": -645,
+        "visible": true
+      },
+      {
+        "id": "npc_stand_02",
+        "label": "",
+        "x": -306.6,
+        "y": -396.9,
+        "visible": true
+      },
+      {
+        "id": "npc_walk_02",
+        "label": "",
+        "x": -84,
+        "y": -411,
+        "visible": true
+      },
+      {
+        "id": "powerbank",
+        "label": "充 电",
+        "x": 411.5,
+        "y": 135,
+        "visible": true
+      }
+    ]
+  }
+}

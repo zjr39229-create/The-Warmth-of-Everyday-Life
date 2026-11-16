@@ -1,0 +1,483 @@
+{
+  "generator": "build_npc.py",
+  "unit": "meter",
+  "assets": {
+    "npc_stand": {
+      "pose": "npc_stand",
+      "verts": 2642,
+      "faces": 2870,
+      "tris": 5200,
+      "height_m": 1.7,
+      "bbox_min": [
+        -0.2952,
+        -0.1789,
+        0.0
+      ],
+      "bbox_max": [
+        0.2952,
+        0.195,
+        1.7
+      ],
+      "width_m": 0.5903,
+      "depth_m": 0.3739,
+      "body_scale": 0.993857,
+      "palette_srgb": {
+        "skin": [
+          0.76,
+          0.58,
+          0.455
+        ],
+        "hair": [
+          0.085,
+          0.075,
+          0.07
+        ],
+        "shirt": [
+          0.815,
+          0.82,
+          0.795
+        ],
+        "pants": [
+          0.225,
+          0.245,
+          0.285
+        ],
+        "shoes": [
+          0.3,
+          0.28,
+          0.26
+        ]
+      },
+      "cfg": {
+        "arm_l1": 0.29,
+        "arm_l2": 0.245,
+        "leg_l1": 0.415,
+        "leg_l2": 0.405,
+        "sleeve_t": 0.62,
+        "hand_len": 0.17,
+        "head_r": [
+          0.081,
+          0.093,
+          0.116
+        ],
+        "arm_pole": [
+          0.4,
+          0.85,
+          0.05
+        ]
+      },
+      "glb": "E:/Integration/scenes/act2-noodles/act2-assets/npc/npc_stand.glb",
+      "obj": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_stand.obj",
+      "mtl": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_stand.mtl",
+      "blend": "E:/Integration/assets_src/blender/npc/npc_stand.blend",
+      "bin": {
+        "bin": "data/NPC_stand.bin",
+        "points": 16934,
+        "bytes": 270944,
+        "spacing_m": 0.012,
+        "space": "local",
+        "bbox_local": {
+          "min": [
+            -0.2932,
+            -0.1784,
+            0.0009
+          ],
+          "max": [
+            0.2929,
+            0.1934,
+            1.6989
+          ]
+        },
+        "size": [
+          0.5861,
+          0.3718,
+          1.6981
+        ],
+        "axes": "原点=两踝中点正下方地面；X 右 / Y 后（面朝 −Y）/ Z 上"
+      }
+    },
+    "npc_sit": {
+      "pose": "npc_sit",
+      "verts": 2642,
+      "faces": 2870,
+      "tris": 5200,
+      "height_m": 1.2561,
+      "bbox_min": [
+        -0.2784,
+        -0.5843,
+        0.0
+      ],
+      "bbox_max": [
+        0.2784,
+        0.1362,
+        1.2561
+      ],
+      "width_m": 0.5569,
+      "depth_m": 0.7205,
+      "body_scale": 0.993857,
+      "palette_srgb": {
+        "skin": [
+          0.72,
+          0.545,
+          0.425
+        ],
+        "hair": [
+          0.11,
+          0.085,
+          0.065
+        ],
+        "shirt": [
+          0.595,
+          0.655,
+          0.735
+        ],
+        "pants": [
+          0.195,
+          0.205,
+          0.225
+        ],
+        "shoes": [
+          0.76,
+          0.75,
+          0.715
+        ]
+      },
+      "cfg": {
+        "arm_l1": 0.29,
+        "arm_l2": 0.245,
+        "leg_l1": 0.415,
+        "leg_l2": 0.405,
+        "sleeve_t": 0.62,
+        "hand_len": 0.17,
+        "head_r": [
+          0.081,
+          0.093,
+          0.116
+        ],
+        "arm_pole": [
+          0.4,
+          0.85,
+          0.05
+        ]
+      },
+      "glb": "E:/Integration/scenes/act2-noodles/act2-assets/npc/npc_sit.glb",
+      "obj": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_sit.obj",
+      "mtl": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_sit.mtl",
+      "blend": "E:/Integration/assets_src/blender/npc/npc_sit.blend",
+      "bin": {
+        "bin": "data/NPC_sit.bin",
+        "points": 39308,
+        "bytes": 628928,
+        "spacing_m": 0.008,
+        "space": "local",
+        "bbox_local": {
+          "min": [
+            -0.2768,
+            -0.5838,
+            0.0004
+          ],
+          "max": [
+            0.2777,
+            0.136,
+            1.2559
+          ]
+        },
+        "size": [
+          0.5545,
+          0.7198,
+          1.2555
+        ],
+        "axes": "原点=两踝中点正下方地面；X 右 / Y 后（面朝 −Y）/ Z 上"
+      }
+    },
+    "npc_phone": {
+      "pose": "npc_phone",
+      "verts": 2704,
+      "faces": 2942,
+      "tris": 5320,
+      "height_m": 1.314,
+      "bbox_min": [
+        -0.3324,
+        -0.5843,
+        0.0
+      ],
+      "bbox_max": [
+        0.3324,
+        0.1362,
+        1.314
+      ],
+      "width_m": 0.6647,
+      "depth_m": 0.7205,
+      "body_scale": 0.993857,
+      "palette_srgb": {
+        "skin": [
+          0.7,
+          0.535,
+          0.42
+        ],
+        "hair": [
+          0.07,
+          0.065,
+          0.062
+        ],
+        "shirt": [
+          0.43,
+          0.47,
+          0.44
+        ],
+        "pants": [
+          0.17,
+          0.165,
+          0.16
+        ],
+        "shoes": [
+          0.52,
+          0.5,
+          0.465
+        ]
+      },
+      "cfg": {
+        "arm_l1": 0.29,
+        "arm_l2": 0.245,
+        "leg_l1": 0.415,
+        "leg_l2": 0.405,
+        "sleeve_t": 0.62,
+        "hand_len": 0.17,
+        "head_r": [
+          0.081,
+          0.093,
+          0.116
+        ],
+        "arm_pole": [
+          0.4,
+          0.85,
+          0.05
+        ]
+      },
+      "glb": "E:/Integration/scenes/act2-noodles/act2-assets/npc/npc_phone.glb",
+      "obj": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_phone.obj",
+      "mtl": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_phone.mtl",
+      "blend": "E:/Integration/assets_src/blender/npc/npc_phone.blend",
+      "bin": {
+        "bin": "data/NPC_phone.bin",
+        "points": 39492,
+        "bytes": 631872,
+        "spacing_m": 0.008,
+        "space": "local",
+        "bbox_local": {
+          "min": [
+            -0.3317,
+            -0.5842,
+            0.0002
+          ],
+          "max": [
+            0.331,
+            0.1361,
+            1.3138
+          ]
+        },
+        "size": [
+          0.6627,
+          0.7203,
+          1.3136
+        ],
+        "axes": "原点=两踝中点正下方地面；X 右 / Y 后（面朝 −Y）/ Z 上"
+      }
+    },
+    "npc_walkA": {
+      "pose": "npc_walkA",
+      "verts": 2642,
+      "faces": 2870,
+      "tris": 5200,
+      "height_m": 1.6995,
+      "bbox_min": [
+        -0.301,
+        -0.3694,
+        0.0
+      ],
+      "bbox_max": [
+        0.301,
+        0.2392,
+        1.6995
+      ],
+      "width_m": 0.6019,
+      "depth_m": 0.6086,
+      "body_scale": 0.993857,
+      "palette_srgb": {
+        "skin": [
+          0.745,
+          0.56,
+          0.43
+        ],
+        "hair": [
+          0.095,
+          0.08,
+          0.07
+        ],
+        "shirt": [
+          0.36,
+          0.415,
+          0.545
+        ],
+        "pants": [
+          0.16,
+          0.17,
+          0.19
+        ],
+        "shoes": [
+          0.62,
+          0.6,
+          0.56
+        ]
+      },
+      "cfg": {
+        "arm_l1": 0.29,
+        "arm_l2": 0.245,
+        "leg_l1": 0.415,
+        "leg_l2": 0.405,
+        "sleeve_t": 0.62,
+        "hand_len": 0.17,
+        "head_r": [
+          0.081,
+          0.093,
+          0.116
+        ],
+        "arm_pole": [
+          0.4,
+          0.85,
+          0.05
+        ]
+      },
+      "glb": "E:/Integration/scenes/act2-noodles/act2-assets/npc/npc_walkA.glb",
+      "obj": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_walkA.obj",
+      "mtl": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_walkA.mtl",
+      "blend": "E:/Integration/assets_src/blender/npc/npc_walkA.blend",
+      "bin": {
+        "bin": "data/NPC_walkA.bin",
+        "points": 25029,
+        "bytes": 400464,
+        "spacing_m": 0.01,
+        "space": "local",
+        "bbox_local": {
+          "min": [
+            -0.2986,
+            -0.368,
+            0.0006
+          ],
+          "max": [
+            0.2993,
+            0.2386,
+            1.6992
+          ]
+        },
+        "size": [
+          0.5979,
+          0.6066,
+          1.6986
+        ],
+        "axes": "原点=两踝中点正下方地面；X 右 / Y 后（面朝 −Y）/ Z 上"
+      }
+    },
+    "npc_walkB": {
+      "pose": "npc_walkB",
+      "verts": 2642,
+      "faces": 2870,
+      "tris": 5200,
+      "height_m": 1.6993,
+      "bbox_min": [
+        -0.3012,
+        -0.3696,
+        0.0
+      ],
+      "bbox_max": [
+        0.3012,
+        0.2389,
+        1.6993
+      ],
+      "width_m": 0.6024,
+      "depth_m": 0.6085,
+      "body_scale": 0.993857,
+      "palette_srgb": {
+        "skin": [
+          0.745,
+          0.56,
+          0.43
+        ],
+        "hair": [
+          0.095,
+          0.08,
+          0.07
+        ],
+        "shirt": [
+          0.36,
+          0.415,
+          0.545
+        ],
+        "pants": [
+          0.16,
+          0.17,
+          0.19
+        ],
+        "shoes": [
+          0.62,
+          0.6,
+          0.56
+        ]
+      },
+      "cfg": {
+        "arm_l1": 0.29,
+        "arm_l2": 0.245,
+        "leg_l1": 0.415,
+        "leg_l2": 0.405,
+        "sleeve_t": 0.62,
+        "hand_len": 0.17,
+        "head_r": [
+          0.081,
+          0.093,
+          0.116
+        ],
+        "arm_pole": [
+          0.4,
+          0.85,
+          0.05
+        ]
+      },
+      "glb": "E:/Integration/scenes/act2-noodles/act2-assets/npc/npc_walkB.glb",
+      "obj": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_walkB.obj",
+      "mtl": "E:/Integration/scenes/act2-noodles/act2-assets/npc/obj/npc_walkB.mtl",
+      "blend": "E:/Integration/assets_src/blender/npc/npc_walkB.blend",
+      "bin": {
+        "bin": "data/NPC_walkB.bin",
+        "points": 25097,
+        "bytes": 401552,
+        "spacing_m": 0.01,
+        "space": "local",
+        "bbox_local": {
+          "min": [
+            -0.2998,
+            -0.3685,
+            0.0002
+          ],
+          "max": [
+            0.2999,
+            0.2378,
+            1.6991
+          ]
+        },
+        "size": [
+          0.5997,
+          0.6063,
+          1.6989
+        ],
+        "axes": "原点=两踝中点正下方地面；X 右 / Y 后（面朝 −Y）/ Z 上"
+      }
+    }
+  },
+  "axes": {
+    "glb": "Y-up (glTF 标准)",
+    "obj": "Z-up (Blender 原生)，面朝 -Y",
+    "origin": "两踝中点正下方地面 z=0"
+  },
+  "body_scale": 0.993857,
+  "bin_note": "bin 为本地坐标（与 C_powerbank.bin 同约定）：原点在脚底中心、Z 向上、面朝 −Y；摆位时用 props.json 的 space:\"local\" + at/yaw。"
+}

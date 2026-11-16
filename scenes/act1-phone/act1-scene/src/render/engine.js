@@ -1,0 +1,368 @@
+import * as THREE from 'three';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { CFG } from '../config.js';
+import { env } from '../env.js';
+import { MAT_WINDOW, MAT_WINDOW_SOFT } from '../world/kit.js';
+import { assignLampSlots, lampTargetIntensity, smoothTo } from '../world/lampLogic.js';
+
+export class Engine {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: false,
+      alpha: false,
+      stencil: false,
+      depth: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    this.renderer.setPixelRatio(1);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    // BasicShadowMap keeps the shadow depth texture as a plain depth texture,
+    // which the custom volumetric fog shader samples as sampler2D.
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.autoClear = true;
+
+    RectAreaLightUniformsLib.init();
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0a0d12);
+
+    this.camera = new THREE.PerspectiveCamera(CFG.fov, 16 / 9, 0.07, 320);
+    this.camera.rotation.order = 'YXZ';
+
+    // ---- celestial light -------------------------------------------------
+    this.sun = new THREE.DirectionalLight(0xffffff, 4);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.045;
+    const sc = this.sun.shadow.camera;
+    sc.left = -52; sc.right = 52; sc.top = 52; sc.bottom = -52;
+    sc.near = 1; sc.far = 190;
+    this.scene.add(this.sun);
+    this.sunTarget = new THREE.Object3D();
+    this.scene.add(this.sunTarget);
+    this.sun.target = this.sunTarget;
+
+    this.moon = new THREE.DirectionalLight(0x9db8ff, 1);
+    this.moon.castShadow = false;
+    this.moon.shadow.mapSize.set(2048, 2048);
+    this.moon.shadow.bias = -0.0005;
+    this.moon.shadow.normalBias = 0.045;
+    const mc = this.moon.shadow.camera;
+    mc.left = -52; mc.right = 52; mc.top = 52; mc.bottom = -52;
+    mc.near = 1; mc.far = 190;
+    this.scene.add(this.moon);
+    this.moonTarget = new THREE.Object3D();
+    this.scene.add(this.moonTarget);
+    this.moon.target = this.moonTarget;
+
+    this.hemi = new THREE.HemisphereLight(0xdfe9ff, 0xcfc4b0, 1.0);
+    this.scene.add(this.hemi);
+
+    // ---- soft window glow lights ----------------------------------------
+    this.RECT_LIGHTS = 6;
+    this.rectEnabled = true;
+    this.lampEnabled = true;
+    this.rectLights = [];
+    for (let i = 0; i < this.RECT_LIGHTS; i++) {
+      const l = new THREE.RectAreaLight(0xffffff, 0, 3, 2);
+      l.lookAt(0, 0, 1);
+      this.scene.add(l);
+      this.rectLights.push(l);
+    }
+    this._nearWindows = [];
+
+    // ---- real-light pool for ceiling fixtures ----------------------------
+    this.LAMP_LIGHTS = 10;
+    this.lampLights = [];
+    for (let i = 0; i < this.LAMP_LIGHTS; i++) {
+      const l = new THREE.PointLight(0xfff2dd, 0, 17, 2.0);
+      l.castShadow = false;
+      this.scene.add(l);
+      this.lampLights.push(l);
+    }
+
+    // ---- interior "bounce" fill (invisible, room-side only) --------------
+    // Two soft point lights that follow the player only while they are inside
+    // the north room band, faking the bright diffuse bounce of a real room.
+    this.fillLights = [];
+    for (let i = 0; i < 2; i++) {
+      const l = new THREE.PointLight(0xfff6ec, 0, 20, 1.45);
+      l.castShadow = false;
+      this.scene.add(l);
+      this.fillLights.push(l);
+    }
+    this.fillLevel = 0;
+    this._lampTarget = new Float32Array(this.LAMP_LIGHTS || 10);
+    this._rectTarget = new Float32Array(this.RECT_LIGHTS || 6);
+    // 灯池"粘性归属"：槽位绑定到具体 fixture/window，只有在该槽已经暗到看不见时
+    // 才允许换绑（换绑瞬间位置会瞬移，暗着才看不出来）。这是 A2 闪烁的修复核心。
+    this._lampSlots = [];
+    for (let i = 0; i < this.LAMP_LIGHTS; i++) this._lampSlots.push({ fx: null, ti: 0, inten: 0 });
+    this._rectSlots = [];
+    for (let i = 0; i < this.RECT_LIGHTS; i++) this._rectSlots.push({ win: null, ti: 0, inten: 0 });
+    this._lampClock = 0;
+    this._rectClock = 0;
+
+    // ---- shadow refresh bookkeeping --------------------------------------
+    this._shadowKey = '';
+    this._shadowCenter = new THREE.Vector3(1e9, 0, 0);
+    this.shadowDirty = true;
+    this._env = null;
+
+    this.internalWidth = 1280;
+    this.internalHeight = 720;
+    this.scale = 1;
+
+    this.setupInputEvents();
+  }
+
+  setupInputEvents() {
+    this._onResize = () => this.resize();
+    window.addEventListener('resize', this._onResize);
+    this.resize();
+  }
+
+  desiredInternalSize() {
+    const w = window.innerWidth || 1600;
+    const h = window.innerHeight || 900;
+    const maxW = CFG.maxInternalWidth;
+    const minW = CFG.minInternalWidth;
+    let iw = Math.min(maxW, Math.round(w * 0.82));
+    iw = Math.max(minW, Math.min(iw, w));
+    const ih = Math.max(1, Math.round(iw * h / w));
+    return { iw, ih };
+  }
+
+  resize() {
+    this.scale = window.devicePixelRatio || 1;
+    const { iw, ih } = this.desiredInternalSize();
+    this.internalWidth = iw;
+    this.internalHeight = ih;
+    this.renderer.setSize(iw, ih, false);
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.updateProjectionMatrix();
+    if (this.post) this.post.resize(iw, ih);
+  }
+
+  cacheEnv(s) { this._env = s; }
+
+  syncEnvLighting(playerPos, envState) {
+    const s = envState;
+    this._env = s;
+    this.sun.color.copy(s.sunColor);
+    this.sun.intensity = (s.sunAbove ? s.dir.directionalIntensity : 0) * (this.sunScale ?? 3.1);
+    this.moon.color.copy(s.dir.color);
+    this.moon.intensity = s.sunAbove ? 0.0 : s.dir.directionalIntensity;
+    this.hemi.color.copy(s.ambSky);
+    this.hemi.groundColor.copy(s.ambGround);
+    this.hemi.intensity = s.ambI * (this.hemiScale ?? 0.62);
+
+    MAT_WINDOW.color.copy(s.windowColor);
+    MAT_WINDOW_SOFT.color.copy(s.windowColor).multiplyScalar(0.62);
+
+    this._activeDir = s.dir;
+    this._sunAbove = s.sunAbove;
+
+    const snap = 8;
+    const cx = Math.round(playerPos.x / snap) * snap;
+    const cz = Math.round(playerPos.z / snap) * snap;
+    const cy = Math.round(playerPos.y / 8) * 8;
+    this._shadowCenter.set(cx, cy, cz);
+    const key = `${s.sunAbove ? 1 : 0}|${cx}|${cy}|${cz}|${Math.round(s.elevation * 10)}`;
+    if (key !== this._shadowKey) {
+      this._shadowKey = key;
+      this.shadowDirty = true;
+    }
+
+    const active = s.sunAbove ? this.sun : this.moon;
+    const target = s.sunAbove ? this.sunTarget : this.moonTarget;
+    const d = s.dir.dir;
+    target.position.copy(this._shadowCenter);
+    target.updateMatrixWorld();
+    active.position.set(
+      this._shadowCenter.x + d.x * 95,
+      this._shadowCenter.y + d.y * 95,
+      this._shadowCenter.z + d.z * 95
+    );
+    if (s.sunAbove) { this.moon.castShadow = false; this.sun.castShadow = true; }
+    else { this.sun.castShadow = false; this.moon.castShadow = true; }
+  }
+
+  // ---- 灯池归属：粘性 + 明暗过渡（A2 修复） --------------------------------
+  // 旧实现每次刷新把"最近 N 个"直接塞进槽位：候选顺序一变，灯就从 fixture A
+  // 瞬移到 fixture B（实测单帧 17~19m），强度却按固定 0.3/次插值 → 走动时墙面
+  // 光斑持续跳。现在槽位绑定具体 fixture/window，只有强度低于 DIM（看不见）时
+  // 才允许换绑；强度按真实 dt 指数过渡；位置只在换绑瞬间写一次。
+
+  /** 某个窗口槽位的目标亮度 */
+  _rectTargetOf(s, lum) {
+    return Math.min(10, lum * 1.2) * 0.55 * (this.rectScale ?? 0.5);
+  }
+
+  /** Pick the nearest window banks for the soft area light pool. */
+  updateWindowLights(world, playerPos) {
+    const s = this._env;
+    if (!s) return;
+    const now = performance.now();
+    const dt = Math.min(0.2, Math.max(0.001, (now - (this._rectClock || now)) / 1000));
+    this._rectClock = now;
+    const fadeK = 1 - Math.exp(-7 * dt);
+    const DIM = 0.45;
+    if (!this.rectEnabled) {
+      for (let i = 0; i < this.rectLights.length; i++) {
+        const slot = this._rectSlots[i];
+        slot.ti = 0;
+        slot.inten += (0 - slot.inten) * fadeK;
+        this.rectLights[i].intensity = slot.inten;
+      }
+      return;
+    }
+    const hx = playerPos.x, hy = playerPos.y + 1.35, hz = playerPos.z;
+    const winCand = world.nearbyWindows(playerPos.x, playerPos.y + 1.0, playerPos.z, this.RECT_LIGHTS * 6, 46);
+    const cand = new Map();
+    for (const w of winCand) {
+      // sample just inside the room so the window plane itself is not "blocking"
+      const sx = w.pos.x + w.normal.x * 0.55;
+      const sy = w.pos.y + w.normal.y * 0.55;
+      const sz = w.pos.z + w.normal.z * 0.55;
+      if (world.segmentBlocked(sx, sy, sz, hx, hy, hz)) continue;
+      cand.set(w, w);
+      if (cand.size >= this.RECT_LIGHTS * 3) break;
+    }
+    const lum = Math.max(1e-4, (s.windowColor.r + s.windowColor.g + s.windowColor.b) / 3);
+    // 1) 仍然可见的窗口保持归属；其余淡出（位置不动，暗掉即可）
+    for (const slot of this._rectSlots) {
+      if (!slot.win) continue;
+      if (cand.has(slot.win)) slot.ti = this._rectTargetOf(s, lum);
+      else { slot.win = null; slot.ti = 0; }
+    }
+    // 2) 只在空槽 / 已暗槽上补新窗口（换绑瞬间不可见）
+    const assigned = new Set();
+    for (const slot of this._rectSlots) if (slot.win) assigned.add(slot.win);
+    const ordered = [...cand.keys()].sort((a, b) => {
+      const da = (a.pos.x - hx) ** 2 + (a.pos.y - hy) ** 2 + (a.pos.z - hz) ** 2;
+      const db = (b.pos.x - hx) ** 2 + (b.pos.y - hy) ** 2 + (b.pos.z - hz) ** 2;
+      return da - db || a.pos.x - b.pos.x || a.pos.z - b.pos.z;
+    });
+    for (const w of ordered) {
+      if (assigned.has(w)) continue;
+      let idx = this._rectSlots.findIndex((sl) => !sl.win);
+      if (idx < 0) idx = this._rectSlots.findIndex((sl) => sl.inten < DIM);
+      if (idx < 0) break;
+      const slot = this._rectSlots[idx];
+      slot.win = w;
+      slot.ti = this._rectTargetOf(s, lum);
+      slot.inten = Math.min(slot.inten, DIM);
+      const l = this.rectLights[idx];
+      l.position.copy(w.pos);
+      l.lookAt(w.pos.x + w.normal.x, w.pos.y + w.normal.y, w.pos.z + w.normal.z);
+      l.width = Math.max(1, w.width * 0.94);
+      l.height = Math.max(1, w.height * 0.94);
+      l.color.copy(s.windowColor).multiplyScalar(1 / lum);
+      assigned.add(w);
+    }
+    // 3) 亮度按真实 dt 过渡
+    for (let i = 0; i < this.rectLights.length; i++) {
+      const slot = this._rectSlots[i];
+      slot.inten += (slot.ti - slot.inten) * fadeK;
+      if (Math.abs(slot.inten - slot.ti) < 0.01) slot.inten = slot.ti;
+      this.rectLights[i].intensity = slot.inten;
+    }
+  }
+
+  /** soft, invisible interior fill so north-side rooms stay luminous */
+  updateInteriorFill(camera, playerPos, envState) {
+    const CH = CFG.chunk;
+    const localZ = playerPos.z - (Math.floor(playerPos.z / CH) + 0.5) * CH;
+    const inRoom = THREE.MathUtils.smoothstep(localZ, 1.9, 3.6);
+    const onRoof = playerPos.y > CFG.roofF * CFG.floorH - 1.0;
+    const target = onRoof ? 0 : inRoom;
+    this.fillLevel += (target - this.fillLevel) * 0.08;
+    const day = envState ? (0.55 + 0.45 * envState.daylight) : 1;
+    const dist = 2.4;
+    const fx = -Math.sin(camera.rotation.y) * dist;
+    const fz = -Math.cos(camera.rotation.y) * dist;
+    const rightX = Math.cos(camera.rotation.y);
+    const rightZ = -Math.sin(camera.rotation.y);
+    for (let i = 0; i < this.fillLights.length; i++) {
+      const l = this.fillLights[i];
+      const s = i === 0 ? -1 : 1;
+      l.position.set(
+        playerPos.x + fx + rightX * s * 1.7,
+        playerPos.y + 2.15,
+        playerPos.z + fz + rightZ * s * 1.7
+      );
+      l.color.setRGB(1.0, 0.965, 0.92);
+      l.intensity = this.fillLevel * day * 16;
+    }
+  }
+
+  /** 某个灯管槽位的目标强度（公式在 world/lampLogic.js 里，纯函数可单测） */
+  _lampTargetOf(c, s) {
+    return lampTargetIntensity(c, s.lampPower, this.lampScale ?? 0.62);
+  }
+
+  updateLampPool(world, playerPos) {
+    const s = this._env;
+    if (!s) return;
+    const now = performance.now();
+    const dt = Math.min(0.2, Math.max(0.001, (now - (this._lampClock || now)) / 1000));
+    this._lampClock = now;
+    const k = 1 - Math.exp(-9 * dt);
+    if (!this.lampEnabled) {
+      for (let i = 0; i < this.lampLights.length; i++) {
+        const slot = this._lampSlots[i];
+        slot.ti = 0;
+        slot.inten = smoothTo(slot.inten, 0, 9, dt);
+        this.lampLights[i].intensity = slot.inten;
+      }
+      return;
+    }
+    const hx = playerPos.x, hy = playerPos.y + 1.35, hz = playerPos.z;
+    // 46m 候选：旧版 38m 且先按 chunk 中心筛，边界附近整块 5 盏灯同时进出
+    const raw = world.nearbyFixtures(playerPos.x, playerPos.y + 1.2, playerPos.z, 46);
+    const cand = [];
+    for (const c of raw) {
+      if (world.segmentBlocked(c.fx.x, c.fx.y - 0.06, c.fx.z, hx, hy, hz)) continue;
+      cand.push(c);
+    }
+    cand.sort((a, b) => a.d - b.d || a.fx.x - b.fx.x || a.fx.z - b.fx.z);
+    // 粘性归属：只在"暗到看不见"的槽上换绑；换绑的槽位由这里负责瞬移灯的 position
+    const { changed } = assignLampSlots(this._lampSlots, cand, {
+      targetOf: (c) => this._lampTargetOf(c, s),
+    });
+    for (const idx of changed) {
+      const fx = this._lampSlots[idx].fx;
+      if (!fx) continue;
+      const light = this.lampLights[idx];
+      light.position.set(fx.x, fx.y - 0.06, fx.z);
+      light.distance = 18;
+    }
+    // 强度按真实 dt 过渡
+    const lampColor = s.lampColor;
+    const lum = Math.max(1e-4, Math.max(lampColor.r, lampColor.g, lampColor.b));
+    for (let i = 0; i < this.lampLights.length; i++) {
+      const slot = this._lampSlots[i];
+      slot.inten = smoothTo(slot.inten, slot.ti, 9, dt);
+      if (Math.abs(slot.inten - slot.ti) < 0.01) slot.inten = slot.ti;
+      const light = this.lampLights[i];
+      light.intensity = slot.inten;
+      if (slot.fx) light.color.copy(lampColor).multiplyScalar(1 / lum);
+    }
+  }
+
+  render() {
+    if (this.shadowDirty) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowDirty = false;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+}

@@ -1,0 +1,288 @@
+{
+  "npc_stand": {
+    "glb": {
+      "bbox_min": [
+        -0.2952,
+        -0.1789,
+        0.0
+      ],
+      "bbox_max": [
+        0.2952,
+        0.195,
+        1.7
+      ],
+      "size": [
+        0.5903,
+        0.3739,
+        1.7
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.7,
+      "height_ok": true
+    },
+    "obj": {
+      "bbox_min": [
+        -0.2952,
+        -0.1789,
+        0.0
+      ],
+      "bbox_max": [
+        0.2952,
+        0.195,
+        1.7
+      ],
+      "size": [
+        0.5903,
+        0.3739,
+        1.7
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.7,
+      "height_ok": true,
+      "z_up": true
+    }
+  },
+  "npc_sit": {
+    "glb": {
+      "bbox_min": [
+        -0.2784,
+        -0.5843,
+        0.0
+      ],
+      "bbox_max": [
+        0.2784,
+        0.1362,
+        1.2561
+      ],
+      "size": [
+        0.5569,
+        0.7205,
+        1.2561
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.2561,
+      "height_ok": true
+    },
+    "obj": {
+      "bbox_min": [
+        -0.2784,
+        -0.5843,
+        0.0
+      ],
+      "bbox_max": [
+        0.2784,
+        0.1362,
+        1.2561
+      ],
+      "size": [
+        0.5569,
+        0.7205,
+        1.2561
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.2561,
+      "height_ok": true,
+      "z_up": true
+    }
+  },
+  "npc_phone": {
+    "glb": {
+      "bbox_min": [
+        -0.3324,
+        -0.5843,
+        0.0
+      ],
+      "bbox_max": [
+        0.3324,
+        0.1362,
+        1.314
+      ],
+      "size": [
+        0.6647,
+        0.7205,
+        1.314
+      ],
+      "tris": 5320,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.314,
+      "height_ok": true
+    },
+    "obj": {
+      "bbox_min": [
+        -0.3324,
+        -0.5843,
+        0.0
+      ],
+      "bbox_max": [
+        0.3324,
+        0.1362,
+        1.314
+      ],
+      "size": [
+        0.6647,
+        0.7205,
+        1.314
+      ],
+      "tris": 5320,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.314,
+      "height_ok": true,
+      "z_up": true
+    }
+  },
+  "npc_walkA": {
+    "glb": {
+      "bbox_min": [
+        -0.301,
+        -0.3694,
+        0.0
+      ],
+      "bbox_max": [
+        0.301,
+        0.2392,
+        1.6995
+      ],
+      "size": [
+        0.6019,
+        0.6086,
+        1.6995
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.6995,
+      "height_ok": true
+    },
+    "obj": {
+      "bbox_min": [
+        -0.301,
+        -0.3694,
+        0.0
+      ],
+      "bbox_max": [
+        0.301,
+        0.2392,
+        1.6995
+      ],
+      "size": [
+        0.6019,
+        0.6086,
+        1.6995
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.6995,
+      "height_ok": true,
+      "z_up": true
+    }
+  },
+  "npc_walkB": {
+    "glb": {
+      "bbox_min": [
+        -0.3012,
+        -0.3696,
+        0.0
+      ],
+      "bbox_max": [
+        0.3012,
+        0.2389,
+        1.6993
+      ],
+      "size": [
+        0.6024,
+        0.6085,
+        1.6993
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.6993,
+      "height_ok": true
+    },
+    "obj": {
+      "bbox_min": [
+        -0.3012,
+        -0.3696,
+        0.0
+      ],
+      "bbox_max": [
+        0.3012,
+        0.2389,
+        1.6993
+      ],
+      "size": [
+        0.6024,
+        0.6085,
+        1.6993
+      ],
+      "tris": 5200,
+      "materials": [
+        "M_Hair",
+        "M_Pants",
+        "M_Shirt",
+        "M_Shoes",
+        "M_Skin"
+      ],
+      "height_m": 1.6993,
+      "height_ok": true,
+      "z_up": true
+    }
+  },
+  "_all_pass": true
+}
