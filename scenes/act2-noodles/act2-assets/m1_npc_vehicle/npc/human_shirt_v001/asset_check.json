@@ -1,0 +1,309 @@
+{
+  "triangles": 19168,
+  "vertices": 10158,
+  "rest_height_m": 1.7000000375470876,
+  "rest_feet_z": 1.0136628278257201e-08,
+  "materials": 1,
+  "meshes": 1,
+  "primitives": 1,
+  "images": 0,
+  "textures": 0,
+  "joints": 20,
+  "attributes": [
+    "POSITION",
+    "NORMAL",
+    "COLOR_0",
+    "JOINTS_0",
+    "WEIGHTS_0"
+  ],
+  "Col_mean": 0.45942040898745273,
+  "Col_peak": 0.651364882887007,
+  "max_influences": 4,
+  "zero_weight_vertices": 0,
+  "weight_sum_error": 1.7881393432617188e-07,
+  "clips": {
+    "sit": {
+      "duration_s": 3.0,
+      "frames": 12,
+      "frameSec": 0.25,
+      "times_s": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
+      "endpoint_vertices_bytes_equal": true,
+      "endpoint_max_error_m": 0.0,
+      "feet_z_range_m": [
+        -8.80871041438299e-08,
+        5.875611910123672e-08
+      ],
+      "scale_max_error": 0.0,
+      "endpoint_obj_vertex_lines_equal": true
+    }
+  },
+  "seat_metrics": {
+    "sit": [
+      {
+        "time_s": 0.0,
+        "feet_z": -5.6851359175880134e-08,
+        "butt_contact_z": 0.3000015616416931,
+        "knee_z": 0.4784351587295532,
+        "bbox_min": [
+          -0.3174965977668762,
+          -0.18864092230796814,
+          -5.6851359175880134e-08
+        ],
+        "bbox_max": [
+          0.3187079131603241,
+          0.4611351788043976,
+          1.198625922203064
+        ]
+      },
+      {
+        "time_s": 0.25,
+        "feet_z": -1.0244548320770264e-08,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.4784352779388428,
+        "bbox_min": [
+          -0.3189884126186371,
+          -0.18864083290100098,
+          -1.0244548320770264e-08
+        ],
+        "bbox_max": [
+          0.3202088177204132,
+          0.4611181318759918,
+          1.1973285675048828
+        ]
+      },
+      {
+        "time_s": 0.5,
+        "feet_z": -1.862645371275562e-09,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.4784352779388428,
+        "bbox_min": [
+          -0.3200482428073883,
+          -0.18864081799983978,
+          -1.862645371275562e-09
+        ],
+        "bbox_max": [
+          0.32127493619918823,
+          0.46110424399375916,
+          1.1962997913360596
+        ]
+      },
+      {
+        "time_s": 0.75,
+        "feet_z": -3.4458935260772705e-08,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.4784352779388428,
+        "bbox_min": [
+          -0.3204295337200165,
+          -0.18864087760448456,
+          -3.4458935260772705e-08
+        ],
+        "bbox_max": [
+          0.32165858149528503,
+          0.46109887957572937,
+          1.195906400680542
+        ]
+      },
+      {
+        "time_s": 1.0,
+        "feet_z": -1.862645371275562e-09,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.4784352779388428,
+        "bbox_min": [
+          -0.3200482428073883,
+          -0.18864081799983978,
+          -1.862645371275562e-09
+        ],
+        "bbox_max": [
+          0.32127493619918823,
+          0.46110424399375916,
+          1.1962997913360596
+        ]
+      },
+      {
+        "time_s": 1.25,
+        "feet_z": -1.0244548320770264e-08,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.4784352779388428,
+        "bbox_min": [
+          -0.3189884126186371,
+          -0.18864083290100098,
+          -1.0244548320770264e-08
+        ],
+        "bbox_max": [
+          0.3202088177204132,
+          0.4611181318759918,
+          1.1973285675048828
+        ]
+      },
+      {
+        "time_s": 1.5,
+        "feet_z": -4.023771094097128e-09,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.4784351885318756,
+        "bbox_min": [
+          -0.3174968659877777,
+          -0.18864081799983978,
+          -4.023771094097128e-09
+        ],
+        "bbox_max": [
+          0.31870827078819275,
+          0.4611351490020752,
+          1.198624610900879
+        ]
+      },
+      {
+        "time_s": 1.75,
+        "feet_z": -4.284083843231201e-08,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.47843512892723083,
+        "bbox_min": [
+          -0.31595227122306824,
+          -0.18864089250564575,
+          -4.284083843231201e-08
+        ],
+        "bbox_max": [
+          0.317154198884964,
+          0.4611499309539795,
+          1.1997838020324707
+        ]
+      },
+      {
+        "time_s": 2.0,
+        "feet_z": -1.587316589279908e-08,
+        "butt_contact_z": 0.30000054836273193,
+        "knee_z": 0.47843506932258606,
+        "bbox_min": [
+          -0.31478604674339294,
+          -0.18864083290100098,
+          -1.587316589279908e-08
+        ],
+        "bbox_max": [
+          0.3159808814525604,
+          0.4611593186855316,
+          1.200545072555542
+        ]
+      },
+      {
+        "time_s": 2.25,
+        "feet_z": -2.7623256571018828e-08,
+        "butt_contact_z": 0.3000004291534424,
+        "knee_z": 0.47843509912490845,
+        "bbox_min": [
+          -0.3143513798713684,
+          -0.18864087760448456,
+          -2.7623256571018828e-08
+        ],
+        "bbox_max": [
+          0.31554359197616577,
+          0.4611624479293823,
+          1.2008051872253418
+        ]
+      },
+      {
+        "time_s": 2.5,
+        "feet_z": -1.587316589279908e-08,
+        "butt_contact_z": 0.30000054836273193,
+        "knee_z": 0.47843506932258606,
+        "bbox_min": [
+          -0.31478604674339294,
+          -0.18864083290100098,
+          -1.587316589279908e-08
+        ],
+        "bbox_max": [
+          0.3159808814525604,
+          0.4611593186855316,
+          1.200545072555542
+        ]
+      },
+      {
+        "time_s": 2.75,
+        "feet_z": -4.284083843231201e-08,
+        "butt_contact_z": 0.30000048875808716,
+        "knee_z": 0.47843512892723083,
+        "bbox_min": [
+          -0.31595227122306824,
+          -0.18864089250564575,
+          -4.284083843231201e-08
+        ],
+        "bbox_max": [
+          0.317154198884964,
+          0.4611499309539795,
+          1.1997838020324707
+        ]
+      }
+    ]
+  },
+  "weight_method": "Data Transfer CapsuleMesh POLYINTERP_NEAREST; limit 4 / normalize; rigid soles; no automatic binding",
+  "rest_bone_max_deviation_m": 7.798661902404654e-08,
+  "bone_names_match": true,
+  "bone_parents_match": true,
+  "stools": {
+    "S02_BeigeStool": {
+      "measured_height_m": 0.30000001192092896,
+      "preview_origin_xyz": [
+        0,
+        0.4,
+        0
+      ],
+      "legacy_mesh_coordinates": "raw Z-up; preserved for fit",
+      "source": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\glb\\S02_BeigeStool.glb"
+    }
+  },
+  "checks": {
+    "height": true,
+    "mesh_material": true,
+    "no_textures": true,
+    "triangles": true,
+    "colors": true,
+    "rig": true,
+    "weights": true,
+    "loops": true,
+    "feet": true,
+    "seat_contact": true
+  },
+  "verdict": "PASS",
+  "blend_checks": {
+    "direct_append_rest_matrices_exact": true,
+    "source_vertices": 9586,
+    "max_influences": 4,
+    "zero_weight_vertices": 0,
+    "source_unit_transforms": true,
+    "pose_scales_unit": true,
+    "scene_objects_before_furniture": [
+      "HumanShirt",
+      "CapsuleRig"
+    ]
+  },
+  "scope": {
+    "variant": "B",
+    "clips": [
+      "sit"
+    ],
+    "seat": "S02_BeigeStool",
+    "seat_height_m": 0.3,
+    "excluded": [
+      "phone",
+      "S01 alternate",
+      "variant C"
+    ]
+  },
+  "visual_review": "Front three-quarter and side contact sheets reviewed at t=0,1,2 s; hands clear thighs, posterior pelvis supported by original S02 seat; no exposed covered skin.",
+  "sha256": {
+    "human_shirt_v001.glb": "8d74bdec5e123049ef288afa2b34fb01412089b60680121dba6f70d90a6dca70",
+    "human_shirt_v001.blend": "efa2bd6956800f85292e674f5523a4237b70a800892d45e19c2e1ded3954728d",
+    "preview_seated_S02.blend": "033f4e44715faf16e8db06bf40e06b37799d6ec87891d8d2a2849b2b801a7e92"
+  }
+}

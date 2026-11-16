@@ -111,6 +111,7 @@ function setPhase(name) {
   const prev = state.phase;
   state.phase = name;
   state.ending = name === 'ending';
+  if (QS.has('phaseLog')) console.log('[phase]', prev, '->', name);
   emit('phase:enter', { phase: name, prev });
   try { window.dispatchEvent(new CustomEvent('act2-phase', { detail: { phase: name, prev } })); } catch (e) { /* 非浏览器环境 */ }
   return true;
@@ -698,6 +699,20 @@ async function boot() {
       }
       layout.playClip(cid, cname, { restart: true });
     }, 500);
+  }
+
+  // ?dlgTest=npc_stand_01 —— 调试：给该 NPC 播三条示例台词（验证多行机制）。
+  // 只往 DOM 里塞 .dlgline，不读不改 npc_dialogue.json，所以不会污染内容。
+  if (QS.has('dlgTest') && dialogueLabel) {
+    const cid = QS.get('dlgTest') || 'npc_stand_01';
+    const rec = layout.getRec(cid);
+    if (rec) {
+      setTimeout(() => {
+        dialogueLabel.say(['测试台词一', '测试台词二', '测试台词三'],
+          V3(rec.pr.at).addScaledVector(UP, 1.15), performance.now(), 0);
+        console.log('[dlgTest] said 3 lines for', cid);
+      }, 800);
+    }
   }
 
   if (QS.has('gaze')) {

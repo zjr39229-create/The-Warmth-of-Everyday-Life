@@ -1,0 +1,12 @@
+{
+  "direct_append_rest_matrices_exact": true,
+  "source_vertices": 9586,
+  "max_influences": 4,
+  "zero_weight_vertices": 0,
+  "source_unit_transforms": true,
+  "pose_scales_unit": true,
+  "scene_objects_before_furniture": [
+    "HumanShirt",
+    "CapsuleRig"
+  ]
+}

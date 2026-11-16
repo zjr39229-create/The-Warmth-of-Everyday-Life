@@ -198,6 +198,9 @@ export class Layout {
     if (!res.ok) throw new Error(`${url} ${res.status}`);
     this.data = await res.json();
     this.schemaVersion = Number(this.data.schemaVersion) || 1;
+    if (this.schemaVersion > SCHEMA_VERSION) {
+      console.warn(`[layout] props.schemaVersion=${this.schemaVersion} 高于运行时支持的 ${SCHEMA_VERSION}；未知字段会被忽略，请先升级加载器`);
+    }
     // 街景点云（135 万点）—— props.json 里的 "scene" 字段。
     // 之前重构时漏了这一段，导致面条像浮在虚空里。
     if (this.data.scene) {

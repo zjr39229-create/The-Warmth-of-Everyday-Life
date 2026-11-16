@@ -1,0 +1,85 @@
+{
+  "id": "human_shirt_v001",
+  "author": "MakeHuman Team; project adaptation by Codex",
+  "license": "CC0-1.0 (MakeHuman source graphical assets)",
+  "url": "https://github.com/makehumancommunity/makehuman",
+  "commit": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  "derived_from": [
+    "makehuman/data/3dobjs/base.obj",
+    "makehuman/data/targets/macrodetails/asian-male-young.target",
+    "makehuman/data/targets/macrodetails/universal-male-young-averagemuscle-averageweight.target",
+    "makehuman/data/rigs/default_weights.mhw",
+    "makehuman/data/rigs/default.mhskel"
+  ],
+  "modifications": "MakeHuman Asian adult male mesh adapted to accepted capsule T-pose; untucked short sleeve shirt with integrated folded collar and open neckline; grey trousers and leather shoes; 7 mm garment offset with covered skin omitted; exact appended capsule rig; CapsuleMesh Data Transfer weights limited to four and normalized; original 3-second sit action for S02 0.30 m seat.",
+  "triangles": 19168,
+  "vertices": 9586,
+  "palette_raw_linear_COLOR_0": {
+    "skin": [
+      0.64,
+      0.51,
+      0.42,
+      1
+    ],
+    "shirt": [
+      0.67,
+      0.65,
+      0.61,
+      1
+    ],
+    "pants": [
+      0.38,
+      0.385,
+      0.4,
+      1
+    ],
+    "shoes": [
+      0.22,
+      0.205,
+      0.19,
+      1
+    ],
+    "hair": [
+      0.16,
+      0.14,
+      0.125,
+      1
+    ]
+  },
+  "regions_loop_counts": {
+    "skin": 14082,
+    "shirt": 15363,
+    "pants": 18312,
+    "shoes": 7482,
+    "hair": 2265
+  },
+  "rig_source": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\m1_npc_vehicle\\npc\\capsule_rig_v001\\capsule_rig_v001.blend",
+  "clothing": {
+    "normal_offset_m": [
+      0.006999999394307425,
+      0.007000001217356993
+    ],
+    "offset_vertices": 5777,
+    "construction": "Fitted body exterior offset 7 mm for tee/jeans; covered skin omitted; welded boundary seams; one surface, no internal shell.",
+    "style": "Untucked short-sleeve collared shirt, straight grey trousers, low leather shoes; folded collar integrated into outer surface."
+  },
+  "seat_surface_selection": {
+    "method": "posterior pelvis rest z .77-.94, y>.035, abs(x)<.14; minimum posed support surface",
+    "vertex_count": 315
+  },
+  "export_unit_scale_noise_canonicalized_samples": 1460,
+  "scope": {
+    "variant": "B",
+    "clips": [
+      "sit"
+    ],
+    "seat": "S02_BeigeStool",
+    "seat_height_m": 0.3,
+    "excluded": [
+      "phone",
+      "S01 alternate",
+      "variant C"
+    ]
+  },
+  "preview_furniture_source": "Existing project asset act2-assets/glb/S02_BeigeStool.glb, reused unmodified; only in preview scene and images."
+}

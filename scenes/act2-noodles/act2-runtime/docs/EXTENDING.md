@@ -1,0 +1,176 @@
+# 怎么改第二幕（只改 JSON，不改代码）
+
+> 2026-11-16 · 对应 `props.schemaVersion = 2`
+> 原则：**数据驱动 > 代码分支**。如果你发现某件事必须改 `.js` 才能做，那是缺失的能力，补接口而不是补 `if`。
+
+---
+
+## 1. 加 / 移动一样东西 → `props.json`
+
+```json
+{
+  "id": "npc_stand_02",
+  "space": "local",              // local = 用 at + yaw 变换；world = bin 已是世界坐标
+  "at": [4.5, 0.463, 5.5],       // 局部原点（脚底中心）的世界坐标
+  "yaw": 160.0,                  // 绕 UP 的朝向角（度）
+  "dotPx": 9,                    // 点径上限（像素）
+  "role": "npc",                 // 运行时渲染分类
+  "lintRole": "npc_street",      // 可选：烘焙/lint 阈值（不写则退回 role）
+  "darken": 0.82,                // 可选：点云整体压暗
+  "bin": "./data/npc/npc_stand_02.bin"
+}
+```
+
+- **换资产**：只改 `bin`（或 `clips` 里的 `bins`），位置不动。
+- **多帧动画**：用 `clips`（见下节）。
+- **调试隐藏**：`?hide=npc_boss,npc_walk_01`（记在 `layout.hidden`，不会被剧情通道重新点亮）。
+
+---
+
+## 2. 多段动画 / 单次动作 → `props.json` 的 `clips`
+
+```json
+"clips": {
+  "cook":    { "bins": ["…f00.bin", "…"], "frameSec": 0.125, "loop": true },
+  "look_up": { "bins": ["…lu00.bin", "…"], "frameSec": 0.125, "loop": false, "onEnd": "cook" }
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `frameSec` | 每帧停留秒数；24 帧 × 0.125 = 3 s 循环 |
+| `loop` | `false` 时播到末帧停住，并 `emit('clip:end', {id, clip})` |
+| `onEnd` | 可选；播完后自动切到这个 clip（如 `look_up` → `cook`）。切换有 0.12 s 交叉 |
+| `fadeSec` | 预留（>0 目前只警告，按硬切处理） |
+
+**触发一次动作**（不碰 `main.js`）：
+
+```js
+layout.playClip('npc_boss', 'look_up', { restart: true });
+```
+
+**监听播完**：
+
+```js
+on('clip:end', ({ id, clip }) => { /* … */ });
+```
+
+调试：`?clip=npc_boss:look_up` 播一次；`?clipFast=1` 压帧间隔（headless 截图用）。
+
+> 旧写法 `"bins": [...] + "frameSec": 0.25` 仍然有效，等价于 `clips.default`，不用迁移。
+
+---
+
+## 3. 台词 → `data/npc_dialogue.json`
+
+三种写法都认，**加 NPC 台词不用改代码**：
+
+```json
+{
+  "npc_stand_01": "老板，再来瓶冰的？",
+
+  "npc_walk_01": ["今晚热得很嘛。", "走，去前头看看。"],
+
+  "npc_boss": {
+    "lines": ["来咯——", "慢慢吃，不着急。"],
+    "gapMs": 2600,
+    "angle": 12,
+    "anchorDy": 1.25,
+    "once": false
+  }
+}
+```
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `lines` | — | 多行会按 `gapMs` 逐条出，不叠在一起 |
+| `gapMs` | 0 | 0 = 一次全出；2600 ≈ 每行停留 3.2 s 的节奏 |
+| `angle` | 12 | 视线的聚焦夹角阈值（度） |
+| `anchorDy` | 1.25 | 台词锚点在脚底之上多少米（沿 UP） |
+| `once` | false | 只触发一次 |
+
+> 注册逻辑只认 `id` 以 `npc_` 开头的物件与数据形状；**删除某个 NPC 的台词条目 = 他不说话**。
+> `props.json` 里没有的 NPC，台词条目不生效（不报错）。
+
+---
+
+## 4. 阶段流转 → `src/core/config.js` 的 `CONFIG.story`
+
+```js
+story: {
+  initial: 'eat',
+  transitions: [
+    { from: 'eat', on: 'eat:free', when: 'all-bites', to: 'steam' },
+    { from: '*',   on: 'ending:begin',                 to: 'ending' },
+  ],
+},
+```
+
+- `from: '*'` = 任意阶段。
+- `when: 'all-bites'` = `state.bites >= CONFIG.eat.bites`；不写 = 无条件。
+- 阶段变化会发 `phase:enter`（总线）与 `act2-phase`（浏览器事件）。
+- 调试：`?phaseLog=1` 打印每次转移。
+
+> 加新阶段：往数组里加一条 + 在 `main.js` 的 `advancePhase` 里加一个 `when` 分支（这是唯一的代码位置）。
+
+---
+
+## 5. 时间轴 / 结尾步骤 → `src/core/config.js`
+
+`CONFIG.ending.steps` 是数据，`director` 支持这些 `type`：
+
+| type | 参数 | 作用 |
+|---|---|---|
+| `parallel` | `steps[]` | 并行跑子步骤 |
+| `dolly` | `at, dur, dist, dy` | 沿视线推到 `refs[at]` 前方 dist 米 |
+| `aim` | `at, dur` | 只转视线 |
+| `ramp` | `channel, to, dur` | 插值任意通道（`steam` / `lean` / `fog` …） |
+| `wash` | `color, dur` | 全屏色块 |
+| `emit` | `name` | 发总线事件 |
+| `wait` | `dur` | 空等 |
+
+加新类型：`director.register('名字', (p, ctx, step) => …)`，**不用改 `director.js`**。
+
+---
+
+## 6. 画面参数（后期）→ URL 或 `post.configure`
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `?dither=0` | 1 | 暗部抖动；关掉回到原观感 |
+| `?fiber=0.5` | 0 | 纸纤维 |
+| `?warmShift=0.5` | 0 | 暗部暖色抬升 |
+| `?curve=0.25` | 0.45 | 胶片 S 曲线 |
+| `?bloomStrength=0.4` | 0.25 | bloom |
+| `?post=0` | — | 严格直出（无后期） |
+
+改默认值：`src/gfx/post.js` 的 `PostFX` 构造函数 `params`。
+
+---
+
+## 7. 加一个 NPC 资产（需要重烘）
+
+1. 把 GLB 放进 `scenes/act2-noodles/act2-assets/m1_npc_vehicle/npc/<variant>/`
+2. `data/npc_bake.json` 加一条：
+
+```json
+"npc_stand_02": {
+  "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_vest_v001\\human_vest_v001.glb",
+  "clip": "idle",
+  "frames": [0.0, 0.25, "…"],
+  "spacing": 0.026
+}
+```
+
+3. `python tools/bake_npc.py --only npc_stand_02 --apply`
+4. `props.json` 对应条目的 `clips` 指向新 bin
+
+> **不要**手改 `data/npc/*.bin`。所有 bin 必须由 `bake_npc.py` 产出，否则 `asset_lint` 对不上。
+
+---
+
+## 8. 三条硬规矩
+
+1. **不要按 id/名字写分支**。`if (id === 'npc_boss')` 这类代码一旦出现，就说明该能力没做成数据。
+2. **新字段必须有默认值**。旧 JSON 不写新字段也要能跑（先加，不删）。
+3. **每个视觉改动带 URL 开关**，A/B 出图能一键关掉。
