@@ -5,11 +5,11 @@
   "role": "vehicle",
   "space": "local",
   "at": [
-    12.0,
-    1.4782,
-    -2.2
+    -2.0,
+    1.6196,
+    -4.0
   ],
-  "yaw": 0.0,
+  "yaw": -156.8,
   "rig": {
     "version": "act2-look-v2",
     "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
@@ -17,7 +17,7 @@
   "metrics": {
     "points": 10688,
     "height": 1.5186,
-    "foot": 0.0029,
+    "foot": 0.0,
     "p16": 0.0748,
     "p50": 0.1715,
     "p84": 0.3155,
@@ -28,7 +28,7 @@
     "median_size_m": 0.03993,
     "coverage": null,
     "neighbors": {
-      "n": 179,
+      "n": 0,
       "p50": null,
       "reason": "too few solid neighbors"
     },
@@ -52,15 +52,15 @@
         0.8,
         2.25
       ],
-      "note": "车辆 的 UP 向高度",
+      "note": "车辆 沿 UP 向高度",
       "required": true
     },
     {
       "name": "foot-contact",
       "ok": true,
-      "value": 0.0029,
+      "value": 0.0,
       "expected": "|foot| <= 0.06",
-      "note": "最低点应贴地（脚底/轮胎）",
+      "note": "最低点应贴地（脚底/轮底）",
       "required": true
     },
     {
@@ -71,14 +71,14 @@
         0.05,
         0.5
       ],
-      "note": "资产自身中位亮度",
+      "note": "资产中位亮度",
       "required": true
     },
     {
       "name": "clip95",
       "ok": true,
       "value": 0.0,
-      "expected": "<= 0.05",
+      "expected": "<= 0.02",
       "note": "过曝像素占比",
       "required": true
     },
@@ -101,7 +101,7 @@
         0.7,
         1.9
       ],
-      "note": "R/B 中位比；夜市暖色允许 0.7–1.9",
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
       "required": false
     }
   ],

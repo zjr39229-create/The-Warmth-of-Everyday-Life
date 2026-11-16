@@ -167,32 +167,16 @@
       "bin": "./data/prop_vehicle.bin",
       "space": "local",
       "at": [
-        12.0,
-        1.4782,
-        -2.2
+        -2.0,
+        1.6196,
+        -4.0
       ],
-      "yaw": 0.0,
+      "yaw": -156.8,
       "dotPx": 12,
       "dotRatio": 1.35,
       "visible": false,
-      "note": "后街车辆：低模点云剪影，运行时沿后街平移（15–25s 一辆）",
+      "note": "后街车辆：低模点云剪影，在玩家背后斜带 A(-2,-4)→B(5,-7) 驶过（左后→右后）。yaw 由行驶方向反解：yaw=atan2(dz,-dx)（模型长轴在局部 +X，映射到 UP×f）。车底贴地 y 由 h(p)=p·UP+1.1194034=0 反解。",
       "role": "vehicle"
-    },
-    {
-      "id": "ROAD",
-      "bin": "./data/prop_road.bin",
-      "space": "local",
-      "at": [
-        5.0,
-        1.4362,
-        -2.2
-      ],
-      "yaw": 0.0,
-      "dotPx": 9,
-      "dotRatio": 1.35,
-      "drift": 0,
-      "note": "背街车道（A 方案）：深色路面+路缘",
-      "role": "road"
     },
     {
       "id": "npc_boss",
@@ -281,15 +265,15 @@
       "id": "npc_phone_01",
       "space": "local",
       "at": [
-        2.81,
-        0.8146,
-        2.63
+        2.99,
+        0.8392,
+        2.444
       ],
       "yaw": 40.0,
       "dotPx": 9,
       "darken": 0.82,
       "role": "npc",
-      "note": "玩手机顾客：坐 S02_A 米凳，phone 12 帧（含手机）。yaw 40 侧对玩家，能看到低头持机。",
+      "note": "坐 S02_A 米凳；臀部对齐凳心，脚底 = 凳心 + f×0.28。yaw 40（转身以臀部为圆心）。",
       "clips": {
         "phone": {
           "frameSec": 0.25,
@@ -331,15 +315,15 @@
       "id": "npc_sit_01",
       "space": "local",
       "at": [
-        5.4,
-        1.1208,
-        0.33
+        5.472,
+        1.1313,
+        0.25
       ],
       "yaw": 15.0,
       "dotPx": 9,
       "darken": 0.82,
       "role": "npc",
-      "note": "邻座顾客：坐 S02_C 米凳，sit 12 帧。脚底后移 5 cm（更靠凳子中心），yaw 15 稍面向餐馆。",
+      "note": "坐 S02_C 米凳；臀部对齐凳心，脚底 = 凳心 + f×0.28。yaw 15（转身以臀部为圆心）。",
       "clips": {
         "sit": {
           "frameSec": 0.25,

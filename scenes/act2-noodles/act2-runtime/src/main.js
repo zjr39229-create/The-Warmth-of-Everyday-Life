@@ -558,12 +558,15 @@ async function boot() {
   }
 
   // F：后街车辆（15–25s 一辆，偶尔驶过；头尾灯是夜景唯一强光点）
+  // 路径在玩家**背后**的斜带里：A(-2,-4) → B(5,-7)，长 7.63 m，左后→右后。
+  // 两个 y 都由 h(p)=p·UP+1.1194034=0 反解（世界 Y 向下、地面是斜面，固定 y 会浮/穿）。
+  // 车头朝向不在这里：由 props.json 的 VEH.yaw 决定（-156.8° = atan2(dz,-dx)）。
   const vehRec = layout.getRec('VEH');
   if (vehRec) {
     vehicle = new Vehicle(vehRec, {
-      from: new THREE.Vector3(12.0, 1.4782, -2.2),
-      to: new THREE.Vector3(-2.0, 1.3942, -2.2),
-      dur: 6.0,
+      from: new THREE.Vector3(-2.0, 1.6196, -4.0),
+      to: new THREE.Vector3(5.0, 2.0417, -7.0),
+      dur: 3.0,
       forceNow: QS.has('vehicleNow'),
     });
     stage.add(vehicle.pts, 'prop');

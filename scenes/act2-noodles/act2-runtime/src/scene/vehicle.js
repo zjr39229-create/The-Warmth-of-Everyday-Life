@@ -114,8 +114,11 @@ export class Vehicle {
     u.y += Math.sin(Math.PI * e) * 0.01;
     this.shadow.material.uniforms.uOrigin.value.copy(u);
     this.reflection.material.uniforms.uOrigin.value.copy(u);
-    // 声像平移：车 x 12 → −2 映射 pan −0.8 → +0.8（右侧为正）
-    const nx = Math.min(1, Math.max(0, (12.0 - u.x) / 14.0));
+    // 声像平移：把当前车心投影到路径 from→to，t∈[0,1] 映射 pan −0.8 → +0.8（右为正）。
+    // 不要写死 12/14：路径由 main.js 给，这里只做投影，换路线不用改这行。
+    const dx = this.to.x - this.from.x, dz = this.to.z - this.from.z;
+    const l2 = dx * dx + dz * dz || 1;
+    const nx = Math.min(1, Math.max(0, ((u.x - this.from.x) * dx + (u.z - this.from.z) * dz) / l2));
     this._pan = -0.8 + 1.6 * nx;
     window.__carPan = this._pan;   // 调试/采样
     try {
