@@ -164,7 +164,7 @@ def resolve_role(entry, prop, cut):
     return role
 
 
-def bake_one(iid, entry, prop, cfg, tmp_dir, apply, force):
+def bake_one(iid, entry, prop, cfg, tmp_dir, apply, force, prefix=""):
     at = ",".join(str(x) for x in prop["at"])
     yaw = float(prop.get("yaw", 0.0))
     spacing = float(entry["spacing"])
@@ -209,7 +209,7 @@ def bake_one(iid, entry, prop, cfg, tmp_dir, apply, force):
         else:
             obj = resolve(entry["obj"])
 
-        name = iid if len(frames) == 1 else f"{iid}_f{fi:02d}"
+        name = iid if len(frames) == 1 else f"{iid}_{prefix}f{fi:02d}"
         bin_path = tmp_dir / f"{name}.bin"
         cmd = [sys.executable, str(HERE / "bake_local_lit.py"),
                "--obj", str(obj), "--at", at, "--yaw", str(yaw),
@@ -264,6 +264,9 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--apply", action="store_true", help="通过的 bin 写入 data/npc/")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--clip", default=None, help="覆盖 entry.clip（烘同一资产的另一条动画）")
+    ap.add_argument("--frames", default=None, help="逗号分隔的采样时间，覆盖 entry.frames")
+    ap.add_argument("--prefix", default="", help="多帧输出名前缀：--prefix lu -> npc_boss_lu00.bin")
     a = ap.parse_args()
 
     cfg_path = Path(a.config)
@@ -282,6 +285,10 @@ def main():
             print(f"  SKIP {iid}: props.json 里没有这个实例")
             continue
         entry = {**defaults, **raw}
+        if a.clip:
+            entry["clip"] = a.clip
+        if a.frames:
+            entry["frames"] = [float(x) for x in a.frames.split(",") if x.strip() != ""]
         rows.append((iid, entry, props[iid]))
 
     if a.list:
@@ -297,7 +304,7 @@ def main():
 
     bad = []
     for iid, e, p in rows:
-        res = bake_one(iid, e, p, cfg, tmp_dir, a.apply, a.force)
+        res = bake_one(iid, e, p, cfg, tmp_dir, a.apply, a.force, a.prefix)
         for r in res:
             if not r["ok"]:
                 bad.append(r["name"])

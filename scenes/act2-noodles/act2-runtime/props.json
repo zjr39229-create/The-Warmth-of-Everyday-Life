@@ -206,11 +206,11 @@
       "dotPx": 9,
       "role": "npc",
       "lintRole": "npc_upper",
-      "note": "老板：灶台后，clip=cook 循环（boss_v002.glb）。lintRole=npc_upper 因为下半身被柜台切掉（cutBelow 1.12）。",
+      "note": "老板：灶台后。cook 24 帧 @0.125s 循环 + look_up 12 帧 @0.125s 单次（播完回 cook）。lintRole=npc_upper（cutBelow 1.12）。",
       "clips": {
         "cook": {
-          "_note": "12 帧 @0.25 s = 3 s 循环；两帧差约 4,278 px（场景静止基线 ~550 px）",
-          "frameSec": 0.25,
+          "_note": "24 帧 @0.125 s = 3 s 循环（原 12 帧 @0.25 s，2026-11-16 加密度）",
+          "frameSec": 0.125,
           "loop": true,
           "bins": [
             "./data/npc/npc_boss_f00.bin",
@@ -224,7 +224,39 @@
             "./data/npc/npc_boss_f08.bin",
             "./data/npc/npc_boss_f09.bin",
             "./data/npc/npc_boss_f10.bin",
-            "./data/npc/npc_boss_f11.bin"
+            "./data/npc/npc_boss_f11.bin",
+            "./data/npc/npc_boss_f12.bin",
+            "./data/npc/npc_boss_f13.bin",
+            "./data/npc/npc_boss_f14.bin",
+            "./data/npc/npc_boss_f15.bin",
+            "./data/npc/npc_boss_f16.bin",
+            "./data/npc/npc_boss_f17.bin",
+            "./data/npc/npc_boss_f18.bin",
+            "./data/npc/npc_boss_f19.bin",
+            "./data/npc/npc_boss_f20.bin",
+            "./data/npc/npc_boss_f21.bin",
+            "./data/npc/npc_boss_f22.bin",
+            "./data/npc/npc_boss_f23.bin"
+          ]
+        },
+        "look_up": {
+          "_note": "12 帧 @0.125 s = 1.5 s，单次；播完按 onEnd 自动回 cook（切回有 0.12 s 交叉）",
+          "frameSec": 0.125,
+          "loop": false,
+          "onEnd": "cook",
+          "bins": [
+            "./data/npc/npc_boss_lu00.bin",
+            "./data/npc/npc_boss_lu01.bin",
+            "./data/npc/npc_boss_lu02.bin",
+            "./data/npc/npc_boss_lu03.bin",
+            "./data/npc/npc_boss_lu04.bin",
+            "./data/npc/npc_boss_lu05.bin",
+            "./data/npc/npc_boss_lu06.bin",
+            "./data/npc/npc_boss_lu07.bin",
+            "./data/npc/npc_boss_lu08.bin",
+            "./data/npc/npc_boss_lu09.bin",
+            "./data/npc/npc_boss_lu10.bin",
+            "./data/npc/npc_boss_lu11.bin"
           ]
         }
       }

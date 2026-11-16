@@ -681,6 +681,21 @@ async function boot() {
   if (QS.has('sens')) CONFIG.look.sens = +QS.get('sens');   // 鼠标灵敏度，调手感用
   if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
   // ?gaze=1 直接跳到结尾（跳过三口），用来单独验证推镜与白屏
+  // ?clip=npc_boss:look_up —— 调试：boot 后播一次指定 clip。
+  // 单次 clip（loop:false）播完会按 props.json 的 onEnd 自动切回；用于验证动作与过渡。
+  if (QS.has('clip')) {
+    const [cid, cname] = QS.get('clip').split(':');
+    setTimeout(() => {
+      // ?clipFast=1：把该 clip 的帧间隔压到 0.01 s。headless 的 rAF 次数很少，
+      // 这是唯一能在截图预算内跑完一条单次 clip、验证 clip:end / onEnd 的手段。
+      if (QS.has('clipFast')) {
+        const rec = layout.getRec(cid);
+        if (rec && rec.clips && rec.clips[cname]) rec.clips[cname].frameSec = 0.01;
+      }
+      layout.playClip(cid, cname, { restart: true });
+    }, 500);
+  }
+
   if (QS.has('gaze')) {
     setTimeout(() => {
       state.bites = CONFIG.eat.bites;

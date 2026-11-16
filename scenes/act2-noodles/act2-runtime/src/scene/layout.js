@@ -185,6 +185,8 @@ export class Layout {
     this.emit = typeof emit === 'function' ? emit : () => {};
     this.schemaVersion = 1;
     this.clarity = 1;
+    // 切 clip 时的交叉时长（秒）。0 = 硬切。只影响 clip 之间，不影响帧间。
+    this.transitionSec = 0.12;
     // ?hide= 的名单。必须集中记在这里：applyClarity() 会按剧情通道重算每个
     // 物件的 visible，更新帧也会按帧号重算，任何"直接改 pts.visible"的隐藏
     // 都会被它们覆盖掉（2026-11-16 调试时踩过：hide 掉的物件又亮了）。
@@ -274,7 +276,10 @@ export class Layout {
   }
 
   /** 逐帧推进所有多帧物件；同时负责它们的可见性（applyClarity 不再碰它们）。
-   *  loop=false 的 clip 播到末帧停住，并 emit('clip:end', {id, clip}) 一次。
+   *  loop=false 的 clip 播到末帧停住，emit('clip:end')；若 clip.onEnd 给了 clip 名，
+   *  下一帧自动切回去（单次动作 → 回循环）。
+   *  切 clip 时做一次短交叉：旧帧逐点淡出、新帧逐点淡入（复用 uFade 的逐点丢弃，
+   *  不引入半透明混合，所以不会破坏"不透明点云 + 写深度"的渲染约定）。
    *  时间用 wall clock（nowMs）而不是 dt 累加，所以切 clip / 挂起后不会漂。
    */
   updateFrames(nowMs) {
@@ -282,6 +287,23 @@ export class Layout {
     const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
       if (!it.clips) continue;                       // 只有 owner 带 clips
+
+      // onEnd：上一帧播完的单次 clip，在这里切回去（延后一帧，避免同一迭代里改 activeClip）
+      if (it._pendingEnd) {
+        const next = it._pendingEnd;
+        it._pendingEnd = null;
+        this.playClip(it.pr.id, next, { restart: true });
+      }
+
+      // clip 切换检测 → 启动一次短交叉
+      if (it._lastClip !== it.activeClip) {
+        const prev = it._lastClip ? it.clips[it._lastClip] : null;
+        it.transition = (prev && this.transitionSec > 0)
+          ? { from: prev, fromIdx: prev.idx, t0: now, dur: this.transitionSec }
+          : null;
+        it._lastClip = it.activeClip;
+      }
+
       const clip = it.clips[it.activeClip];
       if (!clip || !clip.frames.length) continue;
       const n = clip.frames.length;
@@ -303,6 +325,7 @@ export class Layout {
             if (clip.idx === n - 1 && !clip.done) {
               clip.done = true;
               this.emit('clip:end', { id: it.pr.id, clip: clip.name });
+              if (clip.onEnd) it._pendingEnd = clip.onEnd;
             }
           }
         }
@@ -314,10 +337,32 @@ export class Layout {
         !this.hidden.has(it.pr.id) &&
         this.clarity + 1e-6 >= th;
 
+      // 当前 clip 只点亮当前帧
       for (let i = 0; i < n; i++) clip.frames[i].pts.visible = ownerVisible && (i === clip.idx);
+      // 其它 clip 全关（过渡中的旧 clip 除外）
       for (const [name, c] of Object.entries(it.clips)) {
         if (name === it.activeClip) continue;
+        if (it.transition && it.transition.from.name === name) continue;
         for (const f of c.frames) f.pts.visible = false;
+      }
+
+      // 过渡：旧帧 fade 1→0、新帧 0→1
+      if (it.transition) {
+        const k = it.transition.dur > 0 ? Math.min(1, (now - it.transition.t0) / it.transition.dur) : 1;
+        const oldFrame = it.transition.from.frames[it.transition.fromIdx];
+        const newFrame = clip.frames[clip.idx];
+        if (oldFrame && oldFrame !== newFrame) {
+          oldFrame.pts.visible = ownerVisible;
+          oldFrame.pts.userData.fade = 1 - k;
+        }
+        newFrame.pts.userData.fade = k;
+        if (k >= 1) {
+          if (oldFrame) { oldFrame.pts.visible = false; oldFrame.pts.userData.fade = 1; }
+          newFrame.pts.userData.fade = 1;
+          it.transition = null;
+        }
+      } else {
+        clip.frames[clip.idx].pts.userData.fade = 1;
       }
     }
   }

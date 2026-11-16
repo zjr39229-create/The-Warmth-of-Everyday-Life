@@ -1,7 +1,7 @@
 {
   "kind": "act2-asset-lint",
   "asset": "npc_boss",
-  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\npc\\npc_boss_f00.bin",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\npc\\npc_boss_lu06.bin",
   "role": "npc_upper",
   "space": "local",
   "at": [
@@ -15,33 +15,33 @@
     "hash": "c818b232c8b2e3279ec66240c567fff53e3572c10825a6677e79ad776062c872"
   },
   "metrics": {
-    "points": 3574,
-    "height": 0.5024,
-    "foot": 1.1352,
-    "p16": 0.1231,
-    "p50": 0.3809,
-    "p84": 0.6189,
+    "points": 3632,
+    "height": 0.517,
+    "foot": 1.1351,
+    "p16": 0.1307,
+    "p50": 0.3891,
+    "p84": 0.6235,
     "p90": 0.651,
     "clip95": 0.0,
     "clip99": 0.0,
-    "rb": 1.3665,
+    "rb": 1.3659,
     "median_size_m": 0.0182,
     "coverage": null,
     "neighbors": {
-      "n": 53159,
-      "p50": 0.3512282352941176,
-      "p16": 0.157035137254902,
-      "p84": 0.6293189960784313,
-      "emissive_frac": 0.015616296296296297
+      "n": 52847,
+      "p50": 0.3479741176470588,
+      "p16": 0.15511843137254902,
+      "p84": 0.6263597803921569,
+      "emissive_frac": 0.015494074074074073
     },
-    "ratio": 1.084
+    "ratio": 1.118
   },
   "obj": null,
   "checks": [
     {
       "name": "points",
       "ok": true,
-      "value": 3574,
+      "value": 3632,
       "expected": ">=100",
       "note": "点数太少，可能采样失败",
       "required": true
@@ -49,7 +49,7 @@
     {
       "name": "height",
       "ok": true,
-      "value": 0.5024,
+      "value": 0.517,
       "expected": [
         0.25,
         1.95
@@ -60,7 +60,7 @@
     {
       "name": "p50",
       "ok": true,
-      "value": 0.3809,
+      "value": 0.3891,
       "expected": [
         0.1,
         0.78
@@ -79,12 +79,12 @@
     {
       "name": "local-ratio",
       "ok": true,
-      "value": 1.084,
+      "value": 1.118,
       "expected": [
         0.55,
         1.45
       ],
-      "note": "资产 p50 / 邻居 p50；邻居 n=53159",
+      "note": "资产 p50 / 邻居 p50；邻居 n=52847",
       "required": true
     },
     {
