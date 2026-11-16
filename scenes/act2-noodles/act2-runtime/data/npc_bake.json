@@ -17,9 +17,24 @@
   },
   "instances": {
     "npc_sit_01": {
-      "obj": "../act2-assets/npc/obj/npc_sit.obj",
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_shirt_v001\\human_shirt_v001.glb",
+      "clip": "sit",
+      "frames": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
       "spacing": 0.014,
-      "_note": "3.25 m；邻桌坐客，局部环境 L00≈0.39"
+      "_note": "S02 米凳坐姿（凳面 0.30 m）。human_shirt_v001（写实变体 B），12 帧 sit @0.25 s"
     },
     "npc_sit_02": {
       "obj": "../act2-assets/npc/obj/npc_sit.obj",
@@ -27,9 +42,30 @@
       "_note": "3.55 m；与 sit_01 对坐，L00≈0.23"
     },
     "npc_phone_01": {
-      "obj": "../act2-assets/npc/obj/npc_phone.obj",
-      "spacing": 0.016,
-      "_note": "3.75 m；坐凳玩手机，L00≈0.25"
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_shirt_v001\\human_shirt_v001.glb",
+      "clip": "phone",
+      "frames": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0,
+        2.25,
+        2.5,
+        2.75
+      ],
+      "spacing": 0.014,
+      "attach": [
+        {
+          "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_shirt_v001\\prop_phone.glb",
+          "_note": "108 tris，100% 绑 Hand.R，同骨架同 clip 同原点 → 与人物一起蒙皮后并进同一个 bin"
+        }
+      ],
+      "_note": "S02 米凳低头看手机。human_shirt_v001（写实变体 B），12 帧 phone @0.25 s，含 prop_phone"
     },
     "npc_stand_01": {
       "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_tee_v001\\human_tee_v001.glb",
