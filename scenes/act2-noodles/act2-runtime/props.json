@@ -65,51 +65,6 @@
       "role": "flat"
     },
     {
-      "id": "npc_sit_01",
-      "bin": "./data/npc/npc_sit_01.bin",
-      "space": "local",
-      "at": [
-        3.712,
-        0.858,
-        2.326
-      ],
-      "yaw": 150.0,
-      "dotPx": 9,
-      "note": "邻桌①，与 sit_02 对坐（docs/npc-placements.json）",
-      "darken": 0.82,
-      "role": "npc"
-    },
-    {
-      "id": "npc_sit_02",
-      "bin": "./data/npc/npc_sit_02.bin",
-      "space": "local",
-      "at": [
-        6.128,
-        1.214,
-        -0.382
-      ],
-      "yaw": 235.0,
-      "dotPx": 9,
-      "note": "邻桌①对坐",
-      "darken": 0.82,
-      "role": "npc"
-    },
-    {
-      "id": "npc_phone_01",
-      "bin": "./data/npc/npc_phone_01.bin",
-      "space": "local",
-      "at": [
-        6.333,
-        1.221,
-        -0.425
-      ],
-      "yaw": 300.0,
-      "dotPx": 9,
-      "note": "坐凳玩手机，无桌（朝背街一侧）",
-      "darken": 0.82,
-      "role": "npc"
-    },
-    {
       "id": "npc_stand_01",
       "space": "local",
       "at": [
@@ -175,36 +130,6 @@
         }
       },
       "lintRole": "npc_street"
-    },
-    {
-      "id": "npc_stand_02",
-      "bin": "./data/npc/npc_stand_02.bin",
-      "space": "local",
-      "at": [
-        4.5,
-        0.463,
-        5.5
-      ],
-      "yaw": 160.0,
-      "dotPx": 9,
-      "note": "远处摊位旁背景人影（Lead 批次 3）",
-      "darken": 0.82,
-      "role": "npc"
-    },
-    {
-      "id": "npc_walk_02",
-      "bin": "./data/npc/npc_walk_02.bin",
-      "space": "local",
-      "at": [
-        5.0,
-        0.705,
-        3.6
-      ],
-      "yaw": 20.0,
-      "dotPx": 9,
-      "note": "远处街上走（A/B 0.5s）",
-      "darken": 0.82,
-      "role": "npc_street"
     },
     {
       "id": "TISSUE",
