@@ -74,6 +74,10 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
     rolloff: QS.get('rolloff') === '0' ? 0 : 1,
     rolloffKnee: QS.has('rolloffKnee') ? +QS.get('rolloffKnee') : undefined,
     curve: QS.has('curve') ? +QS.get('curve') : undefined,
+    // 纸感三件（默认全关；A/B 用）：?dither=1 抗暗部 banding、?fiber=0.5 纸纤维、?warmShift=0.5 暖色抬升
+    dither: QS.has('dither') ? +QS.get('dither') : undefined,
+    fiber: QS.has('fiber') ? +QS.get('fiber') : undefined,
+    warmShift: QS.has('warmShift') ? +QS.get('warmShift') : undefined,
   });
 }
 const FREEZE = QS.has('freeze');

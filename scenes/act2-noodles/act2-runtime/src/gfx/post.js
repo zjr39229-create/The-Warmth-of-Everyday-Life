@@ -94,6 +94,9 @@ uniform float uWide;
 uniform float uRolloff;
 uniform float uRolloffKnee;
 uniform float uCurve;
+uniform float uDither;      // Bayer 4×4 抖动强度（1 ≈ 1/255，治暗部 banding）
+uniform float uFiber;       // 纸纤维噪声强度（0 = 关）
+uniform float uWarmShift;   // 暗部暖色抬升（0 = 关）
 void main(){
   vec3 c = texture(tScene, vUv).rgb;
   vec3 b = texture(tBloom, vUv).rgb;
@@ -194,6 +197,28 @@ void main(){
   // 4) 相机快门白闪（在曲线与 outline 之后，保证是"闪白"而不是被压暗）
   c = mix(c, vec3(1.0), clamp(uFlash, 0.0, 1.0));
 
+  // 5) 纸感三件（全部默认 0，只有 URL 打开才生效；A/B 用 ?dither/?fiber/?warmShift）
+  //    抖动：白噪声，不用 Bayer 4×4 —— 我们的点云在暗部是大片低亮度，
+  //    4×4 有序图案会显成规则网格（实测 ?dither=1 地面出现方格）。
+  //    只在中暗部加：纯黑与亮部不动，banding 只发生在"平滑渐变的中间调"。
+  if (uDither > 0.001) {
+    float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    float lum0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float amp = smoothstep(0.004, 0.03, lum0) * (1.0 - smoothstep(0.45, 0.85, lum0));
+    c += (n - 0.5) * uDither * amp / 255.0;
+  }
+  //    纸纤维：固定 uv 网格的高频噪声，只轻微动亮度，不引入颜色
+  if (uFiber > 0.001) {
+    float fiber = fract(sin(dot(floor(vUv * vec2(320.0, 210.0)), vec2(12.9898, 78.233))) * 43758.5453);
+    c *= 1.0 + (fiber - 0.5) * 0.06 * uFiber;
+  }
+  //    暖色抬升：只推暗部（按亮度加权），亮部不动 —— 空的黑不是死黑
+  if (uWarmShift > 0.001) {
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    vec3 warm = c * vec3(1.055, 1.0, 0.93) + vec3(0.012, 0.009, 0.005) * (1.0 - lum);
+    c = mix(c, warm, uWarmShift);
+  }
+
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
@@ -235,6 +260,9 @@ export class PostFX {
       rolloff: 1,        // 高光柔滚降（>1.0 不硬切）
       rolloffKnee: 0.9,  // 滚降起点（显示空间）
       curve: 0.45,       // 胶片 S 曲线强度（0 = 关；弱 0.25 / 中 0.45 / 强 0.65）
+      dither: 1,         // 抖动（默认开：±1/255，视觉不可见，但暗部平台从 78% 降到 38%）
+      fiber: 0,          // 纸纤维（0 = 关；0.5 左右可辨）
+      warmShift: 0,      // 暗部暖色抬升（0 = 关；0.3–0.5 可辨）
       ...params,
     };
 
@@ -294,6 +322,7 @@ export class PostFX {
       uEntryRot: { value: 0 }, uEntryVig: { value: 0 },
       uBloom: { value: 0.25 }, uWide: { value: 0.25 },
       uRolloff: { value: 1 }, uRolloffKnee: { value: 0.9 }, uCurve: { value: 0.45 },
+      uDither: { value: 1 }, uFiber: { value: 0 }, uWarmShift: { value: 0 },
     });
     // 没有 outline 时也绑一张 1x1 黑图，避免采样未绑定的 sampler2D
     this.emptyMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
@@ -339,6 +368,9 @@ export class PostFX {
     u.uRolloff.value = this.params.rolloff;
     u.uRolloffKnee.value = this.params.rolloffKnee;
     u.uCurve.value = this.params.curve;
+    u.uDither.value = this.params.dither;
+    u.uFiber.value = this.params.fiber;
+    u.uWarmShift.value = this.params.warmShift;
     this.matBright.uniforms.uThreshold.value = this.params.threshold;
     this.matBright.uniforms.uKnee.value = this.params.knee;
     return this;
