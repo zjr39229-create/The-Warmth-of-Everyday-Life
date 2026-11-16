@@ -57,29 +57,8 @@ void main(){
 export const POINT_FRAG = /* glsl */`
 precision highp float;
 in vec4 vCol;
-uniform float uDesat;   // 1 = 亮部去色（治过曝白面的黄/蓝色偏），0 = 关（?desat=0）
 out vec4 o;
-void main(){
-  if (vCol.a < 0.5) discard;
-  vec3 c = vCol.rgb;
-  // 只处理「很亮 + 低饱和」的点：爆白柜台/灯箱的色偏会被拉成中性白；
-  // 暖黄招牌饱和度更高（sat>0.30），smoothstep 直接为 0，颜色不动。
-  float mx = max(c.r, max(c.g, c.b));
-  float mn = min(c.r, min(c.g, c.b));
-  float sat = mx - mn;
-  float k = smoothstep(0.90, 1.00, mx) * (1.0 - smoothstep(0.10, 0.30, sat)) * uDesat;
-  c = mix(c, vec3(min(mx, 1.0)), k);
-  o = vec4(c, 1.0);
-}`;
-
-// ?desat=0 关掉亮部去色（A/B 出图用）；默认 1
-const DESAT = (() => {
-  if (typeof location === 'undefined') return 1;
-  const q = new URLSearchParams(location.search);
-  if (!q.has('desat')) return 1;
-  const v = +q.get('desat');
-  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
-})();
+void main(){ if (vCol.a < 0.5) discard; o = vec4(vCol.rgb, 1.0); }`;
 
 export function makePointMaterial() {
   return new THREE.RawShaderMaterial({
@@ -96,7 +75,6 @@ export function makePointMaterial() {
       uSizeMul: { value: 1.1 }, uDpr: { value: 1 }, uDotPx: { value: 9 }, uDotRatio: { value: 0 },
       uTime: { value: 0 }, uDrift: { value: 1 }, uFog: { value: 0.1 },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
-      uDesat: { value: DESAT },   // 亮部去色（?desat=0 关）
     },
     depthTest: true, depthWrite: true, blending: THREE.NoBlending, transparent: false,
   });
