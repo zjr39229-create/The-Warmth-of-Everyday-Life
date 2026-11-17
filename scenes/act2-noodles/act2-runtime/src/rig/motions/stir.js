@@ -56,6 +56,7 @@ export class StirMotion {
     this.name = 'stir';
     this._t = 0;
     this._forced = 0;      // 强制抬头剩余秒数
+    this._dur = this.p.lookUpDur;   // 当前这次抬头的总时长（_forced 从它往下减）
     this._nextLook = this.p.lookUpEvery * 0.6;
   }
 
@@ -78,9 +79,19 @@ export class StirMotion {
     }
   }
 
-  /** 情节里让他抬头：调一次就抬一次（dur 省略用 lookUpDur）。 */
+  /** 情节里让他抬头：调一次就抬一次（dur 省略用 lookUpDur）。
+   *  已经在抬的时候再调：**保持已经抬起的进度不变**，只把剩余时间拉长，
+   *  不会"先放下再重新抬"（那是之前 `_forced` 被直接覆盖 + `_dur` 没跟着改的 bug）。 */
   forceLookUp(dur) {
-    this._forced = Math.max(this._forced, dur ?? this.p.lookUpDur);
+    const d = Math.max(0.4, dur ?? this.p.lookUpDur);
+    if (this._forced > 0) {
+      const elapsed = Math.max(0, this._dur - this._forced);   // 已经抬了多久
+      this._dur = Math.max(d, elapsed + 0.4);
+      this._forced = this._dur - elapsed;                      // 剩余 = 新总时长 − 已抬
+    } else {
+      this._dur = d;
+      this._forced = d;
+    }
     return this;
   }
 
@@ -135,13 +146,15 @@ export class StirMotion {
 
     // ④ 抬头：偶发（定时）+ 强制（事件），合成一条 0..1 的曲线叠在脖子上
     if (this._forced > 0) this._forced = Math.max(0, this._forced - dt);
+    // 定时触发只在"没在抬"时生效：否则会把 _dur 压回 lookUpDur，
+    // 而 _forced 还停在更长的一次强制抬头上，elapsed 变负 → 头会突然放下。
     if (t >= this._nextLook) {
-      this._forced = Math.max(this._forced, p.lookUpDur);
+      if (this._forced <= 0) { this._dur = p.lookUpDur; this._forced = p.lookUpDur; }
       this._nextLook = t + p.lookUpEvery;
     }
     const ease = Math.max(0.15, p.lookUpEase);
-    // 已抬起多久 = 总时长 − 剩余；两端各用 ease 做淡入淡出，中间保持
-    const elapsed = p.lookUpDur - this._forced;
+    // 已抬起多久 = 本次总时长 − 剩余；两端各用 ease 做淡入淡出，中间保持
+    const elapsed = this._dur - this._forced;
     const amt = this._forced > 0
       ? Math.max(0, Math.min(1, Math.min(elapsed, this._forced) / ease))
       : 0;

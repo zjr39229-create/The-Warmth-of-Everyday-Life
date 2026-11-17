@@ -148,24 +148,51 @@ story: {
 
 ---
 
-## 7. 加一个 NPC 资产（需要重烘）
+## 7. 加一个 NPC（程序化角色 / rig）
+
+> 2026-11-17 起，NPC 不再用「烘 N 帧 → 运行时切帧」，而是**一份静态点云 + 骨架 + 运行时动作**。
+> 帧烘入口 `bake_npc.py` 对 props 里带 `rig` 的实例会**自动 SKIP**（见 `tools/bake_npc.py` 的 main）。
 
 1. 把 GLB 放进 `scenes/act2-noodles/act2-assets/m1_npc_vehicle/npc/<variant>/`
-2. `data/npc_bake.json` 加一条：
+2. **先在 `props.json` 加一条**（`bake_rig.py --id` 要读它的 `at/yaw`）：
 
 ```json
-"npc_stand_02": {
-  "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_vest_v001\\human_vest_v001.glb",
-  "clip": "idle",
-  "frames": [0.0, 0.25, "…"],
-  "spacing": 0.026
+{
+  "id": "npc_stand_02",
+  "space": "local",
+  "at": [4.5, 0.463, 5.5],
+  "yaw": 160.0,
+  "dotPx": 9,
+  "role": "npc",
+  "rig": "./data/rig/npc_stand_02.rig.json",
+  "bin": "./data/rig/npc_stand_02.bin",
+  "skin": "./data/rig/npc_stand_02.skin.bin",
+  "motion": { "name": "walk", "params": { "stride": 0.62, "speed": 0.62 } }
 }
 ```
 
-3. `python tools/bake_npc.py --only npc_stand_02 --apply`
-4. `props.json` 对应条目的 `clips` 指向新 bin
+3. 烘三件：
 
-> **不要**手改 `data/npc/*.bin`。所有 bin 必须由 `bake_npc.py` 产出，否则 `asset_lint` 对不上。
+```powershell
+python tools/bake_rig.py --id npc_stand_02 `
+  --glb ../act2-assets/m1_npc_vehicle/npc/human_vest_v001/human_vest_v001.glb `
+  --out data/rig/npc_stand_02.bin `
+  --skin-out data/rig/npc_stand_02.skin.bin `
+  --rig-out data/rig/npc_stand_02.rig.json
+```
+
+4. 调参：`?rig=debug` 打开调参台（滑条实时改 motion.params，复制 JSON 贴回 `props.json`）
+
+### 现有 motion
+
+| name | 适用 | 关键参数 |
+|---|---|---|
+| `walk` | 街上走（要 `path`） | `stride/speed/duty/stepH/pocket` |
+| `sit` | 坐凳子（`variant: phone \| eat`） | `seatH/hipBack/handFwd/handUp` |
+| `stir` | 老板搅锅 + 抬头 | `radius/hz/handRise/tipR/lookUpEvery` |
+
+> **不要**手改 `data/rig/*.bin`。三件必须由 `bake_rig.py` 一起产出，否则关节索引/权重对不上。
+> 旧帧动画（`clips` + `bake_npc.py`）仍然有效，但现在没有 NPC 用它；若将来给非 NPC 做多帧特效再回来。
 
 ### 改完资产记得动 `assetVersion`
 

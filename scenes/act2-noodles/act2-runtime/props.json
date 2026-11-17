@@ -1,5 +1,7 @@
 {
   "schemaVersion": 2,
+  "assetVersion": "2026-11-17a",
+  "_comment": "assetVersion 是缓存键的第二段（version = props 内容哈希 + assetVersion）。重烘了同名 bin（路径没变、内容变了）以后必须改它，否则 Cache API 会一直发旧文件。改这里等于「强制所有客户端重新下载」。",
   "assetVersion": "2026-11-17d",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",

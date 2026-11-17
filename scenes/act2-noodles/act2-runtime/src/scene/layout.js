@@ -394,12 +394,12 @@ export class Layout {
    *  不引入半透明混合，所以不会破坏"不透明点云 + 写深度"的渲染约定）。
    *  时间用 wall clock（nowMs）而不是 dt 累加，所以切 clip / 挂起后不会漂。
    */
-  updateFrames(nowMs) {
+  updateFrames(nowMs, frozen = false) {
     const now = nowMs / 1000;
     const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
       if (it.isRig) {                                // 蒙皮 NPC：姿势由 motion 决定
-        it.instance.update(nowMs);
+        it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
         it.pts.userData.fade = it.instance.fade;
         continue;

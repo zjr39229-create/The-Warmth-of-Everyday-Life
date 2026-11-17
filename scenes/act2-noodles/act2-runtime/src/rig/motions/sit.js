@@ -87,7 +87,9 @@ export class SitMotion {
 
   apply(sk, inst, dt) {
     const p = this.p;
-    inst.time = (inst.time || 0) + dt;
+    // `inst.time` 由 RigInstance.update 统一累加（每个实例一份时钟）。
+    // 这里**只读**：2026-11-17 这里曾经自己再 += dt 一次，和 instance 的累加叠成 2 倍速，
+    // 吃面周期 3.6 s 实际只跑 1.8 s、呼吸/晃动频率也翻倍。
     const t = inst.time;
     const ph = (t * p.swayHz) % 1;
     const br = (t * p.breathHz) % 1;

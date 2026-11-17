@@ -50,9 +50,12 @@ export class OutlinePass {
   }
 
   _maskFor(pts) {
-    let mp = this.cache.get(pts.uuid);
-    if (mp) return mp;
     const src = pts.material;
+    let mp = this.cache.get(pts.uuid);
+    // 源材质被换过（热重载 rig / 切渲染模式）时，旧 mask 还指着旧的 uniforms 对象，
+    // 继续用就会画出一个"停在旧姿势"的白框。按 srcMat 校验并重建。
+    if (mp && mp.userData.srcMat === src) return mp;
+    if (mp) { this.scene.remove(mp); mp.material.dispose(); this.cache.delete(pts.uuid); }
     const mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: POINT_VERT,
@@ -65,6 +68,7 @@ export class OutlinePass {
     mp = new THREE.Points(pts.geometry, mat);
     mp.frustumCulled = false;
     mp.userData.mask = true;
+    mp.userData.srcMat = src;
     this.cache.set(pts.uuid, mp);
     return mp;
   }

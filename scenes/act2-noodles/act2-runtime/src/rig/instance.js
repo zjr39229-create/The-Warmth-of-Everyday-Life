@@ -78,17 +78,21 @@ export class RigInstance {
     this.origin.copy(this.baseOrigin);
   }
 
-  /** 每帧；nowMs 用与 layout.updateFrames 同一个时钟（wall clock，暂停/切后台都不会漂）。 */
-  update(nowMs) {
+  /** 每帧；nowMs 用与 layout.updateFrames 同一个时钟（wall clock，暂停/切后台都不会漂）。
+   *  frozen=true（?freeze=1）时不推进时间、不推进路径状态机，姿势停在上一帧 ——
+   *  否则出 A/B 对比图时 NPC 还在走/搅锅，"逐像素可比"就不成立。 */
+  update(nowMs, frozen = false) {
     const t = nowMs / 1000;
-    const dt = this.last === undefined ? 0 : Math.min(0.05, Math.max(0, t - this.last));
+    const dt = (frozen || this.last === undefined) ? 0 : Math.min(0.05, Math.max(0, t - this.last));
     this.last = t;
-    this.time += dt;
+    if (!frozen) this.time += dt;
 
     this.sk.reset();
     // 隐身等待期间不要推进相位，否则淡入时人已经走到半路了
-    if (this.motion) this.motion.apply(this.sk, this, this.state === 'wait' ? 0 : dt);
-    this._pathStep(dt);
+    if (this.motion) {
+      this.motion.apply(this.sk, this, (frozen || this.state === 'wait') ? 0 : dt);
+    }
+    this._pathStep(frozen ? 0 : dt);
     this.sk.update();          // FK + 蒙皮矩阵（必须每帧一次，否则摆的姿势不出画面）
 
     // 位移 → 世界：沿这个人的"前方向"推 uOrigin。

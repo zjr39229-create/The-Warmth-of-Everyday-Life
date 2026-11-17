@@ -90,6 +90,9 @@ export class LookController {
     this.swayPitch = 0;
     this.swayWeight = 0;
     this.idleTime = 0;
+    // 连噪声时钟一起归零：否则下次淡入时 noised 已经漂到任意相位，
+    // 从"复位"这一刻开始的晃动不是从 0 起的（视觉上会像被轻轻推了一下）。
+    this.swayTime = 0;
     this.sync();
   }
 

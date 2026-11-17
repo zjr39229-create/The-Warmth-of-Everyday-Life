@@ -284,6 +284,11 @@ def main():
         if iid not in props:
             print(f"  SKIP {iid}: props.json 里没有这个实例")
             continue
+        # 2026-11-17：这 5 个 NPC 已经换成「程序化角色」——props 里用的是 rig + motion，
+        # 帧烘（bake_npc）对它们只会产出没人引用的垃圾 bin。要重出资产请用 bake_rig.py。
+        if props[iid].get("rig"):
+            print(f"  SKIP {iid}: props 用 rig（程序化动作），帧烘不再适用 → tools/bake_rig.py")
+            continue
         entry = {**defaults, **raw}
         if a.clip:
             entry["clip"] = a.clip

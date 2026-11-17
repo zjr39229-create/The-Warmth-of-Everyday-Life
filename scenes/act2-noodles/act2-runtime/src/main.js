@@ -497,8 +497,8 @@ async function boot() {
   }
 
   // 桌面色/阴影都在离线烘焙里（tools/bake_props_lit.py）：
-  //   默认 = 白桌（带桌面纹理 + 碗的接触阴影/AO）；?table=green 绿桌回退；
-  //   ?table=flat 白桌·无纹理版（纹理 A/B 的 before，跟默认只差纹理）。
+  //   默认 = 绿桌（props 的 T01.bin = T01_table_lit.bin，M_TableGreen + despeckle）；
+  //   ?table=green 是同一份 bin 的显式写法（保留兼容）；?table=flat 白桌·无纹理版（A/B before）。
   const tableMode = QS.get('table');
   // ?tableBin=./data/_t01/xxx.bin  通用调试口：任意 bin 当 T01_alt 载入（调桌面用，不动原始 bin）
   const tableBin = QS.get('tableBin');
@@ -508,8 +508,12 @@ async function boot() {
     const bin = tableBin || (tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin');
     await layout.add({ id: 'T01_alt', bin, at: [0, 0, 0], yaw: 0, dotPx: 14, kind: 'prop' });
   }
-  const table = layout.get((tableMode === 'green' || tableMode === 'flat' || tableBin) ? 'T01_alt' : 'T01');
-  if (table) console.log('[table] mode =', tableMode || (tableBin ? 'bin:' + tableBin : 'white(textured)'));
+  const table = layout.getRec((tableMode === 'green' || tableMode === 'flat' || tableBin) ? 'T01_alt' : 'T01');
+  if (table) {
+    // 2026-11-17：默认已从白桌改成绿桌（props 的 T01.bin），日志不能再写死 "white(textured)"，
+    // 直接打实际 bin 路径 —— 排查"桌子颜色不对"时这行是第一现场。
+    console.log('[table] mode =', tableMode || (tableBin ? 'tableBin' : 'default'), '·', table.pr.bin || '(no bin)');
+  }
 
   // 蒸汽几何（A3：两层粒子 + 软粒子/遮挡/散射，材质见 gfx/materials.js 的 STEAM_*）
   //   hot  = 灶口热核：小、快、亮、上升快
@@ -1074,7 +1078,7 @@ function loop(now) {
 
   // 交互（B）：注册表每帧算焦点、驱动白 outline；光球/外壳通过 interact.anchors() 取落点。
   // 走路 NPC：A/B 两帧每 frameSec 交替（同一原点，只切 visible）
-  layout.updateFrames(performance.now());
+  layout.updateFrames(performance.now(), FREEZE);
   if (paperBurst) paperBurst.update(performance.now(), view);
   if (saucerFx) saucerFx.update(performance.now(), view);
   if (vehicle) vehicle.update(performance.now());
