@@ -33,7 +33,7 @@ export class RigInstance {
 
     // 路径循环：走完 → 淡出 → 等一会 → 回起点淡入（用户选的行为）
     this.path = (pr.motion && pr.motion.path) || null;
-    this.state = 'walk';
+    this.state = this.path ? 'walk' : 'idle';   // 没有路径的（坐着 / 站着）不该显示成 walk
     this.fade = 1;
     this.timer = 0;
   }

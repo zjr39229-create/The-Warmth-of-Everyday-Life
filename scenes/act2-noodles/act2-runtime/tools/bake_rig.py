@@ -97,6 +97,50 @@ def write_obj(path, V, F, C):
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 
+def dense_skin(glb, Mn, jidx, nB):
+    """把一个（与主骨架同名、同 T-pose 的）GLB 蒙到中立姿势。
+
+    返回 (V, F, C, vw)：
+      V   中立姿势下的顶点（OBJ 空间，z 上、面朝 −y）
+      F   (m,3) 面索引
+      C   逐顶点颜色（可能 None）
+      vw  (n,nB) 稠密权重，行和 = 1，列号 = 主骨架的骨索引
+
+    为什么按**名字**对齐骨：挂件（手机 / 长勺）是独立 GLB，骨骼节点顺序可能不同，
+    只有名字是可靠的。它的权重 100% 落在 Hand.R 上，所以蒙完之后手机就在手里。
+    """
+    s = gp.Skinned(glb)
+    if not s.skin or s.joints is None or s.weights is None:
+        raise SystemExit(f"{os.path.basename(str(getattr(glb, 'path', '')))} 没有蒙皮，不能当挂件")
+    names = [n.get("name") for n in s.nodes]
+    jn_ = [names[j] for j in s.joint_nodes]
+    Mb = [T4 @ s.globals_at(None, 0)[nid] @ T4i for nid in s.joint_nodes]
+    P0 = T4 @ np.concatenate([s.pos.astype(np.float64), np.ones((len(s.pos), 1))], 1).T
+    P0 = P0[:3].T
+    W = s.weights.astype(np.float64)
+    W = W / np.maximum(W.sum(1, keepdims=True), 1e-9)
+    J = s.joints.astype(np.int64)
+
+    V = np.zeros_like(P0)
+    vw = np.zeros((len(P0), nB), np.float64)
+    for k in range(4):
+        jj, ww = J[:, k], W[:, k]
+        for bi in np.unique(jj):
+            nm = jn_[bi]
+            if nm not in jidx:
+                continue
+            tgt = jidx[nm]
+            sel = (jj == bi) & (ww > 1e-6)
+            if not sel.any():
+                continue
+            M = Mn[tgt] @ np.linalg.inv(Mb[bi])
+            p4 = np.concatenate([P0[sel], np.ones((int(sel.sum()), 1))], 1) @ M.T
+            V[sel] += ww[sel][:, None] * p4[:, :3]
+            vw[sel, tgt] += ww[sel]
+    F = s.idx.reshape(-1, 3) if s.idx is not None else None
+    return V, F, s.colour, vw
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", required=True, help="props.json 里的 id（取 at/yaw）")
@@ -105,15 +149,18 @@ def main():
     ap.add_argument("--spacing", type=float, default=None)
     ap.add_argument("--at", default=None, help="覆盖 props.json 的 at（x,y,z）")
     ap.add_argument("--yaw", type=float, default=None)
-    ap.add_argument("--cut-below", type=float, default=0.0, help="切掉模型空间该高度以下的点")
+    ap.add_argument("--cut-below", type=float, default=None, help="切掉模型空间该高度以下的点（默认从 npc_bake.json 取）")
+    ap.add_argument("--scale", type=float, default=None, help="整体缩放（默认从 npc_bake.json 取）")
+    ap.add_argument("--attach", action="append", default=None,
+                    help="挂件 GLB（手机 / 长勺）：同骨架、按 Hand.R 权重一起蒙；可重复")
     ap.add_argument("--out", required=True)
     ap.add_argument("--skin-out", default=None)
     ap.add_argument("--rig-out", default=None)
-    ap.add_argument("--env-diffuse", type=float, default=0.85)
-    ap.add_argument("--base-scale", type=float, default=1.0)
-    ap.add_argument("--refl-gain", type=float, default=0.15)
-    ap.add_argument("--env-spec", type=float, default=0.15)
-    ap.add_argument("--occlusion", type=float, default=0.0)
+    ap.add_argument("--env-diffuse", type=float, default=None)
+    ap.add_argument("--base-scale", type=float, default=None)
+    ap.add_argument("--refl-gain", type=float, default=None)
+    ap.add_argument("--env-spec", type=float, default=None)
+    ap.add_argument("--occlusion", type=float, default=None)
     ap.add_argument("--ambient-mode", default="sum")
     ap.add_argument("--shoulder", type=float, default=1.2)
     ap.add_argument("--keep-obj", action="store_true")
@@ -130,6 +177,38 @@ def main():
     at = [float(x) for x in (a.at.split(",") if a.at else prop["at"])]
     yaw = float(a.yaw if a.yaw is not None else prop.get("yaw", 0.0))
     spacing = float(a.spacing or entry.get("spacing") or defaults.get("spacing", 0.018))
+
+    def resolve(p):
+        """npc_bake.json 里的相对路径 → 绝对路径（相对 data/ 或 runtime 根）。"""
+        if not p or os.path.isabs(p):
+            return p
+        for base in (os.path.join(RT, "data"), RT):
+            q = os.path.normpath(os.path.join(base, p))
+            if os.path.exists(q):
+                return q
+        return os.path.normpath(os.path.join(RT, "data", p))
+
+    # 光照 / 缩放 / 切高 / 挂件：命令行优先，否则从 npc_bake.json 的实例条目取
+    # （这样「重烘一个人」只要记住 --id 和 --glb，其余参数不会跟旧版跑偏）
+    for key, arg, dv in (("envDiffuse", "env_diffuse", 0.85),
+                         ("baseScale", "base_scale", 1.0),
+                         ("reflGain", "refl_gain", 0.15),
+                         ("envSpec", "env_spec", 0.15),
+                         ("occlusion", "occlusion", 0.0)):
+        if getattr(a, arg) is None:
+            v = entry.get(key)
+            if v is None:
+                v = defaults.get(key, dv)
+            setattr(a, arg, float(v))
+    if a.scale is None:
+        a.scale = float(entry.get("scale") or 1.0)
+    if a.cut_below is None:
+        a.cut_below = float(entry.get("cutBelow") or 0.0)
+    if not a.attach:
+        a.attach = [resolve(att["glb"] if isinstance(att, dict) else att)
+                    for att in (entry.get("attach") or [])]
+    else:
+        a.attach = [resolve(p) for p in a.attach]
     neutral = json.load(open(a.neutral, encoding="utf-8"))
     deltas = {k: v for k, v in neutral.items() if not k.startswith("_")}
 
@@ -184,21 +263,35 @@ def main():
         Ln.append(Mn[i] if pj < 0 else np.linalg.inv(Mn[pj]) @ Mn[i])
 
     # ---- 把网格蒙到中立姿势（用 T-pose 的 IBM）
-    W = sk.weights.astype(np.float64)
-    J = sk.joints.astype(np.int64)
-    W = W / np.maximum(W.sum(1, keepdims=True), 1e-9)
-    P0 = T4 @ np.concatenate([sk.pos.astype(np.float64), np.ones((len(sk.pos), 1))], 1).T
-    P0 = P0[:3].T
-    skinM = [Mn[i] @ np.linalg.inv(Mbind[i]) for i in range(nJ)]
-    Vn = np.zeros_like(P0)
-    for k in range(4):
-        jj, ww = J[:, k], W[:, k]
-        for bi in np.unique(jj):
-            sel = jj == bi
-            if ww[sel].max() <= 1e-9:
-                continue
-            p4 = np.concatenate([P0[sel], np.ones((int(sel.sum()), 1))], 1) @ skinM[bi].T
-            Vn[sel] += ww[sel][:, None] * p4[:, :3]
+    jidx = {n: i for i, n in enumerate(jname)}
+    Vn, F, C, vw = dense_skin(glb, Mn, jidx, nJ)
+
+    # ---- 挂件（手机 / 长勺）：同骨架、100% 绑 Hand.R，跟自己那套权重一起蒙
+    for att in (a.attach or []):
+        ag = gp.Glb(att)
+        V2, F2, C2, vw2 = dense_skin(ag, Mn, jidx, nJ)
+        off = len(Vn)
+        Vn = np.vstack([Vn, V2])
+        vw = np.vstack([vw, vw2])
+        if C is not None and C2 is not None:
+            C = np.vstack([C, C2])
+        else:
+            C = None
+        if F is not None and F2 is not None:
+            F = np.vstack([F, F2 + off])
+        print(f"  attach {os.path.basename(att)}: +{len(V2)} 顶点")
+
+    # ---- 整体缩放（脚底在原点，绕原点缩不会离地；骨矩阵同步缩放，蒙皮才不走样）
+    if abs(a.scale - 1.0) > 1e-6:
+        k = float(a.scale)
+        Vn = Vn * k
+        S4 = np.diag([k, k, k, 1.0])
+        Mn = [S4 @ M for M in Mn]
+        Ln = []
+        for i in range(nJ):
+            pj = parent_joint[i]
+            Ln.append(Mn[i] if pj < 0 else np.linalg.inv(Mn[pj]) @ Mn[i])
+        print(f"  scale x{k:.3f}")
 
     if a.cut_below > 0:
         keep = Vn[:, 2] >= a.cut_below
@@ -206,21 +299,20 @@ def main():
         remap = -np.ones(len(Vn), np.int64)
         remap[keep] = np.arange(int(keep.sum()))
         Vn = Vn[keep]
-        F = sk.idx.reshape(-1, 3)
-        F = F[keep[F].all(1)]
-        F = remap[F].ravel()
-        W = W[keep]; J = J[keep]
-    else:
-        F = sk.idx.reshape(-1, 3).ravel()
+        vw = vw[keep]
+        if C is not None:
+            C = C[keep]
+        if F is not None:
+            F = remap[F[keep[F].all(1)]]
 
-    # ---- 每顶点稠密权重（采样器要的是行和=1 的完整向量）
-    vw = np.zeros((len(Vn), nJ), np.float64)
-    np.add.at(vw, (np.arange(len(Vn))[:, None], J), W)
+    # ---- 采样器要的是行和 = 1 的稠密权重
+    s = vw.sum(1)
+    vw = vw / np.maximum(s, 1e-9)[:, None]
 
     tmp = tempfile.mkdtemp(prefix="rig_")
     obj = os.path.join(tmp, "pose.obj")
     npy = os.path.join(tmp, "weights.npy")
-    write_obj(obj, Vn, F, sk.colour)
+    write_obj(obj, Vn, (F.ravel() if F is not None else np.zeros(0, int)), C)
     np.save(npy, vw.astype(np.float32))
 
     # ---- 光照烘焙复用现成工具
