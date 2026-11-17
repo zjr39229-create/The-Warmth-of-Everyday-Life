@@ -20,12 +20,21 @@ export const WALK_DEFAULTS = {
   pelvisBob: 0.022,    // 骨盆上下起伏幅度
   pelvisSway: 0.012,   // 骨盆左右摆
   pelvisYaw: 3.0,      // 骨盆扭转（度）
+  pelvisRoll: 1.5,     // 骨盆侧倾（度）
   shoulderCounter: 0.55, // 脊柱反向扭转系数（肩与髋反向）
-  armSwing: 16,        // 手臂前后摆幅（度）
-  elbow: 12,           // 肘部常弯（度）
+  armSwing: 20,        // 手臂前后摆幅（度，绕模型 X 轴 = 真正的"前后"）
+  armOut: 2.5,         // 手臂自然外张（度）
+  elbow: 14,           // 肘部常弯（度）
   lean: 3.0,           // 躯干前倾（度）
+  chestBob: 1.2,       // 胸腔随步频的小起伏（度）
+  headBob: 1.0,        // 头部反向小起伏（度）
   headStab: 0.6,       // 头部稳定系数（0=跟着躯干晃，1=完全稳定）
   reach: 0.985,        // 腿长使用比例（防直腿锁死）
+  // 插兜：'L' / 'R' / null。插兜的那只手臂不参与摆动
+  pocket: null,
+  pocketIn: 14,        // 上臂内收（度，绕 Y 轴）
+  pocketBack: 8,       // 上臂后摆（度）
+  pocketElbow: -62,    // 前臂内折（度）
 };
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -88,22 +97,34 @@ export class WalkMotion {
     if (hips >= 0) {
       sk.p[hips].set(p.pelvisSway * Math.sin(2 * Math.PI * ph), 0, this._hipZ);
     }
-    // 骨盆扭转
-    sk.rotate('Hips', Z, p.pelvisYaw * Math.sin(2 * Math.PI * ph));
-    // 躯干：反向扭转 + 前倾
-    sk.rotate('Spine', Z, -p.pelvisYaw * p.shoulderCounter * Math.sin(2 * Math.PI * ph));
-    sk.rotate('Spine', X, p.lean);
-    // 头：抵消一部分躯干晃动（"3A 味"就在这条）
-    sk.rotate('Neck', Z, p.pelvisYaw * p.shoulderCounter * p.headStab * Math.sin(2 * Math.PI * ph));
-    sk.rotate('Neck', X, -p.lean * 0.5);
+    //  pelvis 扭转 / 侧倾，脊柱反向，脖子再抵消一部分 —— 全部用模型空间轴
+    const w = 2 * Math.PI * ph;
+    sk.rotateWorld('Hips', Z, p.pelvisYaw * Math.sin(w));
+    sk.rotateWorld('Hips', Y, p.pelvisRoll * Math.cos(w));
+    sk.update();
+    sk.rotateWorld('Spine', Z, -p.pelvisYaw * p.shoulderCounter * Math.sin(w));
+    sk.rotateWorld('Spine', X, p.lean);
+    sk.rotateWorld('Chest', X, p.lean * 0.4 + p.chestBob * Math.cos(2 * w));
+    sk.rotateWorld('Neck', Z, -p.pelvisYaw * p.shoulderCounter * p.headStab * Math.sin(w));
+    sk.rotateWorld('Neck', X, -p.lean * 0.6 - p.chestBob * 0.5 * Math.cos(2 * w));
+    sk.rotateWorld('Head', X, -p.headBob * Math.cos(2 * w));
 
-    // ③ 手臂反摆（与同侧腿反相）
+    // ③ 手臂：前后摆（绕模型空间 X 轴），不是左右甩
     for (const side of ['L', 'R']) {
       const lp = this._legPhase(ph, side);
-      const sw = Math.cos(2 * Math.PI * lp);
-      sk.rotate(`UpperArm.${side}`, X, p.armSwing * sw);
-      sk.rotate(`LowerArm.${side}`, X, -p.elbow - Math.max(0, sw) * p.elbow * 0.6);
-      sk.rotate(`Shoulder.${side}`, X, p.armSwing * sw * 0.15);
+      const swing = Math.cos(2 * Math.PI * lp);
+      if (p.pocket === side) {
+        // 插兜：上臂内收（绕 Y 轴，把手臂往身体内侧带）+ 略后摆，前臂前折，手落在髋前
+        sk.rotateWorld(`UpperArm.${side}`, Y, (side === 'L' ? 1 : -1) * p.pocketIn);
+        sk.rotateWorld(`UpperArm.${side}`, X, p.pocketBack);
+        sk.rotateWorld(`LowerArm.${side}`, X, p.pocketElbow);
+        sk.rotateWorld(`Hand.${side}`, X, -8);
+        continue;
+      }
+      sk.rotateWorld(`UpperArm.${side}`, X, p.armSwing * swing);
+      sk.rotateWorld(`UpperArm.${side}`, Z, (side === 'L' ? 1 : -1) * p.armOut);
+      sk.rotateWorld(`LowerArm.${side}`, X, -p.elbow - Math.max(0, swing) * p.elbow * 0.5);
+      sk.rotateWorld(`Shoulder.${side}`, X, p.armSwing * swing * 0.12);
     }
     sk.update();
 

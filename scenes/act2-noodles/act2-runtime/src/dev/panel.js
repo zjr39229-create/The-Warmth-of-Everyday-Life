@@ -27,8 +27,12 @@ const GROUPS = [
     ['headStab', '头部稳定', 0, 1, 0.05],
   ] },
   { name: '手臂', keys: [
-    ['armSwing', '摆幅 °', 0, 40, 1],
+    ['armSwing', '前后摆幅 °', 0, 40, 1],
+    ['armOut', '自然外张 °', 0, 12, 0.5],
     ['elbow', '肘部常弯 °', 0, 40, 1],
+    ['pocketIn', '插兜·内收 °', 0, 30, 1],
+    ['pocketBack', '插兜·后摆 °', -10, 30, 1],
+    ['pocketElbow', '插兜·折肘 °', -110, -20, 1],
   ] },
 ];
 
@@ -52,7 +56,7 @@ const CSS = `
 #rigpanel .head{display:flex;justify-content:space-between;align-items:center;color:#dfe}
 `;
 
-export function openRigPanel(layout) {
+export function openRigPanel(layout, view) {
   const rec = (layout.items || []).find((x) => x.isRig);
   if (!rec) { console.warn('[rig] 没有蒙皮 NPC'); return; }
   const inst = rec.instance;
@@ -125,6 +129,42 @@ export function openRigPanel(layout) {
     stat.innerHTML = '<b>参数已复制到剪贴板（也打印在控制台）</b>\n' + stat.dataset.base;
   });
   btn('重置', () => location.reload());
+
+  // ---- 放置：点画面上的一点 = 把 NPC 挪到那个地面点（比来回猜坐标快得多）
+  const UPV = new THREE.Vector3(0.006258409919355812, -0.9921369857137043, -0.12500013553675077).normalize();
+  const GC = 1.1194034432406412;          // 地面平面： p·UP + GC = 0
+  let placing = false;
+  const bPlace = btn('放置 NPC（点地面）', () => {
+    placing = !placing;
+    bPlace.textContent = placing ? '点地面一下…（再点此取消）' : '放置 NPC（点地面）';
+    bPlace.style.background = placing ? '#3a2a10' : '';
+  });
+  const canvas = document.getElementById('c');
+  canvas.addEventListener('click', (e) => {
+    if (!placing || document.pointerLockElement) return;
+    const r = canvas.getBoundingClientRect();
+    const ndcX = ((e.clientX - r.left) / r.width) * 2 - 1;
+    const ndcY = 1 - ((e.clientY - r.top) / r.height) * 2;
+    const b = view.basis();
+    const focal = (canvas.height / 2) / Math.tan(view.fov * Math.PI / 360);
+    const dir = b.fwd.clone().multiplyScalar(focal)
+      .addScaledVector(b.right, ndcX * canvas.width / 2)
+      .addScaledVector(b.up, ndcY * canvas.height / 2).normalize();
+    const den = dir.dot(UPV);
+    if (Math.abs(den) < 1e-4) return;
+    const t = -(view.eye.dot(UPV) + GC) / den;
+    if (t <= 0.2) return;
+    const P = view.eye.clone().addScaledVector(dir, t);
+    inst.baseOrigin.copy(P);
+    inst.resetPath();
+    inst.origin.copy(P);
+    rec.pr.at = [+P.x.toFixed(4), +P.y.toFixed(4), +P.z.toFixed(4)];
+    const txt = JSON.stringify({ at: rec.pr.at });
+    console.log('[rig] 放置 →', txt, ' 距离', t.toFixed(2), 'm');
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+    stat.innerHTML = `<b>已放到 (${P.x.toFixed(2)}, ${P.z.toFixed(2)})，距离 ${t.toFixed(2)} m</b>\n` +
+      'at 已复制到剪贴板（方向改 yaw）';
+  });
 
   // 实时指标：支撑期脚在世界里的漂移
   // 世界坐标沿"前进方向 f"的分量 = travel − local.y（basis 把局部 +y 映射到 −f），

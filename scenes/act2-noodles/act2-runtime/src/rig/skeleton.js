@@ -73,12 +73,26 @@ export class Skeleton {
     return this;
   }
 
-  /** 在 rest 基础上叠加一个局部旋转（不是覆盖）。 */
+  /** 在 rest 基础上叠加一个**局部**旋转（轴是这根骨自己的坐标系）。 */
   rotate(name, axis, deg) {
     const i = this.bone(name);
     if (i < 0) return this;
     const q = new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
     this.q[i].multiply(q);
+    return this;
+  }
+
+  /** 在 rest 基础上叠加一个**模型空间**旋转（轴是固定的 x=右 / y=后 / z=上）。
+   *  做"前后摆手""躯干前倾"这类动作必须用这个：局部轴会随骨骼朝向转，摆出来是斜的
+   *  （2026-11-17 踩过：用局部轴摆手臂，看着像在左右甩）。
+   *  代价：每次要刷新一次 FK（20 次矩阵乘），一帧十几次，可忽略。 */
+  rotateWorld(name, axis, deg) {
+    const i = this.bone(name);
+    if (i < 0) return this;
+    this.update();
+    const q = new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+    const wq = this.worldQuat(i, new THREE.Quaternion());
+    this.setWorldQuat(i, q.multiply(wq));
     return this;
   }
 

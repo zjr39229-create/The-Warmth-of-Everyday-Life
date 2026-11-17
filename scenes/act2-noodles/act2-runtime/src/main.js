@@ -914,7 +914,7 @@ async function boot() {
   // 蒙皮调参台：只在 ?rig=debug 时懒加载（正常播放零开销）
   if (QS.get('rig') === 'debug') {
     import('./dev/panel.js')
-      .then((m) => m.openRigPanel(layout))
+      .then((m) => m.openRigPanel(layout, view))
       .catch((e) => console.warn('[rig] panel 加载失败', e));
   }
   if (PRELOAD) startStandby(); else startLoop();
