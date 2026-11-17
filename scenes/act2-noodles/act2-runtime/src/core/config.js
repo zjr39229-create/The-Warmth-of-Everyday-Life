@@ -28,6 +28,13 @@ export const CONFIG = {
     sens: 0.0022,           // 弧度/像素（基准 FOV = 50°）
     pitchMin: -85 * Math.PI / 180,
     pitchMax: 85 * Math.PI / 180,
+    // S2 平滑：临界阻尼（Unity SmoothDamp 同款），帧率无关。
+    // smoothTime = 0 时退回 S1 的"立刻跟随"（?smooth=0 可随时 A/B）。
+    smoothTime: 0.08,       // 基准（秒）：小动作的"重量"；98% 到位约 4.6 倍 = 0.37 s
+    smoothTimeFast: 0.04,   // 大动作时缩短，避免"甩过去"迟钝
+    fastSpeed: 900,         // 输入角速度阈值（度/秒）：超过就全用 fast
+    fastRange: 15,          // 剩余角度阈值（度）：剩得越多越用 fast（单次大甩也受益）
+    maxStep: 0.05,          // dt clamp（秒）：切后台/掉帧回来时不让一帧吃掉整段
   },
   eat: {
     in: 0.6,      // 前倾用时

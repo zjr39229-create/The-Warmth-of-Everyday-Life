@@ -756,6 +756,9 @@ async function boot() {
   if (QS.has('fov')) FOV_OVERRIDE = +QS.get('fov');
   if (QS.has('yaw')) look.set((+QS.get('yaw')) * Math.PI / 180, undefined);
   if (QS.has('sens')) CONFIG.look.sens = +QS.get('sens');   // 鼠标灵敏度，调手感用
+  // 视角平滑：默认 CONFIG.look.smoothTime（0.10s）。?smooth=0 回退"立刻跟随"，
+  // ?smooth=0.2 试更重的阻尼 —— 手感对比不用改代码。
+  if (QS.has('smooth')) look.smoothTime = +QS.get('smooth');
   if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
   // ?gaze=1 直接跳到结尾（跳过三口），用来单独验证推镜与白屏
   // ?clip=npc_boss:look_up —— 调试：boot 后播一次指定 clip。
@@ -852,6 +855,20 @@ async function boot() {
     get intro() { return intro; },
     startIntro: () => { if (intro) intro.start(); },
     startEat,
+    get look() { return look; },
+    // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
+    // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
+    lookProbe: (dx = 500, fps = 60) => {
+      const y0 = look.yaw, p0 = look.pitch, yt0 = look.yawTarget;
+      look.look(dx, 0, 1);
+      const target = look.yawTarget;
+      const total = Math.abs(target - yt0);
+      let n = 0;
+      while (n < 600 && Math.abs(look.yaw - target) > total * 0.02) { look.update(1 / fps); n++; }
+      const out = { steps: n, ms: Math.round((n * 1000) / fps), totalDeg: +(total * 180 / Math.PI).toFixed(2) };
+      look.set(y0, p0);
+      return out;
+    },
   };
   console.log('[boot] 场景点', stats.scene.toLocaleString(), '｜对象', stats.props, '｜总点数', stats.total.toLocaleString());
   window.addEventListener('message', (ev) => {
