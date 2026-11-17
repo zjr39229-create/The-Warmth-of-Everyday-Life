@@ -229,8 +229,12 @@ function applyWorld() {
   layout.applyClarity(1);
   audio.setClarity(1);
   // L2 地面光池：中心 = 灶口，强度来自 CONFIG.warm；?pool=0 可关（A/B 用）
-  stage.pool.pos = CONFIG.refs.steam;
-  stage.pool.gain = QS.get('pool') === '0' ? 0 : CONFIG.warm.poolGain;
+  // 防御：stage.pool 是 2026-11-17 新加在 Stage 构造里的。浏览器若缓存了旧 stage.js，
+  // 这里直接赋值会抛 TypeError 并中断 boot（实测黑屏，Console 指向本行）。
+  if (stage.pool) {
+    stage.pool.pos = CONFIG.refs.steam;
+    stage.pool.gain = QS.get('pool') === '0' ? 0 : CONFIG.warm.poolGain;
+  }
 }
 
 // ---------------------------------------------------------------- 数据归一化

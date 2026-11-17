@@ -132,7 +132,7 @@ export class Stage {
         u.uFade.value = pts.userData.fade ?? 1;
       }
       // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
-      if (u.uPoolPos && pts.material.userData && pts.material.userData.isScene) {
+      if (u.uPoolPos && this.pool && pts.material.userData && pts.material.userData.isScene) {
         const pool = this.pool;
         u.uPoolPos.value.set(pool.pos[0], pool.pos[1], pool.pos[2]);
         u.uPoolColour.value.set(pool.colour[0], pool.colour[1], pool.colour[2]);
