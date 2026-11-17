@@ -160,10 +160,19 @@ void main(){
 }`;
 
 // ---------------------------------------------------------------- NPC 粒子拖尾
-// 不是"在身后叠一层白光"，而是让**每个点自己决定它什么时候离开身体**：
-// 用点的哈希挑一个"滞后 slot"，画在它滞后那一刻的位置上，越旧越淡、越旧散得越开。
-// 骨矩阵是环形缓冲（K 帧）拼成的一张 4×(N·K) 纹理，所以一次 draw 就能画出
-// "不同点处在不同时刻"的效果 —— 不会拼成一个完整的人影。
+// "身上的粒子散落到身后，然后慢慢消失"。
+//
+// 做法（比环形缓冲简单，也更稳）：
+//   每个点有一个自己的相位 ph ∈ [0,1)，随时间循环前进；
+//   位置 = 当前姿势的点 − 运动方向 × (ph × 拖尾长度)  → 越"老"的粒子越靠后；
+//   alpha = sin(ph·π)  → 刚离开身体时 0（所以不会糊在身上），中间最亮，最后又回到 0。
+//   每个点相位不同、又各自带一点横向抖动，所以看起来是"一串粒子被落在身后"，
+//   而不是一个完整的人影在平移。
+//
+// 颜色：就是这个人自己的颜色（同一个 bin），乘一个不大的增益；用普通 alpha 混合，
+//       不用加法 —— 加法会把重叠的粒子叠到发白，这正是之前"残影是白的"的原因。
+// 深度：不做深度测试。NPC 走远时拖尾整个落在身体后面，会被自己的躯干挡得只剩脚下几颗，
+//       关掉深度测试才能看见；因为它很淡、又是本体的颜色，读起来是"雾/粒子"，不是贴片。
 export const TRAIL_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
@@ -171,66 +180,70 @@ in vec4 aPacked;
 in vec4 aJoints;
 in vec4 aWeights;
 
-uniform sampler2D uBoneRing;
-uniform float uBoneN;              // 每个 slot 里有多少根骨
-uniform float uTrailK;             // 实际用了几个 slot
-uniform vec3 uTrailOrigin[8];      // 每个 slot 当时的世界原点
-uniform float uTrailAge[8];        // 每个 slot 的"新鲜度"（1 = 刚离开，0 = 太旧）
-uniform float uTrailStrength;      // 整体强度（= 速度 × 淡入淡出 × alpha × gain）
-uniform float uTrailSelect;        // 只保留这么多比例的点（稀疏成粒子雾，而不是实心拖影）
-uniform float uTrailSpread;        // 越旧飘得越远（米）
-uniform float uTrailSize;          // 拖尾粒子的点径倍率（比本体小，才像"火星"而不是重影）
+uniform sampler2D uBoneTex;
+uniform float uBoneN;
+
+uniform vec3 uTrailDir;        // 世界空间运动方向（单位向量）
+uniform float uTrailLen;       // 最大落后距离（米）
+uniform float uTrailRate;      // 每秒走完几个相位周期
+uniform float uTrailSpread;    // 横向散开（米）
+uniform float uTrailSize;      // 点径倍率
+uniform float uTrailGain;      // 颜色增益（保持色相，只提亮）
+uniform float uTrailStrength;  // 整体强度（速度 × 淡入淡出）
+uniform float uTrailSelect;    // 参与拖尾的点比例
 
 uniform vec3 uEye, uRight, uUp, uFwd;
 uniform mat3 uBasis;
-uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio, uFar, uExposure, uFog;
+uniform vec3 uOrigin;
+uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio, uFar, uExposure, uFog, uTime;
 out vec4 vCol;
 out float vSeed;
 
 const float LNLO = -7.824046, LNSC = 5.703782;
 
-mat4 boneMat(int i, int slot){
-  int r = slot * int(uBoneN + 0.5) + i;
-  return mat4(texelFetch(uBoneRing, ivec2(0, r), 0),
-              texelFetch(uBoneRing, ivec2(1, r), 0),
-              texelFetch(uBoneRing, ivec2(2, r), 0),
-              texelFetch(uBoneRing, ivec2(3, r), 0));
+mat4 boneMat(int i){
+  return mat4(texelFetch(uBoneTex, ivec2(0, i), 0),
+              texelFetch(uBoneTex, ivec2(1, i), 0),
+              texelFetch(uBoneTex, ivec2(2, i), 0),
+              texelFetch(uBoneTex, ivec2(3, i), 0));
 }
 
 void main(){
-  float ph = fract(sin(dot(position, vec3(12.9898,78.233,37.719))) * 43758.5453) * 6.2831;
-  float seed = ph * 0.15915494;
+  float ph0 = fract(sin(dot(position, vec3(12.9898,78.233,37.719))) * 43758.5453) * 6.2831;
+  float seed = ph0 * 0.15915494;
   vSeed = seed;
 
-  // 每个点自己的"是否参与 / 滞后多久"都由种子决定 → 同一帧里点的时间是打散的
+  // 固定的参与子集：不会整块人影一起拖，只有一部分点"离开身体"
   float sel = fract(sin(seed * 127.1 + 3.7) * 43758.5453);
-  int K = int(uTrailK + 0.5);
-  if (sel > uTrailSelect || K <= 0) {
+  if (sel > uTrailSelect) {
     gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
   }
-  int slot = int(min(float(K - 1), floor(sel / max(uTrailSelect, 1e-4) * float(K) + 1e-4)));
-  float age = uTrailAge[slot];
-  if (age < 0.02) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
+
+  // 每个点自己的相位：0 = 刚离开身体，1 = 已经飘远
+  float phase = fract(uTime * uTrailRate + seed * 7.31);
+  // sin 曲线：两端都为 0 → 缓慢出现、缓慢消失，且回绕时看不见
+  float alpha = pow(sin(phase * 3.14159265), 1.2) * uTrailStrength;
+  if (alpha < 0.004) {
+    gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
+  }
 
   mat4 S = mat4(0.0);
-  S += aWeights.x * boneMat(int(aJoints.x + 0.5), slot);
-  S += aWeights.y * boneMat(int(aJoints.y + 0.5), slot);
-  S += aWeights.z * boneMat(int(aJoints.z + 0.5), slot);
-  S += aWeights.w * boneMat(int(aJoints.w + 0.5), slot);
+  S += aWeights.x * boneMat(int(aJoints.x + 0.5));
+  S += aWeights.y * boneMat(int(aJoints.y + 0.5));
+  S += aWeights.z * boneMat(int(aJoints.z + 0.5));
+  S += aWeights.w * boneMat(int(aJoints.w + 0.5));
   vec3 localP = (S * vec4(position, 1.0)).xyz;
-  vec3 p = uBasis * localP + uTrailOrigin[slot];
+  vec3 p = uBasis * localP + uOrigin;
 
-  // 散开：越旧飘得越远。
-  //   · 主体是"从身体轴线向外推"（模型空间 x/y 就是横向），粒子才会散到轮廓外面看得见；
-  //   · 再加三轴独立哈希的随机分量，避免整块平移、看不出是粒子。
-  float fade = 1.0 - age;
+  // 落后 + 散开：越"老"越靠后、越往外飘
+  p -= uTrailDir * (phase * uTrailLen);
   vec3 rel = vec3(localP.x, localP.y, 0.0);
-  vec3 outLocal = rel / max(length(rel), 1e-3);
-  p += (uBasis * outLocal) * (uTrailSpread * fade);
-  float s1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
-  float s2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
-  float s3 = fract(sin(seed *  97.7 + 9.3) * 38574.2911) - 0.5;
-  p += vec3(s1, s2, s3) * (uTrailSpread * 0.6 * fade);
+  vec3 outL = rel / max(length(rel), 1e-3);
+  p += (uBasis * outL) * (uTrailSpread * phase);
+  float j1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
+  float j2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
+  float j3 = fract(sin(seed *  97.7 + 9.3) * 38574.2911) - 0.5;
+  p += vec3(j1, j2, j3) * (uTrailSpread * phase * 0.6);
 
   vec3 q = p - uEye;
   float z = dot(q, uFwd);
@@ -246,9 +259,18 @@ void main(){
   float lo = sPx * 1.1;
   gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * uTrailSize;
 
-  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
-  // 颜色还是这个人自己的颜色，只是按"离开多久"衰减 —— 不是白光
-  vCol = vec4(c * (age * uTrailStrength), 1.0);
+  // 颜色 = 这个人自己的颜色（× 增益，保持色相）。alpha 负责"淡入淡出"。
+  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5)) * uTrailGain;
+  vCol = vec4(c, alpha);
+}`;
+
+export const TRAIL_FRAG = /* glsl */`
+precision highp float;
+in vec4 vCol;
+out vec4 o;
+void main(){
+  if (vCol.a < 0.004) discard;
+  o = vec4(vCol.rgb, vCol.a);
 }`;
 
 export const POINT_FRAG = /* glsl */`precision highp float;
@@ -333,22 +355,29 @@ export function makePointMaterial(opts = {}) {
 /** 粒子拖尾材质：从普通点材质派生（uniform 名字全部沿用，applyUniforms 不用改），
  *  只换顶点着色器 + 加一组拖尾专用 uniform。
  *  加法混合、不写深度：只加光，不会和雾/蒸汽/地面反射打架。 */
-export function makeTrailMaterial(ringTex, k, bones) {
+export function makeTrailMaterial(boneTex, bones) {
   const m = makePointMaterial();
   m.vertexShader = TRAIL_VERT;
+  m.fragmentShader = TRAIL_FRAG;
   m.defines = { TRAIL: '' };
-  m.uniforms.uBoneRing = { value: ringTex };
+  m.uniforms.uBoneTex = { value: boneTex };
   m.uniforms.uBoneN = { value: bones };
-  m.uniforms.uTrailK = { value: k };
-  m.uniforms.uTrailOrigin = { value: Array.from({ length: k }, () => new THREE.Vector3()) };
-  m.uniforms.uTrailAge = { value: new Float32Array(k) };
+  m.uniforms.uTrailDir = { value: new THREE.Vector3(0, 0, 1) };
+  m.uniforms.uTrailLen = { value: 0.45 };
+  m.uniforms.uTrailRate = { value: 0.35 };
+  m.uniforms.uTrailSpread = { value: 0.10 };
+  m.uniforms.uTrailSize = { value: 0.75 };
+  m.uniforms.uTrailGain = { value: 1.0 };
   m.uniforms.uTrailStrength = { value: 0 };
-  m.uniforms.uTrailSelect = { value: 0.55 };
-  m.uniforms.uTrailSpread = { value: 0.06 };
-  m.uniforms.uTrailSize = { value: 0.6 };
+  m.uniforms.uTrailSelect = { value: 0.35 };
   m.transparent = true;
   m.depthWrite = false;
-  m.blending = THREE.AdditiveBlending;
+  // 不做深度测试：NPC 走远时拖尾整个落在身体后面，会被自己的躯干完全挡住，
+  // 只剩脚下几颗亮点 —— 那就成了"堆在脚边"。关掉深度测试，拖尾才能以低 alpha
+  // 穿过身体显示出来；因为它用的是这个人自己的颜色、而且很淡，读起来是"雾"不是"贴片"。
+  m.depthTest = false;
+  // 普通 alpha 混合（不是加法）：颜色就是这个人自己的颜色，不会叠加到发白
+  m.blending = THREE.NormalBlending;
   m.needsUpdate = true;
   return m;
 }

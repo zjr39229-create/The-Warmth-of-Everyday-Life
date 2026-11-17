@@ -467,12 +467,7 @@ export class Layout {
           f.material.uniforms.uViewPush.value = (fc.dist ?? 0.05) * (li + 1) / Math.max(1, nLayer);
           f.material.uniforms.uFillJitter.value = (fc.jitter ?? 0.012) * (li % 2 ? -1 : 1);
         }
-        if (it.trail) {
-          const t = nowMs / 1000;
-          if (!frozen) it.trail.capture(t);
-          // 出图（?freeze=1）时不出残影：否则 3 帧冻结的存图里会多一层不确定的淡影
-          it.trail.update(t, frozen ? 0 : strength);
-        }
+        if (it.trail) it.trail.update(nowMs / 1000, frozen ? 0 : strength);
         continue;
       }
       if (!it.clips) continue;                       // 只有 owner 带 clips
