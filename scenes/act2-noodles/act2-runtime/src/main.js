@@ -21,6 +21,7 @@ import { PaperBurst } from './scene/tissue.js';
 import { SaucerFx } from './scene/dish.js';
 import { Vehicle } from './scene/vehicle.js';
 import { DialogueLabel } from './scene/dialogue.js';
+import { LookController } from './scene/look.js';
 // 碗的接触阴影/AO 已移到离线烘焙（tools/bake_props_lit.py 从碗点云实测底心/半径/高度），
 // 运行时不再用 shadow.js 的解析圆柱（那套会因手填坐标/无接触环而"影子和碗分离"）。
 import { Director, installDefaultSteps } from './play/director.js';
@@ -290,7 +291,9 @@ function normalizeNpcLine(v) {
 // 没锁定时保留拖拽作为兜底（浏览器拒绝 pointerlock 时还能玩）。
 // B：鼠标白环由外壳统一提供，本场景不再自己画准星/光标。
 const DEG = Math.PI / 180;
-let lookPitch = CONFIG.startPitch * DEG;     // 玩家自己的俯仰，与姿态插值分开存
+// 视角控制器：鼠标只写 target，view.yaw/pitch 由它统一同步（S1 无平滑，行为与旧代码一致）。
+// 之后加平滑/静止晃动/仰角软边界都只改 src/scene/look.js，不再散落到各个赋值点。
+const look = new LookController(view, CONFIG.look, RIG.yaw, CONFIG.startPitch * DEG);
 let FOV_OVERRIDE = 0;                        // ?phoneClose 等调试机位用（0 = 用姿态 FOV）
 let CLOSE_PHONE = null;                      // ?phoneClose=1 时把眼位抬到手机上方俯视
 let drag = false, px = 0, py = 0;
@@ -300,12 +303,8 @@ const locked = () => document.pointerLockElement === canvas;
 
 function lookBy(dx, dy) {
   if (state.busy || state.ending) return;
-  const k = CONFIG.look.sens * (view.fov / CONFIG.fov);   // FOV 收窄时同步放慢
-  // fwd = (sin yaw, …, cos yaw)：yaw 增大 = 转向 +X = 屏幕右。
-  // 所以鼠标右移（dx>0）必须让 yaw 增大，否则左右是反的。
-  view.yaw += dx * k;
-  lookPitch -= dy * k;
-  lookPitch = Math.max(CONFIG.look.pitchMin, Math.min(CONFIG.look.pitchMax, lookPitch));
+  // 灵敏度按 FOV 缩放：吃面收窄到 42° 时同步放慢，避免"碗看起来在抖"。
+  look.look(dx, dy, view.fov / CONFIG.fov);
 }
 
 canvas.addEventListener('click', () => {
@@ -750,11 +749,12 @@ async function boot() {
     });
   }
   // 调试/出图：?pitch=-20&yaw=50.6 直接定机位（A8 截图工具的基础）
-  if (QS.has('pitch')) lookPitch = (+QS.get('pitch')) * DEG;
+  // 走 look.set：直接落位、不经过平滑，出图才可复现。
+  if (QS.has('pitch')) look.set(undefined, (+QS.get('pitch')) * DEG);
   // 出图：?fov=N 真正改渲染 FOV。以前只改了 CONFIG.fov（灵敏度用），没接到 view.fov，
   // 所以 ?fov 一直是假参数；出俯视图时投影全错，2026-11-16 修。
   if (QS.has('fov')) FOV_OVERRIDE = +QS.get('fov');
-  if (QS.has('yaw')) view.yaw = (+QS.get('yaw')) * Math.PI / 180;
+  if (QS.has('yaw')) look.set((+QS.get('yaw')) * Math.PI / 180, undefined);
   if (QS.has('sens')) CONFIG.look.sens = +QS.get('sens');   // 鼠标灵敏度，调手感用
   if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
   // ?gaze=1 直接跳到结尾（跳过三口），用来单独验证推镜与白屏
@@ -823,7 +823,7 @@ async function boot() {
   if (QS.has('phoneClose') && phnRec) {
     const tgt = charge ? charge.centers().phone : new THREE.Vector3(...phnRec.pr.at);
     const b = view.bearingTo(tgt);
-    view.yaw = b.yaw; lookPitch = b.pitch;
+    look.set(b.yaw, b.pitch);
     FOV_OVERRIDE = QS.has('phoneFov') ? +QS.get('phoneFov') : 26;
     CLOSE_PHONE = tgt.clone();
   }
@@ -984,18 +984,16 @@ function loop(now) {
   // 结尾的推镜由 director 接管相机，这里就别再覆盖它。
   const A = CONFIG.posture.A, B = CONFIG.posture.B, l = channels.lean;
   if (!state.ending) {
+    look.update(dt);
     view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
     view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
-    view.pitch = lookPitch;                 // 俯仰归玩家（鼠标）
   }
   if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
   // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）
   if (CLOSE_PHONE && !state.ending) {
     const horiz = CLOSE_PHONE.clone().sub(EYE0);    horiz.addScaledVector(UP, -horiz.dot(UP)).normalize();
     view.eye.copy(CLOSE_PHONE).addScaledVector(horiz, -0.16).addScaledVector(UP, 0.56);
-    view.yaw = Math.atan2(horiz.x, horiz.z);
-    lookPitch = -Math.atan2(0.56, 0.16);
-    view.pitch = lookPitch;
+    look.set(Math.atan2(horiz.x, horiz.z), -Math.atan2(0.56, 0.16));
     view.fov = FOV_OVERRIDE || 26;
   }
   // 点径不随姿态缩放：看得更清只能靠 FOV 收窄 + 漂移减小，不能靠把点画小
