@@ -63,7 +63,9 @@ const WORLD_KEY = QS.get('world') || 'open';
 const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
 {
   const bloomOff = QS.get('bloom') === '0' || QS.get('post') === '0';
-  const strength = QS.has('bloomStrength') ? +QS.get('bloomStrength') : (bloomOff ? 0 : 0.25);
+  //   ?bloomStrength=N   0..1，默认 0.34（0.25 克制 / 0.40 偏强）
+  //   2026-11-17：0.25 → 0.34，让灯箱的暖光"溢"出来一点 —— 治愈感靠光晕，不靠亮度
+  const strength = QS.has('bloomStrength') ? +QS.get('bloomStrength') : (bloomOff ? 0 : 0.34);
   stage.post.enabled = QS.get('post') !== '0';
   stage.post.configure({
     strength,
@@ -98,7 +100,14 @@ const channels = {
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
+  // 暖光（L1 + 吃面渐变）：整幕的暖度底 + 暗部抬升底。
+  // 吃面时由 eatSteps 推高，吃完回落到"比这一口之前更暖"的位置。
+  warmth: CONFIG.warm.base,
+  lift: CONFIG.warm.baseLift,
 };
+// 调试：?warmth=0.5&lift=0.3 直接锁死暖度（吃面渐变会覆盖，只用于静态出图）
+if (QS.has('warmth')) channels.warmth = +QS.get('warmth');
+if (QS.has('lift')) channels.lift = +QS.get('lift');
 
 const state = {
   bites: 0, busy: false, ending: false, focus: null,
@@ -157,17 +166,31 @@ const director = new Director({
 });
 installDefaultSteps(director);
 
-// 吃面时间轴：节奏全在数据里
-const eatSteps = () => [
-  { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in },
-  { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
-  { type: 'emit', name: 'eat:swap' },
-  { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
-  { type: 'emit', name: 'eat:done' },
-  { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
-  { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out },
-  { type: 'emit', name: 'eat:free' },
-];
+// 吃面时间轴：节奏全在数据里。
+// 暖光也跟着这一口走：吃面中冲高（视角提亮），吃完回落，但落点比这一口之前更暖。
+// 每口都是"亮一下 → 暗一点 → 但比上次更暖"，十口叠加成"一口一口被暖回来"。
+const eatSteps = () => {
+  const W = CONFIG.warm;
+  const n = state.bites;
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const baseW = W.base + W.perBite * n;          // 这一口之前的暖度底
+  const baseL = W.baseLift + W.perBiteLift * n;
+  return [
+    { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in },
+    { type: 'ramp', channel: 'warmth', to: clamp01(baseW + W.bitePeak), dur: CONFIG.eat.in },
+    { type: 'ramp', channel: 'lift', to: clamp01(baseL + W.biteLift), dur: CONFIG.eat.in },
+    { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
+    { type: 'emit', name: 'eat:swap' },
+    { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
+    { type: 'emit', name: 'eat:done' },
+    { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
+    { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out },
+    // 回落后：比吃面中暗，但比这一口之前暖（保留 keepAfter）
+    { type: 'ramp', channel: 'warmth', to: clamp01(baseW + W.keepAfter), dur: CONFIG.eat.out },
+    { type: 'ramp', channel: 'lift', to: clamp01(baseL + W.keepLift), dur: CONFIG.eat.out },
+    { type: 'emit', name: 'eat:free' },
+  ];
+};
 
 on('eat:swap', () => { if (noodles) noodles.setState(noodles.state + 1); });
 on('eat:done', () => {
@@ -205,6 +228,9 @@ function applyWorld() {
   vigEl.style.opacity = WORLD.vignette.toFixed(3);
   layout.applyClarity(1);
   audio.setClarity(1);
+  // L2 地面光池：中心 = 灶口，强度来自 CONFIG.warm；?pool=0 可关（A/B 用）
+  stage.pool.pos = CONFIG.refs.steam;
+  stage.pool.gain = QS.get('pool') === '0' ? 0 : CONFIG.warm.poolGain;
 }
 
 // ---------------------------------------------------------------- 数据归一化

@@ -16,6 +16,13 @@ uniform mat3 uBasis;
 uniform vec3 uOrigin;
 uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio;
 uniform float uTime, uDrift, uFog, uExposure, uFade, uFar;
+// L2 地面光池：把灶台 practical 的暖光补到场景点云上（只有 scene 打开，见 layout.js）
+uniform vec3 uPoolPos;
+uniform vec3 uPoolColour;
+uniform float uPoolR, uPoolGain, uPoolC;
+// 资产暖化：sign 是冷白，按 rig 烘出来的 NPC 肩/头偏灰蓝；运行时补一点暖，
+// 否则"冷灰的人"站在暖地面里会像贴上去的。scene 不吃这个（后处理已经暖过它）。
+uniform float uAssetWarm;
 out vec4 vCol;
 const float LNLO = -7.824046, LNSC = 5.703782;
 void main(){
@@ -51,6 +58,25 @@ void main(){
   gl_PointSize = ps;
 
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+
+  // L2 地面光池：把灶台的暖光补到场景点云上（资产已经按 rig 烘过 practical，
+  // 场景点云没有 → 所以"灶台的暖"到不了地面，这片暖光就是补这个缺口）。
+  // 关键约束：只照低处（h < 0.45 m）。不限高度的话柜台/货架/墙也会被照亮，
+  // 会出现"穿墙光"，空间感直接塌掉。
+  if (uPoolGain > 0.001) {
+    vec3 dp = p - uPoolPos;
+    float d2 = dot(dp, dp);
+    float w = (uPoolR * uPoolR) / (uPoolR * uPoolR + d2);
+    float hgt = dot(p, uUp) + uPoolC;
+    w *= 1.0 - smoothstep(0.12, 0.65, hgt);
+    c += uPoolColour * w * uPoolGain * exp(-uFog * max(0.0, z - 1.5));
+  }
+
+  // 资产暖化（只有非 scene 的材质）：把冷灰往暖灰推，让 NPC 和暖地面接上
+  if (uAssetWarm > 0.001) {
+    c *= mix(vec3(1.0), vec3(1.06, 0.99, 0.90), uAssetWarm);
+  }
+
   vCol = vec4(c, ps > 0.01 ? 1.0 : 0.0);
 }`;
 
@@ -75,6 +101,10 @@ export function makePointMaterial() {
       uSizeMul: { value: 1.1 }, uDpr: { value: 1 }, uDotPx: { value: 9 }, uDotRatio: { value: 0 },
       uTime: { value: 0 }, uDrift: { value: 1 }, uFog: { value: 0.1 },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
+      uPoolPos: { value: new THREE.Vector3() },
+      uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },
+      uPoolR: { value: 2.8 }, uPoolGain: { value: 0 }, uPoolC: { value: 1.1194034432406412 },
+      uAssetWarm: { value: 0 },
     },
     depthTest: true, depthWrite: true, blending: THREE.NoBlending, transparent: false,
   });

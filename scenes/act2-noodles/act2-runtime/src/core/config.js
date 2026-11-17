@@ -82,6 +82,22 @@ export const CONFIG = {
     steam: [6.081, -0.157, 2.505],
     bowl: [3.064, 0.730, -0.362],    // 面碗底心
   },
+  // 暖光（L1 调色 + L2 地面光池 + 吃面渐变）。
+  // 设计意图：整幕是暖的，但吃面前偏暗；吃面过程中视角提亮，吃完回落一点，
+  // 但每口都比上一口更暖 —— "从冷里一口一口被暖回来"。
+  // 0 = 完全回到 M0 原观感（可 ?warmth=0&lift=0 回退）。
+  warm: {
+    base: 0.34,          // 整体暖光底（不吃面时也是暖的）
+    baseLift: 0.22,      // 暗部抬升底（地面 p50 从 0.06 抬到 ~0.12）
+    perBite: 0.032,      // 每吃一口，暖度底抬多少（10 口累计 +0.32）
+    perBiteLift: 0.018,  // 每口抬多少暗部
+    bitePeak: 0.20,      // 吃面中额外冲高的暖度（"视角提亮"）
+    biteLift: 0.16,      // 吃面中额外抬的暗部
+    keepAfter: 0.10,     // 吃完回落时保留多少暖度（相对吃面中）
+    keepLift: 0.045,     // 吃完回落时保留多少抬升
+    cap: 0.95,           // 吃面阶段的上限（不抢结尾的最大值）
+    poolGain: 0.18,      // L2 地面光池强度（0 = 关）
+  },
   // 结尾转场的时间轴（可整段替换；以后加逻辑就往这里加 step）
   // 吃完最后一口不自动开演：停在"蒸汽常驻"，等玩家凝视灶口按 E。
   // 推镜与蒸汽升满同时进行，最后泛白并停住（不转黑）。
@@ -90,6 +106,9 @@ export const CONFIG = {
       { type: 'parallel', dur: 5.5, steps: [
         { type: 'dolly', at: 'steam', dur: 5.5, dist: 2.0, dy: 0.03 },
         { type: 'ramp', channel: 'steam', to: 1.0, dur: 5.5 },
+        // 结尾推镜同时也是"最暖"的一刻：暖度推到 1，暗部抬到接近最亮
+        { type: 'ramp', channel: 'warmth', to: 1.0, dur: 5.5 },
+        { type: 'ramp', channel: 'lift', to: 0.62, dur: 5.5 },
       ] },
       { type: 'wash', color: '#fff', dur: 2.6 },
       { type: 'emit', name: 'ending:done' },

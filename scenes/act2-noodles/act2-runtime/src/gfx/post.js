@@ -97,6 +97,8 @@ uniform float uCurve;
 uniform float uDither;      // Bayer 4×4 抖动强度（1 ≈ 1/255，治暗部 banding）
 uniform float uFiber;       // 纸纤维噪声强度（0 = 关）
 uniform float uWarmShift;   // 暗部暖色抬升（0 = 关）
+uniform float uWarmth;      // L1 暖光：色温推暖 + 暗部去蓝（0 = 原观感，1 = 最暖）
+uniform float uLift;        // L1 暖光：暗部抬升（0 = 不抬，1 = 最强）
 void main(){
   vec3 c = texture(tScene, vUv).rgb;
   vec3 b = texture(tBloom, vUv).rgb;
@@ -182,6 +184,30 @@ void main(){
   // 2) 胶片式 S 曲线：两端 0/1 不动，只压中间调与暗部
   c = max(c - uCurve * c * (1.0 - c) * (1.0 - c), 0.0);
 
+  // 2.5) 暖光（L1）：暗部抬升 + 色温推暖 + 暗部去蓝。
+  //      这是"整体暖光 + 吃面渐变"的唯一调色入口，由 channels.warmth / channels.lift 驱动；
+  //      两个都为 0 时整段不执行 → 完全回到原观感（可 ?warmth=0&lift=0 回退）。
+  //      顺序放在 S 曲线之后：曲线先把暗部压下去，lift 再把它抬回"暖灰"，
+  //      而不是用降低对比的方式整体发灰。
+  if (uLift > 0.001 || uWarmth > 0.001) {
+    float lw = dot(c, vec3(0.2126, 0.7152, 0.0722));
+
+    // ① 暗部抬升：只抬 l<0.35 的部分，抬的是"暖灰"（0.085,0.058,0.032），不是灰白。
+    //    目的：地面 p50 从 0.06 抬到 0.12–0.15，但不让纯黑浮成雾。
+    //    uLift=1 时暗部最多 +0.085；默认 0.22 → +0.019，吃面中 0.38 → +0.032。
+    c += vec3(0.085, 0.058, 0.032) * (1.0 - smoothstep(0.0, 0.35, lw)) * uLift;
+
+    // ② 色温：暗部与中间调推暖；高光只保留 38% 的暖化 ——
+    //    完全不暖高光的话，灯箱/柜台会保持纯白，和暖地面割裂；全暖又会让灯箱发黄发假。
+    float warmW = uWarmth * mix(1.0, 0.38, smoothstep(0.72, 0.98, lw));
+    c *= mix(vec3(1.0), vec3(1.10, 1.0, 0.84), warmW);
+    c.b *= mix(1.0, 0.86, warmW * (1.0 - smoothstep(0.05, 0.32, lw)));
+
+    // ③ 高光柔化：把过曝的灯箱/柜台白从 1.0 压到 ~0.88。
+    //    治愈感的敌人是"刺眼的白"——白块把老板的轮廓吃掉，也让画面读起来紧。
+    c *= mix(1.0, 0.88, uWarmth * smoothstep(0.72, 1.0, lw));
+  }
+
   // 3) 可交互物白 outline：mask 外扩 − mask = 1px 轮廓，叠微弱 sin 闪烁
   if (uOutline > 0.5) {
     float m = texture(tMask, vUv).r;
@@ -260,10 +286,12 @@ export class PostFX {
       wideRadius: 2.2,   // 1/4 分辨率模糊半径
       rolloff: 1,        // 高光柔滚降（>1.0 不硬切）
       rolloffKnee: 0.9,  // 滚降起点（显示空间）
-      curve: 0.45,       // 胶片 S 曲线强度（0 = 关；弱 0.25 / 中 0.45 / 强 0.65）
+      curve: 0.18,       // 胶片 S 曲线强度（2026-11-17：0.45→0.18，原值把暗部压掉 30%，是"暗"的主因之一）
       dither: 1,         // 抖动（默认开：±1/255，视觉不可见，但暗部平台从 78% 降到 38%）
       fiber: 0,          // 纸纤维（0 = 关；0.5 左右可辨）
       warmShift: 0,      // 暗部暖色抬升（0 = 关；0.3–0.5 可辨）
+      warmth: 0,         // L1 暖光（0 = 原观感；运行时由 channels.warmth 覆盖）
+      lift: 0,           // L1 暗部抬升（运行时由 channels.lift 覆盖）
       ...params,
     };
 
@@ -324,6 +352,7 @@ export class PostFX {
       uBloom: { value: 0.25 }, uWide: { value: 0.25 },
       uRolloff: { value: 1 }, uRolloffKnee: { value: 0.9 }, uCurve: { value: 0.45 },
       uDither: { value: 1 }, uFiber: { value: 0 }, uWarmShift: { value: 0 },
+      uWarmth: { value: 0 }, uLift: { value: 0 },
     });
     // 没有 outline 时也绑一张 1x1 黑图，避免采样未绑定的 sampler2D
     this.emptyMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
@@ -372,9 +401,18 @@ export class PostFX {
     u.uDither.value = this.params.dither;
     u.uFiber.value = this.params.fiber;
     u.uWarmShift.value = this.params.warmShift;
+    u.uWarmth.value = this.params.warmth;
+    u.uLift.value = this.params.lift;
     this.matBright.uniforms.uThreshold.value = this.params.threshold;
     this.matBright.uniforms.uKnee.value = this.params.knee;
     return this;
+  }
+
+  /** 每帧由 stage.frame 调用：暖光通道（整体暖光 / 吃面渐变 / 结尾推镜）。 */
+  setWarmth(w = 0, lift = 0) {
+    const u = this.matComposite.uniforms;
+    u.uWarmth.value = w;
+    u.uLift.value = lift;
   }
 
   get strength() { return this.params.strength; }

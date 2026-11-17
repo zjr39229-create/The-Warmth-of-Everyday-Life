@@ -72,6 +72,15 @@ export class Stage {
     this.outlineItems = [];
     this.outlineEnabled = true;      // B 出 A/B 时用 ?outline=0 关掉
     this.cameraMode = null;          // 第三批：相机页转场（main 里建）
+    // L2 地面光池：只有场景点云吃这个光（资产已按 rig 烘过 practical）。
+    // pos 由 main.js 用 CONFIG.refs.steam 填；gain 0 = 关。
+    this.pool = {
+      pos: [0, 0, 0],
+      colour: [1.0, 0.66, 0.36],
+      r: 6.0,
+      c: 1.1194034432406412,
+      gain: 0,
+    };
   }
 
   add(pts, role = 'prop') {
@@ -122,6 +131,20 @@ export class Stage {
         u.uDrift.value = (channels.drift ?? 1) * (pts.userData.drift ?? 1);
         u.uFade.value = pts.userData.fade ?? 1;
       }
+      // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
+      if (u.uPoolPos && pts.material.userData && pts.material.userData.isScene) {
+        const pool = this.pool;
+        u.uPoolPos.value.set(pool.pos[0], pool.pos[1], pool.pos[2]);
+        u.uPoolColour.value.set(pool.colour[0], pool.colour[1], pool.colour[2]);
+        u.uPoolR.value = pool.r;
+        u.uPoolC.value = pool.c;
+        // 光池跟着暖度一起变强：越暖，灶台的光铺得越开
+        u.uPoolGain.value = pool.gain * (0.55 + 0.9 * (channels.warmth ?? 0));
+      }
+      // 资产暖化：非 scene 的材质（NPC / 桌 / 凳 / 道具）跟着暖度推暖
+      if (u.uAssetWarm && !(pts.material.userData && pts.material.userData.isScene)) {
+        u.uAssetWarm.value = 0.5 * (channels.warmth ?? 0);
+      }
       if (u.uSteam) {
         u.uSteam.value = channels.steam ?? 0;
         if (u.uFar) u.uFar.value = channels.far;
@@ -133,6 +156,8 @@ export class Stage {
     // 相机模式：先摆好手机（镜像到眼前），再刷主视角 uniform
     if (this.cameraMode && this.cameraMode.active) this.cameraMode.update(performance.now(), view);
     this.applyUniforms(view, channels, time);
+    // L1 暖光通道（整体暖光 / 吃面渐变 / 结尾推镜）
+    if (this.post && this.post.setWarmth) this.post.setWarmth(channels.warmth ?? 0, channels.lift ?? 0);
     // 出图：默认走后期（离屏 + bloom）；?post=0 时严格直出，供 A/B 对比
     const hasSteam = !!(this.steamScene.children.length && (channels.steam ?? 0) > 0.001);
     if (this.post && this.post.enabled) {

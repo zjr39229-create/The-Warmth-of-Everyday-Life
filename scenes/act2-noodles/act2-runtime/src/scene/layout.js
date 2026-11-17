@@ -238,7 +238,21 @@ export class Layout {
           }
           pk.needsUpdate = true;
         }
+        // 底色暖化：烘的时候 sign 是冷白，浅色衣服会烘成"冷白"。
+        // 这里按数据 [r,g,b] 微调底色，不改 bin、不用重烘 —— 让 NPC 和暖环境接上。
+        if (Array.isArray(pr.warmTint) && pr.warmTint.length === 3) {
+          const pk = g.getAttribute('aPacked');
+          const a = pk.array;
+          const [wr, wg, wb] = pr.warmTint;
+          for (let i = 0; i < a.length; i += 4) {
+            a[i] = Math.min(255, Math.round(a[i] * wr));
+            a[i + 1] = Math.min(255, Math.round(a[i + 1] * wg));
+            a[i + 2] = Math.min(255, Math.round(a[i + 2] * wb));
+          }
+          pk.needsUpdate = true;
+        }
         const m = makePointMaterial();
+        if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
         if (pr.space === 'local') {
           const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
