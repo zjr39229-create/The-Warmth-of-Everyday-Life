@@ -37,6 +37,8 @@ const vigEl = document.getElementById('vig');
 applyOverrides();
 
 const QS = new URLSearchParams(location.search);
+// 指针锁看门狗：复现"自动丢锁"后，在 Console 执行 __lockLog 可看到每次锁定/丢失的上下文
+window.__lockLog = [];
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
 const demoLines = [];
 
@@ -213,6 +215,16 @@ on('eat:done', () => {
 on('eat:free', () => {
   state.busy = false;
   if (advancePhase('eat:free') === 'steam' && interact) interact.setEnabled('steam', true);
+  // 吃完面（回位结束）如果指针锁已经丢了，尝试恢复一次。
+  // 浏览器在长动画/失焦/切 tab 后可能释放锁；rAF 里请求不一定被接受，
+  // 失败也无副作用（用户点一下画面即可，这正是原来的表现）。
+  if (!locked() && !state.ending && document.hasFocus() && layout && layout.data) {
+    setTimeout(() => {
+      if (locked()) return;
+      const r = canvas.requestPointerLock?.();
+      if (r && r.catch) r.catch(() => {});
+    }, 80);
+  }
 });
 on(EVENTS.ENDING_BEGIN, () => { advancePhase('ending:begin'); });
 
@@ -299,9 +311,14 @@ canvas.addEventListener('click', () => {
   const hadFocus = !!(interact && interact.focus);
   if (!locked()) {
     const r = canvas.requestPointerLock?.();
-    if (r && r.catch) r.catch(() => {});          // 新版 Chrome 返回 Promise
-    // 第一下点击：既锁指针，也触发已经聚焦的物件（避免"点了没反应"）
-    if (hadFocus) onClickActivate();
+    if (r && typeof r.then === 'function') {
+      // 新版 Chrome 返回 Promise：只有锁定成功才触发交互。
+      // 旧写法是"请求锁定"后立刻 onClickActivate：一旦浏览器拒绝锁定，
+      // 会出现"面吃了一口、但指针其实没锁上"，下一次吃面/转头就完全没反应。
+      r.then(() => { if (hadFocus) onClickActivate(); }).catch(() => {});
+    } else if (hadFocus) {
+      onClickActivate();
+    }
     return;
   }
   onClickActivate();
@@ -322,6 +339,21 @@ document.addEventListener('pointerlockchange', () => {
   const on = locked();
   document.body.classList.toggle('locked', on);
   skipMove = on;
+  // 看门狗：记录每次锁定/丢失的上下文。真浏览器里如果"吃完面自动丢锁"，
+  // 这里能看出是不是发生在 eat:free 前后、以及当时页面是否有焦点。
+  // 用法：复现后在 Console 执行 __lockLog
+  if (window.__lockLog) {
+    if (window.__lockLog.length >= 30) window.__lockLog.shift();
+    window.__lockLog.push({
+      on,
+      at: Math.round(performance.now()),
+      phase: state.phase,
+      bites: state.bites,
+      busy: state.busy,
+      hasFocus: document.hasFocus(),
+      vis: document.visibilityState,
+    });
+  }
 });
 document.addEventListener('pointerlockerror', () => {
   const el = document.getElementById('lock');
