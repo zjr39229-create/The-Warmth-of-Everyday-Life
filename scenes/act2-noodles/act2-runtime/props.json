@@ -69,13 +69,13 @@
       "id": "npc_walk_01",
       "space": "local",
       "at": [
-        4.7693,
-        0.8637,
-        2.3388
+        8.4,
+        1.5214,
+        -2.7
       ],
       "yaw": 311.1,
       "dotPx": 9,
-      "note": "沿店面宽度方向走（店面前沿实测 ≈ -48.7° 相对世界 +Z）。起点 (4.77,2.34) → 4.2 m → (1.62,5.09)，全程障碍 0、地面高度波动 1 mm。",
+      "note": "店面右侧（方位约97°）沿店面轴向左走 3.4 m。这是店右侧唯一干净的一段。",
       "darken": 0.84,
       "role": "npc_street",
       "rig": "./data/rig/npc_walk_01.rig.json",
@@ -87,13 +87,28 @@
           "stride": 0.62,
           "speed": 0.62,
           "duty": 0.62,
+          "stepH": 0.055,
+          "heelStrike": -14,
+          "toeOff": 20,
+          "pelvisBob": 0.022,
+          "pelvisSway": 0.012,
+          "pelvisYaw": 3,
+          "shoulderCounter": 0.55,
+          "lean": 3,
+          "headStab": 0.6,
+          "armSwing": 14,
+          "armOut": 2.5,
+          "elbow": 14,
+          "pocketIn": 16,
+          "pocketBack": 24,
+          "pocketElbow": -39,
           "pocket": "L"
         },
         "path": {
-          "length": 4.2,
-          "fadeOut": 0.4,
-          "pause": 3.0,
-          "fadeIn": 0.5
+          "length": 4.0,
+          "fadeOut": 0.3,
+          "pause": 3.5,
+          "fadeIn": 0.4
         }
       },
       "lintRole": "npc_street",

@@ -123,7 +123,7 @@ export function openRigPanel(layout, view) {
   btn('复制 JSON', () => {
     const out = {};
     for (const g of GROUPS) for (const k of g.keys) out[k[0]] = +(+p[k[0]]).toFixed(4);
-    const txt = JSON.stringify({ motion: { name: rec.pr.id, params: out } }, null, 2);
+    const txt = JSON.stringify({ motion: { name: (rec.pr.motion && rec.pr.motion.name) || 'walk', params: out } }, null, 2);
     console.log('[rig] 当前参数：\n' + txt);
     if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
     stat.innerHTML = '<b>参数已复制到剪贴板（也打印在控制台）</b>\n' + stat.dataset.base;
