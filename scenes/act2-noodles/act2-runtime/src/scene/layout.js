@@ -6,6 +6,7 @@
 //              "look_up": { "bins": [...], "frameSec": 0.125, "loop": false } }
 // 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
+import { CONFIG } from '../core/config.js';
 import { makePointMaterial, makeSkinnedPointMaterial } from '../gfx/materials.js';
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
@@ -275,6 +276,15 @@ export class Layout {
     pk.needsUpdate = true;
   }
 
+  /** 逐点漂浮的默认开关：props.json 的 "drift" 优先，否则按 role 取 CONFIG.drift.byRole。
+   *  scene = 1（颗粒在漂的主体，参考实现的 uIdle 就是全体粒子都有），prop / npc = 0
+   *  （碗筷、人影不自己抖；个别想要漂浮的物件在 props.json 里单独写 "drift": 1）。 */
+  _driftFor(pr) {
+    if (pr.drift !== undefined && pr.drift !== null) return pr.drift;
+    const byRole = (CONFIG.drift && CONFIG.drift.byRole) || {};
+    return byRole[pr.kind || 'prop'] ?? 0;
+  }
+
   /** 蒙皮 NPC：一份点云 + 一份权重 + 一份骨架，取代原来的 N 帧 bin。
    *  props 里写： "rig": "./data/rig/x.rig.json", "bin": "...x.bin", "skin": "...x.skin.bin"
    *  其余（at / yaw / dotPx / drift / role）与普通道具完全一样。 */
@@ -301,7 +311,7 @@ export class Layout {
     this._tintPacked(g, pr);
 
     const skel = new Skeleton(rigJson);
-    const mat = makeSkinnedPointMaterial(skel.tex);
+    const mat = makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
     // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）
     if (pr.cutBelowModel) mat.uniforms.uCutBelow.value = pr.cutBelowModel;
@@ -317,7 +327,7 @@ export class Layout {
       id: pr.id,
       dotPx: pr.dotPx ?? 9,
       dotRatio: pr.dotRatio ?? 0,
-      drift: pr.drift ?? 0,
+      drift: this._driftFor(pr),
       fade: 1,
       role: pr.role || 'npc',
     };
@@ -346,7 +356,7 @@ export class Layout {
         const buf = bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url);
         const g = geometryFromBin(buf);
         this._tintPacked(g, pr);
-        const m = makePointMaterial();
+        const m = makePointMaterial({ drift: CONFIG.drift });
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
         if (pr.space === 'local') {
@@ -362,7 +372,7 @@ export class Layout {
           id: pr.id,
           dotPx: pr.dotPx ?? 9,
           dotRatio: pr.dotRatio ?? 0,
-          drift: pr.drift ?? 0,   // 道具默认不漂移（场景呼吸由 channels.drift 控制）
+          drift: this._driftFor(pr),   // 默认按 role（scene=1 / prop=0），props.json 可逐件覆盖
           fade: 1,
           role: pr.kind || 'prop',
         };

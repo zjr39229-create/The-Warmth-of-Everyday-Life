@@ -92,8 +92,13 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
   });
 }
 const FREEZE = QS.has('freeze');
-// ?sway=0 关掉静止晃动（出图 / A/B 对比用）；默认开。
-const SWAY_OFF = QS.has('sway') && +QS.get('sway') === 0;
+// 静止晃动（相机呼吸）默认关（CONFIG.look.sway.enabled=false，原因见 config 里那段注释：
+// 它是亚像素位移，看不出"相机在动"，却会把 190 万个硬边方点逐帧重采样成"整场震动"）。
+//   ?sway=1 强制打开做 A/B；?sway=0 强制关闭（出图 / 对照）。
+const SWAY_ALLOW = QS.has('sway')
+  ? +QS.get('sway') !== 0
+  : CONFIG.look.sway.enabled !== false;
+const SWAY_OFF = !SWAY_ALLOW;
 // B 出 A/B：?outline=0 关掉白 outline（同机位对照）
 stage.outlineEnabled = QS.get('outline') !== '0';
 // ?steamDepth=0：关掉软粒子的深度遮挡/散射（诊断用，对比"有/无深度"的观感差异）
@@ -105,7 +110,9 @@ const HIDE_PROMPT = QS.get('prompt') === '0';
 const channels = {
   lean: 0,               // 0 = 常态姿态, 1 = 吃面弯腰
   steam: 0,              // 蒸汽强度
-  drift: 1,
+  drift: 1,              // 逐点漂浮的"开关/强度"（0 = 完全静止）
+  driftScale: 1,         // ?drift= 的全局缩放（与 drift 分开，避免被姿态覆盖）
+  driftAmp: CONFIG.drift.amp,  // 当前帧的基础幅度（米），每帧把慢呼吸算进去
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
@@ -474,11 +481,10 @@ async function boot() {
   // 必须走 layout.hide()：后面 applyWorld() → applyClarity(1) 会重算 visible，
   // 直接改 pts.visible 会被它覆盖（以前就是这么被"点亮"回来的）。
   if (QS.has('hide')) layout.hide(QS.get('hide').split(',').filter(Boolean));
-  // 调试：?drift=N 全局缩放漂移（A/B 对照用）
-  if (QS.has('drift')) {
-    const k = +QS.get('drift');
-    for (const rec of layout.items) if (rec.mat) rec.mat.uniforms.uDrift.value *= k;
-  }
+  // 调试：?drift=N 全局缩放逐点漂浮（A/B 对照用）。
+  // 注意不能直接改 material.uniforms.uDrift —— applyUniforms 每帧都会覆盖它，
+  // 必须走 channels.driftScale 这条每帧参与计算的通道。
+  if (QS.has('drift')) channels.driftScale = +QS.get('drift');
   // 面条：Astra 的真资产（四态 × 面/汤/配料/残渣）
   // 面条的 16 个 bin 不在 props.json 里，所以缓存版本要再掺一份 noodles.json 的哈希，
   // 否则"只重烘面条"会读到旧缓存（props.json 没变 → 版本没变）。
@@ -1075,6 +1081,10 @@ function loop(now) {
   }
   // 点径不随姿态缩放：看得更清只能靠 FOV 收窄 + 漂移减小，不能靠把点画小
   channels.drift = 1 - 0.75 * l;
+  // 逐点漂浮的慢呼吸：参考实现 uIdle = 0.012 + 0.006*sin(t*0.4)，
+  // 换算成 CONFIG.drift 的 amp + breathAmp*sin(2π·breathHz·t)（breathHz=0.064 ≈ 0.4 rad/s）。
+  const dc = CONFIG.drift;
+  channels.driftAmp = dc.amp + dc.breathAmp * Math.sin(state.time * Math.PI * 2 * dc.breathHz);
 
   // 交互（B）：注册表每帧算焦点、驱动白 outline；光球/外壳通过 interact.anchors() 取落点。
   // 走路 NPC：A/B 两帧每 frameSec 交替（同一原点，只切 visible）

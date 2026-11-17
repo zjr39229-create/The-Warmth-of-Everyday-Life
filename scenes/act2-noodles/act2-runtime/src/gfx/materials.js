@@ -33,6 +33,13 @@ uniform mat3 uBasis;
 uniform vec3 uOrigin;
 uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio;
 uniform float uTime, uDrift, uFog, uExposure, uFade, uFar;
+// 逐点漂浮（移植自参考实现 ParticleField 的 uIdle，见 CONFIG.drift）：
+//   uDriftAmp 是"当前帧的基础幅度（米）"，CPU 把慢呼吸算进去；
+//   uDriftHz / uDriftSpatial 是静态参数，创建材质时由 CONFIG.drift 写入。
+uniform float uDriftAmp;
+uniform vec3 uDriftHz;
+uniform vec3 uDriftSpatial;
+uniform vec3 uDriftNear;      // x = 近景保留比例, y = 过渡起点(米), z = 过渡终点(米)
 // L2 地面光池：把灶台 practical 的暖光补到场景点云上（只有 scene 打开，见 layout.js）
 uniform vec3 uPoolPos;
 uniform vec3 uPoolColour;
@@ -74,12 +81,21 @@ void main(){
     gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
   }
 
-  // U24：近景保留 30% 漂浮（不是 0），1.3–5.3m 线性恢复到原值
+  // 逐点漂浮：幅度按视深给（近景保留 uDriftNear.x，过渡到全幅）。
+  // 相位 = seed*31 + t*hz + pos.<轴>*spatial —— 空间项让相邻点同相，
+  // 读起来是"整片轻轻流动"；只留哈希项（无空间项）会变成每点各走各的"沸腾"。
+  // 用 ph 换算成 seed ∈ [0,1)，与参考实现的 aSeedA 同义。
   vec3 q0 = p - uEye; float z0 = dot(q0, uFwd);
-  float driftAmp = 0.012 * mix(0.18, 1.0, clamp((z0 - 1.3) / 4.0, 0.0, 1.0));
-  p += uDrift * driftAmp * vec3(sin(uTime*0.7 + ph),
-                             sin(uTime*0.9 + ph*1.7) * 0.6,
-                             sin(uTime*1.1 + ph*2.3));
+  float seed = ph * 0.15915494;                                  // ph ∈ [0,2π) → [0,1)
+  float nearK = clamp((z0 - uDriftNear.y) / max(uDriftNear.z - uDriftNear.y, 1e-3), 0.0, 1.0);
+  float driftAmp = uDriftAmp * mix(uDriftNear.x, 1.0, nearK);
+  if (uDrift * driftAmp > 1e-6) {
+    vec3 dr = vec3(
+      sin(seed * 31.0 + uTime * uDriftHz.x + position.y * uDriftSpatial.x),
+      cos(seed * 23.0 + uTime * uDriftHz.y + position.x * uDriftSpatial.y),
+      sin(seed * 17.0 + uTime * uDriftHz.z + position.x * uDriftSpatial.z));
+    p += (uDrift * driftAmp) * dr;
+  }
   vec3 q = p - uEye;
   float z = dot(q, uFwd);
   if (z <= 0.05) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
@@ -123,7 +139,17 @@ in vec4 vCol;
 out vec4 o;
 void main(){ if (vCol.a < 0.5) discard; o = vec4(vCol.rgb, 1.0); }`;
 
-export function makePointMaterial() {
+/** 漂浮参数的兜底值：与 CONFIG.drift 默认一致。
+ *  单独放在这里，是为了让 materials.js 不依赖 core/config.js（保持 gfx 层可独立测试）。
+ *  layout.js 创建材质时会把 CONFIG.drift 整份传进来，改参数只改 config。 */
+const DRIFT_DEFAULTS = {
+  amp: 0.012, breathAmp: 0.006,
+  hz: [0.9, 0.7, 0.55], spatial: [0.25, 0.22, 0.18],
+  nearKeep: 0.18, nearRange: [1.3, 5.3],
+};
+
+export function makePointMaterial(opts = {}) {
+  const d = { ...DRIFT_DEFAULTS, ...(opts.drift || {}) };
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: POINT_VERT, fragmentShader: POINT_FRAG,
@@ -137,6 +163,11 @@ export function makePointMaterial() {
       uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 },
       uSizeMul: { value: 1.1 }, uDpr: { value: 1 }, uDotPx: { value: 9 }, uDotRatio: { value: 0 },
       uTime: { value: 0 }, uDrift: { value: 1 }, uFog: { value: 0.1 },
+      // 漂浮：幅度/频率/空间相干/近景衰减（见 CONFIG.drift 的注释）
+      uDriftAmp: { value: d.amp },
+      uDriftHz: { value: new THREE.Vector3().fromArray(d.hz) },
+      uDriftSpatial: { value: new THREE.Vector3().fromArray(d.spatial) },
+      uDriftNear: { value: new THREE.Vector3(d.nearKeep, d.nearRange[0], d.nearRange[1]) },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
       uPoolPos: { value: new THREE.Vector3() },
       uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },
@@ -150,8 +181,8 @@ export function makePointMaterial() {
 
 /** 蒙皮版点材质：几何要带 aJoints / aWeights，uBoneTex 由 Skeleton 提供。
  *  除了多一段顶点蒙皮，其余 uniform 与 makePointMaterial 完全一致（同一套 applyUniforms）。 */
-export function makeSkinnedPointMaterial(boneTex = null) {
-  const m = makePointMaterial();
+export function makeSkinnedPointMaterial(boneTex = null, opts = {}) {
+  const m = makePointMaterial(opts);
   m.defines = { SKIN: '' };
   m.uniforms.uBoneTex = { value: boneTex };
   return m;

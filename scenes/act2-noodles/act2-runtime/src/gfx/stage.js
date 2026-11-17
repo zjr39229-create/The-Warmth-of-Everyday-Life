@@ -128,7 +128,10 @@ export class Stage {
         u.uFar.value = channels.far;
         u.uDotPx.value = pts.userData.dotPx ?? 9;
         if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
-        u.uDrift.value = (channels.drift ?? 1) * (pts.userData.drift ?? 1);
+        // 逐点漂浮：uDrift 是"这件东西的开关"（0 完全静止），uDriftAmp 是全局幅度（米）。
+        // 两层乘起来，props.json 的 "drift" 逐件覆盖，channels.driftScale 给 ?drift= 调试用。
+        u.uDrift.value = (channels.drift ?? 1) * (channels.driftScale ?? 1) * (pts.userData.drift ?? 1);
+        if (u.uDriftAmp && channels.driftAmp !== undefined) u.uDriftAmp.value = channels.driftAmp;
         u.uFade.value = pts.userData.fade ?? 1;
       }
       // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
