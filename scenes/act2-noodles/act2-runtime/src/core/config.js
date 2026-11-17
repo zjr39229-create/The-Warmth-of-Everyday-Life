@@ -32,6 +32,10 @@ export const CONFIG = {
     sens: 0.0022,           // 弧度/像素（基准 FOV = 50°）
     pitchMin: -85 * Math.PI / 180,
     pitchMax: 85 * Math.PI / 180,
+    // 仰角"阻尼限制"：0 = 硬夹（到限位就停）。>0 时越过限位变成橡皮筋 ——
+    // 越推越沉，渐近到 pitchMax + pitchSoft，永远到不了。
+    // 手感参数，先用 ?tune=1 的调参台调，再回填这里。
+    pitchSoft: 0,
     // S2 平滑：临界阻尼（Unity SmoothDamp 同款），帧率无关。
     // smoothTime = 0 时退回 S1 的"立刻跟随"（?smooth=0 可随时 A/B）。
     smoothTime: 0.08,       // 基准（秒）：小动作的"重量"；98% 到位约 4.6 倍 = 0.37 s

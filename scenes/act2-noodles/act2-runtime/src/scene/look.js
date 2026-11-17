@@ -67,7 +67,13 @@ export class LookController {
 
   _clampPitch(p) {
     const { pitchMin, pitchMax } = this.cfg;
-    return Math.max(pitchMin, Math.min(pitchMax, p));
+    const soft = this.cfg.pitchSoft ?? 0;
+    if (!(soft > 0)) return Math.max(pitchMin, Math.min(pitchMax, p));
+    // 软限（橡皮筋）：越过限位后按指数压缩 —— 越推越沉，渐近到 极限+soft，
+    // 连续推也不会突然撞停。soft=0 时完全退回上面的硬夹，行为与旧版一致。
+    if (p > pitchMax) return pitchMax + soft * (1 - Math.exp(-(p - pitchMax) / soft));
+    if (p < pitchMin) return pitchMin - soft * (1 - Math.exp(-(pitchMin - p) / soft));
+    return p;
   }
 
   /** 鼠标增量（像素）→ 目标角。fovScale = view.fov / CONFIG.fov（FOV 收窄时同步放慢）。 */

@@ -94,11 +94,9 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
 const FREEZE = QS.has('freeze');
 // 静止晃动（相机呼吸）默认关（CONFIG.look.sway.enabled=false，原因见 config 里那段注释：
 // 它是亚像素位移，看不出"相机在动"，却会把 190 万个硬边方点逐帧重采样成"整场震动"）。
-//   ?sway=1 强制打开做 A/B；?sway=0 强制关闭（出图 / 对照）。
-const SWAY_ALLOW = QS.has('sway')
-  ? +QS.get('sway') !== 0
-  : CONFIG.look.sway.enabled !== false;
-const SWAY_OFF = !SWAY_ALLOW;
+//   ?sway=1 强制打开；?sway=0 强制关闭；?tune=1 里也有实时开关。
+if (QS.has('sway')) CONFIG.look.sway.enabled = +QS.get('sway') !== 0;
+let swayOn = CONFIG.look.sway.enabled !== false;   // 调参台/URL 都能实时改
 // B 出 A/B：?outline=0 关掉白 outline（同机位对照）
 stage.outlineEnabled = QS.get('outline') !== '0';
 // ?steamDepth=0：关掉软粒子的深度遮挡/散射（诊断用，对比"有/无深度"的观感差异）
@@ -887,6 +885,22 @@ async function boot() {
       if (s !== null && pts.material.uniforms.uSizeMul) pts.material.uniforms.uSizeMul.value = s;
     }
   }
+  // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
+  // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
+  // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
+  if (QS.has('tune')) {
+    const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/look-tune.js'),
+    ]);
+    window.__tuner = openTuner(CONFIG, LOOK_SCHEMA, {
+      title: 'LOOK 镜头',
+      status: makeLookStatus(look, view, canvas),
+      onChange: (path) => {
+        // 调参台改的就是 CONFIG，这里只需要把派生状态同步过来
+        if (path === '*' || path === 'look.sway.enabled') swayOn = CONFIG.look.sway.enabled !== false;
+      },
+    });
+  }
   // 可验证的读数：场景点数必须是 135 万，否则就是没加载
   const stats = {
     scene: layout.scenePoints || 0,
@@ -1061,12 +1075,13 @@ function loop(now) {
   // 结尾的推镜由 director 接管相机，这里就别再覆盖它。
   const A = CONFIG.posture.A, B = CONFIG.posture.B, l = channels.lean;
   if (!state.ending) {
-    // 晃动门控：吃面（busy）/ 相机页 / 入场 / 出图（freeze, ?sway=0）一律关。
+    // 晃动门控：吃面（busy）/ 相机页 / 入场 / 出图（freeze）一律关。
     // ending（凝视推镜）由外层 !state.ending 已经排除。
+    // swayOn 可被 ?sway= / ?tune=1 调参台实时改。
     const couldSway = !state.busy
       && !(camera && camera.active)
       && !(intro && intro.active)
-      && !FREEZE && !SWAY_OFF;
+      && !FREEZE && swayOn;
     look.update(dt, { sway: couldSway });
     view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
     view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
