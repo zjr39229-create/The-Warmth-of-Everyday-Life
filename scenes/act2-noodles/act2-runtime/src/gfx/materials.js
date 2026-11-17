@@ -40,6 +40,10 @@ uniform float uPoolR, uPoolGain, uPoolC;
 // 资产暖化：sign 是冷白，按 rig 烘出来的 NPC 肩/头偏灰蓝；运行时补一点暖，
 // 否则"冷灰的人"站在暖地面里会像贴上去的。scene 不吃这个（后处理已经暖过它）。
 uniform float uAssetWarm;
+// 模型空间的高度裁剪（只在蒙皮物件上用）：低于这个高度的点直接丢弃。
+// 用途：老板的长勺要"伸到柜台后面去"——蒙皮的挂件没法在烘焙时切（它在绑定姿势里
+// 挂在腰间，切了就整只没了），只能在摆完姿势之后按高度切。柜台沿 ≈ 1.12 m。
+uniform float uCutBelow;
 out vec4 vCol;
 const float LNLO = -7.824046, LNSC = 5.703782;
 void main(){
@@ -54,6 +58,11 @@ void main(){
     localP = (S * vec4(position, 1.0)).xyz;
   }
 #endif
+  // 柜台遮挡：丢弃柜台沿以下的点。放在蒙皮之后，所以它跟着姿势走，
+  // 永远和"柜台沿"对齐，不会因为手抬高就把勺子切短。
+  if (uCutBelow > -100.0 && localP.z < uCutBelow) {
+    gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
+  }
   vec3 p = uBasis * localP + uOrigin;
   float t = aPacked.a;
   float scale = exp(LNLO + t * LNSC);          // 这个点负责的世界尺寸（= 采样间距）
@@ -133,6 +142,7 @@ export function makePointMaterial() {
       uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },
       uPoolR: { value: 2.8 }, uPoolGain: { value: 0 }, uPoolC: { value: 1.1194034432406412 },
       uAssetWarm: { value: 0 },
+      uCutBelow: { value: -1000 },   // 默认不裁；老板那种"伸到柜台后面"的物件才打开
     },
     depthTest: true, depthWrite: true, blending: THREE.NoBlending, transparent: false,
   });

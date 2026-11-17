@@ -303,6 +303,8 @@ export class Layout {
     const skel = new Skeleton(rigJson);
     const mat = makeSkinnedPointMaterial(skel.tex);
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
+    // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）
+    if (pr.cutBelowModel) mat.uniforms.uCutBelow.value = pr.cutBelowModel;
     const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
     mat.uniforms.uBasis.value.set(r.x, -f.x, this.up.x,
                                   r.y, -f.y, this.up.y,

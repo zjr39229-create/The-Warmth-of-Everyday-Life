@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "assetVersion": "2026-11-17c",
+  "assetVersion": "2026-11-17d",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
@@ -184,7 +184,8 @@
         "params": {}
       },
       "lintRole": "npc_upper",
-      "note": "老板：灶台后，程序化搅锅（右手握长勺画圈，左手撑台），偶发抬头 + 事件可强制抬头。只露上半身（cutBelow 1.12）；长勺烘进同一个点云、100% 绑 Hand.R。"
+      "note": "老板：灶台后，程序化搅锅（右手握长勺画圈、左手撑台），偶发抬头 + 事件可强制抬头。cutBelowModel=1.12：柜台沿以下的点运行时丢弃 —— 长勺下半截看起来就\"伸到柜台后面\"了。",
+      "cutBelowModel": 1.12
     },
     {
       "id": "S02_A",
