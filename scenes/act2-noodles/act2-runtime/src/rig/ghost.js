@@ -1,18 +1,15 @@
 // NPC 粒子拖尾。
 //
-// 用户要的语义：粒子"缓慢出现 → 与本体失去关系 → 冻在出生的绝对坐标做小幅位移 → 缓慢消失"。
+// 语义：粒子"缓慢出现 → 与本体失去关系 → 冻在出生的绝对坐标（含**当时姿势**）→ 小幅位移 → 缓慢消失"。
 //
-// 关键：粒子必须停在**出生的世界坐标**上，不能再跟着人走。
-// 所以环形缓冲只存 K 个**原点**（这个人当时站在哪）+ 时间戳；姿势仍用当前帧的
-// （走路时肢体摆动远小于整段位移，看不出来；这样也不用存 K 份骨矩阵、
-//   更不会出现"循环覆盖时粒子整体跳一下"）。
+// 为什么连姿势一起冻：只冻结原点的话，躯干（只有平移）看起来对，
+// 但手臂/腿这些"相对身体自己在动"的部位，粒子会继续跟着摆 —— 那正是"绑在身上"的来源。
 //
-//   出生位置 = 当前姿势的蒙皮点 + 那一格记录的原点
-//   之后本体走开，粒子就留在原地 → 失去关系
-//   alpha = sin(年龄·π)：出生为 0（缓慢出现）→ 中途最亮 → 覆盖前回 0（缓慢消失）
-//   位置再加一点固定随机方向的漂移 + 上浮 = 小幅位移
+// 环形缓冲：K 格，每格存 **该次采样时的骨骼矩阵**（N×16 个 float）+ **原点** + 时间戳。
+//   所有格拼成一张 4×(N·K) 的 DataTexture，拖尾一次 draw 就能按粒子的 slot 取到各自的出生姿势。
+//   一格被新采样覆盖时，这一格的粒子 age 归 0、alpha = sin(0) = 0 → 看不见跳变。
 //
-// 颜色：和本体完全一致（同一个 bin、同一套 exposure/fog/暖化），**不提亮**。
+// 颜色：与本体完全一致（同一个 bin、同一套 exposure/fog/暖化），**不提亮**。
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { makeTrailMaterial } from '../gfx/materials.js';
@@ -24,8 +21,8 @@ export class GhostTrail {
   /**
    * @param {object} o
    * @param {THREE.BufferGeometry} o.geometry 与本体共享几何（含 aJoints/aWeights）
-   * @param {object} o.skel  Skeleton（共用骨矩阵纹理：姿势永远跟本体同步）
-   * @param {object} o.inst  RigInstance（读 origin / fwd）
+   * @param {object} o.skel  Skeleton（读 skinData / n）
+   * @param {object} o.inst  RigInstance（读 origin）
    * @param {THREE.Vector3} o.up 世界上方
    * @param {THREE.RawShaderMaterial} o.liveMat 本体材质（抄 uBasis / uCutBelow / uDotRatio）
    * @param {string} o.id
@@ -34,12 +31,23 @@ export class GhostTrail {
     this.skel = skel;
     this.inst = inst;
     this.k = MAX_SLOTS;
+    this.n = skel.n;
     this.up = up ? up.clone() : new THREE.Vector3(0, -1, 0);
+
+    // 4 × (N·K) 的骨矩阵环：第 slot 段 = 第 slot 次采样时的姿势
+    this.ring = new Float32Array(this.n * 16 * this.k);
+    this.tex = new THREE.DataTexture(this.ring, 4, Math.max(1, this.n * this.k),
+      THREE.RGBAFormat, THREE.FloatType);
+    this.tex.minFilter = THREE.NearestFilter;
+    this.tex.magFilter = THREE.NearestFilter;
+    this.tex.generateMipmaps = false;
+    this.tex.needsUpdate = true;
+
     this.origins = Array.from({ length: this.k }, () => new THREE.Vector3());
     this.times = new Float32Array(this.k).fill(-1e9);
     this.ages = new Float32Array(this.k).fill(1);
 
-    this.mat = makeTrailMaterial(skel.tex, skel.n);
+    this.mat = makeTrailMaterial(this.tex, this.n);
     // 必须抄本体的 uBasis（模型空间 → 世界的旋转）。
     // 漏了这一句，拖尾材质就是单位矩阵：模型空间"上"是 +z、世界"上"是 −y，
     // 整份点云被放平摊在地上 —— 这就是"粒子全堆在脚下"的真因。
@@ -64,7 +72,7 @@ export class GhostTrail {
 
   get object() { return this.pts; }
 
-  /** 采样一次"这个人现在站在哪"。按 life/slots 定间隔，帧率再高也不会把同一瞬间塞满。 */
+  /** 采样一次"此刻的姿势 + 站在哪"。按 life/slots 定间隔，帧率再高也不会把同一瞬间塞满。 */
   capture(nowSec) {
     const cfg = CONFIG.npc.ghost;
     const slots = Math.min(MAX_SLOTS, Math.max(0, Math.round(cfg.slots ?? 0)));
@@ -72,8 +80,12 @@ export class GhostTrail {
     const interval = Math.max(0.01, (cfg.life ?? 1.2) / slots);
     if (this.lastCapture >= 0 && nowSec - this.lastCapture < interval) return;
     this.lastCapture = nowSec;
-    this.origins[this.head].copy(this.inst.origin);
-    this.times[this.head] = nowSec;
+
+    const slot = this.head;
+    this.ring.set(this.skel.skinData, slot * this.n * 16);   // 出生时的姿势
+    this.tex.needsUpdate = true;
+    this.origins[slot].copy(this.inst.origin);               // 出生时的位置
+    this.times[slot] = nowSec;
     this.head = (this.head + 1) % this.k;
   }
 

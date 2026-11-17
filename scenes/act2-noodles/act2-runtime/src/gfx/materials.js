@@ -160,21 +160,16 @@ void main(){
 }`;
 
 // ---------------------------------------------------------------- NPC 粒子拖尾
-// 用户要求：粒子"缓慢出现 → 与本体失去关系 → 冻在出生的绝对坐标做小幅位移 → 缓慢消失"。
+// 语义：粒子"缓慢出现 → 与本体失去关系 → 冻在出生的绝对坐标（含当时姿势）→ 小幅位移 → 缓慢消失"。
 //
-// 做法：环形缓冲只存**原点**（K 个 Vector3 + 各自的时间戳），不存姿势 —— 姿势用当前帧的。
-//   第 k 格 = 第 k 次采样时"这个人站在哪"。粒子按自己的哈希固定绑定一格：
-//      出生位置 = 当前姿势的蒙皮点 + 那一格记录的原点
-//   于是本体继续往前走之后，粒子仍停在"出生那一刻的原点"上 —— 这就是"失去关系"。
-//   （姿势仍是当前的：一个人走路时肢体摆动的幅度远小于整段位移，看不出来；
-//     这样也避开了"存 K 份骨矩阵 → 循环覆盖时粒子跳变"的老问题。）
+// 为什么必须连姿势一起冻：只冻结原点的话，躯干（只有平移）看起来是对的，
+// 但手臂/腿这些**相对身体自己在动**的部位，粒子会继续跟着摆 —— 这就是"绑在身上"的观感来源。
 //
-//   alpha = sin(f·π)，f = 1 − 该格年龄：出生时为 0（缓慢出现）、中途最亮、被覆盖前回到 0
-//   （缓慢消失），所以格被覆盖的瞬间看不见跳变。
-//   位置再加一点沿随机方向的漂移（drift）+ 上浮（rise），就是"小幅位移"。
+// 做法：环形缓冲存 K 份**骨骼矩阵块** + 各自的**原点**（4×(N·K) 的一张纹理）。
+//   每个粒子按哈希固定绑一格 → 它的出生姿势、出生位置都是定死的，之后只有 drift 的小位移。
+//   一格被新采样覆盖时，这一格的粒子 age 归 0、alpha=sin(0)=0 → 看不见跳变。
 //
-// 颜色：**和本体完全一致**（同一个 bin、同一套 exposure/fog/暖化），不提亮 ——
-//       之前"残影是白的"就是提亮/加法造成的。
+// 颜色：与本体完全一致（同一个 bin、同一套 exposure/fog/暖化），**不提亮**。
 export const TRAIL_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
@@ -182,14 +177,14 @@ in vec4 aPacked;
 in vec4 aJoints;
 in vec4 aWeights;
 
-uniform sampler2D uBoneTex;
-uniform float uBoneN;
+uniform sampler2D uBoneRing;   // 4 × (N·K)：第 slot 段存"第 slot 次采样时"的姿势
+uniform float uBoneN;          // 每段多少根骨
+uniform float uTrailK;         // 用了几个格
 
 uniform vec3 uTrailOrigin[8];  // 每一格记录的出生原点
 uniform float uTrailAge[8];    // 每一格的年龄 0..1（0 = 刚写下，1 = 即将被覆盖）
 uniform vec3 uTrailUp;         // 世界上方（Y 向下，所以是 -Y 方向）
-uniform float uTrailK;         // 用了几个格
-uniform float uTrailDrift;     // 出生后的绝对坐标小幅位移（米）
+uniform float uTrailDrift;     // 出生后的原地小幅位移（米）
 uniform float uTrailRise;      // 其中向上的分量（米）
 uniform float uTrailSelect;    // 参与拖尾的点比例
 uniform float uTrailSize;      // 点径倍率
@@ -205,11 +200,12 @@ out float vSeed;
 
 const float LNLO = -7.824046, LNSC = 5.703782;
 
-mat4 boneMat(int i){
-  return mat4(texelFetch(uBoneTex, ivec2(0, i), 0),
-              texelFetch(uBoneTex, ivec2(1, i), 0),
-              texelFetch(uBoneTex, ivec2(2, i), 0),
-              texelFetch(uBoneTex, ivec2(3, i), 0));
+mat4 boneMat(int i, int slot){
+  int r = slot * int(uBoneN + 0.5) + i;
+  return mat4(texelFetch(uBoneRing, ivec2(0, r), 0),
+              texelFetch(uBoneRing, ivec2(1, r), 0),
+              texelFetch(uBoneRing, ivec2(2, r), 0),
+              texelFetch(uBoneRing, ivec2(3, r), 0));
 }
 
 void main(){
@@ -224,27 +220,27 @@ void main(){
     gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
   }
 
-  // 固定绑一格（不随帧变化）—— 这一格就是它的"出生时刻"
+  // 固定绑一格（不随帧变化）：这一格就是它的"出生时刻"，姿势和位置都从这一格取
   int slot = int(min(float(K - 1), floor(sel / max(uTrailSelect, 1e-4) * float(K) + 1e-4)));
   float age = uTrailAge[slot];          // 0 = 刚出生，1 = 即将消失
-  float f = 1.0 - age;                  // 1 = 刚出生，0 = 生命结束
   if (age >= 0.999) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
 
   // 缓慢出现 / 缓慢消失：sin 两端都是 0
   float alpha = pow(sin(age * 3.14159265), 1.1) * uTrailStrength;
   if (alpha < 0.004) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
 
+  // ★ 用出生那一格的骨骼，而不是当前帧的 —— 手臂/腿才不会继续跟着摆
   mat4 S = mat4(0.0);
-  S += aWeights.x * boneMat(int(aJoints.x + 0.5));
-  S += aWeights.y * boneMat(int(aJoints.y + 0.5));
-  S += aWeights.z * boneMat(int(aJoints.z + 0.5));
-  S += aWeights.w * boneMat(int(aJoints.w + 0.5));
+  S += aWeights.x * boneMat(int(aJoints.x + 0.5), slot);
+  S += aWeights.y * boneMat(int(aJoints.y + 0.5), slot);
+  S += aWeights.z * boneMat(int(aJoints.z + 0.5), slot);
+  S += aWeights.w * boneMat(int(aJoints.w + 0.5), slot);
   vec3 localP = (S * vec4(position, 1.0)).xyz;
 
-  // 出生点 = 当前姿势的点 + **那一格记录的原点**。本体走远后粒子留在原地 —— 失去关系。
+  // 出生位置 = 出生姿势的点 + 那一格记录的出生原点 → 之后完全定死
   vec3 p = uBasis * localP + uTrailOrigin[slot];
 
-  // 出生后的绝对坐标小幅位移：一个固定的随机方向 + 轻微上浮
+  // 出生后的原地小幅位移：一个固定的随机方向 + 轻微上浮
   float d1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
   float d2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
   p += (uBasis * vec3(d1, d2, 0.0)) * (uTrailDrift * age);
@@ -265,7 +261,7 @@ void main(){
   float sizeMul = uTrailSize * (uTrailDebug > 0.5 ? 1.5 : 1.0);
   gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * sizeMul;
 
-  // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），**不提亮**
+  // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），不提亮
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
   if (uAssetWarm > 0.001) c *= mix(vec3(1.0), vec3(1.06, 0.99, 0.90), uAssetWarm);
   float a = alpha;
@@ -364,13 +360,13 @@ export function makePointMaterial(opts = {}) {
 /** 粒子拖尾材质：从普通点材质派生（uniform 名字全部沿用，applyUniforms 不用改），
  *  只换顶点着色器 + 加一组拖尾专用 uniform。
  *  加法混合、不写深度：只加光，不会和雾/蒸汽/地面反射打架。 */
-export function makeTrailMaterial(boneTex, bones) {
+export function makeTrailMaterial(ringTex, bones) {
   const m = makePointMaterial();
   const K = 8;
   m.vertexShader = TRAIL_VERT;
   m.fragmentShader = TRAIL_FRAG;
   m.defines = { TRAIL: '' };
-  m.uniforms.uBoneTex = { value: boneTex };
+  m.uniforms.uBoneRing = { value: ringTex };
   m.uniforms.uBoneN = { value: bones };
   m.uniforms.uTrailK = { value: K };
   m.uniforms.uTrailOrigin = { value: Array.from({ length: K }, () => new THREE.Vector3()) };
