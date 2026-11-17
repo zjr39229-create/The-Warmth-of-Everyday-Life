@@ -14,6 +14,10 @@ export const RIG = {
 export const CONFIG = {
   fov: 50,
   startPitch: -48,          // 初始俯角（度）
+  // 加载：同时在飞的请求数。首屏 131 个 bin / 40.6 MB，串行时每个请求都要白等一个 RTT
+  // （20 Mbps + 40 ms 下光排队就 5 s，实测串行 25.8 s vs 理论 18 s）。
+  // ?par=N 可覆盖；?nocache=1 关掉本地缓存（见 core/assetcache.js）。
+  net: { concurrency: 6 },
   // 姿态：吃面时从 A 插值到 B（眼位 + FOV）。
   // 俯仰不在这里——俯仰归玩家（鼠标），否则"弯腰"会把视线从碗上拽走。
   posture: {
@@ -170,4 +174,5 @@ export function postureEye(p) {
 export function applyOverrides(q = location.search) {
   const p = new URLSearchParams(q);
   if (p.has('fov')) CONFIG.fov = +p.get('fov');
+  if (p.has('par')) CONFIG.net.concurrency = Math.max(1, Math.round(+p.get('par') || 6));
 }

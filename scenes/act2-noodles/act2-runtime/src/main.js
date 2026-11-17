@@ -27,6 +27,9 @@ import { LookController } from './scene/look.js';
 import { Director, installDefaultSteps } from './play/director.js';
 import { runDemo } from './play/demo.js';
 import { createAudio } from './audio/index.js';
+import {
+  initCache, fetchJSON, pruneCache, assetVersion, cacheStats,
+} from './core/assetcache.js';
 
 // ---------------------------------------------------------------- 上下文
 const canvas = document.getElementById('c');
@@ -40,6 +43,9 @@ applyOverrides();
 const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
 const demoLines = [];
+// 资源缓存：默认开（Cache API，服务器发不发 Cache-Control 都生效）。
+// ?nocache=1 关掉 —— 改完 bin 又懒得清缓存时用。
+initCache({ disabled: QS.has('nocache') });
 
 // 音频：可用 ?mute=1 关掉；没有音频文件时自动静默
 const audio = createAudio({ disabled: QS.has('mute') });
@@ -363,7 +369,8 @@ function startEat() {
 
 // ---------------------------------------------------------------- 启动
 async function boot() {
-  await layout.load('./props.json');
+  // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
+  await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
   // P2：地面接触阴影（加载时一次性；?shadow=0 = 完全不改点色，用于干净 A/B）
   applyGroundShadows(layout);
   // P3：地面湿反射（加载时一次性；?refl=0 = 不加反射，干净 A/B）
@@ -453,9 +460,14 @@ async function boot() {
     for (const rec of layout.items) if (rec.mat) rec.mat.uniforms.uDrift.value *= k;
   }
   // 面条：Astra 的真资产（四态 × 面/汤/配料/残渣）
-  const noodleCfg = await (await fetch('./noodles.json', { cache: 'no-store' })).json();
+  // 面条的 16 个 bin 不在 props.json 里，所以缓存版本要再掺一份 noodles.json 的哈希，
+  // 否则"只重烘面条"会读到旧缓存（props.json 没变 → 版本没变）。
+  const { data: noodleCfg, hash: noodleHash } = await fetchJSON('./noodles.json');
   noodles = new BinNoodles(stage, BOWL_POS, UP, noodleCfg);
-  await noodles.load();
+  await noodles.load({
+    concurrency: CONFIG.net.concurrency,
+    version: `${assetVersion()}.n${noodleHash}`,
+  });
 
   // 调试：?state=0..3 直接看某一态；?tour=1 每 1.6 秒轮播
   if (QS.has('state')) noodles.setState(+QS.get('state') || 0);
@@ -541,7 +553,7 @@ async function boot() {
   // NPC 对话数据（短句，一句一个；外壳用 act2-focus 的 label 走宋体字幕）
   let npcLines = {};
   try {
-    npcLines = await (await fetch('./data/npc_dialogue.json', { cache: 'no-store' })).json();
+    npcLines = await (await fetch('./data/npc_dialogue.json')).json();
   } catch (e) { console.warn('[npc] dialogue load failed', e); }
   // ---------------------------------------------------------------- B：可交互物注册表
   // 只登记「能聚焦/能触发」的东西；动作通过 onActivate 回调，注册表本身不碰状态机。
@@ -889,6 +901,11 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { loopPaused = document.hidden; });
 
   applyWorld();          // 世界亮度恒定（设计 §5.4）：档位由 ?world= 决定，默认 mid
+  // 缓存统计挂到 window：验收时直接看 __act2Cache（命中数 / 下载字节）。
+  // pruneCache 只清别的版本留下的条目，异步跑，不挡首帧。
+  window.__act2Cache = cacheStats;
+  console.log(`[cache] 命中 ${cacheStats.hit} / 下载 ${cacheStats.miss}（${(cacheStats.bytes / 1048576).toFixed(1)} MB）/ 写入 ${cacheStats.put}`);
+  pruneCache();
   // 到这里：几何体齐了、shader 编译过了、消息监听也挂好了 —— 才揭开加载遮罩。
   // 遮罩后面是"预热后清成黑场"的画布，所以揭开时看到的就是黑的（不会被全亮帧闪一下）。
   document.getElementById('load').style.display = 'none';

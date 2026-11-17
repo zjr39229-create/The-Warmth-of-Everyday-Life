@@ -7,6 +7,9 @@
 // 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
 import { makePointMaterial } from '../gfx/materials.js';
+import {
+  loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine,
+} from '../core/assetcache.js';
 
 export const SCHEMA_VERSION = 2;
 
@@ -193,27 +196,66 @@ export class Layout {
     this.hidden = new Set();
   }
 
-  async load(url) {
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`${url} ${res.status}`);
-    this.data = await res.json();
+  /** 加载整个场景。
+   *  opts.concurrency：同时在飞的请求数（默认 6）。
+   *  建几何仍严格按 props.json 的顺序，只是把"等字节"那段互相重叠掉。
+   */
+  async load(url, opts = {}) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    const { data, hash } = await fetchJSON(url);
+    this.data = data;
     this.schemaVersion = Number(this.data.schemaVersion) || 1;
     if (this.schemaVersion > SCHEMA_VERSION) {
       console.warn(`[layout] props.schemaVersion=${this.schemaVersion} 高于运行时支持的 ${SCHEMA_VERSION}；未知字段会被忽略，请先升级加载器`);
     }
-    // 街景点云（135 万点）—— props.json 里的 "scene" 字段。
-    // 之前重构时漏了这一段，导致面条像浮在虚空里。
-    if (this.data.scene) {
-      const rec = await this.add({ id: 'scene', bin: this.data.scene, kind: 'scene', dotPx: 9 });
-      rec.pts.geometry = sceneFx(rec.pts.geometry, this.data, this.up);
-      this.scenePoints = rec.pts.geometry.getAttribute('position').count;
+    // 缓存版本 = props.json 的内容哈希 + 手写 assetVersion。
+    //   加物件 / 改 bin 路径 → 哈希变 → 自动换版本，旧条目由 main 的 pruneCache 清掉；
+    //   只重烘同名 bin（内容变了、路径没变）→ 必须手动改 props.assetVersion。
+    setAssetVersion(`${hash}-${this.data.assetVersion || 'v1'}`);
+    this.concurrency = Math.max(1, opts.concurrency ?? 6);
+    const pool = makePool(this.concurrency);
+
+    // ① 排队：按 props.json 的顺序把所有 bin 挂上去。同一路径只下一份
+    //    （S02.bin 被三张凳子共用，改前会串行请求 3 次）
+    const all = [];
+    if (this.data.scene) all.push({ id: 'scene', bin: this.data.scene, kind: 'scene', dotPx: 9, _scene: true });
+    for (const pr of this.data.props || []) all.push(pr);
+    this._bufs = new Map();
+    for (const pr of all) {
+      for (const spec of clipSpecs(pr)) {
+        for (const u of spec.bins) {
+          if (this._bufs.has(u)) continue;
+          const p = pool(() => loadBin(u));
+          p.catch(() => {});          // 失败的请求可能比它的 await 先到：先吞掉，等 add() 里再抛
+          this._bufs.set(u, p);
+        }
+      }
     }
-    for (const pr of this.data.props || []) await this.add(pr);
+
+    // ② 建：仍按原顺序 await —— 请求已经在飞，这里是"边到边建"，
+    //    内存里最多压着 concurrency 份字节，不会把 46 MB 全收完才开始解析。
+    for (const pr of all) {
+      if (pr._scene) {
+        const rec = await this.add(pr, this._bufs);
+        rec.pts.geometry = sceneFx(rec.pts.geometry, this.data, this.up);
+        this.scenePoints = rec.pts.geometry.getAttribute('position').count;
+        continue;
+      }
+      await this.add(pr, this._bufs);
+    }
     for (const pr of this.data.pending || []) this.items.push({ pr, pts: null });  // 占位，不渲染
+
+    // ③ 等写缓存落盘再返回：否则"立刻再进一次"可能刚好缺最后几个文件
+    await flushCache();
+    const ms = t0 ? Math.round(performance.now() - t0) : 0;
+    console.log(`[load] ${url} ${ms} ms · 并发 ${this.concurrency} · ${this._bufs.size} 个 bin · ${formatCacheLine()}`);
     return this;
   }
 
-  async add(pr) {
+  /** 加一件东西。
+   *  bufs：可选，load() 预先排好的 Map<url, Promise<ArrayBuffer>>。
+   *  传了就从里面取（已经在下），不传就现场取（单件补加，如 ?tableBin=）。 */
+  async add(pr, bufs) {
     const specs = clipSpecs(pr);
     if (!specs.length) return null;
 
@@ -224,9 +266,9 @@ export class Layout {
       }
       const frames = [];
       for (let fi = 0; fi < spec.bins.length; fi++) {
-        const res = await fetch(spec.bins[fi], { cache: 'no-store' });
-        if (!res.ok) throw new Error(`${spec.bins[fi]} ${res.status}`);
-        const g = geometryFromBin(await res.arrayBuffer());
+        const url = spec.bins[fi];
+        const buf = bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url);
+        const g = geometryFromBin(buf);
         // 点云整体压暗（NPC 退进环境；不依赖场景调色）
         if (pr.darken) {
           const pk = g.getAttribute('aPacked');

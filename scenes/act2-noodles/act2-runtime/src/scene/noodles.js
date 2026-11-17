@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { makePointMaterial } from '../gfx/materials.js';
 import { geometryFromBin, basisFromYaw } from './layout.js';
+import { loadBin, makePool, flushCache, assetVersion } from '../core/assetcache.js';
 
 const LNLO = Math.log(0.0004), LNSC = Math.log(0.12 / 0.0004);
 
@@ -118,16 +119,31 @@ export class BinNoodles {
     this.groups = [];             // [state] -> { pts:[], fade }
   }
 
-  async load() {
+  /** 16 个 bin 并发取，再按状态顺序建。
+   *  opts.version：缓存版本（默认沿用 layout 的；noodles.json 变了要传一个带它哈希的）。
+   *  groups[s] 的次序就是 setState(i) 的语义，所以"建"这一步必须按原顺序。 */
+  async load(opts = {}) {
     const { r, f } = basisFromYaw(this.cfg.yaw ?? 0, this.up);
-    const basis = [r, f];
+    const pool = makePool(opts.concurrency ?? 6);
+    const ver = opts.version || assetVersion();
+
+    // ① 先挂上（顺序 = states × parts 的书写顺序）
+    const jobs = [];
+    for (const st of this.cfg.states) {
+      for (const url of Object.values(st.parts)) {
+        jobs.push(pool(() => loadBin(url, ver).catch(() => null)));
+      }
+    }
+
+    // ② 再按顺序建
+    let k = 0;
     for (let s = 0; s < this.cfg.states.length; s++) {
       const st = this.cfg.states[s];
       const pts = [];
       for (const [part, url] of Object.entries(st.parts)) {
-        const res = await fetch(url, { cache: 'no-store' });
-        if (!res.ok) { console.warn('[noodles] 缺失', url); continue; }
-        const g = geometryFromBin(await res.arrayBuffer());
+        const buf = await jobs[k++];
+        if (!buf) { console.warn('[noodles] 缺失', url); continue; }
+        const g = geometryFromBin(buf);
         // 局部 Z 方向微调（例如汤面偏高时把汤压下去，露出面条）
         const dz = (this.cfg.partOffset || {})[part] || 0;
         if (dz) {
@@ -151,6 +167,7 @@ export class BinNoodles {
       this.groups.push({ pts, fade: s === 0 ? 1 : 0 });
     }
     this._apply();
+    await flushCache();
     return this;
   }
 

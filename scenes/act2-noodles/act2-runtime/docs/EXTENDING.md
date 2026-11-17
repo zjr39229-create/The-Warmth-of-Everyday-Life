@@ -167,6 +167,37 @@ story: {
 
 > **不要**手改 `data/npc/*.bin`。所有 bin 必须由 `bake_npc.py` 产出，否则 `asset_lint` 对不上。
 
+### 改完资产记得动 `assetVersion`
+
+`props.json` 顶层的 `assetVersion` 是缓存的总开关：
+
+```json
+"schemaVersion": 2,
+"assetVersion": "2026-11-17a",
+```
+
+运行时用「`props.json` 的内容哈希 + `assetVersion`」当缓存版本（见 `src/core/assetcache.js`）。
+**只重烘同名 bin（内容变了、路径没变）时必须手动改这个字段**，否则浏览器会继续用旧缓存。
+加物件 / 改 `bin` 路径不用管——哈希自己会变。
+
+---
+
+## 9. 加载与缓存（不用改，但要知道）
+
+首屏是 113 个 bin / 约 40 MB。相关代码都在 `src/core/assetcache.js`：
+
+| 行为 | 默认 | 开关 |
+|---|---|---|
+| 并发取 bin | 6 路 | `?par=N`（`?par=1` = 退回串行） |
+| 本地缓存（Cache API） | 开 | `?nocache=1` 关掉 |
+| 同一 bin 被多件共用（如 `S02.bin`） | 只下一次 | — |
+
+- 缓存键是 `__act2cache/<版本>/<url>`，**不依赖服务器发不发 `Cache-Control`**，所以换托管也不用改。
+- 浏览器不支持 Cache API（例如用 `http://192.168.x.x` 打开，非安全上下文）会自动降级成普通 `fetch`，行为与改前一致。
+- 验收：控制台看 `[load] … 缓存命中 N / 下载 M（X MB）`，或读 `window.__act2Cache`。
+  第二次进入应该是「命中 129 / 下载 0（0.0 MB）」。
+- 缓存内容损坏 / 想整盘清掉：控制台执行 `await caches.delete('act2-assets')` 再刷新。
+
 ---
 
 ## 8. 三条硬规矩
