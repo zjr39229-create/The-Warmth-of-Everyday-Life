@@ -321,7 +321,7 @@ export class Layout {
     };
     this.stage.add(pts, pts.userData.role);
 
-    const inst = new RigInstance(skel, pr);
+    const inst = new RigInstance(skel, pr, f);   // f = 世界前向（basisFromYaw，已投到 UP 平面）
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true };
     this.items.push(rec);

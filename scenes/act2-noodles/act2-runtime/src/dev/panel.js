@@ -155,6 +155,7 @@ export function openRigPanel(layout) {
     const over = inst.reachOver || 0;
     stat.innerHTML =
       `相位 <b>${inst.phase.toFixed(2)}</b>  已走 <b>${inst.travel.toFixed(2)}</b> m\n` +
+      `世界 <b>${inst.origin.x.toFixed(2)}, ${inst.origin.z.toFixed(2)}</b>  (${inst.state})\n` +
       `脚滑（支撑期）<b>${driftMax.toFixed(2)}</b> mm/帧 ` +
       `<span class="${driftMax > 3 ? 'bad' : ''}">${driftMax > 3 ? '× 超标' : '✓'}</span>\n` +
       `骨盆高 <b>${(inst.hipZ || 0).toFixed(3)}</b> m\n` +

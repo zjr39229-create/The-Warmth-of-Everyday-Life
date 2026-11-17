@@ -9,13 +9,16 @@ import * as THREE from 'three';
 const _v = new THREE.Vector3();
 
 export class RigInstance {
-  /** @param {Skeleton} skel @param {object} pr props.json 里那一条 */
-  constructor(skel, pr) {
+  /** @param {Skeleton} skel @param {object} pr props.json 里那一条
+   *  @param {THREE.Vector3} fwd 这个 NPC 的**世界**前进方向（由 layout 用 basisFromYaw 算好传进来）。
+   *         必须是世界空间的单位向量：沿它走能保持 h 不变（basisFromYaw 已经把它投到 UP 平面上了）。 */
+  constructor(skel, pr, fwd) {
     this.sk = skel;
     this.pr = pr;
     this.motion = null;
     this.last = undefined;
     this.time = 0;
+    this.fwd = fwd ? fwd.clone() : new THREE.Vector3(0, 0, 1);
 
     // 走路位移（米，沿模型空间 -y 即"前方"）
     this.travel = 0;
@@ -88,22 +91,11 @@ export class RigInstance {
     this._pathStep(dt);
     this.sk.update();          // FK + 蒙皮矩阵（必须每帧一次，否则摆的姿势不出画面）
 
-    // 位移 → 世界：模型空间 −y 是前方，uOrigin 加在基点上
-    if (this.travel !== 0) {
-      const yaw = (this.pr.yaw || 0) * Math.PI / 180;
-      // 与 basisFromYaw 一致：f = normalize(sin,0,cos − UP 分量)
-      this._f.set(Math.sin(yaw), 0, Math.cos(yaw));
-      const up = this.sk.rig.up;
-      if (up) {
-        _v.fromArray(up);
-        this._f.addScaledVector(_v, -this._f.dot(_v));
-      }
-      this._f.normalize();
-      // 模型空间 +y（后方）对应世界 −f；走路是朝 −y 即 +f 前进
-      this.origin.copy(this.baseOrigin).addScaledVector(this._f, this.travel);
-    } else {
-      this.origin.copy(this.baseOrigin);
-    }
+    // 位移 → 世界：沿这个人的"前方向"推 uOrigin。
+    // 注意用的是 layout 给的**世界**前向（已投影到 UP 平面），不是 rig.json 里的模型空间 up
+    // ——2026-11-17 踩过：拿模型空间的 (0,0,1) 去投影世界方向，直接把方向投成零向量，
+    // 结果 travel 一直在涨、人却纹丝不动。
+    this.origin.copy(this.baseOrigin).addScaledVector(this.fwd, this.travel);
     return this;
   }
 }

@@ -108,13 +108,13 @@
       "id": "npc_walk_01",
       "space": "local",
       "at": [
-        2.2,
-        0.745,
-        3.2
+        5.2,
+        0.6571,
+        4.0
       ],
-      "yaw": 0.0,
+      "yaw": 270.0,
       "dotPx": 9,
-      "note": "沿街走：改用运行时蒙皮（rig）。原来的 10 帧原地点云不再加载。",
+      "note": "沿人行道横穿画面（屏幕右→左）：x 5.2 → 1.0，z=4.0 实测无遮挡。方向 = yaw，人不倒着走。",
       "darken": 0.84,
       "role": "npc_street",
       "rig": "./data/rig/npc_walk_01.rig.json",
@@ -128,7 +128,7 @@
           "duty": 0.62
         },
         "path": {
-          "length": 4.0,
+          "length": 4.2,
           "fadeOut": 0.4,
           "pause": 3.0,
           "fadeIn": 0.5
