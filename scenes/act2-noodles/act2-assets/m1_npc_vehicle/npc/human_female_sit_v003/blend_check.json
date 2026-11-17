@@ -1,0 +1,15 @@
+{
+  "blend_reopened": true,
+  "bones": 20,
+  "rest_matrices_exact": true,
+  "objects": [
+    [
+      "CapsuleRig",
+      "ARMATURE"
+    ],
+    [
+      "FemaleSitMesh",
+      "MESH"
+    ]
+  ]
+}

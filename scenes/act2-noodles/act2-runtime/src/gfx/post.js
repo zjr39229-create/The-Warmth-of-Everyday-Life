@@ -408,11 +408,13 @@ export class PostFX {
     return this;
   }
 
-  /** 每帧由 stage.frame 调用：暖光通道（整体暖光 / 吃面渐变 / 结尾推镜）。 */
+  /** 每帧由 stage.frame 调用：暖光通道（整体暖光 / 吃面渐变 / 结尾推镜）。
+   *  NaN 防御：任何一个通道传成 NaN 都会让 uniform 变 NaN → 整屏黑，
+   *  这里的 Number.isFinite 兜底比"排查黑屏"便宜得多。 */
   setWarmth(w = 0, lift = 0) {
     const u = this.matComposite.uniforms;
-    u.uWarmth.value = w;
-    u.uLift.value = lift;
+    u.uWarmth.value = Number.isFinite(w) ? w : 0;
+    u.uLift.value = Number.isFinite(lift) ? lift : 0;
   }
 
   get strength() { return this.params.strength; }

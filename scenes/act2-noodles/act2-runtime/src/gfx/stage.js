@@ -139,11 +139,12 @@ export class Stage {
         u.uPoolR.value = pool.r;
         u.uPoolC.value = pool.c;
         // 光池跟着暖度一起变强：越暖，灶台的光铺得越开
-        u.uPoolGain.value = pool.gain * (0.55 + 0.9 * (channels.warmth ?? 0));
+        const wm = Number.isFinite(channels.warmth) ? channels.warmth : 0;
+        u.uPoolGain.value = pool.gain * (0.55 + 0.9 * wm);
       }
       // 资产暖化：非 scene 的材质（NPC / 桌 / 凳 / 道具）跟着暖度推暖
       if (u.uAssetWarm && !(pts.material.userData && pts.material.userData.isScene)) {
-        u.uAssetWarm.value = 0.5 * (channels.warmth ?? 0);
+        u.uAssetWarm.value = 0.5 * (Number.isFinite(channels.warmth) ? channels.warmth : 0);
       }
       if (u.uSteam) {
         u.uSteam.value = channels.steam ?? 0;

@@ -1,0 +1,79 @@
+{
+  "id": "human_female_sit_v003",
+  "author": "MakeHuman Team; project adaptation by Codex",
+  "license": "CC0-1.0 (MakeHuman source graphical assets)",
+  "url": "https://github.com/makehumancommunity/makehuman",
+  "commit": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  "derived_from": [
+    "makehuman/data/3dobjs/base.obj",
+    "makehuman/data/targets/macrodetails/asian-female-young.target",
+    "makehuman/data/targets/macrodetails/universal-female-young-minmuscle-averageweight.target",
+    "makehuman/data/rigs/default_weights.mhw",
+    "makehuman/data/rigs/default.mhskel"
+  ],
+  "modifications": "Female Asian young/minmuscle/averageweight targets; female torso silhouette; 4+1 fingers; 4 mm Solidify garment shells, collar/cuffs/120x102 mm pocket/16 mm buttons; localized geometric 11 mm folds; skin color zoning; no AO. Capsule Data Transfer, original 20-bone rest unchanged.",
+  "triangles": 42440,
+  "vertices": 21406,
+  "palette_raw_linear_COLOR_0": {
+    "skin": [
+      0.64,
+      0.51,
+      0.42,
+      1
+    ],
+    "shirt": [
+      0.67,
+      0.65,
+      0.61,
+      1
+    ],
+    "pants": [
+      0.38,
+      0.385,
+      0.4,
+      1
+    ],
+    "shoes": [
+      0.22,
+      0.205,
+      0.19,
+      1
+    ],
+    "hair": [
+      0.16,
+      0.14,
+      0.125,
+      1
+    ]
+  },
+  "regions_loop_counts": {
+    "skin": 18552,
+    "shirt": 21198,
+    "pants": 22215,
+    "shoes": 9861,
+    "hair": 5460
+  },
+  "rig_source": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\m1_npc_vehicle\\npc\\capsule_rig_v001\\capsule_rig_v001.blend",
+  "clothing": {
+    "thickness_m": 0.004,
+    "fold_peak_amplitude_m": 0.011,
+    "fold_wavelength_m": 0.035,
+    "structures": [
+      "collar",
+      "sleeve cuffs",
+      "pocket",
+      "buttons"
+    ],
+    "covered_skin_omitted": true,
+    "AO": false
+  },
+  "role": "npc_sit_01",
+  "runtime_scale": 0.953,
+  "seat_surface_selection": {
+    "method": "posterior pelvis rest z .77-.94, y>.035, abs(x)<.14; minimum posed support surface",
+    "vertex_count": 596
+  },
+  "export_unit_scale_noise_canonicalized_samples": 1460,
+  "source_seat_contact_m": 0.3147953830010493,
+  "runtime_seat_contact_m": 0.3
+}
