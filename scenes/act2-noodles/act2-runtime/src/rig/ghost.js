@@ -22,10 +22,19 @@ export class GhostTrail {
    * @param {object} o.inst  RigInstance（读 origin / fwd）
    * @param {string} o.id
    */
-  constructor({ geometry, skel, inst, id }) {
+  constructor({ geometry, skel, inst, id, up, liveMat }) {
     this.skel = skel;
     this.inst = inst;
+    this.up = up ? up.clone() : new THREE.Vector3(0, -1, 0);
     this.mat = makeTrailMaterial(skel.tex, skel.n);
+    // 必须抄本体的 uBasis（模型空间 → 世界的旋转）。
+    // 漏了这一句，拖尾材质就是单位矩阵：模型空间里"上"是 +z，世界空间里"上"是 -y，
+    // 于是整份点云被放平摊在地上 —— 这就是"粒子全堆在脚下"的真正原因。
+    if (liveMat) {
+      this.mat.uniforms.uBasis.value.copy(liveMat.uniforms.uBasis.value);
+      if (liveMat.uniforms.uCutBelow) this.mat.uniforms.uCutBelow.value = liveMat.uniforms.uCutBelow.value;
+      if (liveMat.uniforms.uDotRatio) this.mat.uniforms.uDotRatio.value = liveMat.uniforms.uDotRatio.value;
+    }
     this.pts = new THREE.Points(geometry, this.mat);
     this.pts.frustumCulled = false;
     this.pts.visible = false;
@@ -55,13 +64,16 @@ export class GhostTrail {
     // 运动方向：沿这个人自己的前向（世界空间，已投影到地面）
     this.dir.copy(this.inst.fwd || this.dir);
     u.uTrailDir.value.copy(this.dir);
+    u.uTrailUp.value.copy(this.up);
     u.uOrigin.value.copy(this.inst.origin);
-    u.uTrailLen.value = cfg.length ?? 0.45;
-    u.uTrailRate.value = Math.max(0.02, (cfg.rate ?? 0.35));
+    u.uTrailLen.value = cfg.length ?? 0.35;
+    u.uTrailRate.value = Math.max(0.02, (cfg.rate ?? 0.30));
     u.uTrailSpread.value = cfg.spread ?? 0.10;
-    u.uTrailSize.value = cfg.size ?? 0.75;
-    u.uTrailGain.value = cfg.gain ?? 1.0;
-    u.uTrailSelect.value = Math.max(0.02, Math.min(1, cfg.select ?? 0.35));
-    u.uTrailStrength.value = strength * (cfg.alpha ?? 0.35);
+    u.uTrailRise.value = cfg.rise ?? 0.05;
+    u.uTrailSize.value = cfg.size ?? 0.7;
+    u.uTrailBright.value = cfg.bright ?? 0.6;
+    u.uTrailSelect.value = Math.max(0.02, Math.min(1, cfg.select ?? 0.2));
+    u.uTrailStrength.value = strength * (cfg.alpha ?? 0.5);
+    u.uTrailDebug.value = cfg.debug ? 1 : 0;
   }
 }

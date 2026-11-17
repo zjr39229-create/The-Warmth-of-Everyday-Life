@@ -99,6 +99,12 @@ if (QS.has('sway')) CONFIG.look.sway.enabled = +QS.get('sway') !== 0;
 let swayOn = CONFIG.look.sway.enabled !== false;   // 调参台/URL 都能实时改
 // B 出 A/B：?outline=0 关掉白 outline（同机位对照）
 stage.outlineEnabled = QS.get('outline') !== '0';
+// 粒子拖尾：?trail=0 关掉（A/B 对照）、?trail=debug 出纯品红定位图（看清它到底铺在哪）
+if (QS.has('trail')) {
+  const tv = QS.get('trail');
+  CONFIG.npc.ghost.enabled = tv !== '0';
+  CONFIG.npc.ghost.debug = tv === 'debug';
+}
 // ?steamDepth=0：关掉软粒子的深度遮挡/散射（诊断用，对比"有/无深度"的观感差异）
 stage.post.steamDepth = QS.get('steamDepth') !== '0';
 if (QS.get('hud') === '0') hud.style.display = 'none';   // 出对比图时藏 HUD

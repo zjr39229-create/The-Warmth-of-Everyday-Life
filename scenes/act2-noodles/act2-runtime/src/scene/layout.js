@@ -363,7 +363,7 @@ export class Layout {
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
     // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。
-    const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id });
+    const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
     this.stage.add(trail.object, 'npc');
     const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail, fills };
     this.items.push(rec);

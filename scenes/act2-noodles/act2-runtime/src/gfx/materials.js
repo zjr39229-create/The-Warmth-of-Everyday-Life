@@ -184,18 +184,22 @@ uniform sampler2D uBoneTex;
 uniform float uBoneN;
 
 uniform vec3 uTrailDir;        // 世界空间运动方向（单位向量）
+uniform vec3 uTrailUp;         // 世界上方（Y 向下，所以是 -Y 方向）
 uniform float uTrailLen;       // 最大落后距离（米）
 uniform float uTrailRate;      // 每秒走完几个相位周期
-uniform float uTrailSpread;    // 横向散开（米）
+uniform float uTrailSpread;    // 体轴向外散开（米）
+uniform float uTrailRise;      // 轻微上浮（米）：别让粒子全落到地面
 uniform float uTrailSize;      // 点径倍率
-uniform float uTrailGain;      // 颜色增益（保持色相，只提亮）
+uniform float uTrailBright;    // 归一化目标亮度（保色相：按最大分量缩放，不是加白）
 uniform float uTrailStrength;  // 整体强度（速度 × 淡入淡出）
 uniform float uTrailSelect;    // 参与拖尾的点比例
+uniform float uTrailDebug;     // 1 = 纯品红定位图（?trail=debug）
 
 uniform vec3 uEye, uRight, uUp, uFwd;
 uniform mat3 uBasis;
 uniform vec3 uOrigin;
 uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio, uFar, uExposure, uFog, uTime;
+uniform float uAssetWarm;      // 与本体的暖化项保持一致（applyUniforms 每帧写）
 out vec4 vCol;
 out float vSeed;
 
@@ -235,15 +239,17 @@ void main(){
   vec3 localP = (S * vec4(position, 1.0)).xyz;
   vec3 p = uBasis * localP + uOrigin;
 
-  // 落后 + 散开：越"老"越靠后、越往外飘
+  // 落后 + 向外 + 上浮：三个分量合起来，粒子才是"从身上剥离出去"，
+  // 而不是整块点云沿一个方向平移（那样只会糊成一层）。
   p -= uTrailDir * (phase * uTrailLen);
   vec3 rel = vec3(localP.x, localP.y, 0.0);
   vec3 outL = rel / max(length(rel), 1e-3);
   p += (uBasis * outL) * (uTrailSpread * phase);
+  p += uTrailUp * (uTrailRise * phase);
   float j1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
   float j2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
   float j3 = fract(sin(seed *  97.7 + 9.3) * 38574.2911) - 0.5;
-  p += vec3(j1, j2, j3) * (uTrailSpread * phase * 0.6);
+  p += vec3(j1, j2, j3) * (uTrailSpread * phase * 0.5);
 
   vec3 q = p - uEye;
   float z = dot(q, uFwd);
@@ -257,11 +263,23 @@ void main(){
   float sPx = uFocal * scale / z;
   float cap = (uDotRatio > 0.0) ? sPx * uDotRatio * uDpr : uDotPx * uDpr;
   float lo = sPx * 1.1;
-  gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * uTrailSize;
+  float sizeMul = uTrailSize * (uTrailDebug > 0.5 ? 1.5 : 1.0);
+  gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * sizeMul;
 
-  // 颜色 = 这个人自己的颜色（× 增益，保持色相）。alpha 负责"淡入淡出"。
-  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5)) * uTrailGain;
-  vCol = vec4(c, alpha);
+  // 颜色 = 这个人自己的颜色（同一个 bin）+ 和本体一样的暖化项（uAssetWarm，由 applyUniforms 写）。
+  // 关键是最后那步"按最大分量压到 0.85 以内"：既提亮到能在暗背景里看见，又保证色相不变、
+  // 绝不会过曝成纯白 —— 前两版"残影是白的"就是因为加法混合把重叠粒子叠到了 1.0。
+  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  if (uAssetWarm > 0.001) c *= mix(vec3(1.0), vec3(1.06, 0.99, 0.90), uAssetWarm);
+  // 保色相提亮：把颜色按最大分量归一到 uTrailBright。
+  // 这样深色牛仔裤会变成"较亮的蓝"、浅色衬衫还是中性色 —— 都能在暗背景里看见，
+  // 但不会像乘法增益那样把浅色衣服直接推到纯白（"残影是白的"就是这么来的）。
+  float mx = max(max(c.r, c.g), c.b);
+  c *= min(1.0 / max(mx, 1e-3), 24.0) * uTrailBright;
+  c = min(c, vec3(1.0));
+  float a = alpha;
+  if (uTrailDebug > 0.5) { c = vec3(1.0, 0.05, 0.75); a = 1.0; }   // ?trail=debug：纯品红定位
+  vCol = vec4(c, a);
 }`;
 
 export const TRAIL_FRAG = /* glsl */`
@@ -363,19 +381,22 @@ export function makeTrailMaterial(boneTex, bones) {
   m.uniforms.uBoneTex = { value: boneTex };
   m.uniforms.uBoneN = { value: bones };
   m.uniforms.uTrailDir = { value: new THREE.Vector3(0, 0, 1) };
-  m.uniforms.uTrailLen = { value: 0.45 };
-  m.uniforms.uTrailRate = { value: 0.35 };
+  m.uniforms.uTrailUp = { value: new THREE.Vector3(0, -1, 0) };
+  m.uniforms.uTrailLen = { value: 0.35 };
+  m.uniforms.uTrailRate = { value: 0.30 };
   m.uniforms.uTrailSpread = { value: 0.10 };
-  m.uniforms.uTrailSize = { value: 0.75 };
-  m.uniforms.uTrailGain = { value: 1.0 };
+  m.uniforms.uTrailRise = { value: 0.05 };
+  m.uniforms.uTrailSize = { value: 0.7 };
+  m.uniforms.uTrailBright = { value: 0.6 };
   m.uniforms.uTrailStrength = { value: 0 };
-  m.uniforms.uTrailSelect = { value: 0.35 };
+  m.uniforms.uTrailSelect = { value: 0.2 };
+  m.uniforms.uTrailDebug = { value: 0 };
   m.transparent = true;
   m.depthWrite = false;
-  // 不做深度测试：NPC 走远时拖尾整个落在身体后面，会被自己的躯干完全挡住，
-  // 只剩脚下几颗亮点 —— 那就成了"堆在脚边"。关掉深度测试，拖尾才能以低 alpha
-  // 穿过身体显示出来；因为它用的是这个人自己的颜色、而且很淡，读起来是"雾"不是"贴片"。
-  m.depthTest = false;
+  // 深度测试**开**：拖尾是"从背后剥离"，就该被身体正确遮挡。
+  // 代价是粒子必须靠 spread/rise 跑到轮廓外才看得见 —— 这正是想要的形状
+  // （上一版关掉深度测试，结果粒子糊在身体上、只在亮地面显形，看着像堆在脚下）。
+  m.depthTest = true;
   // 普通 alpha 混合（不是加法）：颜色就是这个人自己的颜色，不会叠加到发白
   m.blending = THREE.NormalBlending;
   m.needsUpdate = true;
