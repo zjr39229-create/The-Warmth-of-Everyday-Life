@@ -65,7 +65,7 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
   const bloomOff = QS.get('bloom') === '0' || QS.get('post') === '0';
   //   ?bloomStrength=N   0..1，默认 0.34（0.25 克制 / 0.40 偏强）
   //   2026-11-17：0.25 → 0.34，让灯箱的暖光"溢"出来一点 —— 治愈感靠光晕，不靠亮度
-  const strength = QS.has('bloomStrength') ? +QS.get('bloomStrength') : (bloomOff ? 0 : 0.34);
+  const strength = QS.has('bloomStrength') ? +QS.get('bloomStrength') : (bloomOff ? 0 : 0.30);
   stage.post.enabled = QS.get('post') !== '0';
   stage.post.configure({
     strength,
@@ -169,34 +169,47 @@ const director = new Director({
 });
 installDefaultSteps(director);
 
-// 吃面时间轴：节奏全在数据里。
-// 亮度（channels.bright）按"每口一个小台阶 + 口内一个短脉冲"走：
-//   第 n 口： before = 1 + 0.015n，during = before + 0.030，after = before + 0.015
-//   下一口的 before 正好接上这一口的 after，所以整条曲线是连续往上走的。
-//   对应画面 p50 约 0.335 → 0.345 → 0.340（每口净 +0.005）。
-// lean（前倾）与 bright 同时进、同时出，保证"低头吃面"和"视角提亮"是一件事。
+// 吃面时间轴：节奏全在数据里（3 口，CONFIG.eat.bites = 3）。
+// 亮度（channels.bright）、暖度（warmth）、暗部抬升（lift）三条一起走：
+//   第 n 口： before = 基准 + 步长n，during = before + Bite，after = before + Step
+//   Keep ≡ Step，所以"这一口吃后"正好是"下一口吃前"，口与口之间没有跳变。
+//   三条 ramp 都用 smoothstep、和前倾（lean）同进同出：0.6 s 进、1.3 s 出。
 const eatSteps = () => {
   const W = CONFIG.warm;
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
-  const k = state.bites;                        // 这一口之前已经吃了几口
-  const before = 1 + W.brightStep * k;
-  const during = before + W.brightBite;
-  const after = before + W.brightKeep;
-  // 亮度用 smoothstep 而不是线性：起手轻、收尾软，0.6 s 内 +3% 不会"啪"一下亮起来
+  const k = state.bites;                        // 这一口之前已经吃了几口（0/1/2）
+  const beforeB = 1 + W.brightStep * k;
+  const duringB = beforeB + W.brightBite;
+  const afterB = beforeB + W.brightKeep;
+  const beforeW = W.base + W.warmStep * k;
+  const duringW = beforeW + W.warmBite;
+  const afterW = beforeW + W.warmKeep;
+  const beforeL = W.baseLift + W.liftStep * k;
+  const duringL = beforeL + W.liftBite;
+  const afterL = beforeL + W.liftKeep;
+  // 亮度用 smoothstep 而不是线性：起手轻、收尾软，0.6 s 内 +6% 不会"啪"一下亮起来
   const ease = (p) => p * p * (3 - 2 * p);
   return [
-    { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in, ease },
-    { type: 'ramp', channel: 'bright', to: during, dur: CONFIG.eat.in, ease },
+    // 四条通道同时进（parallel）。不能写成四个顺序 ramp —— director 是顺序执行的，
+    // 四个 0.6 s 会累成 2.4 s，把 eat:swap 整体推后（实测偏移 1.8 s）。
+    { type: 'parallel', dur: CONFIG.eat.in, steps: [
+      { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in, ease },
+      { type: 'ramp', channel: 'bright', to: duringB, dur: CONFIG.eat.in, ease },
+      { type: 'ramp', channel: 'warmth', to: clamp01(duringW), dur: CONFIG.eat.in, ease },
+      { type: 'ramp', channel: 'lift', to: clamp01(duringL), dur: CONFIG.eat.in, ease },
+    ] },
     { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
     { type: 'emit', name: 'eat:swap' },
     { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
     { type: 'emit', name: 'eat:done' },
     { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
-    { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out, ease },
-    // 回落后：比吃面中暗，但正好是下一口的起点（比这一口之前亮）
-    { type: 'ramp', channel: 'bright', to: after, dur: CONFIG.eat.out, ease },
-    // 暖度只做很轻的累积，不抢亮度
-    { type: 'ramp', channel: 'warmth', to: clamp01(W.base + W.warmStep * (k + 1)), dur: CONFIG.eat.out, ease },
+    // 回落后：比吃面中暗一点，但正好是下一口的起点（比这一口之前更亮更暖）
+    { type: 'parallel', dur: CONFIG.eat.out, steps: [
+      { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out, ease },
+      { type: 'ramp', channel: 'bright', to: afterB, dur: CONFIG.eat.out, ease },
+      { type: 'ramp', channel: 'warmth', to: clamp01(afterW), dur: CONFIG.eat.out, ease },
+      { type: 'ramp', channel: 'lift', to: clamp01(afterL), dur: CONFIG.eat.out, ease },
+    ] },
     { type: 'emit', name: 'eat:free' },
   ];
 };
