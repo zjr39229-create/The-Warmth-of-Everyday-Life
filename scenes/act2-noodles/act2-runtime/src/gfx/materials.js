@@ -160,19 +160,21 @@ void main(){
 }`;
 
 // ---------------------------------------------------------------- NPC 粒子拖尾
-// "身上的粒子散落到身后，然后慢慢消失"。
+// 用户要求：粒子"缓慢出现 → 与本体失去关系 → 冻在出生的绝对坐标做小幅位移 → 缓慢消失"。
 //
-// 做法（比环形缓冲简单，也更稳）：
-//   每个点有一个自己的相位 ph ∈ [0,1)，随时间循环前进；
-//   位置 = 当前姿势的点 − 运动方向 × (ph × 拖尾长度)  → 越"老"的粒子越靠后；
-//   alpha = sin(ph·π)  → 刚离开身体时 0（所以不会糊在身上），中间最亮，最后又回到 0。
-//   每个点相位不同、又各自带一点横向抖动，所以看起来是"一串粒子被落在身后"，
-//   而不是一个完整的人影在平移。
+// 做法：环形缓冲只存**原点**（K 个 Vector3 + 各自的时间戳），不存姿势 —— 姿势用当前帧的。
+//   第 k 格 = 第 k 次采样时"这个人站在哪"。粒子按自己的哈希固定绑定一格：
+//      出生位置 = 当前姿势的蒙皮点 + 那一格记录的原点
+//   于是本体继续往前走之后，粒子仍停在"出生那一刻的原点"上 —— 这就是"失去关系"。
+//   （姿势仍是当前的：一个人走路时肢体摆动的幅度远小于整段位移，看不出来；
+//     这样也避开了"存 K 份骨矩阵 → 循环覆盖时粒子跳变"的老问题。）
 //
-// 颜色：就是这个人自己的颜色（同一个 bin），乘一个不大的增益；用普通 alpha 混合，
-//       不用加法 —— 加法会把重叠的粒子叠到发白，这正是之前"残影是白的"的原因。
-// 深度：不做深度测试。NPC 走远时拖尾整个落在身体后面，会被自己的躯干挡得只剩脚下几颗，
-//       关掉深度测试才能看见；因为它很淡、又是本体的颜色，读起来是"雾/粒子"，不是贴片。
+//   alpha = sin(f·π)，f = 1 − 该格年龄：出生时为 0（缓慢出现）、中途最亮、被覆盖前回到 0
+//   （缓慢消失），所以格被覆盖的瞬间看不见跳变。
+//   位置再加一点沿随机方向的漂移（drift）+ 上浮（rise），就是"小幅位移"。
+//
+// 颜色：**和本体完全一致**（同一个 bin、同一套 exposure/fog/暖化），不提亮 ——
+//       之前"残影是白的"就是提亮/加法造成的。
 export const TRAIL_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
@@ -183,23 +185,21 @@ in vec4 aWeights;
 uniform sampler2D uBoneTex;
 uniform float uBoneN;
 
-uniform vec3 uTrailDir;        // 世界空间运动方向（单位向量）
+uniform vec3 uTrailOrigin[8];  // 每一格记录的出生原点
+uniform float uTrailAge[8];    // 每一格的年龄 0..1（0 = 刚写下，1 = 即将被覆盖）
 uniform vec3 uTrailUp;         // 世界上方（Y 向下，所以是 -Y 方向）
-uniform float uTrailLen;       // 最大落后距离（米）
-uniform float uTrailRate;      // 每秒走完几个相位周期
-uniform float uTrailSpread;    // 体轴向外散开（米）
-uniform float uTrailRise;      // 轻微上浮（米）：别让粒子全落到地面
-uniform float uTrailSize;      // 点径倍率
-uniform float uTrailBright;    // 归一化目标亮度（保色相：按最大分量缩放，不是加白）
-uniform float uTrailStrength;  // 整体强度（速度 × 淡入淡出）
+uniform float uTrailK;         // 用了几个格
+uniform float uTrailDrift;     // 出生后的绝对坐标小幅位移（米）
+uniform float uTrailRise;      // 其中向上的分量（米）
 uniform float uTrailSelect;    // 参与拖尾的点比例
-uniform float uTrailDebug;     // 1 = 纯品红定位图（?trail=debug）
+uniform float uTrailSize;      // 点径倍率
+uniform float uTrailStrength;  // 整体强度（速度 × 淡入淡出）
+uniform float uTrailDebug;     // 1 = 纯品红定位图
 
 uniform vec3 uEye, uRight, uUp, uFwd;
 uniform mat3 uBasis;
-uniform vec3 uOrigin;
 uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio, uFar, uExposure, uFog, uTime;
-uniform float uAssetWarm;      // 与本体的暖化项保持一致（applyUniforms 每帧写）
+uniform float uAssetWarm;      // 与本体的暖化项一致（applyUniforms 每帧写）
 out vec4 vCol;
 out float vSeed;
 
@@ -217,19 +217,22 @@ void main(){
   float seed = ph0 * 0.15915494;
   vSeed = seed;
 
-  // 固定的参与子集：不会整块人影一起拖，只有一部分点"离开身体"
+  // 固定的参与子集
   float sel = fract(sin(seed * 127.1 + 3.7) * 43758.5453);
-  if (sel > uTrailSelect) {
+  int K = int(uTrailK + 0.5);
+  if (sel > uTrailSelect || K <= 0) {
     gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
   }
 
-  // 每个点自己的相位：0 = 刚离开身体，1 = 已经飘远
-  float phase = fract(uTime * uTrailRate + seed * 7.31);
-  // sin 曲线：两端都为 0 → 缓慢出现、缓慢消失，且回绕时看不见
-  float alpha = pow(sin(phase * 3.14159265), 1.2) * uTrailStrength;
-  if (alpha < 0.004) {
-    gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
-  }
+  // 固定绑一格（不随帧变化）—— 这一格就是它的"出生时刻"
+  int slot = int(min(float(K - 1), floor(sel / max(uTrailSelect, 1e-4) * float(K) + 1e-4)));
+  float age = uTrailAge[slot];          // 0 = 刚出生，1 = 即将消失
+  float f = 1.0 - age;                  // 1 = 刚出生，0 = 生命结束
+  if (age >= 0.999) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
+
+  // 缓慢出现 / 缓慢消失：sin 两端都是 0
+  float alpha = pow(sin(age * 3.14159265), 1.1) * uTrailStrength;
+  if (alpha < 0.004) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
 
   mat4 S = mat4(0.0);
   S += aWeights.x * boneMat(int(aJoints.x + 0.5));
@@ -237,19 +240,15 @@ void main(){
   S += aWeights.z * boneMat(int(aJoints.z + 0.5));
   S += aWeights.w * boneMat(int(aJoints.w + 0.5));
   vec3 localP = (S * vec4(position, 1.0)).xyz;
-  vec3 p = uBasis * localP + uOrigin;
 
-  // 落后 + 向外 + 上浮：三个分量合起来，粒子才是"从身上剥离出去"，
-  // 而不是整块点云沿一个方向平移（那样只会糊成一层）。
-  p -= uTrailDir * (phase * uTrailLen);
-  vec3 rel = vec3(localP.x, localP.y, 0.0);
-  vec3 outL = rel / max(length(rel), 1e-3);
-  p += (uBasis * outL) * (uTrailSpread * phase);
-  p += uTrailUp * (uTrailRise * phase);
-  float j1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
-  float j2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
-  float j3 = fract(sin(seed *  97.7 + 9.3) * 38574.2911) - 0.5;
-  p += vec3(j1, j2, j3) * (uTrailSpread * phase * 0.5);
+  // 出生点 = 当前姿势的点 + **那一格记录的原点**。本体走远后粒子留在原地 —— 失去关系。
+  vec3 p = uBasis * localP + uTrailOrigin[slot];
+
+  // 出生后的绝对坐标小幅位移：一个固定的随机方向 + 轻微上浮
+  float d1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
+  float d2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
+  p += (uBasis * vec3(d1, d2, 0.0)) * (uTrailDrift * age);
+  p += uTrailUp * (uTrailRise * age);
 
   vec3 q = p - uEye;
   float z = dot(q, uFwd);
@@ -266,19 +265,11 @@ void main(){
   float sizeMul = uTrailSize * (uTrailDebug > 0.5 ? 1.5 : 1.0);
   gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * sizeMul;
 
-  // 颜色 = 这个人自己的颜色（同一个 bin）+ 和本体一样的暖化项（uAssetWarm，由 applyUniforms 写）。
-  // 关键是最后那步"按最大分量压到 0.85 以内"：既提亮到能在暗背景里看见，又保证色相不变、
-  // 绝不会过曝成纯白 —— 前两版"残影是白的"就是因为加法混合把重叠粒子叠到了 1.0。
+  // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），**不提亮**
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
   if (uAssetWarm > 0.001) c *= mix(vec3(1.0), vec3(1.06, 0.99, 0.90), uAssetWarm);
-  // 保色相提亮：把颜色按最大分量归一到 uTrailBright。
-  // 这样深色牛仔裤会变成"较亮的蓝"、浅色衬衫还是中性色 —— 都能在暗背景里看见，
-  // 但不会像乘法增益那样把浅色衣服直接推到纯白（"残影是白的"就是这么来的）。
-  float mx = max(max(c.r, c.g), c.b);
-  c *= min(1.0 / max(mx, 1e-3), 24.0) * uTrailBright;
-  c = min(c, vec3(1.0));
   float a = alpha;
-  if (uTrailDebug > 0.5) { c = vec3(1.0, 0.05, 0.75); a = 1.0; }   // ?trail=debug：纯品红定位
+  if (uTrailDebug > 0.5) { c = vec3(1.0, 0.05, 0.75); a = 1.0; }
   vCol = vec4(c, a);
 }`;
 
@@ -375,29 +366,27 @@ export function makePointMaterial(opts = {}) {
  *  加法混合、不写深度：只加光，不会和雾/蒸汽/地面反射打架。 */
 export function makeTrailMaterial(boneTex, bones) {
   const m = makePointMaterial();
+  const K = 8;
   m.vertexShader = TRAIL_VERT;
   m.fragmentShader = TRAIL_FRAG;
   m.defines = { TRAIL: '' };
   m.uniforms.uBoneTex = { value: boneTex };
   m.uniforms.uBoneN = { value: bones };
-  m.uniforms.uTrailDir = { value: new THREE.Vector3(0, 0, 1) };
+  m.uniforms.uTrailK = { value: K };
+  m.uniforms.uTrailOrigin = { value: Array.from({ length: K }, () => new THREE.Vector3()) };
+  m.uniforms.uTrailAge = { value: new Float32Array(K).fill(1) };
   m.uniforms.uTrailUp = { value: new THREE.Vector3(0, -1, 0) };
-  m.uniforms.uTrailLen = { value: 0.35 };
-  m.uniforms.uTrailRate = { value: 0.30 };
-  m.uniforms.uTrailSpread = { value: 0.10 };
-  m.uniforms.uTrailRise = { value: 0.05 };
+  m.uniforms.uTrailDrift = { value: 0.05 };
+  m.uniforms.uTrailRise = { value: 0.03 };
+  m.uniforms.uTrailSelect = { value: 0.35 };
   m.uniforms.uTrailSize = { value: 0.7 };
-  m.uniforms.uTrailBright = { value: 0.6 };
   m.uniforms.uTrailStrength = { value: 0 };
-  m.uniforms.uTrailSelect = { value: 0.2 };
   m.uniforms.uTrailDebug = { value: 0 };
   m.transparent = true;
   m.depthWrite = false;
-  // 深度测试**开**：拖尾是"从背后剥离"，就该被身体正确遮挡。
-  // 代价是粒子必须靠 spread/rise 跑到轮廓外才看得见 —— 这正是想要的形状
-  // （上一版关掉深度测试，结果粒子糊在身体上、只在亮地面显形，看着像堆在脚下）。
+  // 深度测试开：拖尾是"从背后剥离"，应被身体正确遮挡
   m.depthTest = true;
-  // 普通 alpha 混合（不是加法）：颜色就是这个人自己的颜色，不会叠加到发白
+  // 普通 alpha 混合：颜色就是本体原色（不提亮），不会叠加到发白
   m.blending = THREE.NormalBlending;
   m.needsUpdate = true;
   return m;

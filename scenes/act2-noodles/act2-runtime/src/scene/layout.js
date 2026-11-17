@@ -467,7 +467,11 @@ export class Layout {
           f.material.uniforms.uViewPush.value = (fc.dist ?? 0.05) * (li + 1) / Math.max(1, nLayer);
           f.material.uniforms.uFillJitter.value = (fc.jitter ?? 0.012) * (li % 2 ? -1 : 1);
         }
-        if (it.trail) it.trail.update(nowMs / 1000, frozen ? 0 : strength);
+        if (it.trail) {
+          const t = nowMs / 1000;
+          if (!frozen) it.trail.capture(t);     // 记下"此刻站在哪"，粒子出生后就不再跟随
+          it.trail.update(t, frozen ? 0 : strength);
+        }
         continue;
       }
       if (!it.clips) continue;                       // 只有 owner 带 clips
