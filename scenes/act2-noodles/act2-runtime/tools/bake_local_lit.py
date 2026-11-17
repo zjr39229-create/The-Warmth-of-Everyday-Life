@@ -190,14 +190,24 @@ def main():
     ap.add_argument("--fallback", default="global", choices=["global"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--report", default=None)
+    ap.add_argument("--weights", default=None,
+                    help="每顶点骨骼权重 .npy（顶点数×骨骼数，行和=1）。给了就额外产出蒙皮权重 sidecar")
+    ap.add_argument("--skin-out", default=None, help="蒙皮权重输出路径（每点 8 B）")
     ap.add_argument("--scene", default=os.path.join(RT, "data", "scene.bin"))
     a = ap.parse_args()
 
     at = np.array([float(x) for x in a.at.split(",")])
     V, F, fmats, cols, vc = bp.load_obj(a.obj)
     rng = np.random.default_rng(39229)
-    P, N, C, M = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng)
-    P, N, C, M = bp.voxel_thin(P, N, C, M, a.spacing)
+    if a.weights:
+        vw = np.load(a.weights).astype(np.float64)
+        if vw.shape[0] != len(V):
+            raise SystemExit(f"weights 顶点数 {vw.shape[0]} != obj 顶点数 {len(V)}")
+        P, N, C, M, W8 = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng, vw=vw)
+        P, N, C, M, W8 = bp.voxel_thin(P, N, C, M, a.spacing, W=W8)
+    else:
+        P, N, C, M = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng)
+        P, N, C, M = bp.voxel_thin(P, N, C, M, a.spacing)
     print(f"  {os.path.basename(a.obj)}: {len(P):,} pts @ {a.spacing*1000:.1f} mm")
     Pw = P if a.space == "world" else to_world(P, at, a.yaw)
     if a.space == "world":
@@ -243,6 +253,17 @@ def main():
     rec["rgb"] = (out * 255).astype(np.uint8)
     rec["s"] = sb
     open(a.out, "wb").write(rec.tobytes())
+    if a.weights and a.skin_out:
+        j = np.clip(np.rint(W8[:, 0:4]), 0, 255).astype(np.int64)
+        w = np.rint(W8[:, 4:8] * 255.0).astype(np.int64)
+        # 量化后把误差补到最大的一根骨上，保证每点权重和正好 255
+        w[np.arange(len(w)), np.argmax(w, axis=1)] += 255 - w.sum(1)
+        sk = np.empty(len(Pl), dtype=np.dtype([("j", np.uint8, 4), ("w", np.uint8, 4)]))
+        sk["j"] = j.astype(np.uint8); sk["w"] = w.astype(np.uint8)
+        open(a.skin_out, "wb").write(sk.tobytes())
+        nz = (w > 0).sum(1)
+        print(f"  wrote {a.skin_out}: {len(sk):,} pts  影响骨数 mean {nz.mean():.2f}  "
+              f"max {nz.max()}  joints<{len(W8) and 20} {(j < 20).mean()*100:.1f}%")
     lum = out @ LUM
     print(f"  wrote {a.out}: {len(Pl):,} pts  mean rgb {np.round(out.mean(0)*255,0).astype(int).tolist()}"
           f"  p50 {np.percentile(lum,50):.3f} p90 {np.percentile(lum,90):.3f}"

@@ -114,25 +114,24 @@
       ],
       "yaw": 0.0,
       "dotPx": 9,
-      "note": "街上走；human_tee_v001 walk 10 帧 @0.10s（原地，无根位移）",
+      "note": "沿街走：改用运行时蒙皮（rig）。原来的 10 帧原地点云不再加载。",
       "darken": 0.84,
       "role": "npc_street",
-      "clips": {
-        "walk": {
-          "frameSec": 0.1,
-          "loop": true,
-          "bins": [
-            "./data/npc/npc_walk_01_f00.bin",
-            "./data/npc/npc_walk_01_f01.bin",
-            "./data/npc/npc_walk_01_f02.bin",
-            "./data/npc/npc_walk_01_f03.bin",
-            "./data/npc/npc_walk_01_f04.bin",
-            "./data/npc/npc_walk_01_f05.bin",
-            "./data/npc/npc_walk_01_f06.bin",
-            "./data/npc/npc_walk_01_f07.bin",
-            "./data/npc/npc_walk_01_f08.bin",
-            "./data/npc/npc_walk_01_f09.bin"
-          ]
+      "rig": "./data/rig/npc_walk_01.rig.json",
+      "bin": "./data/rig/npc_walk_01.bin",
+      "skin": "./data/rig/npc_walk_01.skin.bin",
+      "motion": {
+        "name": "walk",
+        "params": {
+          "stride": 0.62,
+          "speed": 0.62,
+          "duty": 0.62
+        },
+        "path": {
+          "length": 4.0,
+          "fadeOut": 0.4,
+          "pause": 3.0,
+          "fadeIn": 0.5
         }
       },
       "lintRole": "npc_street",

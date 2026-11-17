@@ -863,6 +863,7 @@ async function boot() {
   // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例
   window.__act2 = {
     view, state, stage,
+    get layout() { return layout; },          // 蒙皮 NPC 调试：__act2.layout.items.filter(x=>x.isRig)
     get interact() { return interact; },
     get charge() { return charge; },
     get camera() { return camera; },
@@ -910,6 +911,12 @@ async function boot() {
   // 遮罩后面是"预热后清成黑场"的画布，所以揭开时看到的就是黑的（不会被全亮帧闪一下）。
   document.getElementById('load').style.display = 'none';
   emit(EVENTS.READY);
+  // 蒙皮调参台：只在 ?rig=debug 时懒加载（正常播放零开销）
+  if (QS.get('rig') === 'debug') {
+    import('./dev/panel.js')
+      .then((m) => m.openRigPanel(layout))
+      .catch((e) => console.warn('[rig] panel 加载失败', e));
+  }
   if (PRELOAD) startStandby(); else startLoop();
 
   if (QS.has('demo')) {

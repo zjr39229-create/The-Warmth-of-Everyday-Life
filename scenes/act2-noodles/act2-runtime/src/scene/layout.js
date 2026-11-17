@@ -6,7 +6,10 @@
 //              "look_up": { "bins": [...], "frameSec": 0.125, "loop": false } }
 // 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
-import { makePointMaterial } from '../gfx/materials.js';
+import { makePointMaterial, makeSkinnedPointMaterial } from '../gfx/materials.js';
+import { Skeleton } from '../rig/skeleton.js';
+import { RigInstance } from '../rig/instance.js';
+import { createMotion } from '../rig/motions/index.js';
 import {
   loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine,
 } from '../core/assetcache.js';
@@ -222,13 +225,14 @@ export class Layout {
     for (const pr of this.data.props || []) all.push(pr);
     this._bufs = new Map();
     for (const pr of all) {
-      for (const spec of clipSpecs(pr)) {
-        for (const u of spec.bins) {
-          if (this._bufs.has(u)) continue;
-          const p = pool(() => loadBin(u));
-          p.catch(() => {});          // 失败的请求可能比它的 await 先到：先吞掉，等 add() 里再抛
-          this._bufs.set(u, p);
-        }
+      // 蒙皮 NPC 只取「点云 + 权重」两份；老的帧动画取 bins
+      const urls = pr.rig ? [pr.bin, pr.skin]
+        : clipSpecs(pr).flatMap((s) => s.bins);
+      for (const u of urls) {
+        if (!u || this._bufs.has(u)) continue;
+        const p = pool(() => loadBin(u));
+        p.catch(() => {});          // 失败的请求可能比它的 await 先到：先吞掉，等 add() 里再抛
+        this._bufs.set(u, p);
       }
     }
 
@@ -255,7 +259,77 @@ export class Layout {
   /** 加一件东西。
    *  bufs：可选，load() 预先排好的 Map<url, Promise<ArrayBuffer>>。
    *  传了就从里面取（已经在下），不传就现场取（单件补加，如 ?tableBin=）。 */
+  /** 底色微调：压暗（NPC 退进环境）+ 暖化（烘出来是冷白）。
+   *  两条都只改 aPacked 的 rgb，不动点位置，所以对蒙皮没有影响。 */
+  _tintPacked(g, pr) {
+    const pk = g.getAttribute('aPacked');
+    const a = pk.array;
+    const d = pr.darken, w = Array.isArray(pr.warmTint) && pr.warmTint.length === 3 ? pr.warmTint : null;
+    if (!d && !w) return;
+    const [wr, wg, wb] = w || [1, 1, 1];
+    for (let i = 0; i < a.length; i += 4) {
+      a[i] = Math.min(255, Math.round(a[i] * (d || 1) * wr));
+      a[i + 1] = Math.min(255, Math.round(a[i + 1] * (d || 1) * wg));
+      a[i + 2] = Math.min(255, Math.round(a[i + 2] * (d || 1) * wb));
+    }
+    pk.needsUpdate = true;
+  }
+
+  /** 蒙皮 NPC：一份点云 + 一份权重 + 一份骨架，取代原来的 N 帧 bin。
+   *  props 里写： "rig": "./data/rig/x.rig.json", "bin": "...x.bin", "skin": "...x.skin.bin"
+   *  其余（at / yaw / dotPx / drift / role）与普通道具完全一样。 */
+  async addRig(pr, bufs) {
+    const get = (u) => (bufs && bufs.has(u) ? bufs.get(u) : loadBin(u));
+    const [buf, skinBuf, rigRes] = await Promise.all([get(pr.bin), get(pr.skin), fetchJSON(pr.rig)]);
+    const rigJson = rigRes.data;
+
+    const g = geometryFromBin(buf);
+    const n = g.getAttribute('position').count;
+    const src = new Uint8Array(skinBuf);
+    const joints = new Uint8Array(n * 4);
+    const weights = new Uint8Array(n * 4);
+    const m = Math.min(n, src.length >> 3);
+    for (let i = 0; i < m; i++) {
+      const o = i << 3, q = i << 2;
+      joints[q] = src[o]; joints[q + 1] = src[o + 1];
+      joints[q + 2] = src[o + 2]; joints[q + 3] = src[o + 3];
+      weights[q] = src[o + 4]; weights[q + 1] = src[o + 5];
+      weights[q + 2] = src[o + 6]; weights[q + 3] = src[o + 7];
+    }
+    g.setAttribute('aJoints', new THREE.BufferAttribute(joints, 4, false));
+    g.setAttribute('aWeights', new THREE.BufferAttribute(weights, 4, true));
+    this._tintPacked(g, pr);
+
+    const skel = new Skeleton(rigJson);
+    const mat = makeSkinnedPointMaterial(skel.tex);
+    if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
+    const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
+    mat.uniforms.uBasis.value.set(r.x, -f.x, this.up.x,
+                                  r.y, -f.y, this.up.y,
+                                  r.z, -f.z, this.up.z);
+    mat.uniforms.uOrigin.value.set(pr.at[0], pr.at[1], pr.at[2]);
+
+    const pts = new THREE.Points(g, mat);
+    pts.visible = false;                 // 显隐统一交给 applyClarity
+    pts.userData = {
+      id: pr.id,
+      dotPx: pr.dotPx ?? 9,
+      dotRatio: pr.dotRatio ?? 0,
+      drift: pr.drift ?? 0,
+      fade: 1,
+      role: pr.role || 'npc',
+    };
+    this.stage.add(pts, pts.userData.role);
+
+    const inst = new RigInstance(skel, pr);
+    if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
+    const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true };
+    this.items.push(rec);
+    return rec;
+  }
+
   async add(pr, bufs) {
+    if (pr.rig) return this.addRig(pr, bufs);
     const specs = clipSpecs(pr);
     if (!specs.length) return null;
 
@@ -269,30 +343,7 @@ export class Layout {
         const url = spec.bins[fi];
         const buf = bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url);
         const g = geometryFromBin(buf);
-        // 点云整体压暗（NPC 退进环境；不依赖场景调色）
-        if (pr.darken) {
-          const pk = g.getAttribute('aPacked');
-          const a = pk.array;
-          for (let i = 0; i < a.length; i += 4) {
-            a[i] = Math.round(a[i] * pr.darken);
-            a[i + 1] = Math.round(a[i + 1] * pr.darken);
-            a[i + 2] = Math.round(a[i + 2] * pr.darken);
-          }
-          pk.needsUpdate = true;
-        }
-        // 底色暖化：烘的时候 sign 是冷白，浅色衣服会烘成"冷白"。
-        // 这里按数据 [r,g,b] 微调底色，不改 bin、不用重烘 —— 让 NPC 和暖环境接上。
-        if (Array.isArray(pr.warmTint) && pr.warmTint.length === 3) {
-          const pk = g.getAttribute('aPacked');
-          const a = pk.array;
-          const [wr, wg, wb] = pr.warmTint;
-          for (let i = 0; i < a.length; i += 4) {
-            a[i] = Math.min(255, Math.round(a[i] * wr));
-            a[i + 1] = Math.min(255, Math.round(a[i + 1] * wg));
-            a[i + 2] = Math.min(255, Math.round(a[i + 2] * wb));
-          }
-          pk.needsUpdate = true;
-        }
+        this._tintPacked(g, pr);
         const m = makePointMaterial();
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
@@ -345,6 +396,12 @@ export class Layout {
     const now = nowMs / 1000;
     const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
+      if (it.isRig) {                                // 蒙皮 NPC：姿势由 motion 决定
+        it.instance.update(nowMs);
+        it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
+        it.pts.userData.fade = it.instance.fade;
+        continue;
+      }
       if (!it.clips) continue;                       // 只有 owner 带 clips
 
       // onEnd：上一帧播完的单次 clip，在这里切回去（延后一帧，避免同一迭代里改 activeClip）

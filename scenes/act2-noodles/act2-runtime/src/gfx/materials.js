@@ -7,10 +7,27 @@ import * as THREE from 'three';
 //   自然值 = 3·sPx                 —— 1×1 过绘，留一点余量
 // 于是"近处细、远处粗"是自动的：z 变大 → sPx 变大 → 点跟着变大。
 // 把 uDotPx 调得比 sPx 还小也不会碎：引擎会把点径抬回间距，只是"没变细"。
+// 蒙皮（骨骼变形）只在 NPC 用：靠 SKIN 宏开关，不蒙皮的材质连这段代码都不会编进去。
+// 骨矩阵走 DataTexture（4 列 × N 行 RGBA32F），比 uniform mat4[] 稳（不吃顶点 uniform 预算）。
+const SKIN_GLSL = /* glsl */`
+#ifdef SKIN
+in vec4 aJoints;      // 骨骼索引（u8，未归一化，值域 0..19）
+in vec4 aWeights;     // 骨骼权重（u8，归一化到 0..1）
+uniform sampler2D uBoneTex;
+mat4 boneMat(int i){
+  return mat4(texelFetch(uBoneTex, ivec2(0, i), 0),
+              texelFetch(uBoneTex, ivec2(1, i), 0),
+              texelFetch(uBoneTex, ivec2(2, i), 0),
+              texelFetch(uBoneTex, ivec2(3, i), 0));
+}
+#endif
+`;
+
 export const POINT_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
 in vec4 aPacked;
+${SKIN_GLSL}
 uniform vec3 uEye, uRight, uUp, uFwd;
 uniform mat3 uBasis;
 uniform vec3 uOrigin;
@@ -26,7 +43,18 @@ uniform float uAssetWarm;
 out vec4 vCol;
 const float LNLO = -7.824046, LNSC = 5.703782;
 void main(){
-  vec3 p = uBasis * position + uOrigin;
+  vec3 localP = position;
+#ifdef SKIN
+  {
+    mat4 S = mat4(0.0);
+    S += aWeights.x * boneMat(int(aJoints.x + 0.5));
+    S += aWeights.y * boneMat(int(aJoints.y + 0.5));
+    S += aWeights.z * boneMat(int(aJoints.z + 0.5));
+    S += aWeights.w * boneMat(int(aJoints.w + 0.5));
+    localP = (S * vec4(position, 1.0)).xyz;
+  }
+#endif
+  vec3 p = uBasis * localP + uOrigin;
   float t = aPacked.a;
   float scale = exp(LNLO + t * LNSC);          // 这个点负责的世界尺寸（= 采样间距）
   float ph = fract(sin(dot(position, vec3(12.9898,78.233,37.719))) * 43758.5453) * 6.2831;
@@ -108,6 +136,15 @@ export function makePointMaterial() {
     },
     depthTest: true, depthWrite: true, blending: THREE.NoBlending, transparent: false,
   });
+}
+
+/** 蒙皮版点材质：几何要带 aJoints / aWeights，uBoneTex 由 Skeleton 提供。
+ *  除了多一段顶点蒙皮，其余 uniform 与 makePointMaterial 完全一致（同一套 applyUniforms）。 */
+export function makeSkinnedPointMaterial(boneTex = null) {
+  const m = makePointMaterial();
+  m.defines = { SKIN: '' };
+  m.uniforms.uBoneTex = { value: boneTex };
+  return m;
 }
 
 // ---------------------------------------------------------------- 蒸汽

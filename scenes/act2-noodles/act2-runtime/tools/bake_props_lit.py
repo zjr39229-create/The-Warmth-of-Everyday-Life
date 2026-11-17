@@ -93,7 +93,15 @@ def load_obj(path, mtl_linear=True):
     return np.array(V), np.array(F), fmats, cols, vc
 
 
-def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng):
+def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None):
+    """表面采样。
+
+    vw：可选的"每顶点骨骼权重"，形状 (顶点数, 骨骼数)，行和为 1。
+        给了就额外返回每个采样点的 (4 个骨骼索引 + 4 个权重) —— 形状 (n, 8)。
+        重心插值出"20 根骨的完整权重向量"，再取最大的 4 根重新归一化。
+        不做"索引插值"（索引是没有意义的整数），这是点云蒙皮的标准做法。
+        不给 vw 时行为与以前完全一致（返回 4 元组）。
+    """
     A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     cr = np.cross(B - A, C - A)
     area = 0.5 * np.linalg.norm(cr, axis=1)
@@ -114,14 +122,27 @@ def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng):
         fallback = np.array([0.72, 0.72, 0.72])
         Col = np.array([cols.get(fmats[i], fallback) for i in pick])
     M = np.array([fmats[i] for i in pick], dtype=object)
-    return P, N, Col, M
+    if vw is None:
+        return P, N, Col, M
+
+    Vi = F[keep][pick]                                    # (n, 3) 原始顶点索引
+    wa = (1 - r1)[:, None]; wb = (r1 * (1 - r2))[:, None]; wc = (r1 * r2)[:, None]
+    Wacc = wa * vw[Vi[:, 0]] + wb * vw[Vi[:, 1]] + wc * vw[Vi[:, 2]]
+    idx = np.argsort(-Wacc, axis=1)[:, :4]
+    w4 = np.take_along_axis(Wacc, idx, 1)
+    s = w4.sum(1, keepdims=True)
+    s[s < 1e-9] = 1.0
+    W8 = np.concatenate([idx.astype(np.float32), w4 / s], axis=1)   # (n, 8)
+    return P, N, Col, M, W8
 
 
-def voxel_thin(P, N, C, M, spacing):
+def voxel_thin(P, N, C, M, spacing, W=None):
     q = np.floor((P - P.min(0)) / spacing).astype(np.int64)
     key = (q[:, 0] * 73856093) ^ (q[:, 1] * 19349663) ^ (q[:, 2] * 83492791)
     _, first = np.unique(key, return_index=True)
-    return P[first], N[first], C[first], [M[i] for i in first]
+    if W is None:
+        return P[first], N[first], C[first], [M[i] for i in first]
+    return P[first], N[first], C[first], [M[i] for i in first], W[first]
 
 
 # ---------------------------------------------------------------- 环境图
