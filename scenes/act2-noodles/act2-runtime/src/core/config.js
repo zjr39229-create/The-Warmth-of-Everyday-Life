@@ -161,17 +161,17 @@ export const CONFIG = {
   // 和前倾（lean）同进同出 —— 0.6 s 进、1.3 s 出、口间回落 preSec 秒。
   mood: {
     keys: {
-      b1pre:    { bright: 0.800, warmth: 0.000, lift: 0.000 },  // 第一口之前（= 开场状态）
-      b1mid:    { bright: 0.980, warmth: 0.190, lift: 0.190 },  // 吃的时候（口内冲高）
-      b1post:   { bright: 0.890, warmth: 0.100, lift: 0.100 },  // 吃完回落
-      b2pre:    { bright: 1.025, warmth: 0.150, lift: 0.115 },  // 第二口之前（默认 = b1post）
-      b2mid:    { bright: 1.085, warmth: 0.350, lift: 0.275 },
-      b2post:   { bright: 1.050, warmth: 0.180, lift: 0.130 },
-      b3pre:    { bright: 1.050, warmth: 0.180, lift: 0.130 },
-      b3mid:    { bright: 1.110, warmth: 0.380, lift: 0.290 },
-      b3post:   { bright: 1.075, warmth: 0.210, lift: 0.145 },
-      steamIn:  { bright: 1.075, warmth: 0.210, lift: 0.145 },  // 吃完最后一口、等凝视（= b3post）
-      steamEnd: { bright: 1.150, warmth: 1.000, lift: 0.620 },  // 蒸汽转场推满（泛白前的一刻）
+      b1pre:    { bright: 0.700, warmth: 0.000, lift: 0.000 },  // 第一口之前（= 开场状态）
+      b1mid:    { bright: 0.900, warmth: 0.130, lift: 0.120 },  // 吃的时候（口内冲高）
+      b1post:   { bright: 0.810, warmth: 0.090, lift: 0.080 },  // 吃完回落
+      b2pre:    { bright: 0.810, warmth: 0.090, lift: 0.080 },  // 第二口之前（= b1post，口间连续）
+      b2mid:    { bright: 0.950, warmth: 0.220, lift: 0.200 },
+      b2post:   { bright: 0.900, warmth: 0.180, lift: 0.140 },
+      b3pre:    { bright: 0.900, warmth: 0.180, lift: 0.140 },  // = b2post
+      b3mid:    { bright: 1.050, warmth: 0.280, lift: 0.230 },
+      b3post:   { bright: 1.010, warmth: 0.250, lift: 0.180 },
+      steamIn:  { bright: 1.010, warmth: 0.250, lift: 0.180 },  // 吃完最后一口、等凝视（= b3post）
+      steamEnd: { bright: 1.150, warmth: 0.500, lift: 0.500 },  // 蒸汽转场推满（泛白前的一刻）
     },
     preSec: 0.4,      // 口与口之间的回落时长（秒）；0 = 不做回落（下一口直接从前一口的 post 起）
     poolGain: 0.08,   // L2 地面光池强度（吃面前很弱，随 warmth 变强）
