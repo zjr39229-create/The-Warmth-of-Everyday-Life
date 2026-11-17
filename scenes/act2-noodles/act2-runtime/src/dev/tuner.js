@@ -38,6 +38,9 @@ const CSS = `
   padding:3px 8px;margin:6px 6px 0 0;font:11px Consolas,monospace;cursor:pointer}
 #tuner button:hover{background:#243039}
 #tuner button.on{background:#243039;border-color:#4a5a66}
+#tuner .foot{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;
+  border-top:1px solid #232a30;padding-top:2px}
+#tuner .foot button{margin:0;flex:0 0 auto}
 #tuner textarea{width:100%;height:70px;margin-top:6px;background:#0d1114;color:#bcd;
   border:1px solid #2a3138;border-radius:3px;font:10px/1.4 Consolas,monospace;
   resize:vertical;box-sizing:border-box}
@@ -243,7 +246,21 @@ export function openTuner(root, schema, opts = {}) {
   ta = document.createElement('textarea');
   ta.spellcheck = false;
   ta.placeholder = '复制 JSON 之后，内容也会落到这里';
+  ta.addEventListener('focus', () => { stat.dataset.msg = ''; });
   body.appendChild(ta);
+
+  // 底部专用按钮（例如"预览某个关键帧"）：放在整块面板的最后，方便一路滑到底就点。
+  if (opts.footerButtons && opts.footerButtons.length) {
+    const foot = document.createElement('div');
+    foot.className = 'foot';
+    for (const b of opts.footerButtons) {
+      const el = document.createElement('button');
+      el.textContent = b.label;
+      el.onclick = () => { b.fn(); sync(); };
+      foot.appendChild(el);
+    }
+    body.appendChild(foot);
+  }
 
   // ---- 每帧状态（调 sway 时最有用：直接告诉你"现在相机挪了几个像素"）
   let lastT = performance.now(), acc = 0, n = 0;

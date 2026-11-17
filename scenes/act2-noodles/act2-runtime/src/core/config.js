@@ -161,9 +161,9 @@ export const CONFIG = {
   // 和前倾（lean）同进同出 —— 0.6 s 进、1.3 s 出、口间回落 preSec 秒。
   mood: {
     keys: {
-      b1pre:    { bright: 1.000, warmth: 0.120, lift: 0.100 },  // 第一口之前（= 开场状态）
-      b1mid:    { bright: 1.060, warmth: 0.320, lift: 0.260 },  // 吃的时候（口内冲高）
-      b1post:   { bright: 1.025, warmth: 0.150, lift: 0.115 },  // 吃完回落
+      b1pre:    { bright: 0.800, warmth: 0.000, lift: 0.000 },  // 第一口之前（= 开场状态）
+      b1mid:    { bright: 0.980, warmth: 0.190, lift: 0.190 },  // 吃的时候（口内冲高）
+      b1post:   { bright: 0.890, warmth: 0.100, lift: 0.100 },  // 吃完回落
       b2pre:    { bright: 1.025, warmth: 0.150, lift: 0.115 },  // 第二口之前（默认 = b1post）
       b2mid:    { bright: 1.085, warmth: 0.350, lift: 0.275 },
       b2post:   { bright: 1.050, warmth: 0.180, lift: 0.130 },

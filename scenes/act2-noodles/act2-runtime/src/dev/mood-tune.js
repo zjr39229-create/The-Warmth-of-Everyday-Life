@@ -73,7 +73,8 @@ export function applyLive(channels, live) {
   channels.liftOverride = live.on ? live.lift : null;
 }
 
-/** 关键帧预览：把某个 key 抄进接管值并打开接管 —— 不用真的吃一口就能看到那一帧的观感 */
+/** 关键帧预览：把某个 key 抄进接管值并打开接管 —— 不用真的吃一口就能看到那一帧的观感。
+ *  全部 11 个关键帧各一个按钮，由 main 挂在面板最底部（footerButtons）。 */
 export function makePreviewButtons(channels, live, tunerRef) {
   const jump = (id) => {
     const k = CONFIG.mood.keys[id];
@@ -85,12 +86,15 @@ export function makePreviewButtons(channels, live, tunerRef) {
     applyLive(channels, live);
     if (tunerRef.current) tunerRef.current.sync();
   };
-  return [
-    { label: '预览·一口前', fn: () => jump('b1pre') },
-    { label: '预览·二口中', fn: () => jump('b2mid') },
-    { label: '预览·三口后', fn: () => jump('b3post') },
-    { label: '预览·转场终', fn: () => jump('steamEnd') },
-  ];
+  const label = (id) => {
+    const m = /^b(\d)(pre|mid|post)$/.exec(id);
+    if (m) return `${['', '一', '二', '三'][+m[1]] || m[1]}口${{ pre: '前', mid: '中', post: '后' }[m[2]]}`;
+    return { steamIn: '转场起', steamEnd: '转场终' }[id] || id;
+  };
+  const order = [];
+  for (let n = 1; n <= CONFIG.eat.bites; n++) order.push(`b${n}pre`, `b${n}mid`, `b${n}post`);
+  order.push('steamIn', 'steamEnd');
+  return order.map((id) => ({ label: '预览·' + label(id), fn: () => jump(id) }));
 }
 
 const f3 = (v) => (Number.isFinite(v) ? v.toFixed(3) : '–');

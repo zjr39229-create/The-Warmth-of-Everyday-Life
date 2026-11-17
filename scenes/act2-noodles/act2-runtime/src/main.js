@@ -916,7 +916,7 @@ async function boot() {
       title: 'MOOD 亮度 / 温暖',
       status: M.makeMoodStatus(channels, live),
       onChange: () => M.applyLive(channels, live),
-      buttons: M.makePreviewButtons(channels, live, ref),
+      footerButtons: M.makePreviewButtons(channels, live, ref),   // 11 个关键帧预览，挂在面板最底部
     });
     window.__moodTuner = ref.current;
     M.applyLive(channels, live);
