@@ -14,12 +14,15 @@ precision highp float;
 out vec4 o;
 void main(){ o = vec4(1.0, 1.0, 1.0, 1.0); }`;
 
-// 与 POINT_VERT 共用的动态 uniform（直接共享引用，Stage.frame 写源材质即同步到 mask）
-const SHARED = [
-  'uEye', 'uRight', 'uUp', 'uFwd', 'uBasis', 'uOrigin',
-  'uFocal', 'uW', 'uH', 'uDpr', 'uSizeMul', 'uDotPx',
-  'uTime', 'uDrift', 'uFog', 'uExposure', 'uFar', 'uFade',
-];
+// mask 与源材质**整个 uniforms 对象共享引用**（Stage.frame 写源材质即同步到 mask），
+// 并且连 defines 一起照抄。
+//
+// 2026-11-17 的 bug：这里原本是手写白名单 SHARED，只抄 18 个 uniform，两个东西漏了：
+//   · defines —— 蒙皮材质的 SKIN 宏没带过去，MASK 那遍 #ifdef SKIN 不成立，
+//     画的是 bin 里的**绑定姿势**（1.70 m 站立 A-pose），不是骨骼摆出来的坐姿/走姿；
+//     于是白框比真人高半米、还偏一截，看着像"被删掉的 NPC 留在原地"。
+//   · uBoneTex —— 骨矩阵纹理不在白名单里，蒙皮也谈不上。
+// 白名单这种写法本身就是 bug 源头（加新 uniform 要记得来这里补一行），改成整份共享。
 
 export class OutlinePass {
   constructor(renderer) {
@@ -50,13 +53,13 @@ export class OutlinePass {
     let mp = this.cache.get(pts.uuid);
     if (mp) return mp;
     const src = pts.material;
-    const uniforms = {};
-    for (const k of SHARED) if (src.uniforms && src.uniforms[k]) uniforms[k] = src.uniforms[k];
     const mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: POINT_VERT,
       fragmentShader: MASK_FRAG,
-      uniforms,
+      // SKIN 等 define 必须跟着走，否则蒙皮物件的剪影是绑定姿势（见文件头那段注释）
+      defines: { ...(src.defines || {}) },
+      uniforms: src.uniforms || {},
       depthTest: false, depthWrite: false, transparent: false, blending: THREE.NoBlending,
     });
     mp = new THREE.Points(pts.geometry, mat);

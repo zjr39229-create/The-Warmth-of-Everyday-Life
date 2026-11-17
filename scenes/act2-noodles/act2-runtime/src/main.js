@@ -166,6 +166,11 @@ let paperBurst = null;     // 抽纸的纸屑反馈
 let saucerFx = null;       // 料碟撒料的飞行/落料
 let vehicle = null;        // 后街车辆
 let dialogueLabel = null;  // NPC 台词（世界锚点）
+// 会动的 NPC：交互锚点每帧跟着 rig 实例的原点走。注册时给的 anchor 会被 interact.register
+// clone 一份冻住 —— 走路 NPC 走出 10 m 后焦点锥还留在出生点，于是"看着空地也亮白框、
+// 看着人反而不亮"。这里存 { rec, item, dy }，由 loop() 每帧重算。
+const NPC_FOLLOW = [];
+const _npcAnchor = new THREE.Vector3();
 
 // ---------------------------------------------------------------- 演出
 const director = new Director({
@@ -292,6 +297,13 @@ function normalizeNpcLine(v) {
     };
   }
   return null;
+}
+
+/** NPC 交互锚点：会走的 NPC 用 rig 实例的**当前**原点，否则退回 props 里的 at。
+ *  dy 是沿 UP 抬多高（1.25 ≈ 头部）。写进 out 以免每帧 new。 */
+function npcAnchor(rec, dy, out = new THREE.Vector3()) {
+  const o = (rec.instance && rec.instance.origin) || V3(rec.pr.at);
+  return out.copy(o).addScaledVector(UP, dy);
 }
 
 // ---------------------------------------------------------------- 输入
@@ -666,9 +678,10 @@ async function boot() {
       const spec = normalizeNpcLine(npcLines[id]);
       if (!spec) continue;
       let spent = false;
-      const anchorBase = V3(rec.pr.at).addScaledVector(UP, spec.anchorDy);
-      const sayAt = V3(rec.pr.at).addScaledVector(UP, spec.anchorDy - 0.10);
-      interact.register({
+      // 锚点给一份初值就行，之后每帧由 loop() 按 rig 实例原点重算（见 npcAnchor）。
+      // 不能再把 V3(rec.pr.at) 当成"这个 NPC 在哪"——走路 NPC 的原点每帧都在动。
+      const anchorBase = npcAnchor(rec, spec.anchorDy);
+      const it = interact.register({
         id,
         points: rec.pts,
         anchor: anchorBase,
@@ -679,9 +692,12 @@ async function boot() {
           if (spec.once && spent) return;
           spent = true;
           // X2：世界锚点台词（淡入上飘 + 鼠标离开停留 1s 再淡出）
+          // 锚点在触发这一刻才算：台词要跟着人，不能飘在出生点
+          const sayAt = npcAnchor(rec, spec.anchorDy - 0.10);
           if (dialogueLabel) dialogueLabel.say(spec.lines, sayAt, performance.now(), spec.gapMs);
         },
       });
+      NPC_FOLLOW.push({ rec, item: it, dy: spec.anchorDy });
     }
   }
 
@@ -1104,6 +1120,8 @@ function loop(now) {
       const ip = interact.get('powerbank'); if (ip) ip.anchor.copy(c.power);
       const ih = interact.get('phone'); if (ih) ih.anchor.copy(c.phone);
     }
+    // 会动的 NPC：锚点跟着 rig 实例的原点走（和上面 charge 同步左右声道锚点是同一个道理）
+    for (const nf of NPC_FOLLOW) nf.item.anchor.copy(npcAnchor(nf.rec, nf.dy, _npcAnchor));
     interact.update(view, { w: innerWidth, h: innerHeight });
     const f = (state.busy || state.ending) ? null : interact.focus;
     if (!HIDE_PROMPT) {
