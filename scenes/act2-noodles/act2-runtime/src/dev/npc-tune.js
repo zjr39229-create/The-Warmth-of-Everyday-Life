@@ -20,6 +20,11 @@ export const NPC_SCHEMA = {
           hint: '方块 = 像素贴片感，圆点 = 颗粒感。圆点少吃 21% 覆盖，要配更大的点径' },
         { path: 'npc.grain', label: '颗粒亮度噪声', min: 0, max: 2, step: 0.05, fmt: 2,
           hint: '每个像素 ±5%×这个值。0 = 老板块，1 = 颗粒之间"松"开' },
+        { path: 'npc.fill.layers', label: '补层数（实心）', min: 0, max: 8, step: 1, fmt: 0,
+          hint: 'NPC 本来只有一层壳，点径一压小就漏背景。补层把同一份点云往身体里推几层填洞；0 = 空心' },
+        { path: 'npc.fill.dist', label: '补层深度', min: 0.005, max: 0.2, step: 0.005, fmt: 3, unit: 'm' },
+        { path: 'npc.fill.jitter', label: '补层横向抖动', min: 0, max: 0.05, step: 0.001, fmt: 3, unit: 'm',
+          hint: '让副本落进点与点之间的缝里；只推深不横抖是补不了洞的' },
       ],
     },
     {
@@ -50,18 +55,24 @@ export const NPC_SCHEMA = {
       ],
     },
     {
-      name: '残影（流星）',
+      name: '粒子拖尾（身上的粒子散落到身后）',
       items: [
         { type: 'note',
-          text: '加法混合的淡影：只加光、不写深度，所以不会和雾/蒸汽/地面反射打架。\n只有速度 > 起效速度的人才出残影，静止时严格为 0。' },
-        { path: 'npc.ghost.count', label: '层数', min: 0, max: 8, step: 1, fmt: 0,
-          hint: '上限 8（MAX_SLOTS），超出不生效；0 = 关掉残影' },
-        { path: 'npc.ghost.life', label: '时长', min: 0.02, max: 0.8, step: 0.01, fmt: 2, unit: 's',
-          hint: '0.35 s × 0.62 m/s ≈ 身后 22 cm' },
-        { path: 'npc.ghost.alpha', label: '最亮一层', min: 0, max: 1, step: 0.01, fmt: 2,
-          hint: '往后的层按 k² 递减，尾巴自然收住' },
-        { path: 'npc.ghost.gain', label: '提亮增益', min: 0.5, max: 4, step: 0.05, fmt: 2,
-          hint: '加法混合的颜色倍率。衣服本来就暗，1.0 几乎看不见；太高会在身后糊成一片白' },
+          text: '每个点自己挑一个"滞后时刻"，画在那一刻的位置上：越旧越淡、越旧散得越开。\n只挑一部分点参与（稀疏成雾），所以不会拼成一个完整的人影，也不是白光。' },
+        { path: 'npc.ghost.count', label: '滞后帧数', min: 0, max: 8, step: 1, fmt: 0,
+          hint: '上限 8（MAX_SLOTS）；0 = 关掉拖尾' },
+        { path: 'npc.ghost.life', label: '拖尾时长', min: 0.05, max: 1.2, step: 0.01, fmt: 2, unit: 's',
+          hint: '0.55 s × 0.62 m/s ≈ 身后 34 cm' },
+        { path: 'npc.ghost.select', label: '参与比例', min: 0.05, max: 1, step: 0.01, fmt: 2,
+          hint: '越小越"稀"；1.0 = 每个点都参与（会拼成一个完整的人影，一般不要）' },
+        { path: 'npc.ghost.spread', label: '散开幅度', min: 0, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
+          hint: '越旧的粒子飘得越远，是"散落"而不是"平移"' },
+        { path: 'npc.ghost.size', label: '粒子点径', min: 0.2, max: 1.5, step: 0.05, fmt: 2,
+          hint: '相对本体点径的倍率；小一点才像火星，大一点会变成重影' },
+        { path: 'npc.ghost.alpha', label: '整体不透明度', min: 0, max: 1, step: 0.01, fmt: 2,
+          hint: '乘在粒子自己的颜色上（不是白光）' },
+        { path: 'npc.ghost.gain', label: '提亮增益', min: 0.2, max: 4, step: 0.05, fmt: 2,
+          hint: '加法混合的颜色倍率。衣服本来就暗，1.0 几乎看不见；太高会在身后糊成一片' },
       ],
     },
   ],
@@ -79,7 +90,7 @@ export function makeNpcStatus(layout) {
     const kSpeed = Math.min(1, Math.max(0, ((inst.speed || 0) - N.speedMin) /
       Math.max(1e-3, N.speedFull - N.speedMin)));
     const strength = kSpeed * (inst.fade ?? 1);
-    const shown = rec.trail ? rec.trail.slots.filter((s) => s.pts.visible).length : 0;
+    const shown = rec.trail ? rec.trail.visibleLayers : 0;
     return [
       `${rec.pr.id}  速度 <b>${(inst.speed || 0).toFixed(2)}</b> m/s  状态 <b>${inst.state}</b>`,
       `散射 <b>${(strength * N.scatter).toFixed(2)}</b>   残影 <b>${shown}</b> 层 · 最亮 <b>${(N.ghost.alpha * strength).toFixed(2)}</b>`,

@@ -1,72 +1,76 @@
-// NPC 残影（"流星"）：把过去若干帧的骨骼矩阵 + 原点重画成加法混合的淡影。
+// NPC 粒子拖尾（"自己身上的粒子散落到后面，然后自然消失"）。
 //
-// 为什么这么便宜：蒙皮走的是 DataTexture（4 列 × N 行 RGBA32F），一帧姿势就是 N×16 个 float。
-// 开一个 K 槽的环形缓冲，每次 copy 一份 + 换一张纹理，就得到"过去某个时刻的完整姿势"——
-// 不用存几何、不用重建 Points、也不用回读顶点。
+// 不是"在身后贴一层白光"，也不是把整个身体复制几份 —— 那会读成重影/光晕。
+// 这里做的是：**每个点自己决定"它是什么时候离开身体的"**，
+// 然后画在它"离开时"的那个位置，越旧越淡、越旧散得越开。
 //
-// 为什么用加法混合而不是半透明：全场景是"不透明点云 + 写深度"的地基。
-// 真半透明会引入排序问题（残影和雾、蒸汽、地面反射打架），还会让 depthWrite 的约定失效。
-// 加法混合只加光、不碰深度：暗处加一点暖光，亮处几乎看不出来——正好是"墨迹拖尾"。
+// 实现：
+//   1. 环形缓冲存 K 帧骨骼矩阵（蒙皮走 DataTexture，一帧就是 N×16 个 float），
+//      把它们**拼进一张 4×(N·K) 的纹理**；
+//   2. 每个点用自己种子的哈希挑一个 slot（= 它"滞后"了多少帧），
+//      于是同一帧里不同点的"滞后量"完全不同 —— 不会拼成一个完整的人影；
+//   3. 再按滞后量给每个点加横向抖动，越旧飘得越远 → 散开；
+//   4. 只保留一部分点（uTrailSelect），其余直接丢弃 → 稀疏的粒子雾，不是实心拖影。
 //
-// 触发：只跟速度走。走路 1.2 m/s 时身后约 0.2 s ≈ 24 cm；坐着、搅锅的速度是 0，
-// 残影严格为 0（不然手一动就像"抖"）。
+// 渲染用加法混合、不写深度：只加光，不破坏"不透明点云 + 写深度"的地基。
+// 静止的人速度为 0，整个拖尾强度为 0（坐着、搅锅的人不会有任何拖影）。
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { makeSkinnedPointMaterial } from '../gfx/materials.js';
+import { makeTrailMaterial } from '../gfx/materials.js';
 
 /** 环形缓冲上限。CONFIG.npc.ghost.count 只能在 0..MAX_SLOTS 之间取，
- *  这样调参台拖滑条时不需要重建纹理（重建会掉帧，也会打断正在看的拖尾）。 */
+ *  这样调参台拖滑条时不需要重建纹理。 */
 export const MAX_SLOTS = 8;
 
 export class GhostTrail {
   /**
    * @param {object} o
    * @param {THREE.BufferGeometry} o.geometry  与本体共享几何（含 aJoints/aWeights）
-   * @param {THREE.RawShaderMaterial} o.liveMat 本体材质：抄 uBasis / uCutBelow / uDotRatio
    * @param {object} o.skel  Skeleton（读 skinData / n）
    * @param {object} o.inst  RigInstance（读 origin）
-   * @param {string} o.id    props 里的 id（残影的 userData.id 用）
+   * @param {string} o.id    props 里的 id
    */
-  constructor({ geometry, liveMat, skel, inst, id }) {
+  constructor({ geometry, skel, inst, id }) {
     this.skel = skel;
     this.inst = inst;
-    this.slots = [];
-    for (let i = 0; i < MAX_SLOTS; i++) {
-      const data = new Float32Array(skel.skinData.length);
-      const tex = new THREE.DataTexture(data, 4, Math.max(1, skel.n), THREE.RGBAFormat, THREE.FloatType);
-      tex.minFilter = THREE.NearestFilter;
-      tex.magFilter = THREE.NearestFilter;
-      tex.generateMipmaps = false;
-      tex.needsUpdate = true;
+    this.k = MAX_SLOTS;
+    const n = skel.n;
+    this.n = n;
+    // 一张 4×(N·K) 的骨矩阵纹理：第 slot 段存"第 slot 次采样时"的姿势
+    this.ring = new Float32Array(n * 16 * this.k);
+    this.tex = new THREE.DataTexture(this.ring, 4, Math.max(1, n * this.k),
+      THREE.RGBAFormat, THREE.FloatType);
+    this.tex.minFilter = THREE.NearestFilter;
+    this.tex.magFilter = THREE.NearestFilter;
+    this.tex.generateMipmaps = false;
+    this.tex.needsUpdate = true;
 
-      const mat = makeSkinnedPointMaterial(tex, { drift: CONFIG.drift });
-      // 静态参数抄一份：残影必须和本体用同一个朝向 / 同一个柜台裁剪
-      mat.uniforms.uBasis.value.copy(liveMat.uniforms.uBasis.value);
-      if (liveMat.uniforms.uCutBelow) mat.uniforms.uCutBelow.value = liveMat.uniforms.uCutBelow.value;
-      if (liveMat.uniforms.uDotRatio) mat.uniforms.uDotRatio.value = liveMat.uniforms.uDotRatio.value;
-      mat.uniforms.uGhost.value = 0;
-      mat.transparent = true;      // 让 three 把它排在不透明物体之后
-      mat.depthWrite = false;      // 只加光，不改深度：不参与遮挡，也不会被自己挡住
-      mat.blending = THREE.AdditiveBlending;
+    this.origins = [];
+    for (let i = 0; i < this.k; i++) this.origins.push(new THREE.Vector3());
+    this.ages = new Float32Array(this.k);      // 0 = 太旧不可见, 1 = 刚离开身体
+    this.times = new Float32Array(this.k).fill(-1e9);
 
-      const pts = new THREE.Points(geometry, mat);
-      pts.frustumCulled = false;
-      pts.visible = false;
-      pts.userData = {
-        id: `${id}:ghost`,
-        isNpc: true, isGhost: true,
-        drift: 0, fade: 1, dotPx: CONFIG.npc.dotPx, scatter: 0,
-      };
-      this.slots.push({ data, tex, mat, pts, origin: new THREE.Vector3(), t: -1 });
-    }
+    this.mat = makeTrailMaterial(this.tex, this.k, n);
+    this.pts = new THREE.Points(geometry, this.mat);
+    this.pts.frustumCulled = false;
+    this.pts.visible = false;
+    this.pts.userData = {
+      id: `${id}:trail`,
+      isNpc: true, isGhost: true,
+      drift: 0, fade: 1, dotPx: CONFIG.npc.dotPx, scatter: 0,
+    };
+
     this.head = 0;
     this.lastCapture = -1;
+    this.visibleLayers = 0;
   }
 
-  /** 供 layout 往 stage 里注册（每层一个 Points，共享几何、独立材质/纹理） */
-  get objects() { return this.slots.map((s) => s.pts); }
+  /** 供 layout 注册到 stage（只有一个 draw，不管几层） */
+  get object() { return this.pts; }
 
-  /** 采样一帧姿势进环形缓冲。按 life/count 定间隔采样，帧率再高也不会把缓冲塞满"同一瞬间"。 */
+  _slotRange(slot) { return slot * this.n * 16; }
+
+  /** 采样一帧姿势进环形缓冲。按 life/count 定间隔采样，帧率再高也不会把同一瞬间塞满。 */
   capture(nowSec) {
     const cfg = CONFIG.npc.ghost;
     const count = Math.min(MAX_SLOTS, Math.max(0, Math.round(cfg.count)));
@@ -74,40 +78,41 @@ export class GhostTrail {
     const interval = Math.max(0.008, cfg.life / count);
     if (this.lastCapture >= 0 && nowSec - this.lastCapture < interval) return;
     this.lastCapture = nowSec;
-    const s = this.slots[this.head];
-    s.data.set(this.skel.skinData);
-    s.tex.needsUpdate = true;
-    s.origin.copy(this.inst.origin);
-    s.t = nowSec;
-    this.head = (this.head + 1) % MAX_SLOTS;
+    const slot = this.head;
+    this.ring.set(this.skel.skinData, this._slotRange(slot));
+    this.tex.needsUpdate = true;
+    this.origins[slot].copy(this.inst.origin);
+    this.times[slot] = nowSec;
+    this.head = (this.head + 1) % this.k;
   }
 
   /**
-   * 每帧刷显隐与亮度。
+   * 每帧刷显隐与强度。
    * @param {number} nowSec   与 instance.update 同一个时钟（秒）
-   * @param {number} strength 0..1：由速度 + 本体淡入淡出算好（静止时 = 0）
+   * @param {number} strength 0..1：由速度 × 本体淡入淡出算好（静止时 = 0）
    */
   update(nowSec, strength) {
     const cfg = CONFIG.npc.ghost;
     const count = Math.min(MAX_SLOTS, Math.max(0, Math.round(cfg.count)));
     const life = Math.max(0.02, cfg.life);
-    for (let d = 1; d <= MAX_SLOTS; d++) {
-      // 从"上一帧"开始往回数：最新的那一帧就是本体自己，画出来只会把人加亮一倍。
-      const s = this.slots[(this.head - d + MAX_SLOTS * 2) % MAX_SLOTS];
-      const shown = d <= count && s.t >= 0 && strength > 0.004;
-      if (!shown) {
-        s.pts.visible = false;
-        s.mat.uniforms.uGhost.value = 0;
-        continue;
-      }
-      const age = nowSec - s.t;
-      const k = Math.max(0, 1 - age / life);       // 1 = 刚经过，0 = 已经太旧
-      const a = cfg.alpha * k * k * strength;      // k²：越旧掉得越快，尾巴才收得住
-      // 加法混合的颜色倍率：衣服本来就暗，纯加法几乎看不见，所以再乘一个 gain
-      const boost = a * (cfg.gain ?? 1);
-      s.pts.visible = boost > 0.004;
-      s.mat.uniforms.uGhost.value = boost;
-      s.mat.uniforms.uOrigin.value.copy(s.origin);
+    let alive = 0;
+    for (let i = 0; i < this.k; i++) {
+      // 只让前 count 个 slot 参与（其余年龄记 0，等于不画）
+      const used = i < count && this.times[i] > -1e8;
+      const age = used ? Math.max(0, 1 - (nowSec - this.times[i]) / life) : 0;
+      this.ages[i] = age * age;              // k²：越旧掉得越快，尾巴收得住
+      if (age > 0.02) alive++;
     }
+    this.visibleLayers = alive;
+    const on = alive > 0 && strength > 0.004;
+    this.pts.visible = on;
+    if (!on) return;
+    const u = this.mat.uniforms;
+    u.uTrailStrength.value = strength * (cfg.alpha ?? 0.3) * (cfg.gain ?? 1);
+    u.uTrailSelect.value = Math.max(0, Math.min(1, cfg.select ?? 0.55));
+    u.uTrailSpread.value = cfg.spread ?? 0.06;
+    u.uTrailSize.value = cfg.size ?? 0.6;
+    u.uTrailAge.value.set(this.ages);
+    for (let i = 0; i < this.k; i++) u.uTrailOrigin.value[i].copy(this.origins[i]);
   }
 }

@@ -936,8 +936,8 @@ async function boot() {
     M.applyLive(channels, live);
   }
   // 可验证的读数：场景点数必须是 135 万，否则就是没加载。
-  // 残影（isGhost）是"同一份几何多画几遍"，不算进对象数/总点数，否则 HUD 上的数字会虚高。
-  const solid = stage.points.filter((p) => !p.userData.isGhost);
+  // 残影 / 深层补点都是"同一份几何多画几遍"，不算进对象数/总点数，否则 HUD 上的数字会虚高。
+  const solid = stage.points.filter((p) => !p.userData.isGhost && !p.userData.isFill);
   const stats = {
     scene: layout.scenePoints || 0,
     props: solid.length,

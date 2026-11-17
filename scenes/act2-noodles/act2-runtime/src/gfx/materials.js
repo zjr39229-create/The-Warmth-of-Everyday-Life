@@ -44,6 +44,13 @@ uniform vec3 uDriftNear;      // x = 近景保留比例, y = 过渡起点(米), 
 //   uGrain   每个像素的亮度抖动（0 = 关，1 = ±5%），让颗粒之间"松"开
 //   uScatter 运动散射：按概率逐像素丢弃，人走起来像墨点被风带散
 uniform float uGrain, uScatter;
+// 深层补点：沿视线方向推进几厘米，把"空心"补上（见 makeFillMaterial）。
+// 每层用自己的 uViewPush；几何与其它 uniform 与本体共享。
+// ⚠ 只往视线方向推是补不了洞的：同一像素上的点推深了还是同一像素、同样大小。
+//   必须再横向抖一下（uFillJitter），让副本落到点与点之间的缝里。
+uniform float uViewPush;
+uniform float uFillJitter;
+uniform float uFillSeed;
 // L2 地面光池：把灶台 practical 的暖光补到场景点云上（只有 scene 打开，见 layout.js）
 uniform vec3 uPoolPos;
 uniform vec3 uPoolColour;
@@ -102,6 +109,17 @@ void main(){
       sin(seed * 17.0 + uTime * uDriftHz.z + position.x * uDriftSpatial.z));
     p += (uDrift * driftAmp) * dr;
   }
+
+  // 深层补点：横向抖一点 + 沿视线推进几厘米。
+  //   · 横抖是为了让副本落进点与点之间的缝（只推深是同一像素，补不了洞）；
+  //   · 每层用 uFillSeed 错开，三层不会叠成一模一样的图案；
+  //   · 深度也随点变化（0.55–1.45×），层与层之间不出摩尔纹。
+  if (uViewPush > 1e-4 || uFillJitter > 1e-5) {
+    float a1 = fract(sin((seed + uFillSeed) * 91.7) * 43758.5453) - 0.5;
+    float a2 = fract(sin((seed + uFillSeed) * 47.3) * 24634.6345) - 0.5;
+    p += (uRight * a1 + uUp * a2) * uFillJitter;
+    if (uViewPush > 1e-4) p += uFwd * (uViewPush * (0.55 + 0.9 * seed));
+  }
   vec3 q = p - uEye;
   float z = dot(q, uFwd);
   if (z <= 0.05) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
@@ -117,6 +135,8 @@ void main(){
   gl_PointSize = ps;
 
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
+  if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
 
   // L2 地面光池：把灶台的暖光补到场景点云上（资产已经按 rig 烘过 practical，
   // 场景点云没有 → 所以"灶台的暖"到不了地面，这片暖光就是补这个缺口）。
@@ -139,8 +159,99 @@ void main(){
   vCol = vec4(c, ps > 0.01 ? 1.0 : 0.0);
 }`;
 
-export const POINT_FRAG = /* glsl */`
+// ---------------------------------------------------------------- NPC 粒子拖尾
+// 不是"在身后叠一层白光"，而是让**每个点自己决定它什么时候离开身体**：
+// 用点的哈希挑一个"滞后 slot"，画在它滞后那一刻的位置上，越旧越淡、越旧散得越开。
+// 骨矩阵是环形缓冲（K 帧）拼成的一张 4×(N·K) 纹理，所以一次 draw 就能画出
+// "不同点处在不同时刻"的效果 —— 不会拼成一个完整的人影。
+export const TRAIL_VERT = /* glsl */`
 precision highp float;
+in vec3 position;
+in vec4 aPacked;
+in vec4 aJoints;
+in vec4 aWeights;
+
+uniform sampler2D uBoneRing;
+uniform float uBoneN;              // 每个 slot 里有多少根骨
+uniform float uTrailK;             // 实际用了几个 slot
+uniform vec3 uTrailOrigin[8];      // 每个 slot 当时的世界原点
+uniform float uTrailAge[8];        // 每个 slot 的"新鲜度"（1 = 刚离开，0 = 太旧）
+uniform float uTrailStrength;      // 整体强度（= 速度 × 淡入淡出 × alpha × gain）
+uniform float uTrailSelect;        // 只保留这么多比例的点（稀疏成粒子雾，而不是实心拖影）
+uniform float uTrailSpread;        // 越旧飘得越远（米）
+uniform float uTrailSize;          // 拖尾粒子的点径倍率（比本体小，才像"火星"而不是重影）
+
+uniform vec3 uEye, uRight, uUp, uFwd;
+uniform mat3 uBasis;
+uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio, uFar, uExposure, uFog;
+out vec4 vCol;
+out float vSeed;
+
+const float LNLO = -7.824046, LNSC = 5.703782;
+
+mat4 boneMat(int i, int slot){
+  int r = slot * int(uBoneN + 0.5) + i;
+  return mat4(texelFetch(uBoneRing, ivec2(0, r), 0),
+              texelFetch(uBoneRing, ivec2(1, r), 0),
+              texelFetch(uBoneRing, ivec2(2, r), 0),
+              texelFetch(uBoneRing, ivec2(3, r), 0));
+}
+
+void main(){
+  float ph = fract(sin(dot(position, vec3(12.9898,78.233,37.719))) * 43758.5453) * 6.2831;
+  float seed = ph * 0.15915494;
+  vSeed = seed;
+
+  // 每个点自己的"是否参与 / 滞后多久"都由种子决定 → 同一帧里点的时间是打散的
+  float sel = fract(sin(seed * 127.1 + 3.7) * 43758.5453);
+  int K = int(uTrailK + 0.5);
+  if (sel > uTrailSelect || K <= 0) {
+    gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return;
+  }
+  int slot = int(min(float(K - 1), floor(sel / max(uTrailSelect, 1e-4) * float(K) + 1e-4)));
+  float age = uTrailAge[slot];
+  if (age < 0.02) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
+
+  mat4 S = mat4(0.0);
+  S += aWeights.x * boneMat(int(aJoints.x + 0.5), slot);
+  S += aWeights.y * boneMat(int(aJoints.y + 0.5), slot);
+  S += aWeights.z * boneMat(int(aJoints.z + 0.5), slot);
+  S += aWeights.w * boneMat(int(aJoints.w + 0.5), slot);
+  vec3 localP = (S * vec4(position, 1.0)).xyz;
+  vec3 p = uBasis * localP + uTrailOrigin[slot];
+
+  // 散开：越旧飘得越远。
+  //   · 主体是"从身体轴线向外推"（模型空间 x/y 就是横向），粒子才会散到轮廓外面看得见；
+  //   · 再加三轴独立哈希的随机分量，避免整块平移、看不出是粒子。
+  float fade = 1.0 - age;
+  vec3 rel = vec3(localP.x, localP.y, 0.0);
+  vec3 outLocal = rel / max(length(rel), 1e-3);
+  p += (uBasis * outLocal) * (uTrailSpread * fade);
+  float s1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
+  float s2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
+  float s3 = fract(sin(seed *  97.7 + 9.3) * 38574.2911) - 0.5;
+  p += vec3(s1, s2, s3) * (uTrailSpread * 0.6 * fade);
+
+  vec3 q = p - uEye;
+  float z = dot(q, uFwd);
+  if (z <= 0.05) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
+  vec2 scr = vec2(uFocal * dot(q, uRight) / z, uFocal * dot(q, uUp) / z);
+  gl_Position = vec4(scr.x / (uW * 0.5), scr.y / (uH * 0.5),
+                     clamp((z - 0.1) / (uFar - 0.1) * 2.0 - 1.0, -1.0, 1.0), 1.0);
+
+  float t = aPacked.a;
+  float scale = exp(LNLO + t * LNSC);
+  float sPx = uFocal * scale / z;
+  float cap = (uDotRatio > 0.0) ? sPx * uDotRatio * uDpr : uDotPx * uDpr;
+  float lo = sPx * 1.1;
+  gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * uTrailSize;
+
+  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  // 颜色还是这个人自己的颜色，只是按"离开多久"衰减 —— 不是白光
+  vCol = vec4(c * (age * uTrailStrength), 1.0);
+}`;
+
+export const POINT_FRAG = /* glsl */`precision highp float;
 in vec4 vCol;
 in float vSeed;
 // 颗粒质感（NPC）：grain 亮度抖动 / scatter 运动散射；二者默认 0，静态道具完全不受影响。
@@ -207,6 +318,7 @@ export function makePointMaterial(opts = {}) {
       uDriftNear: { value: new THREE.Vector3(d.nearKeep, d.nearRange[0], d.nearRange[1]) },
       // 颗粒质感 / 残影：默认"关"，由 stage.applyUniforms 按物件角色写（见 CONFIG.npc）
       uGrain: { value: 0 }, uScatter: { value: 0 }, uGhost: { value: 1 }, uRound: { value: 0 },
+      uViewPush: { value: 0 }, uFillJitter: { value: 0 }, uFillSeed: { value: 0 },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
       uPoolPos: { value: new THREE.Vector3() },
       uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },
@@ -218,6 +330,29 @@ export function makePointMaterial(opts = {}) {
   });
 }
 
+/** 粒子拖尾材质：从普通点材质派生（uniform 名字全部沿用，applyUniforms 不用改），
+ *  只换顶点着色器 + 加一组拖尾专用 uniform。
+ *  加法混合、不写深度：只加光，不会和雾/蒸汽/地面反射打架。 */
+export function makeTrailMaterial(ringTex, k, bones) {
+  const m = makePointMaterial();
+  m.vertexShader = TRAIL_VERT;
+  m.defines = { TRAIL: '' };
+  m.uniforms.uBoneRing = { value: ringTex };
+  m.uniforms.uBoneN = { value: bones };
+  m.uniforms.uTrailK = { value: k };
+  m.uniforms.uTrailOrigin = { value: Array.from({ length: k }, () => new THREE.Vector3()) };
+  m.uniforms.uTrailAge = { value: new Float32Array(k) };
+  m.uniforms.uTrailStrength = { value: 0 };
+  m.uniforms.uTrailSelect = { value: 0.55 };
+  m.uniforms.uTrailSpread = { value: 0.06 };
+  m.uniforms.uTrailSize = { value: 0.6 };
+  m.transparent = true;
+  m.depthWrite = false;
+  m.blending = THREE.AdditiveBlending;
+  m.needsUpdate = true;
+  return m;
+}
+
 /** 蒙皮版点材质：几何要带 aJoints / aWeights，uBoneTex 由 Skeleton 提供。
  *  除了多一段顶点蒙皮，其余 uniform 与 makePointMaterial 完全一致（同一套 applyUniforms）。 */
 export function makeSkinnedPointMaterial(boneTex = null, opts = {}) {
@@ -225,6 +360,26 @@ export function makeSkinnedPointMaterial(boneTex = null, opts = {}) {
   m.defines = { SKIN: '' };
   m.uniforms.uBoneTex = { value: boneTex };
   return m;
+}
+
+/** 深层补点材质：和本体**共享 uniform 对象**（浅拷贝），只多一个 uViewPush。
+ *  共享意味着视图、漂浮、淡入淡出、骨骼纹理全部自动同步，layout 里不用逐帧抄。
+ *  渲染时几何一样、位置沿视线推进 uViewPush 米：前面的壳已经写进深度，
+ *  所以这一层只在"洞"里露出来 —— 点径压小也不会漏背景。
+ *  多层叠加时各自的 uViewPush 不同，每点再带 ±45% 的深度抖动，避免层间摩尔纹。 */
+export function makeFillMaterial(srcMat, push, jitter = 0, seed = 0) {  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: srcMat.vertexShader,
+    fragmentShader: srcMat.fragmentShader,
+    defines: { ...(srcMat.defines || {}) },
+    uniforms: {
+      ...srcMat.uniforms,
+      uViewPush: { value: push },
+      uFillJitter: { value: jitter },
+      uFillSeed: { value: seed },
+    },
+    depthTest: true, depthWrite: true, blending: THREE.NoBlending, transparent: false,
+  });
 }
 
 // ---------------------------------------------------------------- 蒸汽

@@ -7,7 +7,7 @@
 // 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { makePointMaterial, makeSkinnedPointMaterial } from '../gfx/materials.js';
+import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial } from '../gfx/materials.js';
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
 import { GhostTrail } from '../rig/ghost.js';
@@ -17,6 +17,8 @@ import {
 } from '../core/assetcache.js';
 
 export const SCHEMA_VERSION = 2;
+/** 深层补点最多建几层（CONFIG.npc.fill.layers ≤ 它）；多建只是多几个 draw，不占内存 */
+const MAX_FILL = 8;
 
 export function geometryFromBin(buf) {
   const n = Math.floor(buf.byteLength / 16);
@@ -343,13 +345,27 @@ export class Layout {
     };
     this.stage.add(pts, pts.userData.role);
 
+    // 深层补点：同一份几何再画几层，每层横向抖一点 + 沿视线推进一点（见 CONFIG.npc.fill）。
+    // 用户反馈"NPC 是空心的，点径一调小就漏"——壳只有一层，洞后面什么都没有；
+    // 这几层就是"洞后面"的东西。颜色和本体一致（同一个 bin），只是按深度压暗一点。
+    // 固定建 MAX_FILL 层、按 CONFIG.npc.fill.layers 决定显示几层：
+    // 这样调参台拖滑条能立刻看到差别，不用重建对象。
+    const fills = [];
+    for (let li = 0; li < MAX_FILL; li++) {
+      const fPts = new THREE.Points(g, makeFillMaterial(mat, 0.01, 0, li * 1.7 + 0.31));
+      fPts.visible = false;
+      fPts.userData = { ...pts.userData, id: `${pr.id}:fill${li}`, isFill: true };
+      this.stage.add(fPts, fPts.userData.role);
+      fills.push(fPts);
+    }
+
     const inst = new RigInstance(skel, pr, f);   // f = 世界前向（basisFromYaw，已投到 UP 平面）
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
     // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。
-    const trail = new GhostTrail({ geometry: g, liveMat: mat, skel, inst, id: pr.id });
-    for (const gp of trail.objects) this.stage.add(gp, 'npc');
-    const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail };
+    const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id });
+    this.stage.add(trail.object, 'npc');
+    const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail, fills };
     this.items.push(rec);
     return rec;
   }
@@ -437,6 +453,20 @@ export class Layout {
         const shown = it.pts.visible !== false && it.instance.fade > 0.001;
         const strength = shown ? kSpeed * it.instance.fade : 0;
         it.pts.userData.scatter = strength * N.scatter;
+        // 补层跟着本体走：同样的淡入淡出、同样的散射、同样的显隐（?hide 时一起消失）。
+        // 层数/深度/抖动每帧从 CONFIG.npc.fill 读，所以调参台拖滑条立刻见效。
+        const fc = N.fill || {};
+        const nLayer = Math.min(MAX_FILL, Math.max(0, Math.round(fc.layers ?? 0)));
+        for (let li = 0; li < it.fills.length; li++) {
+          const f = it.fills[li];
+          const on = li < nLayer && it.pts.visible !== false;
+          f.visible = on;
+          if (!on) continue;
+          f.userData.fade = it.instance.fade;
+          f.userData.scatter = it.pts.userData.scatter;
+          f.material.uniforms.uViewPush.value = (fc.dist ?? 0.05) * (li + 1) / Math.max(1, nLayer);
+          f.material.uniforms.uFillJitter.value = (fc.jitter ?? 0.012) * (li % 2 ? -1 : 1);
+        }
         if (it.trail) {
           const t = nowMs / 1000;
           if (!frozen) it.trail.capture(t);
