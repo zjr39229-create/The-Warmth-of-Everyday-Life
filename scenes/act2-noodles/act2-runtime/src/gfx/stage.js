@@ -124,7 +124,7 @@ export class Stage {
       u.uTime.value = time;
       if (u.uFog) {
         u.uFog.value = channels.fog;
-        u.uExposure.value = channels.exposure;
+        u.uExposure.value = channels.exposure * (channels.bright ?? 1);
         u.uFar.value = channels.far;
         u.uDotPx.value = pts.userData.dotPx ?? 9;
         if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
