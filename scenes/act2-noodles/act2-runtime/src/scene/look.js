@@ -56,6 +56,7 @@ export class LookController {
     this.velPitch = 0;
     this.smoothTime = cfg.smoothTime ?? 0;   // 0 = 无平滑（S1 等价模式）
     this._inAng = 0;                         // 本帧累积输入角（弧度）
+    this._sagHold = false;                   // 脚本镜头期间抑制抬头阻尼（同第一幕的 lookOverride 门禁）
     // sway 状态
     this.swayTime = 0;       // 独立时钟（按帧累加；pause 时 update 不调用 → 自然停）
     this.swayWeight = 0;     // 0..1 淡入淡出
@@ -65,15 +66,38 @@ export class LookController {
     this.sync();
   }
 
+  /** 硬夹：只守绝对边界（±85°）。抬头"阻尼"不在这里 —— 见 _pitchSag。
+   *  两者分工明确：这里保证数学安全（fwd 与 UP 平行会退化），那里负责手感。 */
   _clampPitch(p) {
     const { pitchMin, pitchMax } = this.cfg;
-    const soft = this.cfg.pitchSoft ?? 0;
-    if (!(soft > 0)) return Math.max(pitchMin, Math.min(pitchMax, p));
-    // 软限（橡皮筋）：越过限位后按指数压缩 —— 越推越沉，渐近到 极限+soft，
-    // 连续推也不会突然撞停。soft=0 时完全退回上面的硬夹，行为与旧版一致。
-    if (p > pitchMax) return pitchMax + soft * (1 - Math.exp(-(p - pitchMax) / soft));
-    if (p < pitchMin) return pitchMin - soft * (1 - Math.exp(-(pitchMin - p) / soft));
-    return p;
+    return Math.max(pitchMin, Math.min(pitchMax, p));
+  }
+
+  /**
+   * 抬头阻尼：逻辑照搬第一幕（act1-phone/act1-scene/src/player.js 的 pitchLimit 那段）。
+   *
+   *   if (targetPitch > comfort) {
+   *     targetPitch -= (targetPitch - comfort) * min(1, 1.4 * dt);   // 每帧朝舒适区回漂
+   *     targetPitch  = min(targetPitch, comfort + overshoot);        // 最多只能超出这么多
+   *   }
+   *
+   * 关键在于"阻力来自回漂，不是来自压不上去"：你能一下顶到很高的仰角，
+   * 但只要不继续推，它就以 1.4/s 的速度自己滑回舒适区 —— 这就是第一幕那种
+   * "抬头有重量、不鼓励一直仰着"的手感。我上一版做的指数量化夹（越推越硬、到哪停哪）
+   * 是另一种东西：能停在极限外不动，反而没有"重量"。
+   *
+   * 脚本镜头（set / 导演运镜 / ?pitch= 调试）期间不参与，否则会和运镜打架
+   * —— 第一幕也是用 lookOverride 挡住的。
+   */
+  _pitchSag(d) {
+    if (this._sagHold) return;
+    const c = this.cfg.pitchComfort;
+    const k = this.cfg.pitchReturn ?? 0;
+    if (!(k > 0) || !Number.isFinite(c)) return;   // pitchReturn=0 → 退回硬夹
+    if (this.pitchTarget <= c) return;
+    this.pitchTarget -= (this.pitchTarget - c) * Math.min(1, k * d);
+    const cap = Math.min(this.cfg.pitchMax, c + (this.cfg.pitchOvershoot ?? 0));
+    if (this.pitchTarget > cap) this.pitchTarget = cap;
   }
 
   /** 鼠标增量（像素）→ 目标角。fovScale = view.fov / CONFIG.fov（FOV 收窄时同步放慢）。 */
@@ -84,6 +108,7 @@ export class LookController {
     this.yawTarget += dyaw;
     this.pitchTarget = this._clampPitch(this.pitchTarget + dpitch);
     this._inAng += Math.abs(dyaw) + Math.abs(dpitch);
+    this._sagHold = false;          // 玩家一动鼠标，抬头阻尼立刻恢复
     if (this.smoothTime <= 0) this.sync();
   }
 
@@ -91,6 +116,7 @@ export class LookController {
   set(yaw, pitch) {
     if (yaw !== undefined) this.yawTarget = yaw;
     if (pitch !== undefined) this.pitchTarget = this._clampPitch(pitch);
+    this._sagHold = true;          // 运镜/调试给定的机位不许被抬头阻尼拽走
     this._inAng = 0;
     this.swayYaw = 0;
     this.swayPitch = 0;
@@ -124,6 +150,9 @@ export class LookController {
     // 1) 本帧输入角速度（度/秒）：既用于平滑自适应，也用于静止判定
     const speedDeg = (this._inAng / d) * RAD2DEG;
     this._inAng = 0;
+
+    // 1.5) 抬头阻尼：先让"目标"自己回漂，再让平滑去追它（第一幕也是这个顺序）
+    this._pitchSag(d);
 
     // 2) 平滑
     if (this.smoothTime <= 0) {

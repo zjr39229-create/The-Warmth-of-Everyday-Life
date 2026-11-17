@@ -30,16 +30,20 @@ export const CONFIG = {
   // 整个投影变 NaN；85° 时半 FOV 25°，画面顶端已经翻过天顶，观感上就是"随便看"。
   look: {
     sens: 0.0022,           // 弧度/像素（基准 FOV = 50°）
-    pitchMin: -85 * Math.PI / 180,
-    pitchMax: 85 * Math.PI / 180,
-    // 仰角"阻尼限制"：0 = 硬夹（到限位就停）。>0 时越过限位变成橡皮筋 ——
-    // 越推越沉，渐近到 pitchMax + pitchSoft，永远到不了。
-    // 手感参数，先用 ?tune=1 的调参台调，再回填这里。
-    pitchSoft: 0,
+    pitchMin: -85 * Math.PI / 180,   // 绝对下限（数学安全边界）
+    pitchMax: 85 * Math.PI / 180,    // 绝对上限（fwd 与 UP 平行会退化成零向量）
+    // 抬头阻尼：逻辑照搬第一幕（act1-phone/act1-scene/src/player.js 的 pitchLimit 那段）。
+    //   越过 pitchComfort 之后不是"撞墙"，而是每帧朝舒适区滑回 pitchReturn 的比例，
+    //   同时最多只能超出 pitchOvershoot —— 你能硬顶上去（看得更高），但一松劲就自己滑回来。
+    //   第一幕原值：回漂 1.4 /s、最多超出 0.85 rad。那个"不鼓励抬头"的手感就是这么来的。
+    //   pitchReturn = 0 时完全退回硬夹（旧行为）。
+    pitchComfort: 40 * Math.PI / 180, // 舒适抬头上限（回漂起点）
+    pitchOvershoot: 0.85,             // 最多能超出多少（弧度，第一幕同值）
+    pitchReturn: 1.4,                 // 回漂速率（1/s，第一幕同值）
     // S2 平滑：临界阻尼（Unity SmoothDamp 同款），帧率无关。
     // smoothTime = 0 时退回 S1 的"立刻跟随"（?smooth=0 可随时 A/B）。
     smoothTime: 0.08,       // 基准（秒）：小动作的"重量"；98% 到位约 4.6 倍 = 0.37 s
-    smoothTimeFast: 0.04,   // 大动作时缩短，避免"甩过去"迟钝
+    smoothTimeFast: 0.08,   // 大动作时缩短，避免"甩过去"迟钝（?tune=1 实测 0.08 最跟手）
     fastSpeed: 900,         // 输入角速度阈值（度/秒）：超过就全用 fast
     fastRange: 15,          // 剩余角度阈值（度）：剩得越多越用 fast（单次大甩也受益）
     maxStep: 0.05,          // dt clamp（秒）：切后台/掉帧回来时不让一帧吃掉整段

@@ -26,12 +26,18 @@ export const LOOK_SCHEMA = {
       ],
     },
     {
-      name: '俯仰限制（仰角）',
+      name: '抬头阻尼（照第一幕）',
       items: [
-        { path: 'look.pitchMax', label: '抬头极限', min: 0, max: 89, step: 0.5, fmt: 1, unit: '°', scale: D2R },
-        { path: 'look.pitchMin', label: '低头极限', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R },
-        { path: 'look.pitchSoft', label: '软限宽度', min: 0, max: 20, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '0 = 硬夹（现在的手感）。>0 时越过限位变成橡皮筋：越推越沉，永远到不了 极限+软限宽度' },
+        { type: 'note',
+          text: '越过"舒适上限"不是撞墙：每帧朝舒适区回漂"回漂速率"的比例，\n最多只能超出"最多超出"那么多。能硬顶上去，一松劲就自己滑回来。' },
+        { path: 'look.pitchComfort', label: '舒适抬头上限', min: 0, max: 85, step: 0.5, fmt: 1, unit: '°', scale: D2R,
+          hint: '越过后开始回漂。第一幕 ≈40°' },
+        { path: 'look.pitchOvershoot', label: '最多超出', min: 0, max: 80, step: 0.5, fmt: 1, unit: '°', scale: D2R,
+          hint: '能硬顶到的最大仰角 = 舒适上限 + 这个值（不会超过绝对上限 85°）。第一幕是 0.85 rad ≈ 48.7°' },
+        { path: 'look.pitchReturn', label: '回漂速率', min: 0, max: 6, step: 0.1, fmt: 1, unit: '/s',
+          hint: '1.4 = 第一幕原值（约 0.7 s 衰减到 1/e，1~2 s 滑回舒适区）；0 = 退回硬夹' },
+        { path: 'look.pitchMin', label: '低头极限', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R,
+          hint: '低头是硬夹（第一幕也没有低头阻尼）' },
       ],
     },
     {
@@ -67,8 +73,14 @@ export function makeLookStatus(look, view, canvas) {
     const pxY = look.swayYaw * focal;
     const pxP = look.swayPitch * focal;
     const s = CONFIG.look.sway;
+    const c = CONFIG.look.pitchComfort;
+    const over = look.pitchTarget - c;
+    const sagLine = over > 1e-4
+      ? `<span class="warn">仰角超出舒适区 ${(over * DEG).toFixed(1)}°，回漂中 → ${(c * DEG).toFixed(0)}°</span>`
+      : `仰角在舒适区内（上限 ${(c * DEG).toFixed(0)}°）`;
     return [
       `yaw <b>${(look.yaw * DEG).toFixed(2)}°</b>  pitch <b>${(look.pitch * DEG).toFixed(2)}°</b>  fov <b>${view.fov.toFixed(1)}</b>`,
+      sagLine,
       `sway 权重 <b>${look.swayWeight.toFixed(2)}</b>  静止 <b>${look.idleTime.toFixed(1)}</b> s`,
       `晃动位移 <b>${pxY.toFixed(2)}</b> / <b>${pxP.toFixed(2)}</b> px  ` +
         `<span class="${(s.enabled && Math.max(Math.abs(pxY), Math.abs(pxP)) < 3) ? 'warn' : ''}">` +
