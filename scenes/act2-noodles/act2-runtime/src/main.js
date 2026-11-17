@@ -359,6 +359,14 @@ addEventListener('act2-shutter', () => {
   if (camera) camera.shutter(performance.now());
 });
 
+// 老板抬头：情节层（或外壳）一句 dispatchEvent(new Event('act2-boss-look')) 即可。
+// 动作本身是叠在脖子上的曲线，不是切 motion —— 所以任何时候触发都不会跳。
+addEventListener('act2-boss-look', () => {
+  const rec = (layout.items || []).find((x) => x.isRig && x.pr.id === 'npc_boss');
+  const m = rec && rec.instance && rec.instance.motion;
+  if (m && m.forceLookUp) m.forceLookUp();
+});
+
 function startEat() {
   state.busy = true;
   promptEl.classList.remove('on');

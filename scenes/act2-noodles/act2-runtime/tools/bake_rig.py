@@ -262,9 +262,38 @@ def main():
         pj = parent_joint[i]
         Ln.append(Mn[i] if pj < 0 else np.linalg.inv(Mn[pj]) @ Mn[i])
 
+    # ---- 整体缩放
+    #      骨架没有 scale 通道，所以不能"把世界矩阵乘个 S"了事 —— 局部 TRS 会把
+    #      均匀缩放抵消掉（inv(S·Wp)·(S·Wc) = inv(Wp)·Wc），结果 rig.json 里
+    #      还是原来的骨长，而 ibm 已经是缩放后的，静止姿势就对不上。
+    #      正确做法：把所有**局部平移**按 k 缩放（旋转不变），于是世界矩阵 =
+    #      原世界矩阵、平移乘 k。脚底在原点，绕原点缩不会离地。
+    if abs(a.scale - 1.0) > 1e-6:
+        k = float(a.scale)
+        for L in Ln:
+            L[:3, 3] *= k
+        for M in Mn:
+            M[:3, 3] *= k
+        print(f"  scale x{k:.3f}")
+
     # ---- 把网格蒙到中立姿势（用 T-pose 的 IBM）
     jidx = {n: i for i, n in enumerate(jname)}
     Vn, F, C, vw = dense_skin(glb, Mn, jidx, nJ)
+
+    # ---- 切高：只切**身体**。挂件（长勺 / 手机）不能被切掉 ——
+    #      老板的勺尖在 z≈0.86，比柜台线 1.12 低，早先那一版把整只勺都切没了，
+    #      所以画面上老板一直在空手划圈。现在先切身体，再把挂件整只加回来。
+    if a.cut_below > 0:
+        keep = Vn[:, 2] >= a.cut_below
+        print(f"  cutBelow {a.cut_below:.2f} → 身体保留 {keep.mean()*100:.1f}% 顶点")
+        remap = -np.ones(len(Vn), np.int64)
+        remap[keep] = np.arange(int(keep.sum()))
+        Vn = Vn[keep]
+        vw = vw[keep]
+        if C is not None:
+            C = C[keep]
+        if F is not None:
+            F = remap[F[keep[F].all(1)]]
 
     # ---- 挂件（手机 / 长勺）：同骨架、100% 绑 Hand.R，跟自己那套权重一起蒙
     for att in (a.attach or []):
@@ -279,31 +308,9 @@ def main():
             C = None
         if F is not None and F2 is not None:
             F = np.vstack([F, F2 + off])
-        print(f"  attach {os.path.basename(att)}: +{len(V2)} 顶点")
+        print(f"  attach {os.path.basename(att)}: +{len(V2)} 顶点（不参与切高，z=%.2f..%.2f）"
+              % (V2[:, 2].min(), V2[:, 2].max()))
 
-    # ---- 整体缩放（脚底在原点，绕原点缩不会离地；骨矩阵同步缩放，蒙皮才不走样）
-    if abs(a.scale - 1.0) > 1e-6:
-        k = float(a.scale)
-        Vn = Vn * k
-        S4 = np.diag([k, k, k, 1.0])
-        Mn = [S4 @ M for M in Mn]
-        Ln = []
-        for i in range(nJ):
-            pj = parent_joint[i]
-            Ln.append(Mn[i] if pj < 0 else np.linalg.inv(Mn[pj]) @ Mn[i])
-        print(f"  scale x{k:.3f}")
-
-    if a.cut_below > 0:
-        keep = Vn[:, 2] >= a.cut_below
-        print(f"  cutBelow {a.cut_below:.2f} → 保留 {keep.mean()*100:.1f}% 顶点")
-        remap = -np.ones(len(Vn), np.int64)
-        remap[keep] = np.arange(int(keep.sum()))
-        Vn = Vn[keep]
-        vw = vw[keep]
-        if C is not None:
-            C = C[keep]
-        if F is not None:
-            F = remap[F[keep[F].all(1)]]
 
     # ---- 采样器要的是行和 = 1 的稠密权重
     s = vw.sum(1)

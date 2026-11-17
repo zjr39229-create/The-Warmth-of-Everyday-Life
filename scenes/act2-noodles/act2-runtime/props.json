@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "assetVersion": "2026-11-17b",
+  "assetVersion": "2026-11-17c",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
@@ -176,61 +176,15 @@
       "yaw": 145,
       "dotPx": 9,
       "role": "npc",
+      "rig": "./data/rig/npc_boss.rig.json",
+      "bin": "./data/rig/npc_boss.bin",
+      "skin": "./data/rig/npc_boss.skin.bin",
+      "motion": {
+        "name": "stir",
+        "params": {}
+      },
       "lintRole": "npc_upper",
-      "note": "老板：灶台后（往店内挪 8 cm），cook 24 帧 + look_up 12 帧。lintRole=npc_upper（cutBelow 1.12）。",
-      "clips": {
-        "cook": {
-          "_note": "24 帧 @0.125 s = 3 s 循环（原 12 帧 @0.25 s，2026-11-16 加密度）",
-          "frameSec": 0.125,
-          "loop": true,
-          "bins": [
-            "./data/npc/npc_boss_f00.bin",
-            "./data/npc/npc_boss_f01.bin",
-            "./data/npc/npc_boss_f02.bin",
-            "./data/npc/npc_boss_f03.bin",
-            "./data/npc/npc_boss_f04.bin",
-            "./data/npc/npc_boss_f05.bin",
-            "./data/npc/npc_boss_f06.bin",
-            "./data/npc/npc_boss_f07.bin",
-            "./data/npc/npc_boss_f08.bin",
-            "./data/npc/npc_boss_f09.bin",
-            "./data/npc/npc_boss_f10.bin",
-            "./data/npc/npc_boss_f11.bin",
-            "./data/npc/npc_boss_f12.bin",
-            "./data/npc/npc_boss_f13.bin",
-            "./data/npc/npc_boss_f14.bin",
-            "./data/npc/npc_boss_f15.bin",
-            "./data/npc/npc_boss_f16.bin",
-            "./data/npc/npc_boss_f17.bin",
-            "./data/npc/npc_boss_f18.bin",
-            "./data/npc/npc_boss_f19.bin",
-            "./data/npc/npc_boss_f20.bin",
-            "./data/npc/npc_boss_f21.bin",
-            "./data/npc/npc_boss_f22.bin",
-            "./data/npc/npc_boss_f23.bin"
-          ]
-        },
-        "look_up": {
-          "_note": "12 帧 @0.125 s = 1.5 s，单次；播完按 onEnd 自动回 cook（切回有 0.12 s 交叉）",
-          "frameSec": 0.125,
-          "loop": false,
-          "onEnd": "cook",
-          "bins": [
-            "./data/npc/npc_boss_lu00.bin",
-            "./data/npc/npc_boss_lu01.bin",
-            "./data/npc/npc_boss_lu02.bin",
-            "./data/npc/npc_boss_lu03.bin",
-            "./data/npc/npc_boss_lu04.bin",
-            "./data/npc/npc_boss_lu05.bin",
-            "./data/npc/npc_boss_lu06.bin",
-            "./data/npc/npc_boss_lu07.bin",
-            "./data/npc/npc_boss_lu08.bin",
-            "./data/npc/npc_boss_lu09.bin",
-            "./data/npc/npc_boss_lu10.bin",
-            "./data/npc/npc_boss_lu11.bin"
-          ]
-        }
-      }
+      "note": "老板：灶台后，程序化搅锅（右手握长勺画圈，左手撑台），偶发抬头 + 事件可强制抬头。只露上半身（cutBelow 1.12）；长勺烘进同一个点云、100% 绑 Hand.R。"
     },
     {
       "id": "S02_A",
