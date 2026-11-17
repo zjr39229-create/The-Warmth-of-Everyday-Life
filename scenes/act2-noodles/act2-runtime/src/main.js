@@ -111,6 +111,9 @@ const channels = {
   drift: 1,              // 逐点漂浮的"开关/强度"（0 = 完全静止）
   driftScale: 1,         // ?drift= 的全局缩放（与 drift 分开，避免被姿态覆盖）
   driftAmp: CONFIG.drift.amp,  // 当前帧的基础幅度（米），每帧把慢呼吸算进去
+  // NPC 点阵质感参数（点径/颗粒噪声/运动散射/残影）：直接引用 CONFIG.npc，
+  // 调参台改一下，下一帧 applyUniforms 就读到新值，不需要重启。
+  npc: CONFIG.npc,
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
@@ -886,10 +889,21 @@ async function boot() {
       if (s !== null && pts.material.uniforms.uSizeMul) pts.material.uniforms.uSizeMul.value = s;
     }
   }
+  // ?tune=npc：NPC 点阵质感调参台（点径 / 颗粒噪声 / 漂浮 / 运动散射 / 残影）。
+  // schema 在 dev/npc-tune.js，面板本体仍是 dev/tuner.js —— 加一条就是加一行数据。
+  if (QS.get('tune') === 'npc') {
+    const [{ openTuner }, N] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/npc-tune.js'),
+    ]);
+    window.__npcTuner = openTuner(CONFIG, N.NPC_SCHEMA, {
+      title: 'NPC 点阵 / 残影',
+      status: N.makeNpcStatus(layout),
+    });
+  }
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune')) {
+  if (QS.has('tune') && QS.get('tune') !== 'npc') {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -921,11 +935,13 @@ async function boot() {
     window.__moodTuner = ref.current;
     M.applyLive(channels, live);
   }
-  // 可验证的读数：场景点数必须是 135 万，否则就是没加载
+  // 可验证的读数：场景点数必须是 135 万，否则就是没加载。
+  // 残影（isGhost）是"同一份几何多画几遍"，不算进对象数/总点数，否则 HUD 上的数字会虚高。
+  const solid = stage.points.filter((p) => !p.userData.isGhost);
   const stats = {
     scene: layout.scenePoints || 0,
-    props: stage.points.length,
-    total: stage.points.reduce((s, p) => s + p.geometry.getAttribute('position').count, 0),
+    props: solid.length,
+    total: solid.reduce((s, p) => s + p.geometry.getAttribute('position').count, 0),
   };
   window.__stats = stats;
   // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例

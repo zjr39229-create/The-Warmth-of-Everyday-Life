@@ -10,6 +10,7 @@ import { CONFIG } from '../core/config.js';
 import { makePointMaterial, makeSkinnedPointMaterial } from '../gfx/materials.js';
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
+import { GhostTrail } from '../rig/ghost.js';
 import { createMotion } from '../rig/motions/index.js';
 import {
   loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine,
@@ -281,8 +282,13 @@ export class Layout {
    *  （碗筷、人影不自己抖；个别想要漂浮的物件在 props.json 里单独写 "drift": 1）。 */
   _driftFor(pr) {
     if (pr.drift !== undefined && pr.drift !== null) return pr.drift;
-    const byRole = (CONFIG.drift && CONFIG.drift.byRole) || {};
-    return byRole[pr.kind || 'prop'] ?? 0;
+    // 注意：NPC 的 props 里没有 kind 字段（只有 role: 'npc' / 'npc_street'），
+    // 认人一律看 pr.rig —— 用 kind 判断会把 NPC 当成 prop，漂浮直接被关掉（踩过一次）。
+    const role = pr.rig ? 'npc' : (pr.kind || 'prop');
+    const base = ((CONFIG.drift && CONFIG.drift.byRole) || {})[role] ?? 0;
+    // NPC 的漂移按"场景幅度的比例"给（CONFIG.npc.drift）：人的表面微动要比环境小一个量级，
+    // 否则整张脸会像隔着一层水在看。byRole.npc 只是"允许漂"的开关，强度在 npc.drift。
+    return role === 'npc' ? base * ((CONFIG.npc && CONFIG.npc.drift) ?? 1) : base;
   }
 
   /** 蒙皮 NPC：一份点云 + 一份权重 + 一份骨架，取代原来的 N 帧 bin。
@@ -329,13 +335,21 @@ export class Layout {
       dotRatio: pr.dotRatio ?? 0,
       drift: this._driftFor(pr),
       fade: 1,
+      // 只有蒙皮 NPC 吃 CONFIG.npc 那组"颗粒质感"参数（点径 / 颗粒噪声 / 运动散射）；
+      // 静态道具的刚硬是对的美学，不能跟着变软。
+      isNpc: true,
+      scatter: 0,
       role: pr.role || 'npc',
     };
     this.stage.add(pts, pts.userData.role);
 
     const inst = new RigInstance(skel, pr, f);   // f = 世界前向（basisFromYaw，已投到 UP 平面）
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
-    const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true };
+    // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
+    // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。
+    const trail = new GhostTrail({ geometry: g, liveMat: mat, skel, inst, id: pr.id });
+    for (const gp of trail.objects) this.stage.add(gp, 'npc');
+    const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail };
     this.items.push(rec);
     return rec;
   }
@@ -412,6 +426,23 @@ export class Layout {
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
         it.pts.userData.fade = it.instance.fade;
+
+        // 运动散射 + 残影：都由"这个人走得多快"驱动。
+        // 速度来自 motion（走路 1.2 m/s，坐/搅锅是 0），再乘本体淡入淡出：
+        // 路径循环里淡出的人不该还在身后拖一串光。
+        const N = CONFIG.npc;
+        const sp = it.instance.speed ?? 0;
+        const kSpeed = Math.min(1, Math.max(0, (sp - N.speedMin) / Math.max(1e-3, N.speedFull - N.speedMin)));
+        // 本体不可见（?hide / 剧情关掉 / 淡出）时，它身后也不该拖着一串光
+        const shown = it.pts.visible !== false && it.instance.fade > 0.001;
+        const strength = shown ? kSpeed * it.instance.fade : 0;
+        it.pts.userData.scatter = strength * N.scatter;
+        if (it.trail) {
+          const t = nowMs / 1000;
+          if (!frozen) it.trail.capture(t);
+          // 出图（?freeze=1）时不出残影：否则 3 帧冻结的存图里会多一层不确定的淡影
+          it.trail.update(t, frozen ? 0 : strength);
+        }
         continue;
       }
       if (!it.clips) continue;                       // 只有 owner 带 clips

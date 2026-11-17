@@ -40,6 +40,10 @@ uniform float uDriftAmp;
 uniform vec3 uDriftHz;
 uniform vec3 uDriftSpatial;
 uniform vec3 uDriftNear;      // x = 近景保留比例, y = 过渡起点(米), z = 过渡终点(米)
+// 颗粒质感（只有 NPC 打开，其余材质保持 0 —— 静态道具就该是"刚"的）：
+//   uGrain   每个像素的亮度抖动（0 = 关，1 = ±5%），让颗粒之间"松"开
+//   uScatter 运动散射：按概率逐像素丢弃，人走起来像墨点被风带散
+uniform float uGrain, uScatter;
 // L2 地面光池：把灶台 practical 的暖光补到场景点云上（只有 scene 打开，见 layout.js）
 uniform vec3 uPoolPos;
 uniform vec3 uPoolColour;
@@ -52,6 +56,7 @@ uniform float uAssetWarm;
 // 挂在腰间，切了就整只没了），只能在摆完姿势之后按高度切。柜台沿 ≈ 1.12 m。
 uniform float uCutBelow;
 out vec4 vCol;
+out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
 const float LNLO = -7.824046, LNSC = 5.703782;
 void main(){
   vec3 localP = position;
@@ -74,6 +79,9 @@ void main(){
   float t = aPacked.a;
   float scale = exp(LNLO + t * LNSC);          // 这个点负责的世界尺寸（= 采样间距）
   float ph = fract(sin(dot(position, vec3(12.9898,78.233,37.719))) * 43758.5453) * 6.2831;
+  // ph/2π ∈ [0,1)：既当"每个点的种子"（片元 grain/dither），也当参考实现的 aSeedA。
+  float seed = ph * 0.15915494;
+  vSeed = seed;
 
   // 状态交叉过渡：按确定性哈希逐点丢弃，不缩小点。
   // 缩点会让点小于采样间距，过渡的 0.25 s 里整碗面会变成雪花。
@@ -84,9 +92,7 @@ void main(){
   // 逐点漂浮：幅度按视深给（近景保留 uDriftNear.x，过渡到全幅）。
   // 相位 = seed*31 + t*hz + pos.<轴>*spatial —— 空间项让相邻点同相，
   // 读起来是"整片轻轻流动"；只留哈希项（无空间项）会变成每点各走各的"沸腾"。
-  // 用 ph 换算成 seed ∈ [0,1)，与参考实现的 aSeedA 同义。
   vec3 q0 = p - uEye; float z0 = dot(q0, uFwd);
-  float seed = ph * 0.15915494;                                  // ph ∈ [0,2π) → [0,1)
   float nearK = clamp((z0 - uDriftNear.y) / max(uDriftNear.z - uDriftNear.y, 1e-3), 0.0, 1.0);
   float driftAmp = uDriftAmp * mix(uDriftNear.x, 1.0, nearK);
   if (uDrift * driftAmp > 1e-6) {
@@ -136,8 +142,39 @@ void main(){
 export const POINT_FRAG = /* glsl */`
 precision highp float;
 in vec4 vCol;
+in float vSeed;
+// 颗粒质感（NPC）：grain 亮度抖动 / scatter 运动散射；二者默认 0，静态道具完全不受影响。
+uniform float uGrain, uScatter;
+// 圆点：0 = 方块（现状），1 = 圆点。方块读起来"像素贴片"，圆点更像"颗粒"。
+uniform float uRound;
+// 残影层：整层的亮度倍率（1 = 原色）。加法混合靠它把淡影压暗，不引入半透明排序问题。
+uniform float uGhost;
 out vec4 o;
-void main(){ if (vCol.a < 0.5) discard; o = vec4(vCol.rgb, 1.0); }`;
+
+float hash21(vec2 p){
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+void main(){
+  if (vCol.a < 0.5) discard;
+
+  // 圆点：把方块的四角切掉。注意点径下界是"间距 × 1.1"（按方块推导的），
+  // 圆点会少吃 21% 覆盖 —— 所以圆点通常要和"更大的点径"一起用，否则会漏光。
+  if (uRound > 0.5 && length(gl_PointCoord - 0.5) > 0.5) discard;
+
+  // 运动散射：按概率逐像素丢弃（参考实现 ParticleField 的 dither），
+  // 阈值乘 0.55 是为了"满强度也只有一半像素消失"——全丢会变成半透明，丢太少看不出来。
+  float dither = uScatter * 0.55;
+  if (dither > 0.001 && hash21(gl_FragCoord.xy * 0.7 + vSeed * 53.0) < dither) discard;
+
+  // 颗粒亮度噪声：以 1.0 为中心抖动 ±5%（uGrain=0 时严格为 1，不影响静态道具）
+  float g = hash21(gl_FragCoord.xy * 0.5 + vSeed * 91.0);
+  vec3 c = vCol.rgb * (1.0 + (g - 0.5) * 0.10 * uGrain);
+
+  o = vec4(c * uGhost, 1.0);
+}`;
 
 /** 漂浮参数的兜底值：与 CONFIG.drift 默认一致。
  *  单独放在这里，是为了让 materials.js 不依赖 core/config.js（保持 gfx 层可独立测试）。
@@ -168,6 +205,8 @@ export function makePointMaterial(opts = {}) {
       uDriftHz: { value: new THREE.Vector3().fromArray(d.hz) },
       uDriftSpatial: { value: new THREE.Vector3().fromArray(d.spatial) },
       uDriftNear: { value: new THREE.Vector3(d.nearKeep, d.nearRange[0], d.nearRange[1]) },
+      // 颗粒质感 / 残影：默认"关"，由 stage.applyUniforms 按物件角色写（见 CONFIG.npc）
+      uGrain: { value: 0 }, uScatter: { value: 0 }, uGhost: { value: 1 }, uRound: { value: 0 },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
       uPoolPos: { value: new THREE.Vector3() },
       uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },

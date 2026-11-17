@@ -140,6 +140,16 @@ export class Stage {
         u.uExposure.value = channels.exposure * mood.bright;
         u.uFar.value = channels.far;
         u.uDotPx.value = pts.userData.dotPx ?? 9;
+        // NPC 点阵质感：点径 / 颗粒噪声 / 运动散射。
+        // 静态道具保持原样 —— 墙、桌、碗"刚"是对的；只有 kind==='npc' 的点云吃这组参数。
+        // 参数对象就是 CONFIG.npc 本身（channels.npc 是引用），调参台改一下立刻生效。
+        const npc = channels.npc;
+        if (npc && pts.userData.isNpc) {
+          u.uDotPx.value = npc.dotPx;
+          if (u.uGrain) u.uGrain.value = npc.grain;
+          if (u.uScatter) u.uScatter.value = pts.userData.scatter ?? 0;
+          if (u.uRound) u.uRound.value = npc.round ? 1 : 0;
+        }
         if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
         // 逐点漂浮：uDrift 是"这件东西的开关"（0 完全静止），uDriftAmp 是全局幅度（米）。
         // 两层乘起来，props.json 的 "drift" 逐件覆盖，channels.driftScale 给 ?drift= 调试用。
