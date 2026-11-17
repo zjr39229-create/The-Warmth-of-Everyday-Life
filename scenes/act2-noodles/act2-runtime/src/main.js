@@ -727,12 +727,21 @@ async function boot() {
   }
 
   stage.resize();
-  document.getElementById('load').style.display = 'none';
+  // 预热一帧：把 shader 编译 / 21MB 点云上传的首帧开销在这里吃掉。
+  // 为什么必须预热：入场的 t0 是在第一帧的 update() 里刻下的，而这一帧的重活发生在它
+  // 之后的 stage.frame()，画面还没上屏、入场钟已经起跑 —— 首帧花 1.2s，入场就直接跳掉 1.2s，
+  // 黑场平台（0~0.8s）整段上不了屏。预热时 #load 还盖着，不会闪一下全亮。
+  warmupFrame();
+  // 注意：#load 是在 boot 最末尾才揭开的（见 applyWorld 之后），不是这里。
+  // 理由：外壳的「就绪」探针看的就是 #load 是否 display:none，而 activate 要靠本函数
+  // 末尾注册的 message 监听才会生效。早揭开 = 外壳可能提前发 activate 而这里还没接住。
   // 入场：黑场→手机边缘反光→模糊+色散→浮现（截图/调试可跳过）
   intro = (FREEZE || QS.has('noIntro')) ? null : new EntryIntro({ up: UP });
   // 预载时不在隐藏 iframe 里自播：等外壳 activate（{v:1,type:'activate',act:'act2'}）。
+  // 独立打开（window.parent === window）时 ?preload=1 没有意义：没人会发 activate，
+  // 页面会永远冻在待机帧上 —— 以前在控制台里复制带 preload=1 的地址就会踩到。
+  const PRELOAD = QS.has('preload') && window.parent !== window;
   if (intro) {
-    const PRELOAD = QS.has('preload');
     if (!PRELOAD) intro.start();
     window.addEventListener('message', (ev) => {
       const d = ev.data;
@@ -850,17 +859,22 @@ async function boot() {
     if (!d || d.v !== 1) return;
     if (d.type === 'activate' && (!d.act || d.act === 'act2')) {
       resetTimeline();
-      if (intro) intro.start();
-      startLoop();
+      if (intro) intro.start();     // 重进第二幕：入场从头重播（EntryIntro.start 自带 reset）
+      startLoop();                  // 同时复位 loopPaused
     } else if (d.type === 'pause') {
       loopPaused = true;
+    } else if (d.type === 'resume') {
+      startLoop();                  // 只复位 loopPaused，不动时间轴
     }
   });
   document.addEventListener('visibilitychange', () => { loopPaused = document.hidden; });
 
   applyWorld();          // 世界亮度恒定（设计 §5.4）：档位由 ?world= 决定，默认 mid
+  // 到这里：几何体齐了、shader 编译过了、消息监听也挂好了 —— 才揭开加载遮罩。
+  // 遮罩后面是"预热后清成黑场"的画布，所以揭开时看到的就是黑的（不会被全亮帧闪一下）。
+  document.getElementById('load').style.display = 'none';
   emit(EVENTS.READY);
-  if (QS.has('preload')) startStandby(); else startLoop();
+  if (PRELOAD) startStandby(); else startLoop();
 
   if (QS.has('demo')) {
     runDemo({
@@ -901,10 +915,32 @@ let loopStarted = false;
 let loopPaused = false;
 
 function startLoop() {
-  if (loopStarted) return;
-  loopStarted = true;
+  // 关键：**每次** activate / resume 都要先把 loopPaused 复位。
+  // 以前复位写在 `if (loopStarted) return;` 之后，第二次 activate 永远走不到那一行，
+  // 结果「pause 过一次之后重进第二幕永久停帧」——画面停在入场最暗最糊的那一帧（实测复现）。
   loopPaused = false;
+  if (loopStarted) return;      // rAF 已经在排队，复位 loopPaused 后自己就恢复了
+  loopStarted = true;
   requestAnimationFrame(loop);
+}
+
+// 预热一帧：只做一次，把 shader 编译 / 顶点上传的开销从「入场第一帧」挪到「#load 还盖着」的时候。
+// 画完立刻清成黑场：这张预热帧是全亮的，绝不能让它漏到观众眼前（会变成"亮闪一下再变暗"）。
+// 渲染失败不致命：真出问题是 stage.frame 自己会抛，这里只保证启动不被拖死。
+let warmedUp = false;
+function warmupFrame() {
+  if (warmedUp) return false;
+  warmedUp = true;
+  try {
+    stage.frame(view, channels, 0);
+    const r = stage.renderer;
+    r.setRenderTarget(null);
+    r.clear(true, true, true);
+    return true;
+  } catch (e) {
+    console.warn('[warmup] 首帧预热失败（不影响启动）', e);
+    return false;
+  }
 }
 
 function resetTimeline() {
@@ -914,8 +950,8 @@ function resetTimeline() {
 }
 
 function startStandby() {
-  // 预载时只画一帧待机画面，用来保证尺寸/上下文就绪
-  try { stage.frame(view, channels, 0); } catch (e) { console.warn('[preload] standby frame', e); }
+  // 预载时只画一帧待机画面，用来保证尺寸/上下文就绪（预热已经画过就不再画）
+  warmupFrame();
 }
 let last = performance.now(), acc = 0, frames = 0;
 let frozenFrames = 0;
@@ -1054,7 +1090,11 @@ function loop(now) {
 
 addEventListener('resize', () => stage.resize());
 boot().catch(e => {
-  document.getElementById('load').textContent = '载入失败：' + e.message;
+  // 兜底：boot 尾段（#load 已 display:none 之后）抛错时，错误必须还能看见。
+  // 否则表现是「纯黑屏 + 控制台里一行红字」，排查起来等于瞎子（2026-11-17 记）。
+  const el = document.getElementById('load');
+  el.style.display = 'flex';
+  el.textContent = '载入失败：' + e.message;
   console.error(e);
 });
 

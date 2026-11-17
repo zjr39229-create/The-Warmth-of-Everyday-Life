@@ -269,6 +269,13 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 
 ### 已实现（可用）
 - **入场**：activate 门控 5.6s 眩晕恢复；`?preload=1` 不跑 rAF；
+  - **入场钟按帧间隔累加，不读墙钟**（2026-11-17 修）：以前 `t = (now - t0)`，而 `t0` 刻在第一帧
+    `update()` 里、首帧的重活（shader 编译 / 21MB 点云上传）在它之后才发生 —— 首帧卡 1.2s，入场
+    就跳掉 1.2s，黑场平台（0~0.8s）整段上不了屏。现在每帧最多推进 50ms，卡顿只会"停一下"。
+    另外 boot 末尾会**预热渲染一帧再清成黑场**，把首帧开销从入场账上挪走。
+  - `start()` 带 reset：**重进第二幕会重播入场**（以前只播一次）。
+  - `activate`/`resume` 都会复位 `loopPaused`：以前 `pause` 过一次再 `activate` 会永久停帧，
+    画面卡在入场最暗最糊的那一帧（用户实测复现过）。
 - **点云场景/道具**：所有点道具按 `dotRatio`（目标 1.30–1.35，禁止固定像素）；drift 逐物件（道具 0 / 桌面 1）；
 - **手机（PBR 默认启用）**：GLTFLoader + PMREM 环境（`assets/env_ground.png`、envmap）；懒加载 ready 后 1.2s；拿起/翻转/相机页/快门全通；照片 `rt=480×1039`、dataURL >60KB；`?pbrOff=1` 回退点云；
 - **NPC 台词**：多行队列（上限 3、各自 born/fade/remove、不依赖 focus）；NPC 无提示大字，`silent` 不发 focus 事件；
@@ -291,7 +298,7 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 | `?pbrOff=1` | 关闭 PBR 手机，回退点云手机（对照/排障） |
 | `?pbrPhone=1` | 等价默认（兼容保留） |
 | `?freeze=1` | 只渲染 3 帧后停（截图取证；PBR 同步加载） |
-| `?preload=1` | 预载不启动，等 activate |
+| `?preload=1` | 预载不启动，等 activate（独立打开时自动失效，否则会冻在待机帧） |
 | `?noIntro=1` | 跳过入场 |
 | `?hud=0` | 隐藏 HUD |
 | `?camera=1` / `?cameraShot=1` | 直接进取景 / 1.6s 后自动快门 |
