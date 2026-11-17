@@ -35,7 +35,7 @@ export const CONFIG = {
     end: 3.6,     // 咬完
     hold: 3.9,    // 开始回位
     out: 1.3,     // 回位用时
-    bites: 10,
+    bites: 3,
     promptAngle: 8,
   },
   // 吃完之后的"凝视"阶段
