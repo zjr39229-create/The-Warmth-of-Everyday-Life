@@ -99,6 +99,28 @@ export function installDefaultSteps(director) {
     ctx.channels[st.channel] = st._from + (st.to - st._from) * k;
   });
 
+  // 亮度 / 温暖程度三通道联合关键帧：{ type:'mood', to:'b2mid', dur: 0.6 }
+  //   to 是 CONFIG.mood.keys 里的 id（main 通过 ctx.moodKeys 注进来）。
+  //   为什么要有这个 type：bright / warmth / lift 必须**同步**走 —— 拆成三条 ramp 时，
+  //   任何一条被打断（比如下一口提前开始）都会让三个值互相错位，画面先变黄再变亮，很难看。
+  //   这里三个通道各自在第一帧记起点，所以中途打断也只是从"当前值"继续，不会跳。
+  const MOOD_CHANNELS = ['bright', 'warmth', 'lift'];
+  director.register('mood', (p, ctx, st) => {
+    const key = ctx.moodKeys && ctx.moodKeys[st.to];
+    if (!key) {
+      if (!st._warned) { st._warned = true; console.warn('[director] mood 关键帧不存在:', st.to); }
+      return;
+    }
+    const k = st.ease ? st.ease(p) : p;
+    for (const ch of MOOD_CHANNELS) {
+      const fk = '_from_' + ch;
+      if (st[fk] === undefined) st[fk] = ctx.channels[ch] ?? 0;
+      const v = st[fk] + ((key[ch] ?? st[fk]) - st[fk]) * k;
+      // bright 可以 >1（更亮）；warmth / lift 是归一化强度，夹在 0..1
+      ctx.channels[ch] = ch === 'bright' ? v : Math.max(0, Math.min(1, v));
+    }
+  });
+
   // 全屏色块
   director.register('wash', (p, ctx, st) => {
     if (!ctx.wash) return;

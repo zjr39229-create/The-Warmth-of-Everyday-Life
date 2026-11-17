@@ -307,6 +307,8 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 | `?drift=N` | 缩放逐点漂浮（1=默认；0=完全静止；2=两倍幅度）。A/B 手感用 |
 | `?sway=1` / `?sway=0` | 强制开/关相机静止晃动（默认关，原因见下） |
 | `?tune=1` | 镜头调参台：平滑 / 俯仰极限（含橡皮筋软限）/ 静止晃动全可调，改完点 [复制 JSON] |
+| `?mood=1` | 亮度 / 温暖程度调参台：三口的「前中后」+ 蒸汽转场起终共 11 个关键帧，实时读数 + 实时接管 |
+| `?bright=N` / `?warmth=N` / `?lift=N` | 直接锁死三通道（走 override，不吃时间轴），静态出图用 |
 | `?refl=0` | 关闭地面湿反射 |
 | `?shadow=0` | 关闭地面接触阴影 |
 | `?rig=old` | 光照 rig 旧版对照 |

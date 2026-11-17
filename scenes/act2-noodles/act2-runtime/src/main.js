@@ -114,17 +114,23 @@ const channels = {
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
-  // 暖光（L1 + 吃面渐变）：整幕的暖度底 + 暗部抬升底。
-  // 吃面时由 eatSteps 推高，吃完回落到"比这一口之前更暖"的位置。
-  warmth: CONFIG.warm.base,
-  lift: CONFIG.warm.baseLift,
-  // 吃面亮度乘子（乘在 exposure 上）。1.0 = 基准；每口 +1.5%，口内再 +3%。
-  bright: 1,
+  // 亮度 / 暖度 / 暗部抬升：数值来自 CONFIG.mood.keys 的关键帧，
+  // 由 director 的 'mood' 步在吃面各阶段之间平滑推动（见 eatSteps / CONFIG.ending）。
+  // 开场 = 第一口之前那一帧。
+  bright: CONFIG.mood.keys.b1pre.bright,
+  warmth: CONFIG.mood.keys.b1pre.warmth,
+  lift: CONFIG.mood.keys.b1pre.lift,
+  // 调试接管（?mood=1 的"实时接管"）：非 null 时直接覆盖上面三个值，
+  // 不参与时间轴、也不会污染 ramp 的起点 —— 关掉（null）就立刻交还给时间轴。
+  brightOverride: null,
+  warmthOverride: null,
+  liftOverride: null,
 };
-// 调试：?warmth=0.5&lift=0.3 直接锁死暖度（吃面渐变会覆盖，只用于静态出图）
-if (QS.has('warmth')) channels.warmth = +QS.get('warmth');
-if (QS.has('lift')) channels.lift = +QS.get('lift');
-if (QS.has('bright')) channels.bright = +QS.get('bright');
+// 调试：?bright=1.2&warmth=0.5&lift=0.3 直接锁死三通道（走 override，不吃时间轴），
+// 出静态对比图用。注意不能用"直接改 channels"，时间轴下一帧就会把它覆盖掉。
+if (QS.has('warmth')) channels.warmthOverride = +QS.get('warmth');
+if (QS.has('lift')) channels.liftOverride = +QS.get('lift');
+if (QS.has('bright')) channels.brightOverride = +QS.get('bright');
 
 const state = {
   bites: 0, busy: false, ending: false, focus: null,
@@ -183,54 +189,49 @@ const director = new Director({
   channels,
   up: UP,
   refs: { steam: STEAM_POS, bowl: BOWL_POS },
+  moodKeys: CONFIG.mood.keys,   // 'mood' 步用的关键帧表（改 config 即时生效）
   emit: (name, payload) => emit(name, payload),
   wash: (color, p) => { washEl.style.background = color; washEl.style.opacity = String(p); },
 });
 installDefaultSteps(director);
 
-// 吃面时间轴：节奏全在数据里（3 口，CONFIG.eat.bites = 3）。
-// 亮度（channels.bright）、暖度（warmth）、暗部抬升（lift）三条一起走：
-//   第 n 口： before = 基准 + 步长n，during = before + Bite，after = before + Step
-//   Keep ≡ Step，所以"这一口吃后"正好是"下一口吃前"，口与口之间没有跳变。
-//   三条 ramp 都用 smoothstep、和前倾（lean）同进同出：0.6 s 进、1.3 s 出。
+// 吃面时间轴：节奏在 CONFIG.eat，亮度/暖度的锚点在 CONFIG.mood.keys。
+// 每一口走三拍：口前（b{n}pre）→ 口中（b{n}mid）→ 口后（b{n}post），
+// 三拍之间靠 director 的 'mood' 步做 smoothstep（和前倾 lean 同进同出 0.6 s 进 / 1.3 s 出）。
+// 口与口之间再补一条 preSec 的回落，把世界收到"下一口之前"的锚点（默认与上一口 post 相同，
+// 所以数值上等于没有动作；只有你手动把 b2pre 调得和 b1post 不一样时才看得出来）。
 const eatSteps = () => {
-  const W = CONFIG.warm;
-  const clamp01 = (v) => Math.max(0, Math.min(1, v));
-  const k = state.bites;                        // 这一口之前已经吃了几口（0/1/2）
-  const beforeB = 1 + W.brightStep * k;
-  const duringB = beforeB + W.brightBite;
-  const afterB = beforeB + W.brightKeep;
-  const beforeW = W.base + W.warmStep * k;
-  const duringW = beforeW + W.warmBite;
-  const afterW = beforeW + W.warmKeep;
-  const beforeL = W.baseLift + W.liftStep * k;
-  const duringL = beforeL + W.liftBite;
-  const afterL = beforeL + W.liftKeep;
+  const M = CONFIG.mood, K = M.keys;
+  const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));   // 这是第几口
+  const midKey = `b${n}mid`;
+  const postKey = `b${n}post`;
+  // 一口吃完后要落到的"下一口之前"：最后一口落到 steamIn（等凝视那一刻）
+  const nextPreKey = n < CONFIG.eat.bites ? `b${n + 1}pre` : 'steamIn';
   // 亮度用 smoothstep 而不是线性：起手轻、收尾软，0.6 s 内 +6% 不会"啪"一下亮起来
   const ease = (p) => p * p * (3 - 2 * p);
-  return [
-    // 四条通道同时进（parallel）。不能写成四个顺序 ramp —— director 是顺序执行的，
-    // 四个 0.6 s 会累成 2.4 s，把 eat:swap 整体推后（实测偏移 1.8 s）。
+  const steps = [
+    // 两条通道同时进（parallel）。不能写成顺序步骤 —— director 是顺序执行的，
+    // 0.6 s 会累成 1.2 s，把 eat:swap 整体推后。
     { type: 'parallel', dur: CONFIG.eat.in, steps: [
       { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in, ease },
-      { type: 'ramp', channel: 'bright', to: duringB, dur: CONFIG.eat.in, ease },
-      { type: 'ramp', channel: 'warmth', to: clamp01(duringW), dur: CONFIG.eat.in, ease },
-      { type: 'ramp', channel: 'lift', to: clamp01(duringL), dur: CONFIG.eat.in, ease },
+      { type: 'mood', to: midKey, ease },
     ] },
     { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
     { type: 'emit', name: 'eat:swap' },
     { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
     { type: 'emit', name: 'eat:done' },
     { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
-    // 回落后：比吃面中暗一点，但正好是下一口的起点（比这一口之前更亮更暖）
+    // 回落后：比吃面中暗一点，但正好是下一口的起点
     { type: 'parallel', dur: CONFIG.eat.out, steps: [
       { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out, ease },
-      { type: 'ramp', channel: 'bright', to: afterB, dur: CONFIG.eat.out, ease },
-      { type: 'ramp', channel: 'warmth', to: clamp01(afterW), dur: CONFIG.eat.out, ease },
-      { type: 'ramp', channel: 'lift', to: clamp01(afterL), dur: CONFIG.eat.out, ease },
+      { type: 'mood', to: postKey, ease },
     ] },
     { type: 'emit', name: 'eat:free' },
   ];
+  // 口间回落放在 eat:free 之后：玩家可以立刻咬下一口（director 被新序列替换，
+  // 这条回落自然中断，值从当前位置继续，不跳）。
+  if (M.preSec > 0) steps.push({ type: 'mood', to: nextPreKey, dur: M.preSec, ease });
+  return steps;
 };
 
 on('eat:swap', () => { if (noodles) noodles.setState(noodles.state + 1); });
@@ -269,12 +270,12 @@ function applyWorld() {
   vigEl.style.opacity = WORLD.vignette.toFixed(3);
   layout.applyClarity(1);
   audio.setClarity(1);
-  // L2 地面光池：中心 = 灶口，强度来自 CONFIG.warm；?pool=0 可关（A/B 用）
+  // L2 地面光池：中心 = 灶口，强度来自 CONFIG.mood；?pool=0 可关（A/B 用）
   // 防御：stage.pool 是 2026-11-17 新加在 Stage 构造里的。浏览器若缓存了旧 stage.js，
   // 这里直接赋值会抛 TypeError 并中断 boot（实测黑屏，Console 指向本行）。
   if (stage.pool) {
     stage.pool.pos = CONFIG.refs.steam;
-    stage.pool.gain = QS.get('pool') === '0' ? 0 : CONFIG.warm.poolGain;
+    stage.pool.gain = QS.get('pool') === '0' ? 0 : CONFIG.mood.poolGain;
   }
 }
 
@@ -901,6 +902,25 @@ async function boot() {
       },
     });
   }
+  // ?mood=1：亮度 / 温暖程度调参台。
+  // 关键帧在 CONFIG.mood.keys（第一口前中后 / 第二口 / 第三口 / 蒸汽转场起终），
+  // 过渡仍然是 director 的 smoothstep，面板只改锚点。
+  if (QS.has('mood')) {
+    const [{ openTuner }, M] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/mood-tune.js'),
+    ]);
+    const live = M.makeLiveState(channels);
+    const ref = { current: null };
+    window.__moodLive = live;
+    ref.current = openTuner(CONFIG, M.makeMoodSchema(live), {
+      title: 'MOOD 亮度 / 温暖',
+      status: M.makeMoodStatus(channels, live),
+      onChange: () => M.applyLive(channels, live),
+      buttons: M.makePreviewButtons(channels, live, ref),
+    });
+    window.__moodTuner = ref.current;
+    M.applyLive(channels, live);
+  }
   // 可验证的读数：场景点数必须是 135 万，否则就是没加载
   const stats = {
     scene: layout.scenePoints || 0,
@@ -910,7 +930,7 @@ async function boot() {
   window.__stats = stats;
   // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例
   window.__act2 = {
-    view, state, stage,
+    view, state, stage, channels,          // channels：亮度/暖度/蒸汽等实时通道（调试面板读它）
     get layout() { return layout; },          // 蒙皮 NPC 调试：__act2.layout.items.filter(x=>x.isRig)
     get interact() { return interact; },
     get charge() { return charge; },

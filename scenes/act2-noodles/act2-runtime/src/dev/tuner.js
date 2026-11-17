@@ -44,8 +44,7 @@ const CSS = `
 `;
 
 /** 路径 → { obj, key }，path 形如 'look.sway.breathAmp' */
-function resolve(root, path) {
-  const keys = path.split('.');
+function resolve(root, path) {  const keys = path.split('.');
   const key = keys.pop();
   let obj = root;
   for (const k of keys) {
@@ -62,7 +61,7 @@ function collect(root, schema) {
   const out = {};
   for (const g of schema.groups) {
     for (const it of g.items) {
-      if (!it.path || it.export === false) continue;
+      if (!it.path || it.root || it.export === false) continue;
       const r = resolve(root, it.path);
       if (!r) continue;
       const keys = it.path.split('.');
@@ -86,7 +85,7 @@ function collect(root, schema) {
 function snapshot(root, schema) {
   const snap = [];
   for (const g of schema.groups) for (const it of g.items) {
-    if (!it.path) continue;
+    if (!it.path || it.root) continue;
     const r = resolve(root, it.path);
     if (r) snap.push([r.obj, r.key, r.obj[r.key]]);
   }
@@ -128,8 +127,12 @@ export function openTuner(root, schema, opts = {}) {
     return n.toFixed(d) + (it.unit ? ' ' + it.unit : '');
   };
 
+  /** 每条 item 可以自带 root（用于"只给面板用、不写回 config"的实时接管滑块），
+   *  没写就落在主 root 上。 */
+  const rootOf = (it) => it.root || root;
+
   const applyUI = (it, inp, out) => {
-    const r = resolve(root, it.path);
+    const r = resolve(rootOf(it), it.path);
     if (!r) return;
     const ui = +inp.value;
     const v = it.scale ? ui * it.scale : ui;
@@ -138,6 +141,7 @@ export function openTuner(root, schema, opts = {}) {
     opts.onChange && opts.onChange(it.path);
   };
 
+  const controls = [];        // [{ it, inp, out }]，sync() 用：外部改了值以后把滑块刷回去
   for (const g of schema.groups) {
     const h = document.createElement('h4');
     h.textContent = g.name;
@@ -150,7 +154,7 @@ export function openTuner(root, schema, opts = {}) {
         body.appendChild(p);
         continue;
       }
-      const r = resolve(root, it.path);
+      const r = resolve(rootOf(it), it.path);
       const row = document.createElement('div');
       row.className = 'row';
       const lab = document.createElement('label');
@@ -158,30 +162,30 @@ export function openTuner(root, schema, opts = {}) {
       lab.title = it.path + (it.hint ? '\n' + it.hint : '');
       row.appendChild(lab);
 
+      const out = document.createElement('span');
+      out.className = 'v';
       if (it.type === 'check') {
         const inp = document.createElement('input');
         inp.type = 'checkbox';
         inp.checked = !!(r && r.obj[r.key]);
+        out.textContent = inp.checked ? '开' : '关';
         inp.addEventListener('change', () => {
           if (r) r.obj[r.key] = inp.checked;
+          out.textContent = inp.checked ? '开' : '关';
           opts.onChange && opts.onChange(it.path);
         });
-        const out = document.createElement('span');
-        out.className = 'v';
-        const sync = () => { out.textContent = inp.checked ? '开' : '关'; };
-        inp.addEventListener('change', sync); sync();
         row.append(inp, out);
+        controls.push({ it, inp, out });
       } else {
         const inp = document.createElement('input');
         inp.type = 'range';
         inp.min = it.min; inp.max = it.max; inp.step = it.step ?? 0.01;
         const cur = r ? r.obj[r.key] : 0;
         inp.value = it.scale ? cur / it.scale : cur;
-        const out = document.createElement('span');
-        out.className = 'v';
         out.textContent = fmt(+inp.value, it);
         inp.addEventListener('input', () => applyUI(it, inp, out));
         row.append(inp, out);
+        controls.push({ it, inp, out });
       }
       body.appendChild(row);
       if (it.hint) {
@@ -201,9 +205,24 @@ export function openTuner(root, schema, opts = {}) {
     if (opts.decorate) opts.decorate(out);
     return JSON.stringify(out, null, 2);
   };
+  /** 把控件刷成 root 里的真实值（重置、预设按钮、外部改值后用） */
+  const sync = () => {
+    for (const { it, inp, out } of controls) {
+      const r = resolve(rootOf(it), it.path);
+      if (!r) continue;
+      if (it.type === 'check') {
+        inp.checked = !!r.obj[r.key];
+        out.textContent = inp.checked ? '开' : '关';
+      } else {
+        const v = it.scale ? r.obj[r.key] / it.scale : r.obj[r.key];
+        inp.value = v;
+        out.textContent = fmt(+inp.value, it);
+      }
+    }
+  };
   const btn = (label, fn) => {
     const b = document.createElement('button');
-    b.textContent = label; b.onclick = fn; body.appendChild(b); return b;
+    b.textContent = label; b.onclick = () => { fn(); sync(); }; body.appendChild(b); return b;
   };
   btn('复制 JSON', () => {
     const txt = exportText();
@@ -217,23 +236,10 @@ export function openTuner(root, schema, opts = {}) {
   });
   btn('重置默认', () => {
     for (const [obj, key, val] of baseSnap) obj[key] = val;
-    // 控件回填：简单粗暴但可靠 —— 按 schema 重新走一遍
-    let i = 0;
-    for (const g of schema.groups) for (const it of g.items) {
-      if (!it.path) continue;
-      const row = body.querySelectorAll('.row')[i];
-      const inp = row && row.querySelector('input');
-      const out = row && row.querySelector('.v');
-      const r = resolve(root, it.path);
-      if (inp && r) {
-        if (it.type === 'check') { inp.checked = !!r.obj[r.key]; }
-        else { inp.value = it.scale ? r.obj[r.key] / it.scale : r.obj[r.key]; }
-        if (out) out.textContent = it.type === 'check' ? (inp.checked ? '开' : '关') : fmt(+inp.value, it);
-      }
-      i++;
-    }
     opts.onChange && opts.onChange('*');
   });
+  // 调用方自定义按钮（例如"预览某个关键帧"）
+  for (const b of opts.buttons || []) btn(b.label, b.fn);
   ta = document.createElement('textarea');
   ta.spellcheck = false;
   ta.placeholder = '复制 JSON 之后，内容也会落到这里';
@@ -256,5 +262,5 @@ export function openTuner(root, schema, opts = {}) {
   }
   requestAnimationFrame(tick);
 
-  return { el, exportText, destroy: () => el.remove() };
+  return { el, exportText, sync, destroy: () => el.remove() };
 }

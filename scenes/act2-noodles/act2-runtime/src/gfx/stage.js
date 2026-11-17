@@ -4,6 +4,18 @@ import * as THREE from 'three';
 import { PostFX } from './post.js';
 import { OutlinePass } from './outline.js';
 
+/** 三通道统一解析：调试接管（*Override，非 null）优先，否则用时间轴给的值。
+ *  为什么单开一层而不是"接管时直接写 channels"：时间轴每帧都在写这三个通道，
+ *  直接写会被覆盖，而且会把 ramp 的起点污染成调试值（关掉接管后画面回不去）。
+ *  统一在读取端 resolve，时间轴和调试面板互不干扰。 */
+export function resolveMood(channels) {
+  return {
+    bright: channels.brightOverride ?? channels.bright ?? 1,
+    warmth: channels.warmthOverride ?? channels.warmth ?? 0,
+    lift: channels.liftOverride ?? channels.lift ?? 0,
+  };
+}
+
 export class View {
   constructor(up, eye0, yaw0) {
     this.up = up.clone().normalize();
@@ -115,6 +127,7 @@ export class Stage {
     const dpr = vp && vp.dpr !== undefined ? vp.dpr : this.renderer.getPixelRatio();
     const focal = h * 0.5 / Math.tan(view.fov * Math.PI / 360);
     const { fwd, right, up } = view.basis();
+    const mood = resolveMood(channels);
     for (const pts of this.points) {
       const u = pts.material.uniforms;
       if (!u || !u.uEye) continue;
@@ -124,7 +137,7 @@ export class Stage {
       u.uTime.value = time;
       if (u.uFog) {
         u.uFog.value = channels.fog;
-        u.uExposure.value = channels.exposure * (channels.bright ?? 1);
+        u.uExposure.value = channels.exposure * mood.bright;
         u.uFar.value = channels.far;
         u.uDotPx.value = pts.userData.dotPx ?? 9;
         if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
@@ -142,12 +155,11 @@ export class Stage {
         u.uPoolR.value = pool.r;
         u.uPoolC.value = pool.c;
         // 光池跟着暖度一起变强：越暖，灶台的光铺得越开
-        const wm = Number.isFinite(channels.warmth) ? channels.warmth : 0;
-        u.uPoolGain.value = pool.gain * (0.55 + 0.9 * wm);
+        u.uPoolGain.value = pool.gain * (0.55 + 0.9 * mood.warmth);
       }
       // 资产暖化：非 scene 的材质（NPC / 桌 / 凳 / 道具）跟着暖度推暖
       if (u.uAssetWarm && !(pts.material.userData && pts.material.userData.isScene)) {
-        u.uAssetWarm.value = 0.5 * (Number.isFinite(channels.warmth) ? channels.warmth : 0);
+        u.uAssetWarm.value = 0.5 * mood.warmth;
       }
       if (u.uSteam) {
         u.uSteam.value = channels.steam ?? 0;
@@ -161,7 +173,10 @@ export class Stage {
     if (this.cameraMode && this.cameraMode.active) this.cameraMode.update(performance.now(), view);
     this.applyUniforms(view, channels, time);
     // L1 暖光通道（整体暖光 / 吃面渐变 / 结尾推镜）
-    if (this.post && this.post.setWarmth) this.post.setWarmth(channels.warmth ?? 0, channels.lift ?? 0);
+    if (this.post && this.post.setWarmth) {
+      const m = resolveMood(channels);
+      this.post.setWarmth(m.warmth, m.lift);
+    }
     // 出图：默认走后期（离屏 + bloom）；?post=0 时严格直出，供 A/B 对比
     const hasSteam = !!(this.steamScene.children.length && (channels.steam ?? 0) > 0.001);
     if (this.post && this.post.enabled) {

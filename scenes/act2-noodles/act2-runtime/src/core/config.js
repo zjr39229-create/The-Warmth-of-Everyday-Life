@@ -148,28 +148,33 @@ export const CONFIG = {
     steam: [6.081, -0.157, 2.505],
     bowl: [3.064, 0.730, -0.362],    // 面碗底心
   },
-  // 暖光（L1 调色 + L2 地面光池 + 吃面亮度渐变）。
-  // 全部按"3 口"设计（CONFIG.eat.bites = 3）：3 口之后直接进蒸汽，没有第 4 口。
-  // 亮度用 channels.bright（乘在 exposure 上，1.0 = 基准）；暖度/暗部抬升同步小幅跟随。
-  //   第 1 口：bright 1.000 → 1.060 → 1.025（口内 +6%，口后 +2.5%）
-  //   第 2 口：bright 1.025 → 1.085 → 1.050
-  //   第 3 口：bright 1.050 → 1.110 → 1.075
-  //   转场：bright → 1.15（最亮、最暖的一刻）
-  // 预测 p50：吃前 0.29 → 口内 0.335 → 口后 0.30（口内 +15%，口后 +3.4%）
-  warm: {
-    base: 0.12,          // 吃面前的暖度（很低，留出"被暖回来"的空间）
-    baseLift: 0.10,      // 吃面前的暗部抬升（很低）
-    brightStep: 0.025,   // 每口之后亮度净阶（+2.5%）
-    brightBite: 0.060,   // 吃面过程中额外冲高（+6%，用户拍板从 +7.5% 下调）
-    brightKeep: 0.025,   // 吃完回落保留（= brightStep，所以下一口正好接上）
-    warmStep: 0.030,     // 每口暖度净增
-    warmBite: 0.20,      // 吃面过程中额外加暖
-    warmKeep: 0.030,     // = warmStep，保证口与口连续
-    liftStep: 0.015,     // 每口暗部净增
-    liftBite: 0.16,      // 吃面过程中额外抬暗部
-    liftKeep: 0.015,     // = liftStep
-    cap: 0.95,           // 吃面阶段的暖度上限（不抢结尾的最大值）
-    poolGain: 0.08,      // L2 地面光池强度（吃面前很弱，随 warmth 变强）
+  // 亮度 / 温暖程度的关键帧表（L1 调色 + L2 地面光池 + 吃面渐变）。
+  // 三个通道一起走：
+  //   bright：乘在 exposure 上（1 = 基准）
+  //   warmth：L1 暖光 + L2 地面光池强度（0..1）
+  //   lift  ：暗部抬升（0..1，必须和 warmth 配对 —— 只加暖不抬暗部会变成"发黄"）
+  //
+  // 时间轴只认 id、不认算术：想知道"第二口吃的时候有多暖"就看 b2mid，改它就生效，
+  // 不用碰 main.js。原来那套 base/step/bite 的加减法已经删掉（它不是数据，是公式）。
+  //
+  // 过渡不在这里：director 的 mood 步负责，用的就是原来那套 smoothstep，
+  // 和前倾（lean）同进同出 —— 0.6 s 进、1.3 s 出、口间回落 preSec 秒。
+  mood: {
+    keys: {
+      b1pre:    { bright: 1.000, warmth: 0.120, lift: 0.100 },  // 第一口之前（= 开场状态）
+      b1mid:    { bright: 1.060, warmth: 0.320, lift: 0.260 },  // 吃的时候（口内冲高）
+      b1post:   { bright: 1.025, warmth: 0.150, lift: 0.115 },  // 吃完回落
+      b2pre:    { bright: 1.025, warmth: 0.150, lift: 0.115 },  // 第二口之前（默认 = b1post）
+      b2mid:    { bright: 1.085, warmth: 0.350, lift: 0.275 },
+      b2post:   { bright: 1.050, warmth: 0.180, lift: 0.130 },
+      b3pre:    { bright: 1.050, warmth: 0.180, lift: 0.130 },
+      b3mid:    { bright: 1.110, warmth: 0.380, lift: 0.290 },
+      b3post:   { bright: 1.075, warmth: 0.210, lift: 0.145 },
+      steamIn:  { bright: 1.075, warmth: 0.210, lift: 0.145 },  // 吃完最后一口、等凝视（= b3post）
+      steamEnd: { bright: 1.150, warmth: 1.000, lift: 0.620 },  // 蒸汽转场推满（泛白前的一刻）
+    },
+    preSec: 0.4,      // 口与口之间的回落时长（秒）；0 = 不做回落（下一口直接从前一口的 post 起）
+    poolGain: 0.08,   // L2 地面光池强度（吃面前很弱，随 warmth 变强）
   },
   // 结尾转场的时间轴（可整段替换；以后加逻辑就往这里加 step）
   // 吃完最后一口不自动开演：停在"蒸汽常驻"，等玩家凝视灶口按 E。
@@ -179,10 +184,8 @@ export const CONFIG = {
       { type: 'parallel', dur: 5.5, steps: [
         { type: 'dolly', at: 'steam', dur: 5.5, dist: 2.0, dy: 0.03 },
         { type: 'ramp', channel: 'steam', to: 1.0, dur: 5.5 },
-        // 结尾推镜同时也是"最亮最暖"的一刻：亮度、暖度、暗部同时推到位
-        { type: 'ramp', channel: 'bright', to: 1.15, dur: 5.5 },
-        { type: 'ramp', channel: 'warmth', to: 1.0, dur: 5.5 },
-        { type: 'ramp', channel: 'lift', to: 0.62, dur: 5.5 },
+        // 结尾推镜同时也是"最亮最暖"的一刻：三个通道一起过去（关键帧见 CONFIG.mood.keys.steamEnd）
+        { type: 'mood', to: 'steamEnd', dur: 5.5 },
       ] },
       { type: 'wash', color: '#fff', dur: 2.6 },
       { type: 'emit', name: 'ending:done' },
