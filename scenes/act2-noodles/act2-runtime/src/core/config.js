@@ -35,6 +35,20 @@ export const CONFIG = {
     fastSpeed: 900,         // 输入角速度阈值（度/秒）：超过就全用 fast
     fastRange: 15,          // 剩余角度阈值（度）：剩得越多越用 fast（单次大甩也受益）
     maxStep: 0.05,          // dt clamp（秒）：切后台/掉帧回来时不让一帧吃掉整段
+    // S3 静止晃动（幅度都是"度"）。全部走 Perlin/噪声而不是纯正弦——
+    // 单频正弦会看出"机器摇摆"，参考 Unreal CameraShake / Cinemachine 的做法。
+    sway: {
+      breathHz: 0.22,       // 呼吸频率（≈4.5 s 一次）
+      breathAmp: 0.08,      // 呼吸俯仰幅度
+      driftHz: [0.06, 0.13],// 两层慢漂移，避免周期感
+      driftAmp: [0.25, 0.15], // 漂移幅度：yaw / pitch
+      tremorHz: 9,          // 手部微颤
+      tremorAmp: 0.008,
+      idleSpeed: 30,        // 输入角速度低于它（度/秒）才算"静止"
+      idleDelay: 0.8,       // 静止多久才开始晃（秒）
+      fadeIn: 0.6,          // 淡入时长（秒）
+      fadeOut: 0.25,        // 一动就淡出（秒）
+    },
   },
   eat: {
     in: 0.6,      // 前倾用时

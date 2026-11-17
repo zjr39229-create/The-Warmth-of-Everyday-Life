@@ -86,6 +86,8 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
   });
 }
 const FREEZE = QS.has('freeze');
+// ?sway=0 关掉静止晃动（出图 / A/B 对比用）；默认开。
+const SWAY_OFF = QS.has('sway') && +QS.get('sway') === 0;
 // B 出 A/B：?outline=0 关掉白 outline（同机位对照）
 stage.outlineEnabled = QS.get('outline') !== '0';
 // ?steamDepth=0：关掉软粒子的深度遮挡/散射（诊断用，对比"有/无深度"的观感差异）
@@ -864,7 +866,7 @@ async function boot() {
       const target = look.yawTarget;
       const total = Math.abs(target - yt0);
       let n = 0;
-      while (n < 600 && Math.abs(look.yaw - target) > total * 0.02) { look.update(1 / fps); n++; }
+      while (n < 600 && Math.abs(look.yaw - target) > total * 0.02) { look.update(1 / fps, { sway: false }); n++; }
       const out = { steps: n, ms: Math.round((n * 1000) / fps), totalDeg: +(total * 180 / Math.PI).toFixed(2) };
       look.set(y0, p0);
       return out;
@@ -1001,7 +1003,13 @@ function loop(now) {
   // 结尾的推镜由 director 接管相机，这里就别再覆盖它。
   const A = CONFIG.posture.A, B = CONFIG.posture.B, l = channels.lean;
   if (!state.ending) {
-    look.update(dt);
+    // 晃动门控：吃面（busy）/ 相机页 / 入场 / 出图（freeze, ?sway=0）一律关。
+    // ending（凝视推镜）由外层 !state.ending 已经排除。
+    const couldSway = !state.busy
+      && !(camera && camera.active)
+      && !(intro && intro.active)
+      && !FREEZE && !SWAY_OFF;
+    look.update(dt, { sway: couldSway });
     view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
     view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
   }
