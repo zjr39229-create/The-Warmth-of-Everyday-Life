@@ -115,6 +115,11 @@ export class GhostTrail {
     u.uTrailUp.value.copy(this.up);
     u.uTrailDrift.value = cfg.drift ?? 0.05;
     u.uTrailRise.value = cfg.rise ?? 0.03;
+    u.uTrailAgeVar.value = cfg.ageJitter ?? 0.30;
+    u.uTrailAlphaVar.value = cfg.alphaJitter ?? 0.45;
+    u.uTrailSizeVar.value = cfg.sizeJitter ?? 0.40;
+    u.uTrailDriftVar.value = cfg.driftJitter ?? 0.70;
+    u.uTrailBirthJitter.value = cfg.birthJitter ?? 0.02;
     u.uTrailSize.value = cfg.size ?? 0.7;
     u.uTrailSelect.value = Math.max(0.02, Math.min(1, cfg.select ?? 0.35));
     u.uTrailStrength.value = strength * (cfg.alpha ?? 0.9);

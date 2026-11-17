@@ -186,6 +186,12 @@ uniform float uTrailAge[8];    // 每一格的年龄 0..1（0 = 刚写下，1 = 
 uniform vec3 uTrailUp;         // 世界上方（Y 向下，所以是 -Y 方向）
 uniform float uTrailDrift;     // 出生后的原地小幅位移（米）
 uniform float uTrailRise;      // 其中向上的分量（米）
+// 随机化：不加这些，同一格里的粒子会"整批一起出现、一起消失、大小完全一样"，看起来太规整
+uniform float uTrailAgeVar;    // 出生/消失时刻错开（0 = 整批同步）
+uniform float uTrailAlphaVar;  // 透明度抖动
+uniform float uTrailSizeVar;   // 点径抖动
+uniform float uTrailDriftVar;  // 漂移距离抖动
+uniform float uTrailBirthJitter; // 出生位置抖动（米）：别让整批粒子完全贴合体表
 uniform float uTrailSelect;    // 参与拖尾的点比例
 uniform float uTrailSize;      // 点径倍率
 uniform float uTrailStrength;  // 整体强度（速度 × 淡入淡出）
@@ -222,11 +228,20 @@ void main(){
 
   // 固定绑一格（不随帧变化）：这一格就是它的"出生时刻"，姿势和位置都从这一格取
   int slot = int(min(float(K - 1), floor(sel / max(uTrailSelect, 1e-4) * float(K) + 1e-4)));
-  float age = uTrailAge[slot];          // 0 = 刚出生，1 = 即将消失
+
+  // 每颗粒子自己的四个随机数：出现/消失时刻、亮度、大小、漂移量
+  float r1 = fract(sin(seed * 11.3 + 1.7) * 43758.5453);
+  float r2 = fract(sin(seed * 23.9 + 5.3) * 24634.6345);
+  float r3 = fract(sin(seed * 47.1 + 9.1) * 38574.2911);
+  float r4 = fract(sin(seed * 83.7 + 3.3) * 19341.2387);
+
+  float ageRaw = uTrailAge[slot];       // 整格共享的年龄
+  float age = clamp(ageRaw + (r1 - 0.5) * uTrailAgeVar, 0.0, 1.0);
   if (age >= 0.999) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
 
   // 缓慢出现 / 缓慢消失：sin 两端都是 0
-  float alpha = pow(sin(age * 3.14159265), 1.1) * uTrailStrength;
+  float alpha = pow(sin(age * 3.14159265), 1.1) * uTrailStrength
+              * mix(1.0 - uTrailAlphaVar, 1.0, r2);
   if (alpha < 0.004) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
 
   // ★ 用出生那一格的骨骼，而不是当前帧的 —— 手臂/腿才不会继续跟着摆
@@ -240,10 +255,16 @@ void main(){
   // 出生位置 = 出生姿势的点 + 那一格记录的出生原点 → 之后完全定死
   vec3 p = uBasis * localP + uTrailOrigin[slot];
 
-  // 出生后的原地小幅位移：一个固定的随机方向 + 轻微上浮
+  // 出生位置再抖一点：别让整批粒子完全贴着体表，看起来才不像"一层壳"
+  float b1 = fract(sin(seed * 131.7 + 2.1) * 43758.5453) - 0.5;
+  float b2 = fract(sin(seed * 157.3 + 6.5) * 24634.6345) - 0.5;
+  p += (uBasis * vec3(b1, b2, 0.0)) * uTrailBirthJitter;
+
+  // 出生后的原地小幅位移：一个固定的随机方向（大小也带抖动）+ 轻微上浮
   float d1 = fract(sin(seed *  53.1 + 7.7) * 43758.5453) - 0.5;
   float d2 = fract(sin(seed *  71.3 + 5.1) * 24634.6345) - 0.5;
-  p += (uBasis * vec3(d1, d2, 0.0)) * (uTrailDrift * age);
+  float driftDist = uTrailDrift * mix(1.0 - uTrailDriftVar, 1.0 + uTrailDriftVar, r4);
+  p += (uBasis * vec3(d1, d2, 0.0)) * (driftDist * age);
   p += uTrailUp * (uTrailRise * age);
 
   vec3 q = p - uEye;
@@ -258,7 +279,8 @@ void main(){
   float sPx = uFocal * scale / z;
   float cap = (uDotRatio > 0.0) ? sPx * uDotRatio * uDpr : uDotPx * uDpr;
   float lo = sPx * 1.1;
-  float sizeMul = uTrailSize * (uTrailDebug > 0.5 ? 1.5 : 1.0);
+  float sizeMul = uTrailSize * mix(1.0 - uTrailSizeVar, 1.0 + uTrailSizeVar, r3)
+                * (uTrailDebug > 0.5 ? 1.5 : 1.0);
   gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * sizeMul;
 
   // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），不提亮
@@ -374,6 +396,11 @@ export function makeTrailMaterial(ringTex, bones) {
   m.uniforms.uTrailUp = { value: new THREE.Vector3(0, -1, 0) };
   m.uniforms.uTrailDrift = { value: 0.05 };
   m.uniforms.uTrailRise = { value: 0.03 };
+  m.uniforms.uTrailAgeVar = { value: 0.30 };
+  m.uniforms.uTrailAlphaVar = { value: 0.45 };
+  m.uniforms.uTrailSizeVar = { value: 0.40 };
+  m.uniforms.uTrailDriftVar = { value: 0.70 };
+  m.uniforms.uTrailBirthJitter = { value: 0.02 };
   m.uniforms.uTrailSelect = { value: 0.35 };
   m.uniforms.uTrailSize = { value: 0.7 };
   m.uniforms.uTrailStrength = { value: 0 };

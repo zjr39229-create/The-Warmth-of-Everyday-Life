@@ -74,6 +74,20 @@ export const NPC_SCHEMA = {
           hint: '颜色与本体完全一致（不提亮），这里只改透明度' },
       ],
     },
+    {
+      name: '拖尾随机化（去掉"太规整"）',
+      items: [
+        { type: 'note',
+          text: '同一格里所有粒子的年龄、大小、亮度原本完全一样 → 看起来是一层整齐的壳。\n下面五个抖动把每一颗都错开；全部为 0 就回到"整批同步"。' },
+        { path: 'npc.ghost.ageJitter', label: '年龄错开', min: 0, max: 0.8, step: 0.01, fmt: 2,
+          hint: '出生/消失时刻的抖动（占寿命的比例）；0.3 ≈ 每颗错开 30% 寿命' },
+        { path: 'npc.ghost.alphaJitter', label: '亮度抖动', min: 0, max: 1, step: 0.01, fmt: 2 },
+        { path: 'npc.ghost.sizeJitter', label: '大小抖动', min: 0, max: 0.9, step: 0.01, fmt: 2 },
+        { path: 'npc.ghost.driftJitter', label: '漂移量抖动', min: 0, max: 1, step: 0.01, fmt: 2 },
+        { path: 'npc.ghost.birthJitter', label: '出生位置抖动', min: 0, max: 0.1, step: 0.002, fmt: 3, unit: 'm',
+          hint: '让粒子不要完全贴着体表，散开一点点' },
+      ],
+    },
   ],
 };
 
@@ -90,9 +104,12 @@ export function makeNpcStatus(layout) {
       Math.max(1e-3, N.speedFull - N.speedMin)));
     const strength = kSpeed * (inst.fade ?? 1);
     const shown = rec.trail ? rec.trail.visibleLayers : 0;
+    const G = N.ghost;
+    const driftSpeed = (G.drift ?? 0) / Math.max(0.05, G.life ?? 1);
     return [
       `${rec.pr.id}  速度 <b>${(inst.speed || 0).toFixed(2)}</b> m/s  状态 <b>${inst.state}</b>`,
-      `散射 <b>${(strength * N.scatter).toFixed(2)}</b>   残影 <b>${shown}</b> 层 · 最亮 <b>${(N.ghost.alpha * strength).toFixed(2)}</b>`,
+      `散射 <b>${(strength * N.scatter).toFixed(2)}</b>   拖尾 <b>${shown}</b> 格 · 不透明度 <b>${((G.alpha ?? 0) * strength).toFixed(2)}</b>`,
+      `拖尾漂移 <b>${driftSpeed.toFixed(3)}</b> m/s（= 位移 ${(G.drift ?? 0).toFixed(2)} m ÷ 寿命 ${(G.life ?? 0).toFixed(2)} s）`,
       `点径 <b>${N.dotPx.toFixed(1)}</b> px（下限 = 点间距 × 1.1，压到底也不会漏孔）`,
     ].join('\n');
   };

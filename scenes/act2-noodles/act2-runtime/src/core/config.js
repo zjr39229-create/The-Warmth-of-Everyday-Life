@@ -135,6 +135,13 @@ export const CONFIG = {
       size: 0.70,         // 点径倍率
       select: 0.35,       // 参与拖尾的点比例
       alpha: 0.90,        // 整体不透明度
+      // 随机化：不加这些，同一格里的粒子会"整批一起出现、一起消失、大小完全一样"，
+      // 看起来就是一层规整的壳。全部是 0..1 的相对抖动。
+      ageJitter: 0.30,    // 出生/消失时刻错开
+      alphaJitter: 0.45,  // 透明度抖动
+      sizeJitter: 0.40,   // 点径抖动
+      driftJitter: 0.70,  // 漂移距离抖动
+      birthJitter: 0.02,  // 出生位置抖动（米）
       debug: false,       // ?trail=debug：纯品红定位图
     },
   },
