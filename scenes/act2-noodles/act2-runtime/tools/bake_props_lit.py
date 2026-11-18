@@ -181,12 +181,18 @@ def sample_tex(tex, uv):
             + tex[y1, x0] * (1 - fx) * fy + tex[y1, x1] * fx * fy)
 
 
-def sample_uv_color(vt, ft_pick, texs, mats_pick, r1, r2, cols):
-    """按重心权重插值 UV，再按材质查贴图。没有贴图的材质退回 Kd。"""
+def sample_uv_color(vt, ft_pick, texs, mats_pick, r1, r2, cols, uv_out=None):
+    """按重心权重插值 UV，再按材质查贴图。没有贴图的材质退回 Kd。
+
+    uv_out：可选 list，给了就把插值出的 (n,2) UV 塞进去 —— 法线微扰
+    （tex_bump_normals）要用同一份 UV，不能自己再插一遍（两次浮点插值不保证同值）。
+    """
     uv3 = vt[ft_pick]                                    # (n, 3, 2)
     uv = ((1 - r1)[:, None] * uv3[:, 0]
           + (r1 * (1 - r2))[:, None] * uv3[:, 1]
           + (r1 * r2)[:, None] * uv3[:, 2])
+    if uv_out is not None:
+        uv_out.append(uv)
     fallback = np.array([0.72, 0.72, 0.72])
     Col = np.empty((len(uv), 3), dtype=np.float64)
     mats = np.array(mats_pick, dtype=object)
@@ -230,9 +236,100 @@ def corner_normals(V, F, angle_deg):
     return out
 
 
+def _bilin(img, uvq):
+    """单通道双线性采样（UV 的 v 轴朝上，图像行朝下，所以 y 翻一次）。"""
+    Hh, Ww = img.shape
+    x = np.clip(uvq[:, 0], 0.0, 0.999999) * (Ww - 1)
+    y = np.clip(1.0 - uvq[:, 1], 0.0, 0.999999) * (Hh - 1)
+    x0 = x.astype(np.int64); y0 = y.astype(np.int64)
+    x1 = np.minimum(x0 + 1, Ww - 1); y1 = np.minimum(y0 + 1, Hh - 1)
+    fx = (x - x0); fy = (y - y0)
+    return (img[y0, x0] * (1 - fx) * (1 - fy) + img[y0, x1] * fx * (1 - fy)
+            + img[y1, x0] * (1 - fx) * fy + img[y1, x1] * fx * fy)
+
+
+def tex_bump_normals(N, aux, texs, V, F, VT, FT, mats, strength, eps_texel=1.5,
+                     tilt_cap_deg=35.0):
+    """从贴图亮度的**高频**推法线微扰，烘进八面体法线（不改几何、不加点）。
+
+    为什么值得做：桌面点距 2 mm、贴图 0.9 mm/texel。--tex-mip 预过滤把 1 mm 级的
+    喷塑颗粒平均掉了 —— 它在**颜色**上留不下来，但可以留给**法线**：明暗随光照变化，
+    眼睛读成"表面有细颗粒"。这是点云里几乎唯一"免费"的高频细节。
+
+    strength：每单位亮度差对应的世界位移（米）—— 本质是坡度，不是位移幅度。
+      0.0003 很含蓄，0.001 看得出糙，0.003 以上就开始像搓衣板了。
+    梯度用 ±1.5 texel 的中心差分算，天然把 1 texel 的噪点压掉一半（正是我们要的那一半），
+    再按 tilt_cap_deg 钳制单点倾角，保证不会出现刺。
+    """
+    uv = aux.get('uv'); face = aux.get('face')
+    if uv is None or face is None:
+        print("  [warn] tex-bump：这条路径没有 UV，跳过")
+        return N
+    m = np.array(mats, dtype=object)
+    Np = N.copy()
+    cap = math.tan(math.radians(tilt_cap_deg))
+    LUMA = np.array([0.2126, 0.7152, 0.0722])
+    for name in set(m.tolist()):
+        tex = texs.get(name)
+        if tex is None:
+            continue
+        sel = np.where(m == name)[0]
+        if not len(sel):
+            continue
+        H, W = tex.shape[:2]
+        lum_tex = tex @ LUMA
+        # --- 逐面 UV 雅可比（只算被抽中的面）---
+        uf, inv = np.unique(face[sel], return_inverse=True)
+        tri = V[F[uf]]; quv = VT[FT[uf]]
+        e1 = tri[:, 1] - tri[:, 0]; e2 = tri[:, 2] - tri[:, 0]
+        d1 = quv[:, 1] - quv[:, 0]; d2 = quv[:, 2] - quv[:, 0]
+        den = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+        bad = np.abs(den) < 1e-12
+        den = np.where(bad, 1.0, den)
+        Tu = (e1 * d2[:, 1:2] - e2 * d1[:, 1:2]) / den[:, None]
+        Tv = (-e1 * d2[:, 0:1] + e2 * d1[:, 0:1]) / den[:, None]
+        Tu[bad] = 0.0; Tv[bad] = 0.0
+        ltu = np.linalg.norm(Tu, axis=1); ltv = np.linalg.norm(Tv, axis=1)
+        ok = (ltu > 1e-9) & (ltv > 1e-9)
+        Tu_i, Tv_i = Tu[inv], Tv[inv]
+        ltu_i, ltv_i = ltu[inv], ltv[inv]
+        ok_i = ok[inv]
+        t1 = Tu_i / np.maximum(ltu_i, 1e-12)[:, None]
+        Tv_o = Tv_i - t1 * np.sum(t1 * Tv_i, axis=1)[:, None]
+        t2 = Tv_o / np.maximum(np.linalg.norm(Tv_o, axis=1), 1e-12)[:, None]
+        UV = uv[sel]
+        duv = eps_texel / float(W)
+        du = np.array([[duv, 0.0]]); dv = np.array([[0.0, duv]])
+        Lpu = _bilin(lum_tex, UV + du); Lmu = _bilin(lum_tex, UV - du)
+        Lpv = _bilin(lum_tex, UV + dv); Lmv = _bilin(lum_tex, UV - dv)
+        # 世界步长 = duv * |Tu|（米）→ 每米亮度梯度
+        gu = (Lpu - Lmu) / (2.0 * duv * np.maximum(ltu_i, 1e-9))
+        gv = (Lpv - Lmv) / (2.0 * duv * np.maximum(ltv_i, 1e-9))
+        grad = gu[:, None] * t1 + gv[:, None] * t2
+        grad[~ok_i] = 0.0
+        # 投到**法线的切平面**上：t1/t2 是逐面切向，而 N 是角平滑后的法线，
+        # 两者在棱上不共面。不投影的话，梯度沿 N 的正向分量会把倾角顶到
+        # atan 之上（实测出现过 41° 的刺，钳制形同虚设）。
+        Nsel = Np[sel]
+        grad -= Nsel * np.sum(Nsel * grad, axis=1)[:, None]
+        # 钳制单点倾角，避免 UV 拉伸处出现刺
+        gl = np.linalg.norm(grad, axis=1, keepdims=True)
+        if strength > 0:
+            np.minimum(1.0, (cap / strength) / np.maximum(gl, 1e-9), out=gl)
+        grad *= gl
+        n = Nsel - strength * grad
+        Np[sel] = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        if np.any(sel):
+            tilt = np.degrees(np.arccos(np.clip(np.sum(N[sel] * Np[sel], 1), -1, 1)))
+            print(f"  tex-bump {name}: strength {strength:g} m  "
+                  f"tilt mean {tilt.mean():.2f}°  p95 {np.percentile(tilt,95):.2f}°  "
+                  f"max {tilt.max():.2f}°  (cap {tilt_cap_deg:g}°)")
+    return Np
+
+
 def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None,
                    vt=None, ft=None, texs=None, spacing_up=None, up_cos=0.8,
-                   corner=None, local_up=None):
+                   corner=None, local_up=None, aux=None):
     """表面采样。
 
     vw：可选的"每顶点骨骼权重"，形状 (顶点数, 骨骼数)，行和为 1。
@@ -289,7 +386,13 @@ def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None,
         Col = (1 - r1)[:, None] * Pv[:, 0] + (r1 * (1 - r2))[:, None] * Pv[:, 1] + (r1 * r2)[:, None] * Pv[:, 2]
     elif texs and ft is not None and vt is not None:
         # 贴图物件：颜色在 UV 图集里（AI/扫描模型都是这条路），按重心坐标插 UV 再双线性采样
-        Col = sample_uv_color(vt, ft[keep][pick], texs, [fmats[i] for i in pick], r1, r2, cols)
+        _uvcap = [] if aux is not None else None
+        Col = sample_uv_color(vt, ft[keep][pick], texs, [fmats[i] for i in pick], r1, r2, cols,
+                              uv_out=_uvcap)
+        if aux is not None:
+            # 每点对应的**原始 F 行号**（不是顶点三元组）：法线微扰要按面查 UV 雅可比
+            aux['uv'] = _uvcap[0] if _uvcap else None
+            aux['face'] = np.where(keep)[0][pick]
     else:
         fallback = np.array([0.72, 0.72, 0.72])
         Col = np.array([cols.get(fmats[i], fallback) for i in pick])
@@ -821,6 +924,12 @@ def main():
                          "不做这一步，高频颗粒会退化成逐点噪点（满桌麻点）")
     ap.add_argument("--tex-mip-mm", type=float, default=None,
                     help="预过滤目标尺寸（毫米），默认取 --spacing-up 或 --spacing")
+    ap.add_argument("--tex-bump", type=float, default=0.0,
+                    help="从贴图高频推法线微扰的强度（米/单位亮度）。"
+                         "0 = 关。0.0003 含蓄 / 0.001 明显 / >0.003 过火。"
+                         "不加点、不改几何，只把颗粒感从颜色搬到明暗上")
+    ap.add_argument("--tex-bump-cap", type=float, default=35.0,
+                    help="单点倾角上限（度），防 UV 拉伸处出刺")
     ap.add_argument("--normal-angle", type=float, default=0.0,
                     help="角法线平滑阈值（度）。0 = 逐面法线（旧行为）；"
                          "扫描件建议 40–50，低模 CAD 件保持 0")
@@ -902,6 +1011,8 @@ def main():
 
     # ---- 贴图预过滤到点距（没有这一步，1 mm 颗粒会退化成逐点噪点）----
     cn = corner_normals(V, F, a.normal_angle) if a.normal_angle > 0 else None
+    # 法线微扰要用**未预过滤**的原图：预过滤把高频抹平了，梯度就没了。
+    texs_full = dict(texs) if a.tex_bump > 0 else None
     if texs and a.tex_mip:
         target = (a.tex_mip_mm / 1000.0) if a.tex_mip_mm else float(a.spacing_up or a.spacing)
         tri0 = V[F]
@@ -926,21 +1037,29 @@ def main():
                   f"{max(1,int(round(Wt/factor)))}x{max(1,int(round(Ht/factor)))}")
             texs[name] = box_downsample_srgb(tex, factor)
 
+    _aux = {} if (a.tex_bump > 0 and texs) else None
     P, N, C, M = sample_surface(V, F, fmats, cols, vc, a.spacing, a.oversample, rng,
                                 vt=VT, ft=FT, texs=texs or None,
                                 spacing_up=a.spacing_up, up_cos=a.up_cos, corner=cn,
-                                local_up=a._local_up)
+                                local_up=a._local_up, aux=_aux)
     print(f"raw samples {len(P):,}")
+    # 分区点距必须在**原始法线**上判：微扰后的法线会把桌沿的掠射面翻到另一档，
+    # 结果同一张面一半 2 mm 一半 4 mm。
     if a.spacing_up:
         up_local = (N @ a._local_up) >= a.up_cos
         sp_pt = np.where(up_local, a.spacing_up, a.spacing).astype(np.float64)
+    else:
+        sp_pt = np.full(len(P), a.spacing, dtype=np.float64)
+    if _aux is not None:
+        N = tex_bump_normals(N, _aux, texs_full, V, F, VT, FT, M, a.tex_bump,
+                             tilt_cap_deg=a.tex_bump_cap)
+    if a.spacing_up:
         P, N, C, M, sp_pt = voxel_thin_var(P, N, C, M, sp_pt)
         print(f"after voxel thinning {len(P):,}  "
               f"(up {a.spacing_up*1000:.2f} mm / rest {a.spacing*1000:.2f} mm)"
               f"  up-facing {int(((N @ a._local_up) >= a.up_cos).sum()):,}")
     else:
         P, N, C, M = voxel_thin(P, N, C, M, a.spacing)
-        sp_pt = np.full(len(P), a.spacing, dtype=np.float64)
         print(f"after voxel thinning {len(P):,}  (spacing {a.spacing*1000:.2f} mm)")
 
     # 局部坐标 → 世界坐标（与 embed_model_v2 的 --place 一致）
