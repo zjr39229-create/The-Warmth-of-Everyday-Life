@@ -441,6 +441,26 @@
       "note": "第三把粉色凳子：同样共用 data/pink_stool_lit.bin。位置 2026-11-19 定稿：?tune=pink 选中它拖到 u +0.005 / v −3.91 / yaw 126 导出（at 就是导出值，h≈0 贴地）。三把粉凳现在都在椅子那一侧。"
     },
     {
+      "id": "dumpling_plate",
+      "bin": "./data/dumpling_plate_lit.bin",
+      "lit": "runtime",
+      "litAmb": [1.15, 0.95, 0.88],
+      "litDir": 0.55,
+      "litSheen": 0.15,
+      "space": "local",
+      "at": [
+        2.932,
+        0.7055,
+        -0.221
+      ],
+      "yaw": 0,
+      "dotPx": 9,
+      "dotRatio": 1.2,
+      "role": "prop",
+      "lintRole": "dish",
+      "note": "一盘饺子（盘径 0.22 m）。来自队友交付的 Tripo 模型 饺子.blend：导出时缩到盘径 0.22 m、底面中心归零、贴图解包 → tools/bake_local_lit.py --lit --spacing 0.002 → 35,997 点（20 B/点）。**刻意比别的道具细**：点在模型上隔 2 mm（碗约 2.5 mm），dotRatio 1.2（碗 1.3）——用户要求近看更细腻。放在桌子靠柜台那一侧（u≈+0.20 / v≈−0.13），和碗/料碟/纸巾分在两边。摆位仍用 ?tune=pink。"
+    },
+    {
       "id": "pink_stool_4",
       "bin": "./data/pink_stool_lit.bin",
       "lit": "runtime",

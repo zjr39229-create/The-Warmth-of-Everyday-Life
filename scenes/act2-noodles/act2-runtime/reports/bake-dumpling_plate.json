@@ -1,0 +1,32 @@
+{
+  "obj": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\props\\dumpling_plate\\dumpling_plate.obj",
+  "at": [
+    3.2,
+    0.73,
+    -0.4
+  ],
+  "yaw": 0.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "points": 35997,
+  "spacing": 0.002,
+  "env_L0": [
+    0.17361389667256724,
+    0.13437763554314763,
+    0.12629336963968799
+  ],
+  "irradiance_mean": [
+    0.058510725588585215,
+    0.043869427951902275,
+    0.0414897745446146
+  ],
+  "prop_p50": 0.6027571238331576,
+  "prop_p90": 1.0,
+  "clip956": 0.19446064949856934,
+  "env_diffuse": 0.85,
+  "base_scale": 0.92,
+  "ambient_mode": "local",
+  "highlight_knee": 0.0
+}
