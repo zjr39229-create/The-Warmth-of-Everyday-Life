@@ -197,6 +197,12 @@ def main():
     # （比如绿桌/白桌），不必回头改 OBJ 的顶点色 —— 乘一组通道系数就行。
     ap.add_argument("--albedo-mul", default="1,1,1",
                     help="反照率通道系数 r,g,b（默认 1,1,1）")
+    # 逐点 rough/metal：写进 20 B 记录里那两个 pad 字节，渲染时按它调制"环境镜面"强弱。
+    # 不给就写 0（= 未设置），老资产渲染逐字节不变。
+    ap.add_argument("--rough", type=float, default=None,
+                    help="逐点 roughness（0..1）：0.78 = 喷塑哑光，0.34 = 铬/金属感")
+    ap.add_argument("--metal", type=float, default=None,
+                    help="逐点 metalness（0..1）：0 = 塑料/漆面，1 = 金属")
     ap.add_argument("--fallback", default="global", choices=["global"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--lit", action="store_true",
@@ -283,7 +289,19 @@ def main():
         rl["rgb"] = np.clip(np.rint(C * np.array([float(x) for x in a.albedo_mul.split(",")], float) * 255.0), 0, 255).astype(np.uint8)
         rl["s"] = sb
         rl["nrm"] = enc
-        rl["pad"] = 0
+        # pad 两字节 = roughness / metalness（渲染里用来调"环境镜面"的强弱）。
+        #   **写 1 而不是 0**：着色器约定 0 = 未设置 → 退回素材质原来的常量，
+        #   所以老 bin（全 0）渲染逐字节不变，只有显式给了 --rough / --metal 的新资产才走新通道。
+        #   编码与 tools/bake_props_lit.py 的 --rough-metal 完全一致：pad = 1 + round(v*254)。
+        if a.rough is None and a.metal is None:
+            rl["pad"] = 0
+        else:
+            rg = 0.0 if a.rough is None else float(a.rough)
+            mt = 0.0 if a.metal is None else float(a.metal)
+            rl["pad"][:, 0] = np.clip(np.rint(np.clip(rg, 0, 1) * 254) + 1, 1, 255).astype(np.uint8)
+            rl["pad"][:, 1] = np.clip(np.rint(np.clip(mt, 0, 1) * 254) + 1, 1, 255).astype(np.uint8)
+            print(f"  rough/metal 写入 pad：rough={rg:.2f} metal={mt:.2f}"
+                  f"（byte {int(rl['pad'][0][0])}/{int(rl['pad'][0][1])}）")
         open(a.out, "wb").write(rl.tobytes())
         print(f"  wrote {a.out}: {len(rl):,} pts  (lit: albedo + oct-normal, 20 B/pt)")
     else:
