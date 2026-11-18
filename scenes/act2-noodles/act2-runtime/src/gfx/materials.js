@@ -95,6 +95,26 @@ export const SHADOW_U = {
   uShDebug: { value: 0 },                                        // 1 = 把遮挡率画成品红
 };
 
+// ---------------------------------------------------------------- 地面湿反射（运行时 envmap）
+// P3 那版是"加载时把反射烘进点的颜色"，结构上有个死穴：烘死之后不吃 exposure / mood 的提亮，
+// 于是整段吃面变亮、反射的绝对量却不动，相对占比一路掉到看不见。
+// 这里把它改成**顶点里实时查表**：反射方向解析算（地面法线就是世界 up），
+// 每点 6 次 equirect 采样，没有新 pass、不占 RT、帧率不变。
+//
+// 为什么不需要法线/SSR：场景 bin 只有位置 + 颜色，但"湿地"只发生在地面上，
+// 而地面的法线是已知常量。所以这条路绕开了"点云没有 G-buffer"这个根本限制。
+export const REFL_U = {
+  uReflTex: { value: null },                                       // equirect（256×128），加载后替换
+  uReflGain: { value: 3.0 },                                       // env 是夜景（均值 ~0.07），×3 才可见
+  uReflMaxI: { value: 0.22 },                                      // 强度上限（P3 的 Lead 指标）
+  uReflBand: { value: 0.06 },                                      // 只碰离地这么近的点（米）
+  uReflFall: { value: 8.0 },                                       // 距离衰减到零的距离（米）
+  uReflWetBase: { value: 0.55 },                                   // 湿度底噪（湿的地方反射强）
+  uReflE1: { value: new THREE.Vector3(1, 0, 0) },                  // equirect 基（与 tools/make_env_ground.py 一致）
+  uReflE2: { value: new THREE.Vector3(0, 0, -1) },
+  uReflDebug: { value: 0 },                                        // 1 = 反射贡献画成品红
+};
+
 export const POINT_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
@@ -151,6 +171,17 @@ uniform float uShNpcK[MAX_SH_N];     // 这具实际有几个胶囊
 uniform vec3 uShDir, uShUp;
 uniform float uShSoft, uShRayLen, uShStrength, uShOn;
 uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
+// 地面湿反射（运行时 envmap）：同样只有 scene 打开 uReflOn。
+uniform sampler2D uReflTex;
+uniform vec3 uReflE1, uReflE2;
+uniform float uReflOn, uReflGain, uReflMaxI, uReflBand, uReflFall, uReflWetBase, uReflDebug;
+// 竖直拉伸的倾斜阶梯：对反射方向的仰角（= env 查表的 v）做偏移。
+// 6 个 tap、中心权重最大 —— 这就是"湿地面把灯拉成竖条"的来源（数值沿用 P3，别乱改）。
+const float RE_DV[6] = float[6](0.090, 0.055, 0.025, 0.0, -0.025, -0.055);
+const float RE_DW[6] = float[6](0.10, 0.16, 0.22, 0.28, 0.16, 0.08);
+float reflHash(vec2 q) {
+  return fract(sin(q.x * 127.1 + q.y * 311.7) * 43758.5453);
+}
 out vec4 vCol;
 out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
 const float LNLO = -7.824046, LNSC = 5.703782;
@@ -299,6 +330,41 @@ void main(){
     float hgt = dot(p, uUp) + uPoolC;
     w *= 1.0 - smoothstep(0.12, 0.65, hgt);
     c += uPoolColour * w * uPoolGain * exp(-uFog * max(0.0, z - 1.5));
+  }
+
+  // 地面湿反射（运行时 envmap 查表）：只碰"贴地"的点。
+  // 反射方向 V − 2(V·N)N，N = 世界 up（常量）→ 不需要法线通道，也不需要 SSR 的屏幕空间步进。
+  if (uReflOn > 0.5) {
+    float rh = dot(p, uShUp) + uShGroundC;                 // 离地高度（米）
+    if (abs(rh) < uReflBand) {
+      vec3 V = normalize(p - uEye);
+      float vn = dot(V, uShUp);
+      vec3 Rr = V - 2.0 * vn * uShUp;
+      float theta = acos(clamp(dot(Rr, uShUp), -1.0, 1.0));
+      float phi = atan(dot(Rr, uReflE2), dot(Rr, uReflE1));
+      vec2 uv0 = vec2(fract(0.5 + phi * 0.1591549431), 0.5 - theta * 0.3183098862);
+      vec3 e = vec3(0.0);
+      for (int k = 0; k < 6; k++) {
+        // v 钳在 [0, 0.49]：这张 env 只有 row 0..64（地平线→天顶）有数据，
+        // 再往上采就是烘焙时没填的黑行，竖直拉伸的正向 tap 会白白吃掉一半强度。
+        e += textureLod(uReflTex, vec2(uv0.x, clamp(uv0.y + RE_DV[k], 0.0, 0.49)), 0.0).rgb * RE_DW[k];
+      }
+      // Fresnel：0.08 + 0.92·(1−cosθ)^4（掠射才亮）
+      float fres = 0.08 + 0.92 * pow(1.0 - abs(vn), 4.0);
+      // 湿度：两档低频噪声（湿的地方反射强）
+      float wet = uReflWetBase + (1.0 - uReflWetBase) * (
+          0.6 * reflHash(floor(p.xz * 1.7)) + 0.4 * reflHash(floor(p.xz * 0.55)));
+      float rdist = length(p - uEye);
+      float fall = clamp(1.0 - rdist / max(uReflFall, 1e-3), 0.0, 1.0); fall *= fall;
+      float inten = uReflMaxI * wet * (0.30 + 0.70 * fres) * fall * uReflGain;
+      // 加法有上限：不允许把任何点推过 0.97（P3 的"不产生新的纯白像素"契约）
+      vec3 reflAdd = e * inten;
+      c += min(reflAdd, max(vec3(0.97) - c, vec3(0.0)));
+      if (uReflDebug > 0.5) {
+        // 诊断视图（?refl=2）：把反射的贡献叠成品红，底图压暗留一点上下文
+        c = c * 0.30 + vec3(1.0, 0.05, 0.85) * clamp(length(reflAdd) * 6.0, 0.0, 1.0);
+      }
+    }
   }
 
   // 资产暖化（只有非 scene 的材质）：把冷灰往暖灰推，让 NPC 和暖地面接上
@@ -549,6 +615,9 @@ export function makePointMaterial(opts = {}) {
       // 代理阴影：整组 uniform 对象在模块级共享（见 SHADOW_U），uShOn 是每材质自己的开关
       ...SHADOW_U,
       uShOn: { value: 0 },
+      // 地面湿反射：同上，整组共享（见 REFL_U），uReflOn 是每材质自己的开关
+      ...REFL_U,
+      uReflOn: { value: 0 },
       uPoolPos: { value: new THREE.Vector3() },
       uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },
       uPoolR: { value: 2.8 }, uPoolGain: { value: 0 }, uPoolC: { value: 1.1194034432406412 },

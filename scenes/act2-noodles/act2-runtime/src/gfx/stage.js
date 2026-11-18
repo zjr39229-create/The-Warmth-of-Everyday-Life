@@ -159,6 +159,8 @@ export class Stage {
         // 代理阴影：只有"接收"的物体开（场景/道具），NPC 与补点层不吃
         if (u.uShOn) u.uShOn.value = pts.userData.shadowReceive ? 1 : 0;
       }
+      // 地面湿反射：只有 scene 接（贴地判定在着色器里，按离地高度）
+      if (u.uReflOn) u.uReflOn.value = (pts.material.userData && pts.material.userData.isScene) ? 1 : 0;
       // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
       if (u.uPoolPos && this.pool && pts.material.userData && pts.material.userData.isScene) {
         const pool = this.pool;

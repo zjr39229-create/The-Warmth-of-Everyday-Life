@@ -12,7 +12,7 @@ import { makeSteamMaterial } from './gfx/materials.js';
 import { Layout, basisFromYaw } from './scene/layout.js';
 import { ProxyShadow } from './scene/proxy-shadow.js';
 import { applyGroundShadows } from './gfx/groundshadow.js';
-import { applyGroundReflection } from './gfx/groundreflection.js';
+import { GroundReflection } from './gfx/reflection.js';
 import { BinNoodles } from './scene/noodles.js';
 import { Interactables } from './scene/interact.js';
 import { ChargeTimeline, makeChargeSparkle } from './scene/charge.js';
@@ -188,6 +188,7 @@ let saucerFx = null;       // 料碟撒料的飞行/落料
 let vehicle = null;        // 后街车辆
 let dialogueLabel = null;  // NPC 台词（世界锚点）
 let proxyShadow = null;    // 代理阴影：骨头胶囊 → 场景点压暗（见 scene/proxy-shadow.js）
+let reflection = null;     // 地面湿反射：运行时 envmap 查表（见 gfx/reflection.js）
 // 会动的 NPC：交互锚点每帧跟着 rig 实例的原点走。注册时给的 anchor 会被 interact.register
 // clone 一份冻住 —— 走路 NPC 走出 10 m 后焦点锥还留在出生点，于是"看着空地也亮白框、
 // 看着人反而不亮"。这里存 { rec, item, dy }，由 loop() 每帧重算。
@@ -415,9 +416,10 @@ async function boot() {
   if (QS.get('pshadow') === '2') proxyShadow.setDebug(true);
   // P2：地面接触阴影（加载时一次性；?shadow=0 = 完全不改点色，用于干净 A/B）
   applyGroundShadows(layout);
-  // P3：地面湿反射（加载时一次性；?refl=0 = 不加反射，干净 A/B）
-  // P3 地面反射：初版有颜色错乱 bug（见 shots/light/P3-README.md），先从启动路径摘掉
-  applyGroundReflection(layout);
+  // P3：地面湿反射 —— 运行时 envmap 查表（顶点里算，没有新 pass）。
+  //   ?refl=0 关　?refl=2 诊断视图（反射贡献画成品红）　?tune=refl 调参
+  reflection = new GroundReflection(CONFIG.refl);
+  if (QS.get('refl') === '2') reflection.setDebug(true);
   // ① PBR 手机（默认启用；?pbrOff=1 用于对照/排障，届时手机位置为空）
   window.__phnRec = layout.getRec('PHN');
   window.__timings = window.__timings || {};
@@ -913,6 +915,21 @@ async function boot() {
       status: N.makeNpcStatus(layout),
     });
   }
+  // ?tune=refl：地面湿反射调参台（增益 / 上限 / 贴地高度 / 距离 / 湿度）。
+  // schema 在 dev/refl-tune.js；改完 [复制 JSON] 贴回 config.js 的 refl 段。
+  if (QS.get('tune') === 'refl') {
+    const [{ openTuner }, R] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/refl-tune.js'),
+    ]);
+    window.__reflTuner = openTuner(CONFIG, R.REFL_SCHEMA, {
+      title: 'REFL 地面湿反射',
+      status: R.makeReflStatus(reflection),
+      onChange: () => { if (reflection) reflection.apply(); },
+      footerButtons: [
+        { label: 'A/B 关掉反射', fn: () => { if (reflection) reflection.setEnabled(!reflection.enabled); } },
+      ],
+    });
+  }
   // ?tune=shadow：代理阴影调参台（强度 / 最小亮度差 / 贴地暗区 / 软边）。
   // schema 在 dev/shadow-tune.js；改完 [复制 JSON] 贴回 config.js 的 shadow 段。
   // 面板上还有两个"看"的按钮：诊断视图（遮挡率画成品红）、A/B 关掉阴影。
@@ -933,7 +950,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1046,6 +1063,7 @@ async function boot() {
     startEat,
     get look() { return look; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
+    get refl() { return reflection; },          // 地面湿反射调试：__act2.refl.setEnabled(false)
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
     // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
     lookProbe: (dx = 500, fps = 60) => {

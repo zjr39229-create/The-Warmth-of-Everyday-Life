@@ -283,10 +283,14 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 - **相机/转场**：`act2-camera-enter → act2-shot → act2-whiteout → act2-camera-exit`。
 
 ### 未完成 / 交接事项
-1. **P3 地面湿反射**（npc-assets 在跑，本目录不再改动）：
-   - 接入：`applyGroundReflection()`（`main.js` 第 264 行，async fire-and-forget，失败跳过）；env 用 `assets/env_ground.png`；颜色回写按字节偏移、自检 45/255 一致；
-   - 下一步：出 A/B 图（`?refl=0` 对照）；若两轮不稳或近景过亮/偏色，**建议标暂缓**并保留 `?refl=0`；
-   - 状态：`window.__groundrefl.stage === 'env-loaded'` 表示成功。
+1. **P3 地面湿反射（2026-11-18 已改成运行时）**：
+   - 现在是 `gfx/reflection.js` + `POINT_VERT` 里的实时 envmap 查表，**不再是"加载时烘进点色"**。
+     原因：烘死的反射不吃 exposure / mood，第二幕"吃面提亮变暖"那一段它的相对占比会一路掉到看不见；
+   - 场景 bin 没有法线，但地面法线就是世界 up（常量）→ 反射方向解析算，**不需要 G-buffer，也不做 SSR**；
+   - env 仍是 `assets/env_ground.png`（`tools/make_env_ground.py` 在玩家眼位投的 256×128 equirect）；
+     ⚠ 它的 v 轴是 **row 0 = 地平线、row 64 = 天顶**，row > 64 是空的，所以着色器把 v 钳在 `[0, 0.49]`；
+   - 读数：`window.__act2.refl.stats`（`ready / stage / gain`）；`?refl=0` 关、`?refl=2` 诊断视图、`?tune=refl` 调参；
+   - 已知边界：**映不了会动的东西**（NPC / 车）。要那个得上屏幕空间 SSR 或镜像点叠加，属后续。
 2. **马路语义（数据限制，已明写）**：场景是局部表面扫描，未采集到后街路面；车辆暂放玩家背街带 z≈−2.2 并配车流声；真实后街车道需 **B1 场景源工程重排**（后续任务）。见 `docs/第二幕-空间布局.md`。
 3. **车辆造型**：当前“远景剪影”（投影车长约 120px，验收区间 100–180px）；轮拱/车窗已加强，近看仍偏方块——要近景需重做 v5 模型（非阻塞）。
 4. **NPC 台词内容**：7 句短台词 + 3 行队列已通；扩写/语气停顿属内容迭代。
@@ -317,6 +321,8 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 | `?tune=shadow` | 代理阴影调参台：相对压暗 / 最小亮度差 / 贴地暗区 / 软边，改完 [复制 JSON] 贴回 `config.shadow` |
 | `?bright=N` / `?warmth=N` / `?lift=N` | 直接锁死三通道（走 override，不吃时间轴），静态出图用 |
 | `?refl=0` | 关闭地面湿反射 |
+| `?refl=2` | 地面湿反射诊断视图：把反射的贡献叠成品红 |
+| `?tune=refl` | 地面湿反射调参台：增益 / 上限 / 贴地高度 / 距离衰减 / 湿度 |
 | `?shadow=0` | 关闭地面接触阴影 |
 | `?rig=old` | 光照 rig 旧版对照 |
 | `?pitch=..&yaw=..` | 固定机位 |
