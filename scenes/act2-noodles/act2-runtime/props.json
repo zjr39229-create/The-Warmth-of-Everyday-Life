@@ -447,6 +447,7 @@
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
       "litSheen": 0.15,
+      "litGain": 0.8,
       "space": "local",
       "at": [
         2.932,
