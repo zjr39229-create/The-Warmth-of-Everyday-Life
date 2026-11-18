@@ -35,6 +35,9 @@ export function geometryFromBin(buf, opts = {}) {
   const pos = new Float32Array(n * 3);
   const pack = new Uint8Array(n * 4);
   const nrm = lit ? new Uint8Array(n * 2) : null;
+  // pad 两字节不是废料：x = roughness, y = metalness（0 = 未设置）。
+  // 老 bin 是 0，着色器见到 0 就走原来的常量路径，所以历史资产不受影响。
+  const rm = lit ? new Uint8Array(n * 2) : null;
   for (let i = 0; i < n; i++) {
     const o = i * stride;
     pos[i*3  ] = dv.getFloat32(o, true);
@@ -42,12 +45,18 @@ export function geometryFromBin(buf, opts = {}) {
     pos[i*3+2] = dv.getFloat32(o+8, true);
     pack[i*4  ] = u8[o+12]; pack[i*4+1] = u8[o+13];
     pack[i*4+2] = u8[o+14]; pack[i*4+3] = u8[o+15];
-    if (lit) { nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17]; }
+    if (lit) {
+      nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17];
+      rm[i*2] = u8[o+18]; rm[i*2+1] = u8[o+19];
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aPacked', new THREE.BufferAttribute(pack, 4, true));
-  if (lit) g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
+  if (lit) {
+    g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
+    g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2, true));
+  }
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
   return g;
 }

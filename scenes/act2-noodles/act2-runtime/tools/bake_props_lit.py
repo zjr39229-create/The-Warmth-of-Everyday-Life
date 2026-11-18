@@ -52,6 +52,11 @@ EYE_BAKE = _rig.EYE_BAKE
 SZ_LO, SZ_HI = 0.0004, 0.12
 LN_LO, LN_HI = math.log(SZ_LO), math.log(SZ_HI)
 
+# OBJ 资产在**局部**是 Z 朝上（Blender 约定）；UP 是世界坐标的"上"。
+# 采样、抽稀、预过滤都发生在 --place 之前，那时光线还没转到世界，
+# 所以"朝上"必须拿 LOCAL_UP 去点，不能拿 UP —— 这两个是不同的向量。
+LOCAL_UP = np.array([0.0, 0.0, 1.0])
+
 
 def linear_to_srgb(x):
     x = np.clip(x, 0.0, 1.0)
@@ -195,8 +200,39 @@ def sample_uv_color(vt, ft_pick, texs, mats_pick, r1, r2, cols):
     return Col
 
 
+def corner_normals(V, F, angle_deg):
+    """按角度阈值求每个面的三个角法线：同一平滑组内平均，硬边保持硬。
+
+    为什么需要：烘焙工具原来是逐面法线。低模 CAD 件（T01，4,692 面但都是大平面）
+    逐面法线正合适；Tripo 扫描件 8,621 面、平均边长 1.6 cm、全平滑着色，
+    逐面法线会在桌腿和圆角上一圈圈显棱 —— 而桌子现在走**动态实时光照**，
+    明暗完全由法线决定，棱面会被放大。
+    """
+    A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    cr = np.cross(B - A, C - A)
+    fn = cr / np.maximum(np.linalg.norm(cr, axis=1, keepdims=True), 1e-12)
+    cos_t = math.cos(math.radians(angle_deg))
+    nV = len(V)
+    adj = [[] for _ in range(nV)]
+    for fi in range(len(F)):
+        for v in F[fi]:
+            adj[int(v)].append(fi)
+    out = np.empty((len(F), 3, 3), dtype=np.float64)
+    for fi in range(len(F)):
+        nf = fn[fi]
+        for c, v in enumerate(F[fi]):
+            acc = np.zeros(3)
+            for g in adj[int(v)]:
+                if float(fn[g] @ nf) >= cos_t:
+                    acc += fn[g]
+            L = float(np.linalg.norm(acc))
+            out[fi, c] = acc / L if L > 1e-9 else nf
+    return out
+
+
 def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None,
-                   vt=None, ft=None, texs=None):
+                   vt=None, ft=None, texs=None, spacing_up=None, up_cos=0.8,
+                   corner=None, local_up=None):
     """表面采样。
 
     vw：可选的"每顶点骨骼权重"，形状 (顶点数, 骨骼数)，行和为 1。
@@ -204,20 +240,50 @@ def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None,
         重心插值出"20 根骨的完整权重向量"，再取最大的 4 根重新归一化。
         不做"索引插值"（索引是没有意义的整数），这是点云蒙皮的标准做法。
         不给 vw 时行为与以前完全一致（返回 4 元组）。
+
+    spacing_up / up_cos：**分区点距**。法线与 UP 的夹角余弦 ≥ up_cos 的面
+        （桌面、台面这类俯视可见的 hero 面）用 spacing_up，其余用 spacing。
+        只改"每张面分到多少个采样点"的权重（area/spacing²），返回值和以前一样；
+        抽稀时用同样的判据还原每个点自己的 spacing（见 voxel_thin_var）。
+        不给 spacing_up 时逐面权重与以前逐位相同。
+
+    local_up：判定"朝上"用的**局部**上方向（默认 +Z，即 Blender 导出的 OBJ 约定）。
+        注意不是世界 UP —— 这一层还在 --place 之前的局部坐标里。
+
+    corner：可选 (n_face, 3, 3) 的角法线（见 corner_normals）。给了就按重心
+        插值出平滑法线；不给则用逐面法线（旧行为）。低模 CAD 件逐面法线就够，
+        扫描件（全平滑、面边长 1.6 cm）走逐面会显棱。
     """
     A, B, C = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
     cr = np.cross(B - A, C - A)
+    if local_up is None:
+        local_up = LOCAL_UP
+    else:
+        local_up = np.asarray(local_up, dtype=np.float64)
+        local_up = local_up / max(float(np.linalg.norm(local_up)), 1e-12)
     area = 0.5 * np.linalg.norm(cr, axis=1)
     nrm = cr / np.maximum(np.linalg.norm(cr, axis=1, keepdims=True), 1e-12)
     keep = area > 1e-12
     A, B, C, area, nrm = A[keep], B[keep], C[keep], area[keep], nrm[keep]
+    cn = corner[keep] if corner is not None else None
     fmats = [m for m, k in zip(fmats, keep) if k]
-    total = area.sum()
-    n_target = max(1, int(total / (spacing ** 2) * oversample))
-    pick = rng.choice(len(area), size=n_target, p=area / total)
+    # 逐面点距：朝上的 hero 面更密（局部空间 → 用 LOCAL_UP）
+    if spacing_up is not None and spacing_up > 0:
+        sp_face = np.where((nrm @ local_up) >= up_cos, spacing_up, spacing)
+    else:
+        sp_face = np.full(len(area), spacing, dtype=np.float64)
+    w = area / (sp_face ** 2)                 # ∝ 每张面要多少个点
+    total = w.sum()
+    n_target = max(1, int(total * oversample))
+    pick = rng.choice(len(area), size=n_target, p=w / total)
     r1 = np.sqrt(rng.random(n_target)); r2 = rng.random(n_target)
     P = (1 - r1)[:, None] * A[pick] + (r1 * (1 - r2))[:, None] * B[pick] + (r1 * r2)[:, None] * C[pick]
-    N = nrm[pick]
+    if cn is not None:
+        N = ((1 - r1)[:, None] * cn[pick, 0] + (r1 * (1 - r2))[:, None] * cn[pick, 1]
+             + (r1 * r2)[:, None] * cn[pick, 2])
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    else:
+        N = nrm[pick]
     if vc is not None:
         Pv = vc[F[keep][pick].ravel()].reshape(len(pick), 3, 3)
         Col = (1 - r1)[:, None] * Pv[:, 0] + (r1 * (1 - r2))[:, None] * Pv[:, 1] + (r1 * r2)[:, None] * Pv[:, 2]
@@ -249,6 +315,72 @@ def voxel_thin(P, N, C, M, spacing, W=None):
     if W is None:
         return P[first], N[first], C[first], [M[i] for i in first]
     return P[first], N[first], C[first], [M[i] for i in first], W[first]
+
+
+def voxel_thin_var(P, N, C, M, sp):
+    """按**每个点自己的 spacing** 抽稀（分区点距用）。
+
+    不能直接用 voxel_thin：那会把所有点塞进同一张格子，细点（2 mm）会被
+    粗点（4 mm）的格子顺手吃掉，桌面白烘。这里给每个 spacing 段一个独立的
+    bucket 位，等于"每段各抽各的"，两类点在接缝处各自保留。
+    """
+    s = np.asarray(sp, dtype=np.float64)
+    r = np.round(np.log2(s / s.min()) * 4.0).astype(np.int64)     # spacing 分桶
+    q = np.floor((P - P.min(0)) / s[:, None]).astype(np.int64)
+    key = np.stack([r, q[:, 0], q[:, 1], q[:, 2]], 1)
+    _, first = np.unique(key, axis=0, return_index=True)
+    first = np.sort(first)                                        # 保持确定性顺序
+    return P[first], N[first], C[first], [M[i] for i in first], s[first]
+
+
+# ---------------------------------------------------------------- 贴图预过滤
+# 为什么必须有：2048² 图集摊到 1 m 桌面是 0.9 mm/texel，而点在 2 mm 间距。
+# 直接按点采样 = 每个点随机抓一个 texel，1 mm 的喷塑颗粒退化成**逐点随机抖动**
+# （就是 2026-11-16 那次"满桌灰白麻点"）。先把贴图面积平均到点距，噪点消失、
+# 污渍和接缝留下 —— 这一步不能省，也不能用最近邻顶替。
+def uv_texel_density(V, F, vt, ft, mask=None):
+    """(uv_area / area3d) 之比 → 拼上 W·H 就是 texels per metre。
+
+    UV 图集是**非均匀**的：桌面占 0.21 UV 面积却对应 0.69 m²，而金属框的长条
+    是拉伸的。所以密度要按"实际会被采样的那批面"算，不能拿整张图平均。
+    """
+    tri = V[F]
+    a3 = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+    uv = vt[ft]
+    a = uv[:, 1] - uv[:, 0]; b = uv[:, 2] - uv[:, 0]
+    auv = 0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+    if mask is not None:
+        a3, auv = a3[mask], auv[mask]
+    tot3 = float(a3.sum())
+    if tot3 <= 1e-12:
+        return None
+    return float(auv.sum()) / tot3          # uv 面积 / m²
+
+
+def srgb_to_linear(x):
+    x = np.clip(x, 0.0, 1.0)
+    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+
+
+def box_downsample_srgb(tex, factor):
+    """把 sRGB 贴图按 factor 做**面积平均**（在 linear 光里平均，再转回 sRGB）。
+
+    直接在 sRGB 上平均会系统性偏暗（2× 时约 −7%）：gamma 曲线的凸性。
+    """
+    if factor is None or factor <= 1.001:
+        return tex
+    from PIL import Image
+    H, W = tex.shape[:2]
+    nw = max(1, int(round(W / factor))); nh = max(1, int(round(H / factor)))
+    lin = srgb_to_linear(tex)
+    chans = []
+    for c in range(3):
+        im = Image.fromarray(np.ascontiguousarray(lin[:, :, c].astype(np.float32)), mode="F")
+        im = im.resize((nw, nh), Image.BOX)
+        chans.append(np.asarray(im, dtype=np.float64))
+    lin = np.stack(chans, -1)
+    return linear_to_srgb(lin)
+
 
 
 # ---------------------------------------------------------------- 环境图
@@ -579,7 +711,7 @@ def oct_encode(N):
     return np.clip(np.rint((np.stack([ex, ey], 1) * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
 
 
-def write_bin_lit(path, P, albedo, N, size):
+def write_bin_lit(path, P, albedo, N, size, rough=None, metal=None):
     t = (np.log(size) - LN_LO) / (LN_HI - LN_LO)
     sb = np.clip(np.rint(t * 254) + 1, 1, 255).astype(np.uint8)
     rec = np.empty(len(P), dtype=REC_LIT)
@@ -587,8 +719,43 @@ def write_bin_lit(path, P, albedo, N, size):
     rec["rgb"] = (np.clip(albedo, 0, 1) * 255).astype(np.uint8)
     rec["s"] = sb
     rec["nrm"] = oct_encode(N)
-    rec["pad"] = 0
+    # pad 的两个字节：roughness / metalness。
+    # **0 表示"未设置"** —— 老 bin 全是 0，着色器见到 0 就退回该材质原来的常量，
+    # 于是已烘的 40 个道具渲染逐字节不变；新烘的资产才走这两个通道。
+    if rough is None and metal is None:
+        rec["pad"] = 0
+    else:
+        r = np.zeros(len(P)) if rough is None else np.asarray(rough, dtype=np.float64)
+        m = np.zeros(len(P)) if metal is None else np.asarray(metal, dtype=np.float64)
+        rec["pad"][:, 0] = np.clip(np.rint(np.clip(r, 0, 1) * 254) + 1, 1, 255).astype(np.uint8)
+        rec["pad"][:, 1] = np.clip(np.rint(np.clip(m, 0, 1) * 254) + 1, 1, 255).astype(np.uint8)
     open(path, "wb").write(rec.tobytes())
+
+
+def _smoothstep(e0, e1, x):
+    """e0 < e1 时正常；e0 > e1 时反向（用来表达"低于阈值才是金属"）。"""
+    t = (x - e0) / (e1 - e0) if abs(e1 - e0) > 1e-9 else (x - e0) * 1e9
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def rough_metal_from_albedo(alb, a):
+    """从反照率推 roughness / metalness（单材质扫描件的实用近似）。
+
+    扫描件只有一张 albedo，没有 PBR 通道。但"喷塑面 vs 镀铬框"在这张图上分得
+    很开：桌面是高饱和绿，金属框是低饱和灰，磨损露底的边缘是低饱和偏亮。
+    于是用 **饱和度低 + 不太暗** 当金属掩码，喷塑面固定哑光。
+    这不是物理正确，是为了让实时光 sheen 有地方落 —— 参数都可从命令行覆盖。
+    """
+    mx = alb.max(1); mn = alb.min(1)
+    sat = np.where(mx > 1e-6, (mx - mn) / np.maximum(mx, 1e-6), 0.0)
+    lum = alb @ np.array([0.2126, 0.7152, 0.0722])
+    metal = (_smoothstep(a.metal_sat_hi, a.metal_sat_lo, sat)
+             * _smoothstep(a.metal_lum_lo, a.metal_lum_hi, lum))
+    metal = np.clip(metal * a.metal_gain, 0.0, 1.0)
+    rough = a.paint_rough + (a.metal_rough - a.paint_rough) * metal
+    return rough, metal
+
 
 
 def top_gradient_map(paths, out_png, nx=160, ny=90):
@@ -645,8 +812,35 @@ def main():
     ap.add_argument("--gradient-before", default=None, help="改前的 bin（放进梯度图左栏）")
     ap.add_argument("--report", default=None)
     ap.add_argument("--spacing", type=float, default=0.0025)
+    ap.add_argument("--spacing-up", type=float, default=None,
+                    help="朝上 hero 面（桌面）的点距，默认同 --spacing。"
+                         "例：--spacing 0.004 --spacing-up 0.002 = 桌面 2mm、腿框 4mm")
+    ap.add_argument("--up-cos", type=float, default=0.8, help="判定「朝上」的法线·UP 阈值")
+    ap.add_argument("--tex-mip", action="store_true",
+                    help="把 UV 贴图面积平均到点距再采样（linear 空间）。"
+                         "不做这一步，高频颗粒会退化成逐点噪点（满桌麻点）")
+    ap.add_argument("--tex-mip-mm", type=float, default=None,
+                    help="预过滤目标尺寸（毫米），默认取 --spacing-up 或 --spacing")
+    ap.add_argument("--normal-angle", type=float, default=0.0,
+                    help="角法线平滑阈值（度）。0 = 逐面法线（旧行为）；"
+                         "扫描件建议 40–50，低模 CAD 件保持 0")
+    ap.add_argument("--rough-metal", action="store_true",
+                    help="写 pad 两个字节：roughness / metalness（实时光 sheen 用）")
+    ap.add_argument("--metal-sat-lo", type=float, default=0.10, help="饱和度低于它 → 判为金属")
+    ap.add_argument("--metal-sat-hi", type=float, default=0.26, help="饱和度高于它 → 判为喷塑")
+    ap.add_argument("--metal-lum-lo", type=float, default=0.14, help="亮度低于它 → 不算金属（暗处）")
+    ap.add_argument("--metal-lum-hi", type=float, default=0.30, help="亮度高于它 → 可以算金属")
+    ap.add_argument("--metal-gain", type=float, default=1.0)
+    ap.add_argument("--paint-rough", type=float, default=0.78, help="喷塑面粗糙度")
+    ap.add_argument("--metal-rough", type=float, default=0.34, help="金属面粗糙度")
     ap.add_argument("--place", default=None, help="x,y,z,yaw_deg")
     ap.add_argument("--cull", action="store_true")
+    ap.add_argument("--cull-bias", type=float, default=0.0,
+                    help="背面剔除的余弦阈值。0 = 老行为（只留正面）；"
+                         "负值放宽（-0.2 连掠射面一起留，镜头微动不露洞）")
+    ap.add_argument("--local-up", default="0,0,1",
+                    help="OBJ 局部坐标里的上方向，默认 0,0,1（Blender Z-up）。"
+                         "分区点距、贴图预过滤都按它判「朝上」")
     ap.add_argument("--eye", default=None, help="x,y,z；默认取 P2/P3 中点")
     ap.add_argument("--env-diffuse", type=float, default=0.85)
     ap.add_argument("--env-spec", type=float, default=1.0)
@@ -654,6 +848,11 @@ def main():
     ap.add_argument("--refl-gain", type=float, default=1.0, help="环境反射（风格化塑料反光）强度")
     ap.add_argument("--base-scale", type=float, default=0.92, help="解析光（主光/招牌光）整体缩放")
     ap.add_argument("--albedo-mul", type=float, default=1.0)
+    ap.add_argument("--albedo-contrast", type=float, default=1.0,
+                    help="围绕中位数放大反照率反差，**不改平均亮度**。1 = 原样；"
+                         "1.5~2 让污渍/磨损更明显，同时保持和烘焙地面同一档曝光。"
+                         "贴图扫描件的反差常被环境光摊平，靠 albedo-mul 提亮会整体发白，"
+                         "这个参数只拉开层次")
     ap.add_argument("--white-base", default="0.80,0.78,0.72", help="白桌版 M_TableGreen 的反照率（sRGB）")
     ap.add_argument("--despeckle", action="store_true",
                     help="清洗指定材质顶点色里的白点（源资产在桌沿留了 20 个近白顶点，2.5mm 采样后会变成白斑）")
@@ -671,6 +870,8 @@ def main():
 
     rng = np.random.default_rng(a.seed)
     V, F, fmats, cols, vc = load_obj(a.obj)
+    _lu = np.array([float(x) for x in a.local_up.split(",")], dtype=np.float64)
+    a._local_up = _lu / max(float(np.linalg.norm(_lu)), 1e-12)
 
     # 源资产白点清洗：M_TableGreen 的顶点色里混了 20 个近白顶点（桌沿一条白边），
     # 2.5 mm 采样 + 10 px 点径下会被放大成"桌面白斑"。用该材质中位色替换，保住绿色。
@@ -687,10 +888,60 @@ def main():
             bad = ids[lum > a.despeckle_thr]
             vc[bad] = med
             print(f"  despeckle {a.despeckle_mat}: {len(ids)} verts, replaced {len(bad)} (lum>{a.despeckle_thr}) -> {med.round(3)}")
-    P, N, C, M = sample_surface(V, F, fmats, cols, vc, a.spacing, a.oversample, rng)
+    # ---- UV 贴图路径（AI/扫描件）：读 vt + map_Kd，按重心插值 UV 再采样 ----
+    # 没有 vt / 没有 map_Kd 时静默退回顶点色 / Kd，老资产行为完全不变。
+    VT, FT, texmap = load_uv(a.obj)
+    texs = {}
+    if VT is not None and texmap:
+        if len(FT) != len(F):
+            # load_uv 会跳过缺 UV 的面，导致 FT 与 F 错位 —— 宁可退回，也不出错色
+            print(f"  [warn] UV 三角面数 {len(FT)} != 几何三角面数 {len(F)}，放弃贴图路径")
+            VT = FT = None
+        else:
+            texs = load_textures(texmap, os.path.dirname(os.path.abspath(a.obj)))
+
+    # ---- 贴图预过滤到点距（没有这一步，1 mm 颗粒会退化成逐点噪点）----
+    cn = corner_normals(V, F, a.normal_angle) if a.normal_angle > 0 else None
+    if texs and a.tex_mip:
+        target = (a.tex_mip_mm / 1000.0) if a.tex_mip_mm else float(a.spacing_up or a.spacing)
+        tri0 = V[F]
+        fz = np.cross(tri0[:, 1] - tri0[:, 0], tri0[:, 2] - tri0[:, 0])
+        fz /= np.maximum(np.linalg.norm(fz, axis=1, keepdims=True), 1e-12)
+        up_mask = (fz @ a._local_up) >= a.up_cos
+        fm_arr = np.array(fmats, dtype=object)
+        for name in list(texs.keys()):
+            tex = texs[name]
+            Ht, Wt = tex.shape[:2]
+            mm = (fm_arr == name)
+            if not mm.any():
+                continue
+            sel = mm & up_mask if (mm & up_mask).sum() > 0 else mm
+            frac = uv_texel_density(V, F, VT, FT, sel)
+            if not frac:
+                continue
+            tpm = math.sqrt(frac * Wt * Ht)          # texels per metre
+            factor = tpm * target
+            print(f"  tex-mip {name}: {tpm:.0f} texel/m ({1000.0/tpm:.3f} mm/texel) "
+                  f"target {target*1000:.2f} mm -> down {factor:.2f}x -> "
+                  f"{max(1,int(round(Wt/factor)))}x{max(1,int(round(Ht/factor)))}")
+            texs[name] = box_downsample_srgb(tex, factor)
+
+    P, N, C, M = sample_surface(V, F, fmats, cols, vc, a.spacing, a.oversample, rng,
+                                vt=VT, ft=FT, texs=texs or None,
+                                spacing_up=a.spacing_up, up_cos=a.up_cos, corner=cn,
+                                local_up=a._local_up)
     print(f"raw samples {len(P):,}")
-    P, N, C, M = voxel_thin(P, N, C, M, a.spacing)
-    print(f"after voxel thinning {len(P):,}  (spacing {a.spacing*1000:.2f} mm)")
+    if a.spacing_up:
+        up_local = (N @ a._local_up) >= a.up_cos
+        sp_pt = np.where(up_local, a.spacing_up, a.spacing).astype(np.float64)
+        P, N, C, M, sp_pt = voxel_thin_var(P, N, C, M, sp_pt)
+        print(f"after voxel thinning {len(P):,}  "
+              f"(up {a.spacing_up*1000:.2f} mm / rest {a.spacing*1000:.2f} mm)"
+              f"  up-facing {int(((N @ a._local_up) >= a.up_cos).sum()):,}")
+    else:
+        P, N, C, M = voxel_thin(P, N, C, M, a.spacing)
+        sp_pt = np.full(len(P), a.spacing, dtype=np.float64)
+        print(f"after voxel thinning {len(P):,}  (spacing {a.spacing*1000:.2f} mm)")
 
     # 局部坐标 → 世界坐标（与 embed_model_v2 的 --place 一致）
     local = P.copy()
@@ -706,10 +957,16 @@ def main():
         N = N[:, :1] * r + N[:, 1:2] * (-f) + N[:, 2:3] * UP
         N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
         if a.cull:
-            facing = (N * (eye[None, :] - P)).sum(1)
-            m = facing > 0.0
-            P, N, C, M, local = P[m], N[m], C[m], [M[i] for i in range(len(M)) if m[i]], local[m]
-            print(f"backface culled → {len(P):,}")
+            # 用**归一化余弦**判可见性：和原来的 facing>0 在 bias=0 时逐点等价，
+            # 但允许用 --cull-bias 放宽（负值 = 掠射面也留着），
+            # 这样镜头能动一点点而不露洞；闭合物件剔太狠会在边缘露出背面。
+            v = eye[None, :] - P
+            vn = np.linalg.norm(v, axis=1)
+            facing = (N * v).sum(1) / np.maximum(vn, 1e-9)
+            m = facing > a.cull_bias
+            P, N, C, M, sp_pt = P[m], N[m], C[m], [M[i] for i in np.where(m)[0]], sp_pt[m]
+            local = local[m]
+            print(f"backface culled → {len(P):,} (bias {a.cull_bias:+.2f})")
     else:
         origin = None
 
@@ -739,17 +996,31 @@ def main():
 
     def bake(Cin, out_path, texture=True):
         Ct = Cin * (tex if (texture and len(tex)) else 1.0)
+        if a.albedo_contrast != 1.0:
+            # 只改反差、不改亮度：围绕逐通道中位数拉伸。
+            # 用中位数而不是均值 —— 桌面的污渍是长尾，均值会被金属框和暗部拖走。
+            med = np.median(Ct, axis=0)
+            Ct = med[None, :] + (Ct - med[None, :]) * a.albedo_contrast
         if a.lit:
             # 运行时受光版：只写反照率 + 法线（含纹理微扰），受光留给着色器。
             # 不乘 shadow / ao —— 那是阴影通道的活，烘进来会双重压暗。
-            write_bin_lit(out_path, P, np.clip(Ct, 0, 1), shaded_normal(a, N), a.spacing)
-            return np.clip(Ct, 0, 1)
+            alb = np.clip(Ct, 0, 1)
+            rgh = mtl = None
+            if a.rough_metal:
+                # 判材质要用**未调色**的采样色 Cin，不能用 Ct：
+                # Ct 已经乘过 albedo-mul（0.4x）并拉过反差，亮度阈值会整体失准，
+                # 金属会被判成 0（--metal-lum-lo/hi 的标定是按原图定的）。
+                rgh, mtl = rough_metal_from_albedo(np.clip(Cin, 0, 1), a)
+            # 尺寸字节写**每个点自己的点距**：着色器用它算 sPx（屏幕上的点间距），
+            # 分区点距下写一个标量会让 2 mm 桌面被当成 4 mm，点径算大一倍。
+            write_bin_lit(out_path, P, alb, shaded_normal(a, N), sp_pt, rgh, mtl)
+            return alb
         if a.no_shade:
             out = np.clip(Ct, 0, 1)
         else:
             out = shade(P, N, M, Ct, a, eye)
         out = np.clip(out * shadow, 0, 1)      # 阴影压的是受光后的结果
-        write_bin(out_path, P, out, a.spacing)
+        write_bin(out_path, P, out, sp_pt)
         return out
 
     C_green = np.clip(C * a.albedo_mul, 0, 1)

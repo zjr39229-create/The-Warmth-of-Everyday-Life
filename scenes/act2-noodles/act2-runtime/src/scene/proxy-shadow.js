@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { SHADOW_U, MAX_SH_NPC, SHADOW_STRIDE, MAX_SH_POOL, MAX_SH_OBB } from '../gfx/materials.js';
 import { RIG } from '../gfx/lightrig.js';
+import { basisFromYaw } from './layout.js';
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -52,6 +53,7 @@ export class ProxyShadow {
     this.enabled = this.cfg.enabled !== false;
     this._bones = new WeakMap();     // Skeleton → [{ ia, ib, r }]，骨名只在第一次查一次
     this._box = new WeakMap();       // BufferGeometry → 本地包围盒（静物只算一次）
+    this._boxYaw = new WeakMap();    // BufferGeometry → 按物件自身朝向量的包围盒（见 _bboxYaw）
     this._ks = [];                   // 上一帧每具 NPC 的体型比例 k（stats() 读，顺序同 cand）
     // 阴影方向 = 指向光源 = −sign.dir（近垂直的灯箱光）。
     // 不能用 key：key 是掠射的，影子会投成一道水平长条（仓库里踩过，见 lightrig.js 的注释）。
@@ -175,6 +177,35 @@ export class ProxyShadow {
     b = { x0, y0, z0, x1, y1, z1 };
     this._box.set(pts.geometry, b);
     return b;
+  }
+
+  /** 世界坐标烘焙的物件（主角桌就是这个）用它量包围盒。
+   *
+   *  为什么需要：桌子是**世界坐标预烘**的（props 里 at:[0,0,0]、uBasis=I），
+   *  它自己转了 44.5°。直接对世界坐标取 AABB 会得到 1.17×1.21 的盒子，
+   *  而桌子实际是 1.13×0.65 —— 影子会在桌前沿外多出一圈 0.28 m 的方角。
+   *  这里按 props 的 shadowYaw 把点投到 (r, -f, up) 上再取 min/max，
+   *  坐标架与 layout 的 space:'local' 同序（x=r, y=-f, z=up）。
+   */
+  _bboxYaw(pts, yaw) {
+    const g = pts.geometry;
+    const hit = this._boxYaw.get(g);
+    if (hit && hit.yaw === yaw) return hit.bb;
+    const { r, f } = basisFromYaw(yaw, UP_V);
+    const pos = g.getAttribute('position'), arr = pos.array, n = pos.count;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const px = arr[i * 3], py = arr[i * 3 + 1], pz = arr[i * 3 + 2];
+      const u = px * r.x + py * r.y + pz * r.z;
+      const v = -(px * f.x + py * f.y + pz * f.z);
+      const w = px * UP_V.x + py * UP_V.y + pz * UP_V.z;
+      if (u < x0) x0 = u; if (u > x1) x1 = u;
+      if (v < y0) y0 = v; if (v > y1) y1 = v;
+      if (w < z0) z0 = w; if (w > z1) z1 = w;
+    }
+    const bb = { x0, y0, z0, x1, y1, z1, r, f };
+    this._boxYaw.set(g, { yaw, bb });
+    return bb;
   }
 
   /** 这具体型比例 k：几何包围盒高度 / 1.76 m（成人基准），用于缩放胶囊半径和贴地暗斑。
@@ -314,13 +345,26 @@ export class ProxyShadow {
         if (pts.visible === false) continue;
         const u = rec.mat.uniforms;
         const basis = u.uBasis.value, origin = u.uOrigin.value;
-        const bb = this._bbox(pts);
-        const cx0 = (bb.x0 + bb.x1) * 0.5, cy0 = (bb.y0 + bb.y1) * 0.5, cz0 = (bb.z0 + bb.z1) * 0.5;
+        // 世界坐标烘焙的物件（props 里写 shadowYaw）先按自身朝向量盒，其余仍是本地 AABB × 坐标架
+        const syaw = rec.pr.shadowYaw;
+        let bb, e3;
+        if (syaw !== undefined && syaw !== null && Number.isFinite(+syaw)) {
+          bb = this._bboxYaw(pts, +syaw);
+          const r = bb.r, f = bb.f;
+          e3 = [r.x, r.y, r.z, -f.x, -f.y, -f.z, UP_V.x, UP_V.y, UP_V.z];
+          const ax = (bb.x0 + bb.x1) * 0.5, ay = (bb.y0 + bb.y1) * 0.5, az = (bb.z0 + bb.z1) * 0.5;
+          _wa.set(r.x * ax - f.x * ay + UP_V.x * az,
+                  r.y * ax - f.y * ay + UP_V.y * az,
+                  r.z * ax - f.z * ay + UP_V.z * az);
+        } else {
+          bb = this._bbox(pts);
+          e3 = basis.elements;                     // 列主序：列 0/1/2 = 本地 x/y/z 轴
+          const cx0 = (bb.x0 + bb.x1) * 0.5, cy0 = (bb.y0 + bb.y1) * 0.5, cz0 = (bb.z0 + bb.z1) * 0.5;
+          _wa.set(cx0, cy0, cz0).applyMatrix3(basis).add(origin);
+        }
         const hx = (bb.x1 - bb.x0) * 0.5 + obbPad;
         const hy = (bb.y1 - bb.y0) * 0.5 + obbPad;
         const hz = (bb.z1 - bb.z0) * 0.5 + obbPad;
-        const e3 = basis.elements;                 // 列主序：列 0/1/2 = 本地 x/y/z 轴
-        _wa.set(cx0, cy0, cz0).applyMatrix3(basis).add(origin);
         // 盒子沿 UP 的半高（用于"承接面门槛"与影子拖出去的长度）
         const hUp = Math.abs(e3[2]) * hx + Math.abs(e3[5]) * hy + Math.abs(e3[8]) * hz;
         const cH = _wa.dot(UP_V) + GROUND_C;

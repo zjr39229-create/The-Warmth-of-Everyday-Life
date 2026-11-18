@@ -32,6 +32,7 @@ mat4 boneMat(int i){
 const LIT_GLSL = /* glsl */`
 #ifdef LIT
 in vec2 aNrm;                 // 八面体压缩的法线（u8×2，归一化到 0..1）
+in vec2 aRM;                  // 逐点 roughness / metalness（u8×2）。0 = 未设置
 uniform vec3 uLAmb, uLKeyC, uLKeyD, uLSgnC, uLSgnD;
 uniform float uLKeyI, uLSgnI;
 uniform vec3 uLPracP, uLPracC;
@@ -325,7 +326,18 @@ void main(){
     vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
     vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
     float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
-    c += envS * (uLSheen * (0.55 + 0.45 * pow(1.0 - ndvS, 3.0)));
+    float shW = uLSheen * (0.55 + 0.45 * pow(1.0 - ndvS, 3.0));
+    // 逐点材质（bin 的 pad 两字节）：x = roughness, y = metalness。
+    // **0 表示"未设置"** —— 老 bin 全为 0，走上面这个沿用至今的风格化常量，
+    // 所以已烘的 40 个道具渲染逐字节不变；只有新资产（烘焙时 --rough-metal）才进来。
+    //   powder coat  rough≈0.78 → gloss≈0.10 → 0.66 倍反光（更哑，像喷塑）
+    //   chrome       rough≈0.34 → gloss≈0.54 → 1.36 倍反光（金属感）
+    // uLSheen 仍是每件的主开关（props.json 的 litSheen），这里只做相对调制。
+    if (aRM.x > 0.0) {
+      float gloss = pow(max(1.0 - aRM.x, 0.0), 1.5);
+      shW *= mix(0.55 + 1.10 * gloss, 0.50 + 1.60 * gloss, aRM.y);
+    }
+    c += envS * shW;
   }
 #endif
 

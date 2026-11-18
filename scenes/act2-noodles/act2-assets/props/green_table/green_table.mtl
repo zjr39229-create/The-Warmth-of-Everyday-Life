@@ -1,0 +1,12 @@
+# green_table - delivered Tripo scan, normalised for the act2 bake pipeline
+# Z up / origin at bottom centre / long side +X / tabletop levelled / top at 0.4603
+# Colours live in the 2048x2048 UV atlas; Kd is intentionally empty.
+newmtl tripo_mat_4d7fe40b
+Ns 10.000005
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd green_table_tex.jpg

@@ -1297,16 +1297,46 @@ async function boot() {
   // 桌面色/阴影都在离线烘焙里（tools/bake_props_lit.py）：
   //   默认 = 绿桌（props 的 T01.bin = T01_table_lit.bin，M_TableGreen + despeckle）；
   //   ?table=green 是同一份 bin 的显式写法（保留兼容）；?table=flat 白桌·无纹理版（A/B before）。
+  //   ?table=scan  = 2026-11-19 接入的组里绿桌（Tripo 扫描件 + 2048² 贴图）。
   const tableMode = QS.get('table');
+  // 扫描版绿桌：桌面 2mm / 腿框 4mm，309k 点，带逐点 roughness/metalness。
+  // 点径必须走 dotRatio 而不是绝对 px：绝对 px 的 cap 在近景没有约束力，
+  // ps 会被算成 3 倍点距，点互相覆盖 → 桌面又糊回一块（这正是老桌"像光滑贴图"的成因之一）。
+  const SCAN_BIN = './data/T01_green_rt.bin';
+  const isScan = tableMode === 'scan';
   // ?tableBin=./data/_t01/xxx.bin  通用调试口：任意 bin 当 T01_alt 载入（调桌面用，不动原始 bin）
   const tableBin = QS.get('tableBin');
-  if (tableMode === 'green' || tableMode === 'flat' || tableBin) {
-    const base = layout.get('T01');
-    if (base) base.visible = false;
-    const bin = tableBin || (tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin');
-    await layout.add({ id: 'T01_alt', bin, at: [0, 0, 0], yaw: 0, dotPx: 14, kind: 'prop' });
+  if (tableMode === 'green' || tableMode === 'flat' || isScan || tableBin) {
+    // 关掉本体要走 pr.visible，不能只写 pts.visible：
+    // applyClarity 每帧按 pr.visible 重算可见性，直接改 pts.visible 会被它覆盖回来，
+    // 结果是两张桌子同时在场、共面 z-fighting（?table=green 从上线起就是这个状态）。
+    // 写成 pr.visible=false 之后 applyClarity 会跳过它，pts 保持 add 时的 false。
+    const baseRec = layout.getRec('T01');
+    if (baseRec) { baseRec.pr.visible = false; baseRec.pts.visible = false; }
+    const bin = tableBin || (isScan ? SCAN_BIN
+      : (tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin'));
+    // 点径策略：扫描件按「点径≈间距的倍数」，其余沿用原来的绝对 px
+    const dot = isScan ? { dotRatio: 1.25 } : { dotPx: 14 };
+    // lit 必须显式传：geometryFromBin 靠它决定 20 B 还是 16 B 的步长。
+    // 漏掉会按 16 B 去读 20 B 的 bin —— 点数变成 n·1.25、位置全是错的，
+    // 而画面看起来只是"桌子有点糊"，很难发现（?table=green 长期踩了这个坑）。
+    // 受光参数一律从 T01 本体抄，避免两版桌子曝光/反光不一致。
+    const t01pr = (layout.getRec('T01') || {}).pr || {};
+    const litOpts = {
+      lit: t01pr.lit || 'runtime',
+      litAmb: t01pr.litAmb, litDir: t01pr.litDir, litSheen: t01pr.litSheen,
+      litGain: t01pr.litGain,
+    };
+    // 桌子是**世界坐标预烘**的（at 0,0,0 / 无 space:local），但它自己转了 44.5°。
+    // 影子要按桌子自身的朝向盒量，否则世界 AABB 会大一圈（桌前沿外多 0.28 m 方角）。
+    // ?tableYaw= 可覆盖（换摆位/换模型时用）。
+    const tableYaw = QS.has('tableYaw') ? +QS.get('tableYaw') : 44.5;
+    await layout.add({
+      id: 'T01_alt', bin, at: [0, 0, 0], yaw: 0,
+      shadowYaw: tableYaw, ...litOpts, ...dot, kind: 'prop',
+    });
   }
-  const table = layout.getRec((tableMode === 'green' || tableMode === 'flat' || tableBin) ? 'T01_alt' : 'T01');
+  const table = layout.getRec((tableMode === 'green' || tableMode === 'flat' || isScan || tableBin) ? 'T01_alt' : 'T01');
   if (table) {
     // 2026-11-17：默认已从白桌改成绿桌（props 的 T01.bin），日志不能再写死 "white(textured)"，
     // 直接打实际 bin 路径 —— 排查"桌子颜色不对"时这行是第一现场。
