@@ -487,10 +487,10 @@
           "fingerHand": "L",
           "leftRest": 1,
           "restThigh": 0.95,
-          "restThighUp": 0.085,
+          "restThighUp": 0.05,
           "restThighFwd": 0.08,
-          "restThighSide": 0.06,
-          "elbowBend": 12,
+          "restThighSide": 0.1,
+          "elbowBend": 20,
           "leftOnKnee": 0,
           "leftFwd": 0.02,
           "leftUp": 0.10

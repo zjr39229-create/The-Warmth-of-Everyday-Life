@@ -130,12 +130,12 @@ export const CONFIG = {
     // 手"没事干"时放在哪（发呆 / 张望 / 另一只手不吃手时）。这四个直接写进 motion.params，
     // 必须和 props.json 的 child_01 一致（run 一次就同步，面板改了以面板为准）。
     restThigh: 0.95,     // 0 = 悬在胸前（旧姿势）；1 = 放在大腿上
-    restThighUp: 0.085,  // 腕比大腿中轴高多少米
+    restThighUp: 0.05,   // 腕比大腿中轴高多少米
     restThighFwd: 0.08,  // 正 = 朝膝盖（往前），负 = 朝屁股
-    restThighSide: 0.06, // 朝自己那一侧外扩
+    restThighSide: 0.1,  // 朝自己那一侧外扩
     // 大臂↔小臂的夹角：在 IK 之后再折一个角（度，正 = 更弯）。
     // 0 = 完全照 IK 解出来的算（手放大腿时那是一条直线，因为距离正好卡在臂展边缘）。
-    elbowBend: 12,
+    elbowBend: 20,
   },
   litProp: { gain: 1.0, env: 0.6, dir: 0.58, sheen: 0.36 },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
