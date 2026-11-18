@@ -223,11 +223,42 @@ export function openTuner(root, schema, opts = {}) {
       }
     }
   };
-  const btn = (label, fn) => {
-    const b = document.createElement('button');
-    b.textContent = label; b.onclick = () => { fn(); sync(); }; body.appendChild(b); return b;
+
+  // ---- 快照（"暂时保存"）
+  // 用户的原话：「免得我每次想重置的时候都会把之前调好的参数也重置了」。
+  // 两个槽：
+  //   saved  显式存的一版，写进 localStorage —— 重置、刷新页面都还在；
+  //   undo   按"重置默认"那一刻的值，只在内存里，供 [撤销重置] 用。
+  // 存的是**值的数组**（按 controls 的顺序），不是导出的嵌套对象：
+  // 面板不需要认识任何业务字段，导出结构怎么变都不会失配。
+  const storeKey = 'act2.tune.' + (opts.key || opts.title || 'default');
+  const values = () => controls.map(({ it }) => {
+    const r = resolve(rootOf(it), it.path);
+    return r ? r.obj[r.key] : undefined;
+  });
+  const applyValues = (vals) => {
+    controls.forEach(({ it }, i) => {
+      if (i >= vals.length || vals[i] === undefined) return;
+      const r = resolve(rootOf(it), it.path);
+      if (r) r.obj[r.key] = vals[i];
+    });
+    sync();
+    opts.onChange && opts.onChange('*');
   };
-  btn('复制 JSON', () => {
+  const readStore = () => {
+    try {
+      const raw = localStorage.getItem(storeKey);
+      const o = raw ? JSON.parse(raw) : null;
+      return o && Array.isArray(o.v) ? o : null;
+    } catch { return null; }
+  };
+  const fmtTime = (t) => {
+    const d = new Date(t);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+
+  const copyJson = () => {
     const txt = exportText();
     console.log('[tune] 当前参数：\n' + txt);
     if (ta) ta.value = txt;
@@ -236,12 +267,75 @@ export function openTuner(root, schema, opts = {}) {
       if (ta) { ta.focus(); ta.select(); }
       stat.dataset.msg = '剪贴板不可用：已打印到控制台，也可以直接从下面文本框复制';
     }); else { if (ta) { ta.focus(); ta.select(); } stat.dataset.msg = '剪贴板不可用：请从下面文本框复制'; }
+  };
+
+  // ---- 按钮栏：复制 / 存快照 / 恢复快照 / 重置默认（+ 需要时出现的 撤销重置）
+  const bar = document.createElement('div');
+  bar.className = 'foot';
+  bar.style.marginTop = '0';
+  body.appendChild(bar);
+  const barBtn = (label, fn) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = fn;
+    bar.appendChild(b);
+    return b;
+  };
+
+  let undoVals = null;                       // 重置前的一份（内存）
+  const undoBtn = barBtn('撤销重置', () => {
+    if (!undoVals) return;
+    const v = undoVals; undoVals = null;
+    applyValues(v);
+    undoBtn.style.display = 'none';
+    stat.dataset.msg = '已撤销上一次重置';
   });
-  btn('重置默认', () => {
+  undoBtn.style.display = 'none';
+
+  barBtn('复制 JSON', copyJson);
+  barBtn('存快照', () => {
+    try {
+      localStorage.setItem(storeKey, JSON.stringify({ t: Date.now(), v: values() }));
+      refreshSaved();
+      stat.dataset.msg = '已存快照（重置和刷新页面都不会丢，点 [恢复快照] 取回）';
+    } catch {
+      stat.dataset.msg = '浏览器不让写 localStorage：先用 [复制 JSON] 保底';
+    }
+  });
+  const restoreBtn = barBtn('恢复快照', () => {
+    const o = readStore();
+    if (!o) { stat.dataset.msg = '还没有存过快照'; return; }
+    applyValues(o.v);
+    stat.dataset.msg = '已恢复 ' + fmtTime(o.t) + ' 存的快照';
+  });
+  barBtn('重置默认', () => {
+    undoVals = values();                      // ★ 先留一份，重置才可撤销
     for (const [obj, key, val] of baseSnap) obj[key] = val;
+    sync();
     opts.onChange && opts.onChange('*');
+    undoBtn.style.display = '';
+    stat.dataset.msg = '已重置到面板打开时的值（要还原就点 [撤销重置]，存过快照也可以 [恢复快照]）';
   });
+
+  const refreshSaved = () => {
+    const o = readStore();
+    if (o) {
+      restoreBtn.textContent = '恢复快照 ' + fmtTime(o.t);
+      restoreBtn.classList.add('on');
+      restoreBtn.title = '取回 ' + fmtTime(o.t) + ' 存下的那一版参数';
+    } else {
+      restoreBtn.textContent = '恢复快照';
+      restoreBtn.classList.remove('on');
+      restoreBtn.title = '还没有存过快照';
+    }
+  };
+  refreshSaved();
+
   // 调用方自定义按钮（例如"预览某个关键帧"）
+  const btn = (label, fn) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.onclick = () => { fn(); sync(); }; body.appendChild(b); return b;
+  };
   for (const b of opts.buttons || []) btn(b.label, b.fn);
   ta = document.createElement('textarea');
   ta.spellcheck = false;
