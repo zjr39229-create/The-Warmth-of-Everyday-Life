@@ -1,0 +1,32 @@
+{
+  "obj": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\props\\pink_stool\\pink_stool.obj",
+  "at": [
+    4.6965,
+    1.3483,
+    -1.5109
+  ],
+  "yaw": 0.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "points": 13824,
+  "spacing": 0.006,
+  "env_L0": [
+    0.3483405131761296,
+    0.26340217451727244,
+    0.2488167684138498
+  ],
+  "irradiance_mean": [
+    0.09695185051828308,
+    0.07341877310376767,
+    0.06936834691093183
+  ],
+  "prop_p50": 0.33709268238339474,
+  "prop_p90": 0.9090471344242862,
+  "clip956": 0.057942708333333336,
+  "env_diffuse": 0.85,
+  "base_scale": 0.92,
+  "ambient_mode": "local",
+  "highlight_knee": 0.0
+}

@@ -103,6 +103,11 @@ export const CONFIG = {
   // 走的是和 propShift 同一套"改 uOrigin + 同步 pr.at"，所以 OBB 影子跟着一起走。
   // 定稿：面板 [复制 JSON] 里的 stool.at 抄回 props.json 的 S02_D，再把这里归零。
   stool: { id: 'S02_D', u: 0, v: 0, yaw: 0 },
+  // 粉色凳子（?tune=pink）。和 stool 完全同一套摆位数学（同一个 makePlacement 工厂），
+  // 只是独立一条记录 —— 以后再加第二、第三张，照着这里加一段就行。
+  //   on   显示/收起（收起时 OBB 影子一起消失，因为影子也看 pts.visible）
+  //   u/v  沿**桌子自己的两条轴**（桌宽 / 桌深），不是世界 x/z
+  pink: { id: 'pink_stool', on: true, u: 0, v: 0, yaw: 0 },
   // 幼童 NPC 的**实时覆盖**（?tune=child）。默认值 = props.json 里的出厂值，
   // 所以不开调参台时 applyChild() 写回去的数与 props 一致，等于没动。
   // 定稿流程：面板 [复制 JSON] → 把 yawAbs / 坐姿 / 光值抄回 props.json 的 child_01，

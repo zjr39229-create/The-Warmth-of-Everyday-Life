@@ -381,6 +381,26 @@
       "note": "孩子那张米色圆凳（0.30 m）。位置定稿 2026-11-18：?tune=seat 拖到 u 0.45 / v −2.00 导出（基准是原来的拼桌中心，面板 u/v 已归零）。离地 h≈−0.00004 m（贴地）、距眼睛 2.18 m（stoolInfo 读数）。改摆位仍用 ?tune=seat，定稿后照旧把导出的 at 抄回这里、把 CONFIG.stool 归零。"
     },
     {
+      "id": "pink_stool",
+      "bin": "./data/pink_stool_lit.bin",
+      "lit": "runtime",
+      "litAmb": [1.15, 0.95, 0.88],
+      "litDir": 0.55,
+      "litSheen": 0.15,
+      "space": "local",
+      "at": [
+        4.31,
+        1.2963,
+        -1.118
+      ],
+      "yaw": 0,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "prop",
+      "lintRole": "stool",
+      "note": "粉色凳子（0.45 m 高 × 0.32 m 座面）。来自队友 2026-11-18 交付的 Tripo 模型 粉色凳子.blend：导出时缩到 0.45 m、底面中心归零、贴图解包 → tools/bake_local_lit.py --lit --spacing 0.006 → 13,824 点（20 B/点，反照率+法线）。和米色凳同一条通道：运行时受光 + OBB 体积投影。摆位用 ?tune=pink（u/v 沿桌子自己的两条轴），定稿后把导出的 at 抄回来、CONFIG.pink 的 u/v 归零。"
+    },
+    {
       "id": "child_01",
       "space": "local",
       "at": [

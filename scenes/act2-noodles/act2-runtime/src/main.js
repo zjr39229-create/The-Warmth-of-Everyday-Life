@@ -338,81 +338,115 @@ function refreshAnchors() {
   }
 }
 
-// ---------------------------------------------------------------- 孩子那张凳子的摆位（?tune=seat）
-// 为什么不并进 applyShift：那张凳子不属于"桌面一组"，它要能被自由摆到空地上任何地方。
+// ---------------------------------------------------------------- 可自由摆位的物件（?tune=seat / ?tune=pink）
+// 为什么不并进 applyShift：凳子不属于"桌面一组"，它要能被自由摆到空地上任何地方。
 // 但走的是同一套"改 uOrigin + 同步 pr.at"，所以静物的 OBB 影子会自动跟着走
 // （proxy-shadow 每帧用当前 uOrigin 变换缓存的本地 bbox）。
-const _stoolBase = new THREE.Vector3();
-const _stoolU = new THREE.Vector3();       // 桌宽方向（场景轴，不是世界 X）
-const _stoolV = new THREE.Vector3();       // 桌深方向
-let _stoolRec = null;
+//
+// ★ 两条轴是**场景自己的轴**（桌宽 / 桌深，yaw 44.5°），不是世界 x/z 投到地面：
+//  世界 X 投到地面那条轴和桌宽差 45°，拖"左右"会斜着走（2026-11-18 用户抓到）。
+//  这里直接复用 applyShift 用的 `_shiftDirW` / `_shiftFwdW`，全仓库只有一套"桌面轴"定义。
+//
+// 做成工厂：CONFIG 里加一段 { id, on, u, v, yaw } 就能再挂一件，
+// 不用把 pos/apply/info 那套抄一遍 —— 粉色凳子就是第二个实例。
+function makePlacement(key) {
+  const base = new THREE.Vector3();
+  const U = new THREE.Vector3();       // 桌宽方向（场景轴，不是世界 X）
+  const V = new THREE.Vector3();       // 桌深方向
+  let rec = null;
+  const cfg = () => CONFIG[key] || (CONFIG[key] = {});
 
-/** 当前凳子的世界位置（面板读数 / 导出 / 之后给小孩当座位锚点都用它） */
-function stoolPos(out = new THREE.Vector3()) {
-  const s = CONFIG.stool;
-  return out.copy(_stoolBase)
-    .addScaledVector(_stoolU, s.u || 0)
-    .addScaledVector(_stoolV, s.v || 0);
-}
-
-function applyStool() {
-  const r = _stoolRec;
-  if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) return null;
-  const p = stoolPos();
-  r.mat.uniforms.uOrigin.value.copy(p);
-  if (Array.isArray(r.pr.at)) { r.pr.at[0] = p.x; r.pr.at[1] = p.y; r.pr.at[2] = p.z; }
-  // 圆凳转不转看不出来，但将来换方凳/高凳就要用；顺手也把 uBasis 刷成同一套约定
-  const { r: rr, f } = basisFromYaw(CONFIG.stool.yaw || 0, UP);
-  r.mat.uniforms.uBasis.value.set(rr.x, -f.x, UP.x,
-                                  rr.y, -f.y, UP.y,
-                                  rr.z, -f.z, UP.z);
-  return p;
-}
-
-/** 认位 + 把 CONFIG.stool 的偏移应用上去（boot 里调一次；之后面板改值走 applyStool）。
- *
- *  ★ 两条轴是**场景自己的轴**（桌宽 / 桌深，yaw 44.5°），不是世界 x/z 投到地面：
- *  世界 X 投到地面那条轴和桌宽差 45°，拖"左右"会斜着走（2026-11-18 用户抓到）。
- *  这里直接复用 applyShift 用的 `_shiftDirW` / `_shiftFwdW`，全仓库只有一套"桌面轴"定义。 */
-function initStool() {
-  const rec = layout.getRec ? layout.getRec(CONFIG.stool.id) : null;
-  if (!rec || !rec.pr || !Array.isArray(rec.pr.at)) { _stoolRec = null; return null; }
-  _stoolRec = rec;
-  _stoolBase.fromArray(rec.pr.at);
-  if (_shiftDirW.lengthSq() > 0.5) {
-    _stoolU.copy(_shiftDirW).normalize();      // 桌宽方向（= 原来拼桌那张的方向）
-    _stoolV.copy(_shiftFwdW).normalize();      // 桌深方向（远离玩家 / 朝柜台）
-  } else {
-    // 兜底：万一 applyShift 那段没跑（顺序变了），自己按 yaw 44.5° 重建一次
-    const Y = 44.5 * Math.PI / 180;
-    _stoolU.set(Math.sin(Y), 0, Math.cos(Y)).addScaledVector(UP, -_stoolU.dot(UP)).normalize().negate();
-    _stoolV.crossVectors(UP, _stoolU).negate().normalize();
+  /** 当前世界位置（面板读数 / 导出 / 座位锚点都用它） */
+  function pos(out = new THREE.Vector3()) {
+    const s = cfg();
+    return out.copy(base)
+      .addScaledVector(U, s.u || 0)
+      .addScaledVector(V, s.v || 0);
   }
-  return applyStool();
+
+  function apply() {
+    const r = rec;
+    if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) return null;
+    const s = cfg();
+    const p = pos();
+    r.mat.uniforms.uOrigin.value.copy(p);
+    if (Array.isArray(r.pr.at)) { r.pr.at[0] = p.x; r.pr.at[1] = p.y; r.pr.at[2] = p.z; }
+    // 圆凳转不转看不出来，但将来换方凳/高凳就要用；顺手也把 uBasis 刷成同一套约定
+    const { r: rr, f } = basisFromYaw(s.yaw || 0, UP);
+    r.mat.uniforms.uBasis.value.set(rr.x, -f.x, UP.x,
+                                    rr.y, -f.y, UP.y,
+                                    rr.z, -f.z, UP.z);
+    // 显隐（只有写了 on 的物件才管）：收起时 OBB 影子跟着消失，因为 proxy-shadow 也看 pts.visible。
+    // 注意 pr.visible=false 会让 layout.applyClarity() 跳过它（不再重算 visible），
+    // 所以重新打开时必须自己把 pts.visible 点回来 —— 下面这一行就是干这个的。
+    if (s.on !== undefined) {
+      const on = s.on !== false;
+      r.pr.visible = on;
+      r.pts.visible = on;
+    }
+    return p;
+  }
+
+  /** 认位 + 把 CONFIG[key] 的偏移应用上去（boot 里调一次；之后面板改值走 apply()） */
+  function init() {
+    const s = cfg();
+    const r0 = layout.getRec ? layout.getRec(s.id) : null;
+    if (!r0 || !r0.pr || !Array.isArray(r0.pr.at)) { rec = null; return null; }
+    rec = r0;
+    base.fromArray(r0.pr.at);
+    if (_shiftDirW.lengthSq() > 0.5) {
+      U.copy(_shiftDirW).normalize();
+      V.copy(_shiftFwdW).normalize();
+    } else {
+      // 兜底：万一 applyShift 那段没跑（顺序变了），自己按 yaw 44.5° 重建一次
+      const Y = 44.5 * Math.PI / 180;
+      U.set(Math.sin(Y), 0, Math.cos(Y)).addScaledVector(UP, -U.dot(UP)).normalize().negate();
+      V.crossVectors(UP, U).negate().normalize();
+    }
+    return apply();
+  }
+
+  /** 面板读数：位置 / 沿桌宽·桌深的偏移 / 离地高度 / 到眼睛的距离 */
+  function info() {
+    const s = cfg();
+    const p = pos();
+    const eye = postureEye({ fwd: 0, drop: 0 });
+    return {
+      ok: !!rec,
+      id: s.id,
+      at: p.toArray(),
+      u: s.u || 0, v: s.v || 0,           // 相对基准的偏移（就是滑条上的值）
+      h: p.dot(UP) - (RIG.ground ? RIG.ground.d : -1.1194034432406412),
+      dist: p.distanceTo(eye),
+      on: s.on !== false,
+    };
+  }
+
+  return { pos, apply, init, info, get rec() { return rec; } };
 }
 
-/** 面板读数：位置 / 沿桌宽·桌深的偏移 / 离地高度 / 到眼睛的距离 */
-function stoolInfo() {
-  const p = stoolPos();
-  const eye = postureEye({ fwd: 0, drop: 0 });
-  return {
-    ok: !!_stoolRec,
-    id: CONFIG.stool.id,
-    at: p.toArray(),
-    u: CONFIG.stool.u || 0, v: CONFIG.stool.v || 0,     // 相对基准的偏移（就是滑条上的值）
-    h: p.dot(UP) - (RIG.ground ? RIG.ground.d : -1.1194034432406412),
-    dist: p.distanceTo(eye),
-  };
-}
+// 孩子那张米色凳子（?tune=seat）
+const _seat = makePlacement('stool');
+// 粉色凳子（?tune=pink）—— 同一个工厂的第二个实例
+const _pink = makePlacement('pink');
 
-/** 把镜头对准凳子（瞄准凳面高度，不是地面）。
- *  boot 时调一次只是为了给个起点；真正好用的是面板上的 [对准凳子] 按钮 ——
+const stoolPos = (out) => _seat.pos(out);
+const applyStool = () => _seat.apply();
+const initStool = () => _seat.init();
+const stoolInfo = () => _seat.info();
+
+const pinkPos = (out) => _pink.pos(out);
+const applyPink = () => _pink.apply();
+const initPink = () => _pink.init();
+const pinkInfo = () => _pink.info();
+
+/** 把镜头对准某件物件（瞄"面"的高度，不是地面）。
+ *  boot 时调一次只是为了给个起点；真正好用的是面板上的 [对准…] 按钮 ——
  *  启动阶段入场/姿态还会覆盖一次 yaw/pitch，点按钮时那些已经结算完了，才真的钉得住。 */
-function aimAtStool() {
+function aimAtPoint(p) {
   if (!look || !look.set) return;
-  const p = stoolPos().addScaledVector(UP, 0.30);       // 凳面高度（+UP = 往上，Y 是向下的）
   const e = postureEye({ fwd: 0, drop: 0 });
-  const d = p.sub(e);
+  const d = p.clone().sub(e);
   const len = Math.max(1e-6, d.length());
   // ⚠ 俯仰必须按**世界 up** 投影算，不能直接用 d.y：世界是 Y 向下、而且 UP ≠ −Y（z 还有 −0.125），
   //   用原始 y 分量会把高差算大一圈（实测 -43°，正确的是 -26°，凳子直接顶到画面边上去）。
@@ -420,6 +454,11 @@ function aimAtStool() {
   look.set(Math.atan2(d.x - UP.x * up, d.z - UP.z * up),
            Math.asin(Math.max(-1, Math.min(1, up / len))));
 }
+
+/** 对准凳子（凳面高度） */
+function aimAtStool() { aimAtPoint(stoolPos().addScaledVector(UP, 0.30)); }
+/** 对准粉色凳子（0.45 m 高，瞄凳面） */
+function aimAtPink() { aimAtPoint(pinkPos().addScaledVector(UP, 0.40)); }
 
 // ---------------------------------------------------------------- 准星拾取（?pick=1 / ?tune=seat 下按 P）
 // 为什么需要它：scene.bin 是人眼重建的，同一块"黑粒子"没法靠"把凳子拖过去重叠"来定位 ——
@@ -934,6 +973,23 @@ async function boot() {
                   `U ${i.u.toFixed(2)} V ${i.v.toFixed(2)} h ${i.h.toFixed(3)} 距眼 ${i.dist.toFixed(2)} m`);
     } else {
       console.warn(`[stool] props.json 里没有 ${CONFIG.stool.id}，凳子摆位调参台会空转`);
+    }
+  }
+  // ---------------------------------------------------------- 粉色凳子（pink_stool）
+  // 和上面对称：同一个 makePlacement 工厂的第二个实例。
+  // ?tune=pink 可实时拖动，?pinkU/?pinkV/?pinkYaw 直接钉值出图，?pinkOn=0 收起。
+  {
+    if (QS.has('pinkU')) CONFIG.pink.u = +QS.get('pinkU') || 0;
+    if (QS.has('pinkV')) CONFIG.pink.v = +QS.get('pinkV') || 0;
+    if (QS.has('pinkYaw')) CONFIG.pink.yaw = +QS.get('pinkYaw') || 0;
+    if (QS.has('pinkOn')) CONFIG.pink.on = QS.get('pinkOn') !== '0';
+    const p = initPink();
+    if (p) {
+      const i = pinkInfo();
+      console.log(`[pink] ${i.id} at (${i.at.map((v) => v.toFixed(3)).join(', ')}) ` +
+                  `U ${i.u.toFixed(2)} V ${i.v.toFixed(2)} h ${i.h.toFixed(3)} 距眼 ${i.dist.toFixed(2)} m`);
+    } else {
+      console.warn(`[pink] props.json 里没有 ${CONFIG.pink.id}，粉色凳子调参台会空转`);
     }
   }
   // ---------------------------------------------------------- 幼童 NPC（child_01）
@@ -1536,6 +1592,27 @@ async function boot() {
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
+  // ?tune=pink：粉色凳子的摆位调参台（显示/收起 + 沿桌面两条轴 + 朝向）。
+  // schema 在 dev/pink-tune.js；改完 [复制 JSON]，里面的 pink.at 抄回 props.json 的 pink_stool。
+  if (QS.get('tune') === 'pink') {
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtPink();
+    const [{ openTuner }, P] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/pink-tune.js'),
+    ]);
+    window.__pinkTuner = openTuner(CONFIG, P.PINK_SCHEMA, {
+      title: 'PINK 粉色凳子',
+      status: P.makePinkStatus(pinkInfo),
+      onChange: () => { applyPink(); },
+      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
+      decorate: (out) => {
+        if (out.pink) out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
+      },
+      footerButtons: [
+        { label: '对准凳子', fn: () => aimAtPink() },
+        { label: '回到基准位', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; applyPink(); } },
+      ],
+    });
+  }
   // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。
   // ?tune=child 会自动带上它 —— 调朝向 / 光的时候本来就得同时看见动作状态。
   // 为什么不复用 ?hud=：`?hud=0` 已经用来隐藏画面上那层信息 HUD 了，同名两个含义会打架。
@@ -1684,7 +1761,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1822,6 +1899,21 @@ async function boot() {
         if (Number.isFinite(v)) CONFIG.stool.v = v;
         if (Number.isFinite(yaw)) CONFIG.stool.yaw = yaw;
         return applyStool() && stoolInfo();
+      },
+    },
+    // 粉色凳子的摆位（?tune=pink）：__act2.pink.set(u, v, yaw) / .show(false)
+    pink: {
+      get cfg() { return CONFIG.pink; },
+      info: () => pinkInfo(),
+      pos: () => pinkPos().toArray(),
+      aim: () => aimAtPink(),
+      get rec() { return _pink.rec; },
+      show: (on) => { CONFIG.pink.on = on !== false; return applyPink() && pinkInfo(); },
+      set: (u, v, yaw) => {
+        if (Number.isFinite(u)) CONFIG.pink.u = u;
+        if (Number.isFinite(v)) CONFIG.pink.v = v;
+        if (Number.isFinite(yaw)) CONFIG.pink.yaw = yaw;
+        return applyPink() && pinkInfo();
       },
     },
     get refl() { return reflection; },          // 地面湿反射调试：__act2.refl.setEnabled(false)
