@@ -8,7 +8,10 @@
   "props": [
     {
       "id": "T01",
-      "bin": "./data/T01_table_lit.bin",
+      "bin": "./data/T01_table_rt.bin",
+      "lit": "runtime",
+      "litAmb": [0.78, 0.78, 0.78],
+      "litDir": 0.55,
       "at": [
         0,
         0,

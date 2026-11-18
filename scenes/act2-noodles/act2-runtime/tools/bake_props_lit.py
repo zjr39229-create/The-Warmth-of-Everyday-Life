@@ -448,6 +448,43 @@ def write_bin(path, P, C, size):
     open(path, "wb").write(rec.tobytes())
 
 
+# ---- 运行时受光版（--lit）：20 字节/点 = 反照率 + 八面体法线 ----
+# 为什么在**这个**工具里加：绿桌的"绿"和桌面的污渍/褶皱都在这一条烘焙链上
+# （顶点色 × albedo-mul × 桌面纹理 × despeckle）。换成 bake_local_lit 重烘，
+# 反照率会走另一条口径，桌子会变颜色。所以 lit 版必须从同一个 Ct 出去。
+#
+# 和 16 字节版的区别：
+#   * rgb 写的是**反照率**（Ct），不是受光后的颜色 —— 运行时会乘 litShade()；
+#   * 多两个字节的八面体法线，用**和烘焙同一套** Ns（含桌面纹理的法线微扰），
+#     所以明暗形状与旧版一致，只是从"烘死"变成了"每帧算"；
+#   * 不乘碗的接触阴影 / under-AO：这两件现在由运行时阴影通道负责，烘进去会双重压暗。
+REC_LIT = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1"),
+                    ("nrm", "u1", 2), ("pad", "u1", 2)])
+
+
+def oct_encode(N):
+    n = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    p = n / np.maximum(np.abs(n).sum(1, keepdims=True), 1e-9)
+    neg = p[:, 2] < 0
+    ox = (1.0 - np.abs(p[:, 1])) * np.where(p[:, 0] >= 0, 1.0, -1.0)
+    oy = (1.0 - np.abs(p[:, 0])) * np.where(p[:, 1] >= 0, 1.0, -1.0)
+    ex = np.where(neg, ox, p[:, 0])
+    ey = np.where(neg, oy, p[:, 1])
+    return np.clip(np.rint((np.stack([ex, ey], 1) * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+
+
+def write_bin_lit(path, P, albedo, N, size):
+    t = (np.log(size) - LN_LO) / (LN_HI - LN_LO)
+    sb = np.clip(np.rint(t * 254) + 1, 1, 255).astype(np.uint8)
+    rec = np.empty(len(P), dtype=REC_LIT)
+    rec["xyz"] = P.astype(np.float32)
+    rec["rgb"] = (np.clip(albedo, 0, 1) * 255).astype(np.uint8)
+    rec["s"] = sb
+    rec["nrm"] = oct_encode(N)
+    rec["pad"] = 0
+    open(path, "wb").write(rec.tobytes())
+
+
 def top_gradient_map(paths, out_png, nx=160, ny=90):
     """顶面颜色梯度图：两版（改前/改后）并排，颜色即烘焙后的桌面颜色。"""
     from PIL import Image, ImageDraw
@@ -519,6 +556,10 @@ def main():
     ap.add_argument("--seed", type=int, default=39229)
     ap.add_argument("--oversample", type=float, default=2.5)
     ap.add_argument("--no-shade", action="store_true")
+    ap.add_argument("--lit", action="store_true",
+                    help="输出 20 字节/点（反照率 + 八面体法线），给运行时受光用。"
+                         "反照率与 16 字节版同一个 Ct（顶点色 × albedo-mul × 桌面纹理），"
+                         "所以换过去颜色不会变；碗的接触阴影/under-AO 不再烘进来（归阴影通道）")
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
 
@@ -592,6 +633,11 @@ def main():
 
     def bake(Cin, out_path, texture=True):
         Ct = Cin * (tex if (texture and len(tex)) else 1.0)
+        if a.lit:
+            # 运行时受光版：只写反照率 + 法线（含纹理微扰），受光留给着色器。
+            # 不乘 shadow / ao —— 那是阴影通道的活，烘进来会双重压暗。
+            write_bin_lit(out_path, P, np.clip(Ct, 0, 1), shaded_normal(a, N), a.spacing)
+            return np.clip(Ct, 0, 1)
         if a.no_shade:
             out = np.clip(Ct, 0, 1)
         else:
