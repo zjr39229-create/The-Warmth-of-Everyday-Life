@@ -35,7 +35,7 @@ export const SHADOW_SCHEMA = {
       ],
     },
     {
-      name: '贴地接触暗区',
+      name: '贴地接触暗区（人）',
       items: [
         { type: 'note',
           text: '近垂直的灯照出来，影子本来缩在脚底；平视时整块躲在腿后面，等于没有。\n这一层不看光线方向，只回答"人和地接触了没有"。' },
@@ -43,7 +43,19 @@ export const SHADOW_SCHEMA = {
         { path: 'shadow.pool.radius', label: '半径', min: 0.1, max: 1.6, step: 0.02, fmt: 2, unit: 'm',
           hint: '水平半径；太小会缩进鞋底看不见，太大会像地上贴了个圆' },
         { path: 'shadow.pool.height', label: '作用高度', min: 0.05, max: 1.2, step: 0.02, fmt: 2, unit: 'm',
-          hint: '只压这个高度以下的点（桌面上方的东西不会被拖黑）' },
+          hint: '只压落脚平面之上这么高的点（桌面上方的东西不会被拖黑）' },
+      ],
+    },
+    {
+      name: '静物接触影（凳 / 桌 / 碗 / 碟 …）',
+      items: [
+        { type: 'note',
+          text: '每件静物按自己的 bbox 生成一条暗斑，落在它自己的落脚平面上 ——\n所以"碗放在桌上"和"人站在街上"是同一段代码。新物件不用改代码。' },
+        { path: 'shadow.props.on', label: '启用', type: 'check' },
+        { path: 'shadow.props.scale', label: '半径倍率', min: 0.4, max: 2.0, step: 0.02, fmt: 2,
+          hint: '半径 = 水平半宽 × 它。小于 1 = 只压最贴着的那一圈' },
+        { path: 'shadow.props.minRadius', label: '最小半径', min: 0.01, max: 0.3, step: 0.005, fmt: 3, unit: 'm' },
+        { path: 'shadow.props.maxRadius', label: '最大半径', min: 0.2, max: 2.0, step: 0.05, fmt: 2, unit: 'm' },
       ],
     },
     {
@@ -65,7 +77,7 @@ export function makeShadowStatus(proxy) {
     const skip = (cfg.skip || []).join(', ') || '（无）';
     const circles = s.circles.map((c) => `r${c.r}×${c.k}`).join('  ') || '—';
     return [
-      `NPC <b>${s.npc}</b> 具　胶囊 <b>${s.caps}</b> / 每具 ${(cfg.bones || []).length} 个`,
+      `NPC <b>${s.npc}</b> 具 / 胶囊 <b>${s.caps}</b>　接触暗斑 <b>${s.pools}</b> 条`,
       `包围球 ${circles}`,
       `${proxy.enabled ? '启用' : '⚠ 已关'}　strength ${s.strength.toFixed(2)}　minDelta ${s.minDelta.toFixed(3)}`,
       `贴地暗区 ${s.pool[0] ? '开' : '关'}　r ${s.pool[1]} m　h ${s.pool[2]} m`,

@@ -71,6 +71,9 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
 export const MAX_SH_NPC = 4;                      // 同时投影的 NPC 上限（安全阀，不是挑选）
 export const MAX_SHADOW = 40;                     // 胶囊总数上限
 export const SHADOW_STRIDE = MAX_SHADOW / MAX_SH_NPC;   // 每具占几个槽（=10，>= bones.length）
+// 接触暗斑的投射物上限（人 + 所有落地/桌面物件）。一个物件 = 一条池记录（中心+半径+落脚平面），
+// 所以这个数可以给得比胶囊那边宽裕：新加一件静物只占 1 条，不用改代码。
+export const MAX_SH_POOL = 16;
 
 export const SHADOW_U = {
   uShN: { value: 0 },                                            // 有效胶囊数（总数）
@@ -80,6 +83,10 @@ export const SHADOW_U = {
   uShNpcC: { value: new Float32Array(MAX_SH_NPC * 4) },
   uShNpcK: { value: new Float32Array(MAX_SH_NPC) },              // 这具实际有几个胶囊
   uShNpcN: { value: 0 },                                         // 有效 NPC 数
+  // 接触暗斑：xyz = 落脚点（水平中心）, w = 半径；B = 这个物件自己的落脚平面高度
+  uShPoolC: { value: new Float32Array(MAX_SH_POOL * 4) },
+  uShPoolB: { value: new Float32Array(MAX_SH_POOL) },
+  uShPoolN: { value: 0 },
   uShDir: { value: new THREE.Vector3(0.351, -0.921, 0.170) },    // 指向光源（= −sign.dir）
   // ⚠ 世界 up，**不是**相机 up。顶点里的 uUp 会跟着俯仰一起歪，
   //   用它算"水平距离"会在抬头/低头时把早退球压扁（低头的吃面视角正好中招）。
@@ -89,9 +96,9 @@ export const SHADOW_U = {
   uShRayLen: { value: 2.0 },
   uShStrength: { value: 0.75 },                                   // 相对压暗上限（亮处按比例）
   uShMinDelta: { value: 0.04 },                                  // 绝对最小亮度差（暗处补到这儿）
-  uShPoolOn: { value: 1 },                                       // 贴地接触暗区开关
-  uShPoolR: { value: 0.16 },                                     // 暗区半径（米，水平）
-  uShPoolH: { value: 0.19 },                                     // 只影响这么高以下的点（米）
+  uShPoolOn: { value: 1 },                                       // 接触暗斑开关（整组）
+  uShPoolR: { value: 0.16 },                                     // NPC 的暗斑半径（米，水平）
+  uShPoolH: { value: 0.19 },                                     // 落脚平面之上多高还算"贴着它"（米）
   uShDebug: { value: 0 },                                        // 1 = 把遮挡率画成品红
 };
 
@@ -162,12 +169,15 @@ ${LIT_GLSL}
 // 代理阴影：uShOn 只有"接收阴影"的材质（场景/道具）打开；NPC 自己不吃（自阴影是另一件事）。
 #define MAX_SH ${MAX_SHADOW}
 #define MAX_SH_N ${MAX_SH_NPC}
+#define MAX_POOL ${MAX_SH_POOL}
 #define SH_STRIDE ${SHADOW_STRIDE}
-uniform int uShN, uShNpcN;
+uniform int uShN, uShNpcN, uShPoolN;
 uniform vec4 uShA[MAX_SH];
 uniform vec4 uShB[MAX_SH];
 uniform vec4 uShNpcC[MAX_SH_N];      // xyz = 这具的包围球心, w = 半径
 uniform float uShNpcK[MAX_SH_N];     // 这具实际有几个胶囊
+uniform vec4 uShPoolC[MAX_POOL];     // xyz = 落脚点（水平中心）, w = 半径
+uniform float uShPoolB[MAX_POOL];    // 这个物件自己的落脚平面高度（沿 UP）
 uniform vec3 uShDir, uShUp;
 uniform float uShSoft, uShRayLen, uShStrength, uShOn;
 uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
@@ -275,20 +285,37 @@ void main(){
   // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
   if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
 
-  // 代理阴影：三件事叠成一个 shOcc（0..1）。
-  //   ① 胶囊投影：点是否在某根骨头沿光线方向的背后（跟着姿势走，人走路/抬手就变）；
-  //   ② 贴地接触暗区：贴近地面、又在身体柱子的水平范围内就压暗。近垂直的灯照出来，
-  //      影子本来缩在脚底，平视时整块躲在腿后面 —— 等于没有。这一层不看光线方向，
-  //      只回答"人和地接触了没有"，所以从任何机位都读得出来；
-  //   ③ 自适应对比度：见下面的注释。
+  // 代理阴影：所有遮挡叠成一个 shOcc（0..1）。
+  //   ① 接触暗斑（uShPool*）：**每个投射物一条记录** —— 中心、半径、以及它自己的落脚平面。
+  //      近垂直的灯照出来，影子本来就缩在物件底下，平视时整块躲在物件后面等于没有；
+  //      这一层不看光线方向，只回答"谁和谁接触了"，所以人站街上、碗放桌上都是同一段代码。
+  //   ② 胶囊投影（uShNpc*）：NPC 的骨头串沿光线方向投的影（跟着姿势走）。
+  //   ③ 自适应对比度：见下面的注释（放在所有加法项之后）。
   //
-  // 遍历顺序是"先 NPC 再骨头"：每一具先用自己的包围球做早退，不靠近的点连内层循环都不进。
-  // 所以"每个 NPC 都给影子"的代价 ≈ 每点 4 次点积（而不是 40 次胶囊求交）。
+  // 遍历顺序"先物件再骨头"：每条记录先用半径做早退，不靠近的点连内层循环都不进。
   float shOcc = 0.0;
-  if (uShOn > 0.5 && uShN > 0) {
+  if (uShOn > 0.5) {
     float gH = dot(p, uShUp) + uShGroundC;     // 离地高度（米）
-    float poolGate = (uShPoolOn > 0.5 && gH < uShPoolH)
-      ? 1.0 - smoothstep(uShPoolH * 0.55, uShPoolH, gH) : 0.0;
+    // ① 接触暗斑：**相对各自的落脚平面**，不是相对地面。
+    //    这一条让"桌面上的碗"自动成立：它的平面在 0.75 m，桌面上 h−0.75≈0 的点就吃它。
+    if (uShPoolOn > 0.5 && uShPoolN > 0) {
+      for (int k = 0; k < MAX_POOL; k++) {
+        if (k >= uShPoolN) break;
+        float rel = gH - uShPoolB[k];                 // 离这个物件落脚平面多高
+        // 允许负一点点：物件和承接面常常互相咬进去几毫米（碗陷进桌面、桌腿插进地），
+        // 卡死在 0 会让承接面整片掉出去，暗斑直接消失。
+        if (rel < -0.03 || rel >= uShPoolH) continue;
+        float relc = max(rel, 0.0);
+        vec4 pc = uShPoolC[k];
+        vec3 dh = p - pc.xyz;
+        dh -= uShUp * dot(dh, uShUp);                  // 只留水平分量
+        float d2h = dot(dh, dh);
+        if (d2h >= pc.w * pc.w) continue;
+        float gate = 1.0 - smoothstep(uShPoolH * 0.55, uShPoolH, relc);
+        shOcc = max(shOcc, gate * (1.0 - smoothstep(pc.w * 0.35, pc.w, sqrt(d2h))));
+      }
+    }
+    // ② 胶囊投影（只有 NPC）
     for (int k = 0; k < MAX_SH_N; k++) {
       if (k >= uShNpcN) break;
       vec4 circ = uShNpcC[k];
@@ -307,10 +334,6 @@ void main(){
         if (t < 0.0 && t > -uShRayLen) {
           float dp = length(w - uShDir * t);
           shOcc = max(shOcc, 1.0 - smoothstep(uShA[i].w * 0.85, uShA[i].w + uShSoft, dp));
-        }
-        if (poolGate > 0.0) {
-          vec3 wh = w - uShUp * dot(w, uShUp);
-          shOcc = max(shOcc, poolGate * (1.0 - smoothstep(uShPoolR * 0.35, uShPoolR, length(wh))));
         }
       }
     }

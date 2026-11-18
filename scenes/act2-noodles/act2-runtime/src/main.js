@@ -11,7 +11,6 @@ import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial } from './gfx/materials.js';
 import { Layout, basisFromYaw } from './scene/layout.js';
 import { ProxyShadow } from './scene/proxy-shadow.js';
-import { applyGroundShadows } from './gfx/groundshadow.js';
 import { GroundReflection } from './gfx/reflection.js';
 import { BinNoodles } from './scene/noodles.js';
 import { Interactables } from './scene/interact.js';
@@ -414,8 +413,13 @@ async function boot() {
   proxyShadow = new ProxyShadow(CONFIG.shadow);
   if (QS.get('pshadow') === '0') proxyShadow.setEnabled(false);
   if (QS.get('pshadow') === '2') proxyShadow.setDebug(true);
-  // P2：地面接触阴影（加载时一次性；?shadow=0 = 完全不改点色，用于干净 A/B）
-  applyGroundShadows(layout);
+  // P2 地面接触阴影（老版本：加载时把静物 OBB 投进 scene 点色）**已退役**。
+  // 退役原因有两条：
+  //   ① 它烘的是"点色"，而地面光池是运行时 `c += 暖光`，加法在压暗之后 ——
+  //      影子每帧都被重新填满（凳子/桌子脚下一条影都看不见，用户就是这个反馈）；
+  //   ② 烘死之后不跟 mood：吃面段提亮，影子的绝对量不动，相对占比掉没。
+  // 现在静物的接触影走 ProxyShadow 的"接触暗斑"通道（每帧、在加法之后压暗），
+  // 老的 groundshadow.js 已删除，别再把两条路同时打开（会双重压暗）。
   // P3：地面湿反射 —— 运行时 envmap 查表（顶点里算，没有新 pass）。
   //   ?refl=0 关　?refl=2 诊断视图（反射贡献画成品红）　?tune=refl 调参
   reflection = new GroundReflection(CONFIG.refl);
