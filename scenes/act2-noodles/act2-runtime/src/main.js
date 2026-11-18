@@ -178,7 +178,7 @@ const STEAM_POS = V3(CONFIG.refs.steam);
 
 // ---- 桌上一组东西的整体平移（桌子本身不动，见 boot）
 // 四件小物件 + 人眼位一起走同一个位移向量，所以它们彼此的相对关系、以及跟人的相对关系都不变。
-const SHIFT_IDS = ['B01', 'TISSUE', 'PHN', 'PWR'];
+const SHIFT_IDS = ['B01', 'SAUCER', 'TISSUE', 'PHN', 'PWR'];
 const _shiftDirW = new THREE.Vector3();      // 桌宽方向
 const _shiftFwdW = new THREE.Vector3();      // 桌深方向
 const _shiftBase = new Map();                // id → 物件的基准 uOrigin
@@ -191,14 +191,16 @@ function applyTableShift(along, across) {
     .addScaledVector(_shiftDirW, along)
     .addScaledVector(_shiftFwdW, across);
   for (const id of SHIFT_IDS) {
-    const r = layout.get ? layout.get(id) : null;
+    // ⚠ 是 getRec 不是 get：get() 返回 THREE.Points（没有 .mat），
+    // 用它的话这里会静默跳过 —— 表现就是"滑条只动了视角、静物不动"（2026-11-18 用户抓到）。
+    const r = layout.getRec ? layout.getRec(id) : null;
     const b = _shiftBase.get(id);
     if (r && b && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
       r.mat.uniforms.uOrigin.value.copy(b).add(d);
     }
   }
   BOWL_POS.copy(_shiftBowlBase).add(d);
-  if (noodles && noodles.bowl) noodles.bowl.copy(BOWL_POS);   // 面条/汤跟着碗走
+  if (noodles && noodles.setBowl) noodles.setBowl(BOWL_POS);   // 面/汤/料跟着碗走
   setEyeShift(d);
   return d;
 }
@@ -448,7 +450,7 @@ async function boot() {
     _shiftDirW.copy(fwdT).negate();                       // 桌宽方向（= 原来拼桌那张的方向）
     _shiftFwdW.crossVectors(UP, _shiftDirW).negate();     // 桌深方向
     for (const id of SHIFT_IDS) {
-      const r = layout.get ? layout.get(id) : null;
+      const r = layout.getRec ? layout.getRec(id) : null;
       if (r && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
         _shiftBase.set(id, r.mat.uniforms.uOrigin.value.clone());
       }

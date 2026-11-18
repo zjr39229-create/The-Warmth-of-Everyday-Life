@@ -24,14 +24,38 @@ export const SHADOW_SCHEMA = {
       ],
     },
     {
-      name: '压暗量（自适应对比度）',
+      name: '压暗量（人和静物共用）',
       items: [
         { type: 'note',
-          text: '影子看不看得出来，取决于它和周围的绝对亮度差，不是压暗比例。\n亮处（吃面提亮变暖时）按 strength 压就够了；暗处按比例压完只剩几个色阶，\n于是补到 minDelta 为止 —— 两边都不会过火。' },
+          text: '人和静物走的是**同一条**压暗公式，所以两者的深浅天然一致、会自然融在一起。\n往下三个滑条同时作用于人和静物 —— 想让影子整体更实就压低"最小亮度差".' },
         { path: 'shadow.strength', label: '相对压暗上限', min: 0, max: 1, step: 0.01, fmt: 2,
           hint: '1 = 亮处也能压到全黑；0.85 ≈ 保留 15%' },
         { path: 'shadow.minDelta', label: '最小亮度差', min: 0, max: 0.25, step: 0.002, fmt: 3,
-          hint: '线性亮度差。0.035 ≈ 中灰上十几级色阶；调到 0 就退回"纯比例压暗"' },
+          hint: '线性亮度差。0.04 ≈ 中灰上十几级色阶；调到 0 就退回"纯比例压暗"' },
+        { path: 'shadow.soft', label: '边缘软硬', min: 0.02, max: 0.5, step: 0.005, fmt: 3, unit: 'm',
+          hint: '胶囊（人）影子的边缘宽度，静物的边缘另见下面"边缘渐变"' },
+      ],
+    },
+    {
+      name: '人的影子（胶囊）',
+      items: [
+        { path: 'shadow.maxNpc', label: '投影人数上限', min: 0, max: 4, step: 1, fmt: 0,
+          hint: '安全阀，不是挑选：只要 NPC 存在就一定有影子；这个只决定着色器最多装几具（0 = 关）' },
+        { path: 'shadow.rayLen', label: '沿光回溯', min: 0.5, max: 4, step: 0.05, fmt: 2, unit: 'm',
+          hint: '点在这条光线的多远之内还算被这串骨头挡住' },
+      ],
+    },
+    {
+      name: '静物的影子（体积投影）',
+      items: [
+        { type: 'note',
+          text: '每个静物是一个 OBB：影子 = 盒子的体积沿光线投到承接面上，\n所以纸巾盒和椅子是不同大小、不同形状的两个影，不是两圈圆。' },
+        { path: 'shadow.props.on', label: '启用', type: 'check',
+          hint: '关掉 = 静物完全不投影（人和场景影不受影响），用来干净 A/B' },
+        { path: 'shadow.obb.soft', label: '边缘渐变', min: 0.01, max: 0.6, step: 0.005, fmt: 3, unit: 'm',
+          hint: '贴边最深、往外越来越浅（人影的软边就是这个观感）' },
+        { path: 'shadow.obb.inflate', label: '影子大小', min: -0.15, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
+          hint: '盒子往外胀 / 往里收，直接改影子轮廓大小；负值收一圈' },
       ],
     },
     {
@@ -57,12 +81,6 @@ export const SHADOW_SCHEMA = {
           hint: '贴边最深、往外越来越浅。越大越像"散开"，越小越像"剪影"' },
         { path: 'shadow.obb.inflate', label: '影子大小', min: -0.15, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
           hint: '盒子往外胀 / 往里收，直接改影子轮廓大小；负值收一圈' },
-      ],
-    },
-    {
-      name: '边缘',
-      items: [
-        { path: 'shadow.soft', label: '软边', min: 0.02, max: 0.5, step: 0.01, fmt: 2, unit: 'm' },
       ],
     },
   ],

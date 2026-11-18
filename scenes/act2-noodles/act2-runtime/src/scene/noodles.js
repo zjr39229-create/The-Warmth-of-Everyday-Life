@@ -173,6 +173,19 @@ export class BinNoodles {
 
   setState(i) { this.state = Math.max(0, Math.min(this.groups.length - 1, i)); }
 
+  /** 整体平移：碗位变了，面/汤/料的原点全部跟着走。
+   *  uOrigin 只在创建时写过一次（第 158 行），所以"只改 this.bowl"是无效的 ——
+   *  桌上一组东西整体平移时必须走这里（2026-11-18 踩过：碗走了、面留在原地）。 */
+  setBowl(p) {
+    this.bowl.copy(p);
+    for (const g of this.groups || []) {
+      for (const pp of g.pts) {
+        const u = pp.material && pp.material.uniforms;
+        if (u && u.uOrigin) u.uOrigin.value.copy(this.bowl);
+      }
+    }
+  }
+
   update(dt) {
     let changed = false;
     for (let i = 0; i < this.groups.length; i++) {
