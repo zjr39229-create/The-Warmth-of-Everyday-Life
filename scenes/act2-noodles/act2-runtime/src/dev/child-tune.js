@@ -13,6 +13,18 @@ import { CONFIG } from '../core/config.js';
 export const CHILD_SCHEMA = {
   groups: [
     {
+      name: '动作（只读）',
+      items: [
+        { type: 'note',
+          text: '孩子头顶的浮动标识 = 他**现在在演什么**：大字是状态（发呆 / 吃手指 / 四处张望），\n' +
+                '下面是这一段走了多久、手挪了多少（模型 cm / **屏幕 px**）、头转了多少度。\n' +
+                '· 状态在变、驱动 lift 在 0↔1 走 ⇒ 这一段确实在演；\n' +
+                '· 此时「手」只有 1~2 cm、屏幕上几个像素 ⇒ **幅度太小看不见**，不是没做；\n' +
+                '· 状态一直停在「发呆」⇒ 才是真没排到。\n' +
+                '底部按钮可强制停在某一种直接对比（[恢复轮播] 退出）；?mhud=child = 只看标识不带面板。' },
+      ],
+    },
+    {
       name: '朝向',
       items: [
         { path: 'child.yaw', label: '正面朝向', min: -180, max: 180, step: 0.5, fmt: 1, unit: '°',
@@ -61,10 +73,13 @@ export const CHILD_SCHEMA = {
   ],
 };
 
-/** 每帧读数：朝向 / 距离 / 三个面的亮度 / 两个比。
+/** 每帧读数：朝向 / 距离 / 三个面的亮度 / 两个比 / 当前在演哪一段。
  *  为什么给两个比：这个位置的光几乎全从头顶来，所以「顶亮」是必然的，
- *  真正要看的是**脸相对侧面**暗到什么程度 —— 那才决定观众能不能看清他的表情。 */
-export function makeChildStatus(probe, extra) {
+ *  真正要看的是**脸相对侧面**暗到什么程度 —— 那才决定观众能不能看清他的表情。
+ *  @param {() => object} probe   litShade 的 CPU 复算
+ *  @param {() => object} extra   距离 / 落座检查
+ *  @param {() => object} [motion] 动作 HUD 的快照（dev/motion-hud.js）；给了就多打一行"现在在演什么" */
+export function makeChildStatus(probe, extra, motion) {
   return () => {
     const s = probe();
     if (!s) return '⚠ 场景里找不到 child_01（props.json 里没有，或还没加载完）';
@@ -76,11 +91,26 @@ export function makeChildStatus(probe, extra) {
     const seatLine = seat
       ? `屁股↔凳心 ${seat.horiz.toFixed(3)} m　高 ${seat.height.toFixed(3)}（座面 ${seat.seatTop}）`
       : '';
+    const m = motion && motion();
+    // 动作那一行：驱动值 + 实测位移。两列并排看才知道是"没演"还是"演了太小"。
+    // 角度都过一遍 sgn()：(-0.1).toFixed(0) 是 "-0"，看着像坏了。
+    const sgn = (v, d) => {
+      const x = Math.abs(v) < 0.5 * Math.pow(10, -d) ? 0 : v;
+      return (x > 0 ? '+' : '') + x.toFixed(d);
+    };
+    const actLine = m && m.ok
+      ? `动作 <b>${m.label}</b>${m.seqOn ? ` 段 ${m.segIndex + 1}/${m.segCount}` : '（单变体）'}`
+        + `　手 ${m.handCm.toFixed(1)} cm / ${m.handPx.toFixed(0)} px`
+        + `　头 ${sgn(m.headNow, 0)}°`
+      : '';
     return [
       `朝向 <b>${CONFIG.child.yaw.toFixed(1)}°</b>` + (e ? `　距眼 ${e.dist.toFixed(2)} m` : ''),
       seatLine,
       `亮度 正 ${s.front}　顶 ${s.top}　侧 ${s.side}`,
-      `脸/侧 <b>${s.faceSide.toFixed(2)}</b>（${face}）　脸/顶 ${s.faceTop.toFixed(2)}`,
+      // 这两个比是拿**面朝法线**算的，不是镜头看到的那一面 —— 转得越背对镜头，脸/侧越好看。
+      // 所以它们只说明"光落在脸上多少"，不能当成"观众看得见多少"。
+      `脸/侧 <b>${s.faceSide.toFixed(2)}</b>（${face}·按面朝法线算）　脸/顶 ${s.faceTop.toFixed(2)}`,
+      actLine,
     ].filter(Boolean).join('\n');
   };
 }

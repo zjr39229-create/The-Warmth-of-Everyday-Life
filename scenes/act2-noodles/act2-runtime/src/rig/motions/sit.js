@@ -336,6 +336,49 @@ export class SitMotion {
     return out;
   }
 
+  /** 这一帧的动作状态 —— 给调试台 / HUD 读，**纯读，不改任何姿势**。
+   *
+   *  为什么放在 motion 里而不是让 HUD 直接摸 _seg/_seq/_b：
+   *  那三个是私有字段，谁改了名 HUD 就会静默显示上一帧的旧值（比报错更难查）。
+   *  这里给一份快照，边界清楚；以后别的 motion（idle / walk）只要也实现 debugState()，
+   *  同一个 HUD 就能直接盯上，不用改面板。 */
+  debugState() {
+    const seg = this._seq ? this._seg : null;
+    return {
+      variant: seg ? seg.variant : this.variant,
+      segIndex: seg ? seg.index : -1,      // 0 起；−1 = 没有段表（单变体）
+      segT: seg ? seg.t : 0,               // 段内时间（秒）
+      segDur: seg ? this._seq[seg.index].sec : 0,
+      cycleDur: this._seqTotal,
+      segCount: this._seq ? this._seq.length : 0,
+      segments: this._seq ? this._seq.map((s) => ({ variant: s.variant, sec: s.sec })) : null,
+      blend: this._blend,
+      seqOn: !!this._seq,
+      // 驱动值：这一帧的节奏曲线。lift=1 就是"该含住手指了"，与骨骼解算无关 ——
+      // 它动了而实测位移不动，问题就在 IK / 骨骼名，而不是"没排到这一段"。
+      beat: {
+        lift: this._b.lift, turn: this._b.turn, pitch: this._b.pitch,
+        roll: this._b.roll, twist: this._b.twist, bob: this._b.bob,
+      },
+      headIdx: this._headIdx,
+      handIdx: this._handIdx,
+    };
+  }
+
+  /** 调试：强制演某一种（HUD 上"直接看这一种"的按钮）。
+   *  forceVariant('finger') 停在吃手指；forceVariant(null) 恢复序列轮播。
+   *  只换"演哪个"，**不碰参数** —— params.sequence 原样留着，所以恢复时
+   *  _prepareSequence() 能按原表重建，不会把序列改丢。 */
+  forceVariant(name) {
+    this._seq = null;
+    this._seqTotal = 0;
+    this._segIndex = -1;
+    this._blend = 1;
+    if (name) this.variant = name;
+    else this._prepareSequence();
+    return name || '(sequence)';
+  }
+
   /** 嘴的位置：头骨 + 头局部坐标系里的「上前方一点」。
    *  Head 是叶子骨，没有子骨能指出嘴在哪，只能按 Neck→Head 的实测距离 d 折算。
    *  d 随体型走（成人 0.11 m、幼童 0.075 m），系数是拿两份点云量出来的：

@@ -1536,6 +1536,22 @@ async function boot() {
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
+  // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。
+  // ?tune=child 会自动带上它 —— 调朝向 / 光的时候本来就得同时看见动作状态。
+  // 为什么不复用 ?hud=：`?hud=0` 已经用来隐藏画面上那层信息 HUD 了，同名两个含义会打架。
+  let childHud = null;
+  if (QS.get('mhud') === 'child' || QS.get('tune') === 'child') {
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtChild();
+    const M = await import('./dev/motion-hud.js');
+    childHud = M.openMotionHud({
+      rec: childRec,
+      view,
+      // 变体中文名由坐姿 motion 定，HUD 不猜；这里只覆盖孩子身上真会演到的那三种
+      labels: { idle: '发呆', finger: '吃手指', gaze: '四处张望' },
+      avoidRight: QS.get('tune') === 'child' ? 330 : 0,
+    });
+    window.__childHud = childHud;
+  }
   // ?tune=child：幼童 NPC 的调参台（朝向 / 坐姿 / 光影对比 / 影子倍率）。
   // schema 在 dev/child-tune.js；改完 [复制 JSON]，把 yawAbs 与光值抄回 props.json 的 child_01。
   if (QS.get('tune') === 'child') {
@@ -1549,13 +1565,14 @@ async function boot() {
         if (!r) return null;
         const e = postureEye({ fwd: 0, drop: 0 });
         return { dist: r.instance.origin.distanceTo(e), seat: childSeatCheck() };
-      }),
+      }, childHud ? () => childHud.state : null),
       onChange: () => { applyChild(); },
       decorate: (out) => {
         if (out.child) out.child.yawAbs = +CONFIG.child.yaw.toFixed(1);
       },
       footerButtons: [
         { label: '对准孩子', fn: () => aimAtChild() },
+        { label: '动作标识 开/关', fn: () => { if (childHud) childHud.toggle(); } },
         { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
       ],
     });
