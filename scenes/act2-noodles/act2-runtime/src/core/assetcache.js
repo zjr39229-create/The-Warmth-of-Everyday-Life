@@ -81,8 +81,15 @@ async function openCache() {
   return _opening;
 }
 
-async function netFetch(url, mode) {
-  const res = await fetch(url, DISABLED ? { cache: 'no-store' } : (mode ? { cache: mode } : { cache: 'default' }));
+async function netFetch(url) {
+  // ⚠ 真正走网络时**必须 no-cache（强制重验证）**，不能用 'default'。
+  //   2026-11-18 踩过：Cache API 换版本 → 这里是 miss → fetch(..., 'default')
+  //   被浏览器的 **HTTP 缓存**直接满足，于是把旧 scene.bin 的字节写进了新版本的键里，
+  //   之后无论怎么刷新都是旧数据（HUD 场景点数一直停在改之前的数字）。
+  //   我们的静态服务器（python http.server）不发 Cache-Control / ETag，只发 Last-Modified，
+  //   浏览器完全可能用启发式新鲜度直接命中 —— 对"内容变了但路径没变"的 bin 是致命的。
+  //   no-cache 对 miss 不增加成本（本来就要下），对命中路径（Cache API）不经过这里。
+  const res = await fetch(url, DISABLED ? { cache: 'no-store' } : { cache: 'no-cache' });
   if (!res.ok) throw new Error(`${url} ${res.status}`);
   return res;
 }
@@ -143,7 +150,7 @@ export async function flushCache() {
  *  一律 no-cache 重验证：manifest 才 15 KB，但它决定缓存版本，
  *  万一被 HTTP 缓存住了旧版本，新烘的 bin 就会一直读不到。 */
 export async function fetchJSON(url) {
-  const res = await netFetch(url, 'no-cache');
+  const res = await netFetch(url);
   const buf = await res.arrayBuffer();
   const u8 = new Uint8Array(buf);
   const data = JSON.parse(new TextDecoder().decode(u8));
