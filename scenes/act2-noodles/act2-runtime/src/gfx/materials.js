@@ -64,25 +64,34 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
 //
 // 为什么不用阴影贴图：点云没有面，但也不需要有 —— 胶囊求交是解析的，
 // 而且它天然跟着骨骼走（人走路/抬手/坐下，影子自动变），不需要每帧重烘。
-export const MAX_SHADOW = 20;
+//
+// 布局：胶囊在 uniform 数组里**按 NPC 分段**，每具固定 SHADOW_STRIDE 个槽。
+// 这样着色器可以先拿这具自己的包围球做早退（`continue`），只对真正靠近的点进内层循环 ——
+// 于是"每个 NPC 都给影子"不需要付出"每点测 40 个胶囊"的代价。
+export const MAX_SH_NPC = 4;                      // 同时投影的 NPC 上限（安全阀，不是挑选）
+export const MAX_SHADOW = 40;                     // 胶囊总数上限
+export const SHADOW_STRIDE = MAX_SHADOW / MAX_SH_NPC;   // 每具占几个槽（=10，>= bones.length）
+
 export const SHADOW_U = {
-  uShN: { value: 0 },                                            // 有效胶囊数
+  uShN: { value: 0 },                                            // 有效胶囊数（总数）
   uShA: { value: new Float32Array(MAX_SHADOW * 4) },             // xyz = A 端, w = 半径
   uShB: { value: new Float32Array(MAX_SHADOW * 4) },             // xyz = B 端
-  uShC: { value: new THREE.Vector3() },                          // 全部胶囊的水平包围圆心
-  uShR: { value: 0 },                                            // 包围圆半径（早退用）
+  // 每具一个自己的包围球（早退用）：xyz = 球心, w = 半径
+  uShNpcC: { value: new Float32Array(MAX_SH_NPC * 4) },
+  uShNpcK: { value: new Float32Array(MAX_SH_NPC) },              // 这具实际有几个胶囊
+  uShNpcN: { value: 0 },                                         // 有效 NPC 数
   uShDir: { value: new THREE.Vector3(0.351, -0.921, 0.170) },    // 指向光源（= −sign.dir）
   // ⚠ 世界 up，**不是**相机 up。顶点里的 uUp 会跟着俯仰一起歪，
   //   用它算"水平距离"会在抬头/低头时把早退球压扁（低头的吃面视角正好中招）。
   uShUp: { value: new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]) },
   uShGroundC: { value: RIG.ground ? -RIG.ground.d : 1.1194034432406412 },  // h(p) = p·up + 这个值 = 离地高度
-  uShSoft: { value: 0.30 },
+  uShSoft: { value: 0.11 },
   uShRayLen: { value: 2.0 },
-  uShStrength: { value: 0.85 },                                  // 相对压暗上限（亮处按比例）
-  uShMinDelta: { value: 0.035 },                                 // 绝对最小亮度差（暗处补到这儿）
+  uShStrength: { value: 0.75 },                                   // 相对压暗上限（亮处按比例）
+  uShMinDelta: { value: 0.04 },                                  // 绝对最小亮度差（暗处补到这儿）
   uShPoolOn: { value: 1 },                                       // 贴地接触暗区开关
-  uShPoolR: { value: 0.62 },                                     // 暗区半径（米，水平）
-  uShPoolH: { value: 0.45 },                                     // 只影响这么高以下的点（米）
+  uShPoolR: { value: 0.16 },                                     // 暗区半径（米，水平）
+  uShPoolH: { value: 0.19 },                                     // 只影响这么高以下的点（米）
   uShDebug: { value: 0 },                                        // 1 = 把遮挡率画成品红
 };
 
@@ -132,11 +141,15 @@ uniform float uCutBelow;
 ${LIT_GLSL}
 // 代理阴影：uShOn 只有"接收阴影"的材质（场景/道具）打开；NPC 自己不吃（自阴影是另一件事）。
 #define MAX_SH ${MAX_SHADOW}
-uniform int uShN;
+#define MAX_SH_N ${MAX_SH_NPC}
+#define SH_STRIDE ${SHADOW_STRIDE}
+uniform int uShN, uShNpcN;
 uniform vec4 uShA[MAX_SH];
 uniform vec4 uShB[MAX_SH];
-uniform vec3 uShC, uShDir, uShUp;
-uniform float uShR, uShSoft, uShRayLen, uShStrength, uShOn;
+uniform vec4 uShNpcC[MAX_SH_N];      // xyz = 这具的包围球心, w = 半径
+uniform float uShNpcK[MAX_SH_N];     // 这具实际有几个胶囊
+uniform vec3 uShDir, uShUp;
+uniform float uShSoft, uShRayLen, uShStrength, uShOn;
 uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
 out vec4 vCol;
 out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
@@ -237,16 +250,24 @@ void main(){
   //      影子本来缩在脚底，平视时整块躲在腿后面 —— 等于没有。这一层不看光线方向，
   //      只回答"人和地接触了没有"，所以从任何机位都读得出来；
   //   ③ 自适应对比度：见下面的注释。
+  //
+  // 遍历顺序是"先 NPC 再骨头"：每一具先用自己的包围球做早退，不靠近的点连内层循环都不进。
+  // 所以"每个 NPC 都给影子"的代价 ≈ 每点 4 次点积（而不是 40 次胶囊求交）。
   float shOcc = 0.0;
   if (uShOn > 0.5 && uShN > 0) {
-    vec3 dh = p - uShC;
-    dh -= uShUp * dot(dh, uShUp);        // 只留水平分量（世界 up —— 相机 up 会跟着俯仰歪）
-    if (dot(dh, dh) < uShR * uShR) {
-      float gH = dot(p, uShUp) + uShGroundC;     // 离地高度（米）
-      float poolGate = (uShPoolOn > 0.5 && gH < uShPoolH)
-        ? 1.0 - smoothstep(uShPoolH * 0.55, uShPoolH, gH) : 0.0;
-      for (int i = 0; i < MAX_SH; i++) {
-        if (i >= uShN) break;
+    float gH = dot(p, uShUp) + uShGroundC;     // 离地高度（米）
+    float poolGate = (uShPoolOn > 0.5 && gH < uShPoolH)
+      ? 1.0 - smoothstep(uShPoolH * 0.55, uShPoolH, gH) : 0.0;
+    for (int k = 0; k < MAX_SH_N; k++) {
+      if (k >= uShNpcN) break;
+      vec4 circ = uShNpcC[k];
+      vec3 dh = p - circ.xyz;
+      dh -= uShUp * dot(dh, uShUp);          // 只留水平分量（世界 up —— 相机 up 会跟着俯仰歪）
+      if (dot(dh, dh) >= circ.w * circ.w) continue;
+      int cnt = int(uShNpcK[k] + 0.5);
+      for (int j = 0; j < SH_STRIDE; j++) {
+        if (j >= cnt) break;
+        int i = k * SH_STRIDE + j;
         vec3 A = uShA[i].xyz;
         vec3 ab = uShB[i].xyz - A;
         float tt = clamp(dot(p - A, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
@@ -261,10 +282,10 @@ void main(){
           shOcc = max(shOcc, poolGate * (1.0 - smoothstep(uShPoolR * 0.35, uShPoolR, length(wh))));
         }
       }
-      // ⚠ 这里**只算遮挡率，不改 c**。压暗必须放到所有"加法项"之后再做：
-      //   下面的地面光池是 c += 暖光，如果先乘阴影再相加，影子会被那层暖光重新填满 ——
-      //   地面上一条影子都看不见（2026-11-18 踩过，表现为"参数怎么加都看不出来"）。
     }
+    // ⚠ 这里**只算遮挡率，不改 c**。压暗必须放到所有"加法项"之后再做：
+    //   下面的地面光池是 c += 暖光，如果先乘阴影再相加，影子会被那层暖光重新填满 ——
+    //   地面上一条影子都看不见（2026-11-18 踩过，表现为"参数怎么加都看不出来"）。
   }
 
   // L2 地面光池：把灶台的暖光补到场景点云上（资产已经按 rig 烘过 practical，

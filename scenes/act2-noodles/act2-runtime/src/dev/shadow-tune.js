@@ -13,10 +13,12 @@ export const SHADOW_SCHEMA = {
     {
       name: '主开关',
       items: [
+        { type: 'note',
+          text: '只要 NPC 存在（可见 + 淡入完成）就一定有影子，不按镜头挑。\n要单独关掉某个物件，在 props.json 里给它写 "shadow": 0（老板就是这样关的）。' },
         { path: 'shadow.enabled', label: '启用', type: 'check',
           hint: '关掉等于 ?pshadow=0：完全不做阴影，用来干净 A/B' },
-        { path: 'shadow.maxNpc', label: '每帧投影人数', min: 0, max: 4, step: 1, fmt: 0,
-          hint: '按"在不在画面里 → 离眼睛远近"排序，只给前几个投；0 等于关' },
+        { path: 'shadow.maxNpc', label: '投影人数上限', min: 0, max: 4, step: 1, fmt: 0,
+          hint: '安全阀，不是挑选：只要 NPC 存在就一定有影子；这个只决定着色器最多装几具（0 = 关）' },
         { path: 'shadow.rayLen', label: '沿光回溯', min: 0.5, max: 4, step: 0.05, fmt: 2, unit: 'm',
           hint: '点在这条光线的多远之内还算被这串骨头挡住' },
       ],
@@ -53,18 +55,21 @@ export const SHADOW_SCHEMA = {
   ],
 };
 
-/** 每帧状态：直接把着色器里真实的胶囊数 / 包围圆报出来，
- *  免得"调了半天参数，其实根本没选中那个 NPC"。 */
+/** 每帧状态：直接把着色器里真实的 NPC 数 / 胶囊数 / 各自的包围球报出来，
+ *  免得"调了半天参数，其实那个 NPC 根本没进投影"。 */
 export function makeShadowStatus(proxy) {
   if (!proxy) return '（没有代理阴影实例）';
   return () => {
     const s = proxy.stats();
     const cfg = CONFIG.shadow;
+    const skip = (cfg.skip || []).join(', ') || '（无）';
+    const circles = s.circles.map((c) => `r${c.r}×${c.k}`).join('  ') || '—';
     return [
-      `胶囊 <b>${s.n}</b> / 每人 ${(cfg.bones || []).length} 个　包围圆 r=${s.r} m`,
-      `圆心 (${s.c.join(', ')})　${proxy.enabled ? '启用' : '⚠ 已关'}`,
-      `strength ${s.strength.toFixed(2)}　minDelta ${s.minDelta.toFixed(3)}`,
+      `NPC <b>${s.npc}</b> 具　胶囊 <b>${s.caps}</b> / 每具 ${(cfg.bones || []).length} 个`,
+      `包围球 ${circles}`,
+      `${proxy.enabled ? '启用' : '⚠ 已关'}　strength ${s.strength.toFixed(2)}　minDelta ${s.minDelta.toFixed(3)}`,
       `贴地暗区 ${s.pool[0] ? '开' : '关'}　r ${s.pool[1]} m　h ${s.pool[2]} m`,
+      `不投影：${skip}`,
     ].join('\n');
   };
 }
