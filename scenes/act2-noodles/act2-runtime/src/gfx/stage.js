@@ -167,6 +167,7 @@ export class Stage {
         const LP = channels.litProp;
         u.uLitGain.value = (pts.userData.litGain0 ?? 1) * (LP.gain ?? 1);
         u.uLDir.value = (pts.userData.litDir0 ?? 1) * (LP.dir ?? 1);
+        if (u.uLSheen) u.uLSheen.value = (pts.userData.litSheen0 ?? 0) * (LP.sheen ?? 1);
         if (pts.userData.litEnv0) u.uLEnv.value.copy(pts.userData.litEnv0).multiplyScalar(LP.env ?? 1);
       }
       // 地面湿反射：只有 scene 接（贴地判定在着色器里，按离地高度）

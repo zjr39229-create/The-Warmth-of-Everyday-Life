@@ -21,6 +21,8 @@ export const LIT_SCHEMA = {
           hint: '静物的主光源其实是"周围一片的反弹光"。偏暗先拉这个' },
         { path: 'litProp.dir', label: '方向项', min: 0, max: 2, step: 0.02, fmt: 2,
           hint: '管"顶部亮/侧面暗"的对比。调大出椒盐噪点，0.4~0.6 是安全区' },
+        { path: 'litProp.sheen', label: '环境镜面', min: 0, max: 3, step: 0.02, fmt: 2,
+          hint: '桌面那层"靠招牌一侧亮"来自这里（envmap 反射）。0 = 完全平色' },
       ],
     },
   ],
@@ -36,7 +38,7 @@ export function makeLitStatus(layout) {
     const L = CONFIG.litProp || {};
     return [
       `受光静物 <b>${n}</b> 件`,
-      `gain ${(L.gain ?? 1).toFixed(2)}　env ${(L.env ?? 1).toFixed(2)}　dir ${(L.dir ?? 1).toFixed(2)}`,
+      `gain ${(L.gain ?? 1).toFixed(2)}　env ${(L.env ?? 1).toFixed(2)}　dir ${(L.dir ?? 1).toFixed(2)}　sheen ${(L.sheen ?? 1).toFixed(2)}`,
     ].join('\n');
   };
 }

@@ -438,6 +438,7 @@ export class Layout {
         if (lit) {
           pts.userData.litGain0 = m.uniforms.uLitGain.value;
           pts.userData.litDir0 = m.uniforms.uLDir.value;
+          pts.userData.litSheen0 = m.uniforms.uLSheen ? m.uniforms.uLSheen.value : 0;
           pts.userData.litEnv0 = m.uniforms.uLEnv.value.clone();
         }
         this.stage.add(pts, pts.userData.role);
