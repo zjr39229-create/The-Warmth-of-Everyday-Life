@@ -92,10 +92,10 @@ export const CONFIG = {
   // 桌上一组小物件（碗/面/纸巾/手机/充电宝）的整体平移，沿桌子自己的两条轴分解：
   //   along  = 桌宽方向（拼桌那张的方向）　across = 桌深方向
   // ⚠ 桌子的长宽跟世界 xy 轴不平行（yaw 44.5°），绝不能用世界 x/z 直接加。
-  propShift: { along: 0.01, across: -0.255 },
+  propShift: { along: 0.02, across: -0.255 },
   // 人眼位的平移，**和物件解耦**（同一套两轴分解）。
   // 想让镜头"更正对着面"，就单独拖这一组，不要动 propShift。
-  eyeShift: { along: 0.01, across: -0.255 },
+  eyeShift: { along: 0.01, across: -0.29 },
   litProp: { gain: 1.0, env: 0.6, dir: 0.58, sheen: 0.36 },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），
