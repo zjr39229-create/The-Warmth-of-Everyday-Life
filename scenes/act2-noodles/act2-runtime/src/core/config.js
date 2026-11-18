@@ -84,6 +84,12 @@ export const CONFIG = {
   // dup=true 时再拼一张同样的在右边（0.61 m）。2026-11-18 用户要求去掉右边那张，
   // 只留左边两片，给身后的 NPC 让位 —— 想摆回来把 dup 改 true 即可。
   table: { dup: false, dupOffset: 0.61 },
+  // 桌上一组小物件 + 人眼位的**整体平移**（米），沿桌子自己的两条轴分解：
+  //   along  = 桌宽方向（也就是拼桌那张的方向）
+  //   across = 桌深方向
+  // ⚠ 桌子的长宽跟世界 xy 轴不是平行的（yaw 44.5°），所以绝不能用世界 x/z 直接加。
+  // 桌子本身不动 —— 只挪"碗/纸巾/手机/充电宝"和座位，四件东西彼此、以及跟眼位的相对关系不变。
+  tableShift: { along: 0.0, across: 0.0 },
   litProp: { gain: 1.0, env: 0.74, dir: 0.6, sheen: 0.36 },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），
@@ -333,9 +339,15 @@ export const UP = V3(RIG.up).normalize();
 export const EYE0 = V3(RIG.eye);
 export const F0 = V3(RIG.forward).normalize();
 
+// 人眼位置的**整体平移**：桌上一组小物件要跟着人一起挪时用（见 CONFIG.tableShift）。
+// 单独放一个可变向量而不是改 EYE0：EYE0 是烘焙 rim 的对齐基准，改了会连带影响别处。
+const EYE_SHIFT = new THREE.Vector3();
+export function setEyeShift(v) { EYE_SHIFT.copy(v); }
+export function getEyeShift() { return EYE_SHIFT; }
+
 // 姿态点：沿地面系抬升/前移，避免"Y 向下"的坑
 export function postureEye(p) {
-  return EYE0.clone().addScaledVector(F0, p.fwd).addScaledVector(UP, -p.drop);
+  return EYE0.clone().add(EYE_SHIFT).addScaledVector(F0, p.fwd).addScaledVector(UP, -p.drop);
 }
 
 // URL 覆盖：?fov=55 —— 只覆盖顶层简单值，够调试用

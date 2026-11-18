@@ -5,7 +5,7 @@
 //   加转场   → CONFIG.ending.steps 加一步，或 director.register 新 type
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
-import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides } from './core/config.js';
+import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial } from './gfx/materials.js';
@@ -175,6 +175,33 @@ function advancePhase(eventName) {
 
 const BOWL_POS = V3(CONFIG.refs.bowl || [3.064, 0.730, -0.362]);
 const STEAM_POS = V3(CONFIG.refs.steam);
+
+// ---- 桌上一组东西的整体平移（桌子本身不动，见 boot）
+// 四件小物件 + 人眼位一起走同一个位移向量，所以它们彼此的相对关系、以及跟人的相对关系都不变。
+const SHIFT_IDS = ['B01', 'TISSUE', 'PHN', 'PWR'];
+const _shiftDirW = new THREE.Vector3();      // 桌宽方向
+const _shiftFwdW = new THREE.Vector3();      // 桌深方向
+const _shiftBase = new Map();                // id → 物件的基准 uOrigin
+const _shiftBowlBase = new THREE.Vector3();  // 碗位基准（面条/交互锚点都挂在它上面）
+const _shiftCur = new THREE.Vector3();
+
+/** along = 沿桌宽，across = 沿桌深（米）。幂等：每次都从基准位置重算，不会越拖越偏。 */
+function applyTableShift(along, across) {
+  const d = _shiftCur.set(0, 0, 0)
+    .addScaledVector(_shiftDirW, along)
+    .addScaledVector(_shiftFwdW, across);
+  for (const id of SHIFT_IDS) {
+    const r = layout.get ? layout.get(id) : null;
+    const b = _shiftBase.get(id);
+    if (r && b && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
+      r.mat.uniforms.uOrigin.value.copy(b).add(d);
+    }
+  }
+  BOWL_POS.copy(_shiftBowlBase).add(d);
+  if (noodles && noodles.bowl) noodles.bowl.copy(BOWL_POS);   // 面条/汤跟着碗走
+  setEyeShift(d);
+  return d;
+}
 
 let noodles = null;
 let steamPts = null;
@@ -409,6 +436,28 @@ function startEat() {
 async function boot() {
   // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
   await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
+
+  // ---------------------------------------------------------- 桌上一组东西的整体平移
+  // 桌子本身不动；只挪「碗 / 纸巾 / 手机 / 充电宝」+ 人眼位，四件东西彼此、以及跟眼位
+  // 的相对关系保持不变。位移沿**桌子自己的两条轴**分解（yaw 44.5°，跟世界 xy 不平行）。
+  // 调参：?tune=shift（滑条实时生效），或 URL 覆盖 ?shiftAlong=/?shiftAcross=。
+  {
+    const YAW_T = 44.5 * Math.PI / 180;
+    const fwdT = new THREE.Vector3(Math.sin(YAW_T), 0, Math.cos(YAW_T));
+    fwdT.addScaledVector(UP, -fwdT.dot(UP)).normalize();
+    _shiftDirW.copy(fwdT).negate();                       // 桌宽方向（= 原来拼桌那张的方向）
+    _shiftFwdW.crossVectors(UP, _shiftDirW).negate();     // 桌深方向
+    for (const id of SHIFT_IDS) {
+      const r = layout.get ? layout.get(id) : null;
+      if (r && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
+        _shiftBase.set(id, r.mat.uniforms.uOrigin.value.clone());
+      }
+    }
+    _shiftBowlBase.copy(BOWL_POS);
+    const qa = QS.has('shiftAlong') ? +QS.get('shiftAlong') : CONFIG.tableShift.along;
+    const qc = QS.has('shiftAcross') ? +QS.get('shiftAcross') : CONFIG.tableShift.across;
+    applyTableShift(Number.isFinite(qa) ? qa : 0, Number.isFinite(qc) ? qc : 0);
+  }
   // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
   //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
   proxyShadow = new ProxyShadow(CONFIG.shadow);
@@ -925,6 +974,16 @@ async function boot() {
       status: N.makeNpcStatus(layout),
     });
   }
+  // ?tune=shift：桌上一组东西 + 眼位的整体平移（滑条实时生效）。
+  if (QS.get('tune') === 'shift') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/shift-tune.js'),
+    ]);
+    window.__shiftTuner = openTuner(CONFIG, S.SHIFT_SCHEMA, {
+      title: 'SHIFT 桌子这一组',
+      onChange: () => applyTableShift(CONFIG.tableShift.along || 0, CONFIG.tableShift.across || 0),
+    });
+  }
   // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
   // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
   if (QS.get('tune') === 'lit') {
@@ -971,7 +1030,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1085,6 +1144,8 @@ async function boot() {
     get look() { return look; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
     get refl() { return reflection; },          // 地面湿反射调试：__act2.refl.setEnabled(false)
+    // 桌子这一组的整体平移（?tune=shift 的滑条最终调的就是它）：__act2.shiftTable(0.2, 0)
+    shiftTable: (along = 0, across = 0) => applyTableShift(along, across),
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
     // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
     lookProbe: (dx = 500, fps = 60) => {
