@@ -761,6 +761,7 @@ function applyChild() {
     m.p.restThighUp = c.restThighUp;
     m.p.restThighFwd = c.restThighFwd;
     m.p.restThighSide = c.restThighSide;
+    m.p.elbowBend = c.elbowBend;   // 大臂↔小臂的夹角：IK 之后再折多少度
   }
 
   // 受光：NPC 的 shadowReceive=false，所以 stage 每帧**不会**覆盖这几个 uniform，
@@ -791,6 +792,31 @@ function childSeatCheck() {
     seatTop: +seatTop().toFixed(3),
     pelvis: world.toArray().map((v) => +v.toFixed(3)),
   };
+}
+
+/** 肘角读数（度）：肩→肘 与 肘→腕 两根骨之间的夹角。180° = 完全伸直。
+ *  为什么要读它：两骨 IK 的肘角**只能**由"肩到手的距离"决定，手放腿上时那个距离
+ *  正好卡在臂展边缘，于是手臂被解成一条直线 —— 光看手臂粗细看不出"是不是伸直了"，
+ *  有个数就能把 elbowBend 调到想要的角度。 */
+const _elA = new THREE.Vector3();
+const _elB = new THREE.Vector3();
+const _elC = new THREE.Vector3();
+const _elD = new THREE.Vector3();
+const _elE = new THREE.Vector3();
+function childElbow() {
+  const r = childRec();
+  if (!r) return null;
+  const sk = r.rig;
+  const out = {};
+  for (const side of ['L', 'R']) {
+    const ua = sk.bone(`UpperArm.${side}`), la = sk.bone(`LowerArm.${side}`), hd = sk.bone(`Hand.${side}`);
+    if (ua < 0 || la < 0 || hd < 0) { out[side] = null; continue; }
+    sk.pos(ua, _elA); sk.pos(la, _elB); sk.pos(hd, _elC);
+    const a = _elD.copy(_elA).sub(_elB).normalize();   // 肘 → 肩
+    const b = _elE.copy(_elC).sub(_elB).normalize();   // 肘 → 腕
+    out[side] = +(Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI).toFixed(1);
+  }
+  return out;
 }
 
 /** 光影读数：用材质里**当前**那组 uniform 手算三个朝向的亮度，给出明暗比。
@@ -1797,7 +1823,7 @@ async function boot() {
         const r = childRec();
         if (!r) return null;
         const e = postureEye({ fwd: 0, drop: 0 });
-        return { dist: r.instance.origin.distanceTo(e), seat: childSeatCheck() };
+        return { dist: r.instance.origin.distanceTo(e), seat: childSeatCheck(), elbow: childElbow() };
       }, childHud ? () => childHud.state : null),
       onChange: () => { applyChild(); },
       decorate: (out) => {

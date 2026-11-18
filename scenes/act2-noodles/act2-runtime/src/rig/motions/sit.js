@@ -54,6 +54,11 @@ export const SIT_DEFAULTS = {
   restThighUp: 0.045,  // 放大腿上时，腕比大腿中轴高多少米
   restThighFwd: 0.02,  // 再朝膝盖方向往前一点
   restThighSide: 0.02, // 再朝自己那一侧外扩一点（不放在大腿内侧挤着）
+  // 大臂↔小臂的夹角：在 IK 之后再折一个角（度，正 = 更弯）。
+  // 为什么需要它：两骨 IK 的肘角**完全由「肩到手」的距离决定**（余弦定理），
+  // 手放在大腿上时那个距离正好卡在臂展上限，于是手臂被解成一条直线，看着像根棍子。
+  // 想吃手那只手抬手时按 (1-lift) 淡出，否则一折就把指尖从嘴上拽走了。
+  elbowBend: 0,
   // ── 吃面节奏（variant='eat' 时生效）
   eatPeriod: 3.6,     // 一个循环多少秒（挑面 → 送到嘴边 → 嚼）
   eatLift: 0.26,      // 手从碗抬到嘴边的高度差
@@ -123,6 +128,8 @@ export class SitMotion {
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
     this._vD = new THREE.Vector3();
+    this._vH = new THREE.Vector3();
+    this._vN = new THREE.Vector3();
 
     // 换段插值状态（只有给了 sequence 才用得上；enter 里再归零一次）
     this._prevHead = { turn: 0, pitch: 0, roll: 0, twist: 0 };
@@ -426,6 +433,28 @@ export class SitMotion {
       .normalize();
   }
 
+  /** 在肘部**再折一个角**（度，正 = 更弯）：绕「肩→肘→手」三点决定的平面法线转小臂，
+   *  手沿圆弧跟着走（大臂不动）。
+   *  为什么需要这个旋钮：两骨 IK 的肘角完全由"肩到手的距离"决定（余弦定理），
+   *  手放腿上时那个距离正好卡在臂展边缘 ⇒ 手臂被解成一条直线。想在不动手的
+   *  前提下让胳膊弯一点，只能在 IK 之后再折一下。
+   *  轴取三点平面的法线（不是世界轴），换朝向、换手柄都不会歪。 */
+  _elbow(sk, side, deg) {
+    if (!deg) return;
+    const ua = sk.bone(`UpperArm.${side}`);
+    const la = sk.bone(`LowerArm.${side}`);
+    const hd = sk.bone(`Hand.${side}`);
+    if (ua < 0 || la < 0 || hd < 0) return;
+    const S = sk.pos(ua, this._vTmp);
+    const K = sk.pos(la, this._vTmp2);
+    const H = sk.pos(hd, this._vH);
+    // 法线 = (肘−肩) × (手−肘)。绕它正向转，小臂朝大臂靠 ⇒ 夹角变小 ⇒ 更弯。
+    this._vN.copy(K).sub(S).cross(this._vA.copy(H).sub(K));
+    if (this._vN.lengthSq() < 1e-12) return;   // 三点共线（完全伸直）时没有"平面"，跳过
+    this._vN.normalize();
+    sk.rotateWorld(`LowerArm.${side}`, this._vN, deg);
+  }
+
   /** 一只手"没事干"时的目标点。
    *  默认（restThigh=0）就是旧公式：胸腔 + 前/侧/上偏移，成人逐帧不变；
    *  restThigh>0 时往"大腿上"混 —— 锚点取骨盆↔同侧膝盖的中点，
@@ -663,7 +692,17 @@ export class SitMotion {
     else lt.copy(ltRaw);
     armOver = Math.max(armOver, solveArm(sk, 'L', lt, 0));
 
-    // ⑦ 手掌朝向（只有吃手指那只手要修正，但换段时都要插一帧）
+    // ⑦ 肘部再折一个角（默认 0 = 纯 IK）。吃手那只手抬手时按 (1-lift) 淡出 —— 不淡出的话
+    //    一折就把指尖从嘴上拽走（那只手的姿势是"指尖正好落在嘴上"解出来的）。
+    const eb = p.elbowBend;
+    if (eb) {
+      const wR = (hasHold && !fingerL) ? 1 - beat.lift : 1;
+      const wL = (hasHold && fingerL) ? 1 - beat.lift : 1;
+      this._elbow(sk, 'R', eb * wR);
+      this._elbow(sk, 'L', eb * wL);
+    }
+
+    // ⑧ 手掌朝向（只有吃手指那只手要修正，但换段时都要插一帧）
     const isFinger = variant === 'finger';
     this._aimHand(sk, this._fingerHand, isFinger, isFinger ? beat.lift : 0, k);
 

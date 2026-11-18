@@ -61,8 +61,14 @@ export const CHILD_SCHEMA = {
           hint: '手腕比大腿中轴高多少。太小手会插进腿里、太大手悬空；0.065 是"掌根刚好压在腿上"' },
         { path: 'child.restThighFwd', label: '　└ 前后', min: -0.08, max: 0.10, step: 0.005, fmt: 3, unit: 'm',
           hint: '正 = 朝膝盖（往前）；负 = 朝屁股。0 = 大腿中点' },
-        { path: 'child.restThighSide', label: '　└ 外扩', min: -0.03, max: 0.09, step: 0.005, fmt: 3, unit: 'm',
+        { path: 'child.restThighSide', label: '　└ 外扩', min: -0.03, max: 0.12, step: 0.005, fmt: 3, unit: 'm',
           hint: '朝自己那一侧外扩，0 时两只手会挤在大腿中间' },
+        { path: 'child.elbowBend', label: '肘部再折', min: -30, max: 60, step: 1, fmt: 0, unit: '°',
+          hint: '大臂与小臂之间的夹角**再折多少**（正 = 更弯）。\n' +
+                '为什么不能直接"设角度"：两骨 IK 的肘角只由「肩→手的距离」决定（余弦定理），\n' +
+                '手放大腿时那个距离正好卡在臂展边缘 ⇒ 手臂被解成一条直线（上表读数 180°）。\n' +
+                '所以这个旋钮是在 IK 之后再绕「肩-肘-手」平面的法线折一下，手沿圆弧跟着走。\n' +
+                '吃手抬手时它自动淡出，不会把指尖从嘴上拽走。' },
       ],
     },
     {
@@ -123,9 +129,14 @@ export function makeChildStatus(probe, extra, motion) {
         + `　手 ${m.handCm.toFixed(1)} cm / ${m.handPx.toFixed(0)} px`
         + `　头 ${sgn(m.headNow, 0)}°`
       : '';
+    const elbowLine = e && e.elbow
+      ? `肘角 左 <b>${e.elbow.L != null ? e.elbow.L.toFixed(0) : '—'}°</b>`
+        + `　右 ${e.elbow.R != null ? e.elbow.R.toFixed(0) : '—'}°　<small>180° = 完全伸直</small>`
+      : '';
     return [
       `朝向 <b>${CONFIG.child.yaw.toFixed(1)}°</b>` + (e ? `　距眼 ${e.dist.toFixed(2)} m` : ''),
       seatLine,
+      elbowLine,
       `亮度 正 ${s.front}　顶 ${s.top}　侧 ${s.side}`,
       // 这两个比是拿**面朝法线**算的，不是镜头看到的那一面 —— 转得越背对镜头，脸/侧越好看。
       // 所以它们只说明"光落在脸上多少"，不能当成"观众看得见多少"。
