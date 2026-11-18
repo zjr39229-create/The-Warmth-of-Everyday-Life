@@ -31,8 +31,13 @@
 | 幕 | 怎么跑 |
 | --- | --- |
 | 第一幕 | 双击 `scenes/act1-phone/act1-scene/index.html`（单文件，file:// 可直接跑） |
-| 第二幕 | `python -m http.server 8123`（仓库根）→ `http://127.0.0.1:8123/scenes/act2-noodles/act2-runtime/` |
+| 第二幕 | `python tools/dev_serve.py --port 8123`（仓库根）→ `http://127.0.0.1:8123/scenes/act2-noodles/act2-runtime/` |
 | 第三幕 | 同一服务 → `http://127.0.0.1:8123/scenes/act3-splat/viewer.html` |
+
+> **别用 `python -m http.server` 验收画面**：它只发 `Last-Modified`、不发 `Cache-Control`，
+> 浏览器会按"启发式新鲜度"把 .js / .json 直接吃磁盘缓存几分钟 —— 改完代码刷新却"没变"，
+> 会被误判成渲染问题。`tools/dev_serve.py` 一律发 `Cache-Control: no-store`。
+> 点云 bin 那层另有 Cache API 兜底（`src/core/assetcache.js`，no-cache + 尺寸台账自证）。
 
 ---
 

@@ -475,6 +475,11 @@ function makeEditor(key) {
       if (!r.pr || !r.pr.id || r.pr.id === 'scene') continue;
       if (!r.clips) continue;                      // 从属帧：和它的大哥共用几何，别单独挪
       if (r.pr.role === 'vehicle') continue;       // 每帧被 vehicle.js 驱动，拖不动
+      // 换桌之后 T01 本体是**藏起来的老桌备份**（默认走 T01_alt 的扫描桌）。
+      // 它的 pr.visible=false，挪了也一动不动 —— 留在清单里只会让人以为工具坏了。
+      // 注意别改成"按 pr.visible 过滤"：面板自己的"显示"开关也写这个字段，
+      // 真按它过滤，用户一收起某件物件，那件就再也选不回来了。
+      if (r.pr.id === 'T01' && layout.getRec('T01_alt')) continue;
       out.push(r.pr.id);
     }
     return out;
@@ -1295,18 +1300,27 @@ async function boot() {
   }
 
   // 桌面色/阴影都在离线烘焙里（tools/bake_props_lit.py）：
-  //   默认 = 绿桌（props 的 T01.bin = T01_table_lit.bin，M_TableGreen + despeckle）；
-  //   ?table=green 是同一份 bin 的显式写法（保留兼容）；?table=flat 白桌·无纹理版（A/B before）。
-  //   ?table=scan  = 2026-11-19 接入的组里绿桌（Tripo 扫描件 + 2048² 贴图）。
+  //   默认 = 2026-11-19 定稿的扫描绿桌（T01_green_rt.bin：Tripo 扫描件 + 2048² 贴图，309k 点）；
+  //   ?table=old   = 上一版（props 的 T01，M_TableGreen + despeckle，2334 顶点色插值）；
+  //   ?table=green = 同 ?table=old 的显式旧写法（保留兼容）；?table=flat = 白桌·无纹理版（A/B before）。
+  //   ?table=scan  = 默认值的显式写法（保留兼容，以前必须敲它才看得到新桌）。
+  // 2026-11-19：扫描桌定稿后从"要加参数才看得到"改成**默认**。
+  //   理由很实际：默认网址打开看到的必须是定稿那张，否则每次验收都要记得敲参数，
+  //   而"改了但看起来没改"会被误判成缓存问题（真事：2026-11-19 用户报"桌子没变"）。
   const tableMode = QS.get('table');
   // 扫描版绿桌：桌面 2mm / 腿框 4mm，309k 点，带逐点 roughness/metalness。
   // 点径必须走 dotRatio 而不是绝对 px：绝对 px 的 cap 在近景没有约束力，
   // ps 会被算成 3 倍点距，点互相覆盖 → 桌面又糊回一块（这正是老桌"像光滑贴图"的成因之一）。
   const SCAN_BIN = './data/T01_green_rt.bin';
-  const isScan = tableMode === 'scan';
   // ?tableBin=./data/_t01/xxx.bin  通用调试口：任意 bin 当 T01_alt 载入（调桌面用，不动原始 bin）
   const tableBin = QS.get('tableBin');
-  if (tableMode === 'green' || tableMode === 'flat' || isScan || tableBin) {
+  // tableAlt = 另加一张 T01_alt 并隐藏本体（null = 直接用 props 里的 T01 本体）。
+  //   没写 table 参数 = scan；?table=old = 不加 alt，直接看老桌。
+  const tableAlt = (tableBin || tableMode === 'old') ? null
+    : (tableMode === 'green' || tableMode === 'flat') ? tableMode
+      : 'scan';
+  const isScan = tableAlt === 'scan';
+  if (tableAlt) {
     // 关掉本体要走 pr.visible，不能只写 pts.visible：
     // applyClarity 每帧按 pr.visible 重算可见性，直接改 pts.visible 会被它覆盖回来，
     // 结果是两张桌子同时在场、共面 z-fighting（?table=green 从上线起就是这个状态）。
@@ -1314,7 +1328,7 @@ async function boot() {
     const baseRec = layout.getRec('T01');
     if (baseRec) { baseRec.pr.visible = false; baseRec.pts.visible = false; }
     const bin = tableBin || (isScan ? SCAN_BIN
-      : (tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin'));
+      : (tableAlt === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin'));
     // 点径策略：扫描件按「点径≈间距的倍数」，其余沿用原来的绝对 px
     const dot = isScan ? { dotRatio: 1.25 } : { dotPx: 14 };
     // lit 必须显式传：geometryFromBin 靠它决定 20 B 还是 16 B 的步长。
@@ -1334,11 +1348,11 @@ async function boot() {
     const tableOpts = { at: [0, 0, 0], yaw: 0, shadowYaw: tableYaw, ...litOpts, ...dot, kind: 'prop' };
     await layout.add({ id: 'T01_alt', bin, ...tableOpts });
   }
-  const table = layout.getRec((tableMode === 'green' || tableMode === 'flat' || isScan || tableBin) ? 'T01_alt' : 'T01');
+  const table = layout.getRec(tableAlt ? 'T01_alt' : 'T01');
   if (table) {
     // 2026-11-17：默认已从白桌改成绿桌（props 的 T01.bin），日志不能再写死 "white(textured)"，
     // 直接打实际 bin 路径 —— 排查"桌子颜色不对"时这行是第一现场。
-    console.log('[table] mode =', tableMode || (tableBin ? 'tableBin' : 'default'), '·', table.pr.bin || '(no bin)');
+    console.log('[table] mode =', tableBin ? 'tableBin' : (tableMode || 'scan(default)'), '·', table.pr.bin || '(no bin)');
   }
 
   // 蒸汽几何（A3：两层粒子 + 软粒子/遮挡/散射，材质见 gfx/materials.js 的 STEAM_*）
