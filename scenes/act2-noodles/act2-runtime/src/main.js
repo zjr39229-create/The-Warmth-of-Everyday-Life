@@ -356,6 +356,19 @@ function makePlacement(key) {
   let rec = null;
   const cfg = () => CONFIG[key] || (CONFIG[key] = {});
 
+  /** 两条"桌面轴"。全仓库只有这一处定义。 */
+  function axes() {
+    if (_shiftDirW.lengthSq() > 0.5) {
+      U.copy(_shiftDirW).normalize();
+      V.copy(_shiftFwdW).normalize();
+    } else {
+      // 兜底：万一 applyShift 那段没跑（顺序变了），自己按 yaw 44.5° 重建一次
+      const Y = 44.5 * Math.PI / 180;
+      U.set(Math.sin(Y), 0, Math.cos(Y)).addScaledVector(UP, -U.dot(UP)).normalize().negate();
+      V.crossVectors(UP, U).negate().normalize();
+    }
+  }
+
   /** 当前世界位置（面板读数 / 导出 / 座位锚点都用它） */
   function pos(out = new THREE.Vector3()) {
     const s = cfg();
@@ -364,9 +377,20 @@ function makePlacement(key) {
       .addScaledVector(V, s.v || 0);
   }
 
+  /** 换一件物件当目标：基准 = 它**当前**的 uOrigin。
+   *  不能拿 pr.at 当基准 —— 世界坐标烘死的物件（桌、路）at 是 [0,0,0]，
+   *  而它的几何本身就在世界坐标里，只有 uOrigin 才是"这件东西现在在哪"。 */
+  function retarget(r) {
+    if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) { rec = null; return false; }
+    rec = r;
+    axes();
+    base.copy(r.mat.uniforms.uOrigin.value);
+    return true;
+  }
+
   function apply() {
     const r = rec;
-    if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) return null;
+    if (!r) return null;
     const s = cfg();
     const p = pos();
     r.mat.uniforms.uOrigin.value.copy(p);
@@ -391,18 +415,7 @@ function makePlacement(key) {
   function init() {
     const s = cfg();
     const r0 = layout.getRec ? layout.getRec(s.id) : null;
-    if (!r0 || !r0.pr || !Array.isArray(r0.pr.at)) { rec = null; return null; }
-    rec = r0;
-    base.fromArray(r0.pr.at);
-    if (_shiftDirW.lengthSq() > 0.5) {
-      U.copy(_shiftDirW).normalize();
-      V.copy(_shiftFwdW).normalize();
-    } else {
-      // 兜底：万一 applyShift 那段没跑（顺序变了），自己按 yaw 44.5° 重建一次
-      const Y = 44.5 * Math.PI / 180;
-      U.set(Math.sin(Y), 0, Math.cos(Y)).addScaledVector(UP, -U.dot(UP)).normalize().negate();
-      V.crossVectors(UP, U).negate().normalize();
-    }
+    if (!retarget(r0)) return null;
     return apply();
   }
 
@@ -422,23 +435,150 @@ function makePlacement(key) {
     };
   }
 
-  return { pos, apply, init, info, get rec() { return rec; } };
+  return { pos, apply, init, info, retarget, axes, get rec() { return rec; } };
 }
 
 // 孩子那张米色凳子（?tune=seat）
 const _seat = makePlacement('stool');
-// 粉色凳子（?tune=pink）—— 同一个工厂的第二个实例
-const _pink = makePlacement('pink');
+// 任意物件的摆位编辑（?tune=pink）—— 同一套数学，但"选哪件"由 CONFIG.pink.sel 决定
+const _edit = makeEditor('pink');
 
 const stoolPos = (out) => _seat.pos(out);
 const applyStool = () => _seat.apply();
 const initStool = () => _seat.init();
 const stoolInfo = () => _seat.info();
 
-const pinkPos = (out) => _pink.pos(out);
-const applyPink = () => _pink.apply();
-const initPink = () => _pink.init();
-const pinkInfo = () => _pink.info();
+/**
+ * 物件摆位编辑器：比 makePlacement 多两件事 ——
+ *   ① **能换目标**：CONFIG.<key>.sel 一变，就重新认基准（位置 / 朝向都以那件物件"现在"为准）；
+ *   ② **能列清单**：面板的下拉框从这里拿"场景里所有可摆的静物"。
+ *
+ * 为什么不做射线拾取：我们的点云没有面、也没有物体 id，pickScene 只能打到 scene 点云上。
+ * 所以"拾取"= 把每件物件的**包围盒中心**投到屏幕，取离准星最近的那个。
+ * 对这件工具够用，而且不用在渲染管线里加一层 id buffer。
+ */
+function makeEditor(key) {
+  const inner = makePlacement(key);
+  let sel = null;
+  const cfg = () => CONFIG[key] || (CONFIG[key] = {});
+
+  /** 场景里"可摆"的物件：非蒙皮、不是 scene、不是多帧 clip 的从属帧、不是每帧被剧情驱动的（车）。
+   *
+   *  ⚠ 两个坑：
+   *   ① layout 里**每一件**道具都带 `clips`（单帧的也有一个 default clip），
+   *      只有多帧物件的"从属帧"才没有 —— 所以要留的是**有** clips 的那条记录。
+   *   ② 车（role=vehicle）的 uOrigin 每帧由 scene/vehicle.js 重写，在这里拖了也会被盖回去。 */
+  function list() {
+    const out = [];
+    for (const r of layout.items || []) {
+      if (!r || r.isRig || !r.pts || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) continue;
+      if (!r.pr || !r.pr.id || r.pr.id === 'scene') continue;
+      if (!r.clips) continue;                      // 从属帧：和它的大哥共用几何，别单独挪
+      if (r.pr.role === 'vehicle') continue;       // 每帧被 vehicle.js 驱动，拖不动
+      out.push(r.pr.id);
+    }
+    return out;
+  }
+
+  /** 认一个物件当目标：基准 = 它**当前**的 uOrigin，滑条归零，朝向取它当前的绝对 yaw */
+  function select(id, keepOn = false) {
+    const r = layout.getRec ? layout.getRec(id) : null;
+    const ok = !!inner.retarget(r);
+    sel = ok ? id : null;
+    const s = cfg();
+    s.sel = sel;
+    s.u = 0; s.v = 0;
+    s.yaw = (ok && r.pr && Number.isFinite(r.pr.yaw)) ? r.pr.yaw : 0;
+    if (!keepOn) s.on = true;                      // 换目标时别把它藏起来（boot 时不覆盖 CONFIG）
+    return ok;
+  }
+
+  /** 准星拾取：选"包围盒中心在屏幕上离准星最近"的那件 */
+  function pick() {
+    const W = canvas.width, H = canvas.height;
+    const focal = (H * 0.5) / Math.tan(view.fov * Math.PI / 360);
+    const { fwd, right, up } = view.basis();
+    const c = new THREE.Vector3();
+    let best = null, bestD = Infinity;
+    for (const id of list()) {
+      if (!propCenter(layout.getRec(id), c)) continue;
+      const q = c.clone().sub(view.eye);
+      const z = q.dot(fwd);
+      if (z <= 0.05) continue;
+      const sx = W * 0.5 + focal * q.dot(right) / z;
+      const sy = H * 0.5 - focal * q.dot(up) / z;
+      const d = Math.hypot(sx - W * 0.5, sy - H * 0.5);
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    if (best && bestD < Math.min(W, H) * 0.45) { select(best); return best; }
+    return null;
+  }
+
+  function apply() {
+    const s = cfg();
+    if (s.sel && s.sel !== sel) select(s.sel);
+    return inner.apply();
+  }
+
+  function init() {
+    const s = cfg();
+    if (!select(s.sel || s.id, true)) return null;   // keepOn：别把 CONFIG 里的 on=false 覆盖掉
+    return apply();
+  }
+
+  function info() {
+    const s = cfg();
+    const i = inner.info();
+    const r = inner.rec;
+    const lt = !!(r && r.mat && r.mat.defines && 'LIT' in r.mat.defines);
+    return {
+      ...i,
+      sel: sel || s.sel,
+      id: sel || s.id,
+      on: s.on !== false,
+      yaw: s.yaw || 0,
+      lit: lt,
+      shadow: !!(r && r.pts && r.pts.userData && r.pts.userData.shadowReceive),
+      count: list().length,
+    };
+  }
+
+  return {
+    list, select, pick, apply, init, info,
+    pos: (out) => inner.pos(out),
+    get rec() { return inner.rec; },
+  };
+}
+
+/** 物件本地包围盒中心 → 世界坐标（每件只算一次）。给"准星拾取"和"对准选中"用。 */
+const _bbCache = new WeakMap();
+function propCenter(rec, out) {
+  if (!rec || !rec.pts) return null;
+  const g = rec.pts.geometry;
+  let bb = _bbCache.get(g);
+  if (!bb) {
+    const posA = g.getAttribute('position');
+    if (!posA || !posA.count) return null;
+    const a = posA.array;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < posA.count; i++) {
+      const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    bb = { x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, z: (z0 + z1) * 0.5 };
+    _bbCache.set(g, bb);
+  }
+  const u = rec.mat.uniforms;
+  out.set(bb.x, bb.y, bb.z).applyMatrix3(u.uBasis.value).add(u.uOrigin.value);
+  return out;
+}
+
+const pinkPos = (out) => _edit.pos(out);
+const applyPink = () => _edit.apply();
+const initPink = () => _edit.init();
+const pinkInfo = () => _edit.info();
 
 /** 把镜头对准某件物件（瞄"面"的高度，不是地面）。
  *  boot 时调一次只是为了给个起点；真正好用的是面板上的 [对准…] 按钮 ——
@@ -457,8 +597,12 @@ function aimAtPoint(p) {
 
 /** 对准凳子（凳面高度） */
 function aimAtStool() { aimAtPoint(stoolPos().addScaledVector(UP, 0.30)); }
-/** 对准粉色凳子（0.45 m 高，瞄凳面） */
-function aimAtPink() { aimAtPoint(pinkPos().addScaledVector(UP, 0.40)); }
+/** 对准"当前选中的那件物件"（瞄它的包围盒中心，不是地面点） */
+function aimAtPink() {
+  const c = new THREE.Vector3();
+  if (!propCenter(_edit.rec, c)) { aimAtPoint(pinkPos()); return; }
+  aimAtPoint(c);
+}
 
 // ---------------------------------------------------------------- 准星拾取（?pick=1 / ?tune=seat 下按 P）
 // 为什么需要它：scene.bin 是人眼重建的，同一块"黑粒子"没法靠"把凳子拖过去重叠"来定位 ——
@@ -975,10 +1119,11 @@ async function boot() {
       console.warn(`[stool] props.json 里没有 ${CONFIG.stool.id}，凳子摆位调参台会空转`);
     }
   }
-  // ---------------------------------------------------------- 粉色凳子（pink_stool）
-  // 和上面对称：同一个 makePlacement 工厂的第二个实例。
-  // ?tune=pink 可实时拖动，?pinkU/?pinkV/?pinkYaw 直接钉值出图，?pinkOn=0 收起。
+  // ---------------------------------------------------------- 物件摆位编辑器（?tune=pink）
+  // 默认选中 pink_stool；面板上可以切到场景里任何一件静物（CONFIG.pink.sel）。
+  // ?pinkSel=ID 直接钉住要调的那件，?pinkU/?pinkV/?pinkYaw 钉偏移，?pinkOn=0 收起。
   {
+    if (QS.has('pinkSel')) CONFIG.pink.sel = QS.get('pinkSel');
     if (QS.has('pinkU')) CONFIG.pink.u = +QS.get('pinkU') || 0;
     if (QS.has('pinkV')) CONFIG.pink.v = +QS.get('pinkV') || 0;
     if (QS.has('pinkYaw')) CONFIG.pink.yaw = +QS.get('pinkYaw') || 0;
@@ -986,10 +1131,11 @@ async function boot() {
     const p = initPink();
     if (p) {
       const i = pinkInfo();
-      console.log(`[pink] ${i.id} at (${i.at.map((v) => v.toFixed(3)).join(', ')}) ` +
-                  `U ${i.u.toFixed(2)} V ${i.v.toFixed(2)} h ${i.h.toFixed(3)} 距眼 ${i.dist.toFixed(2)} m`);
+      console.log(`[place] 选中 ${i.id} at (${i.at.map((v) => v.toFixed(3)).join(', ')}) ` +
+                  `U ${i.u.toFixed(2)} V ${i.v.toFixed(2)} yaw ${i.yaw}° h ${i.h.toFixed(3)} ` +
+                  `距眼 ${i.dist.toFixed(2)} m　可摆 ${i.count} 件`);
     } else {
-      console.warn(`[pink] props.json 里没有 ${CONFIG.pink.id}，粉色凳子调参台会空转`);
+      console.warn('[place] 没选中任何可摆物件（props.json 里没有 pink_stool？）');
     }
   }
   // ---------------------------------------------------------- 幼童 NPC（child_01）
@@ -1592,25 +1738,30 @@ async function boot() {
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
-  // ?tune=pink：粉色凳子的摆位调参台（显示/收起 + 沿桌面两条轴 + 朝向）。
-  // schema 在 dev/pink-tune.js；改完 [复制 JSON]，里面的 pink.at 抄回 props.json 的 pink_stool。
-  if (QS.get('tune') === 'pink') {
+  // ?tune=pink：**任意静物**的摆位调参台（选中哪件 → 位置 u/v 沿桌面两轴 / 绝对朝向 / 显示收起）。
+  // 名字保留 pink 是因为它最早是给粉色凳子做的；现在它是"场景里所有静物的位置工具"。
+  // schema 在 dev/place-tune.js；改完 [复制 JSON]，把 pink.at 抄回 props.json 里那条的 at。
+  if (QS.get('tune') === 'pink' || QS.get('tune') === 'place') {
     if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtPink();
     const [{ openTuner }, P] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/pink-tune.js'),
+      import('./dev/tuner.js'), import('./dev/place-tune.js'),
     ]);
-    window.__pinkTuner = openTuner(CONFIG, P.PINK_SCHEMA, {
-      title: 'PINK 粉色凳子',
-      status: P.makePinkStatus(pinkInfo),
+    window.__pinkTuner = openTuner(CONFIG, P.makePlaceSchema(() => _edit.list()), {
+      title: 'PLACE 物件摆位',
+      status: P.makePlaceStatus(pinkInfo),
       onChange: () => { applyPink(); },
       // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
       decorate: (out) => {
         if (out.pink) out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
       },
       footerButtons: [
-        { label: '对准凳子', fn: () => aimAtPink() },
-        { label: '回到基准位', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; applyPink(); } },
+        { label: '对准选中', fn: () => aimAtPink() },
+        { label: '拾取准星 P', fn: () => { if (_edit.pick()) applyPink(); } },
+        { label: '归零 u/v', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; applyPink(); } },
       ],
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'p' || e.key === 'P') { if (_edit.pick()) applyPink(); }
     });
   }
   // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。
@@ -1761,7 +1912,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1901,13 +2052,17 @@ async function boot() {
         return applyStool() && stoolInfo();
       },
     },
-    // 粉色凳子的摆位（?tune=pink）：__act2.pink.set(u, v, yaw) / .show(false)
+    // 物件摆位编辑器（?tune=pink）：__act2.pink.select('VEH') / .set(u,v,yaw) / .show(false)
+    //   list() 返回场景里所有可摆的静物 id；pick() = 选"准星最近的那件"
     pink: {
       get cfg() { return CONFIG.pink; },
       info: () => pinkInfo(),
+      list: () => _edit.list(),
+      select: (id) => { const ok = _edit.select(id); applyPink(); return ok && pinkInfo(); },
+      pick: () => { const id = _edit.pick(); applyPink(); return id; },
       pos: () => pinkPos().toArray(),
       aim: () => aimAtPink(),
-      get rec() { return _pink.rec; },
+      get rec() { return _edit.rec; },
       show: (on) => { CONFIG.pink.on = on !== false; return applyPink() && pinkInfo(); },
       set: (u, v, yaw) => {
         if (Number.isFinite(u)) CONFIG.pink.u = u;

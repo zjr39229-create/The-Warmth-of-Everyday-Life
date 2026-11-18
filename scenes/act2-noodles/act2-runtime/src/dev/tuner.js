@@ -28,6 +28,8 @@ const CSS = `
 #tuner .row label{flex:0 0 104px;color:#9aa8a5;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tuner .row input[type=range]{flex:1;height:14px;min-width:60px}
 #tuner .row input[type=checkbox]{flex:0 0 auto;margin:0}
+#tuner .row select.sel{flex:1;min-width:0;height:18px;background:#0d1114;color:#e8f0ec;
+  border:1px solid #2a3138;border-radius:3px;font:11px Consolas,"Microsoft YaHei",monospace;padding:0 3px}
 #tuner .row select{flex:1;min-width:60px;background:#0d1114;color:#cfe;border:1px solid #2a3138;
   border-radius:3px;font:11px Consolas,monospace;padding:1px 2px}
 #tuner .row .v{flex:0 0 58px;text-align:right;color:#e8f0ec;font-size:11px}
@@ -169,6 +171,38 @@ export function openTuner(root, schema, opts = {}) {
 
       const out = document.createElement('span');
       out.className = 'v';
+      if (it.type === 'select') {
+        // 下拉框：options 可以是数组，也可以是函数（返回值在面板打开时取一次）。
+        // 用它是为了"从一长串物件里选一个"——滑条和复选框都表达不了这件事。
+        const inp = document.createElement('select');
+        inp.className = 'sel';
+        // ⚠ 局部变量别叫 opts —— 外面那个 opts 是面板参数，叫重了 onChange 就永远调不到
+        const optList = (typeof it.options === 'function' ? it.options() : it.options) || [];
+        for (const o of optList) {
+          const op = document.createElement('option');
+          op.value = typeof o === 'string' ? o : o.value;
+          op.textContent = typeof o === 'string' ? o : (o.label || o.value);
+          inp.appendChild(op);
+        }
+        if (r) inp.value = r.obj[r.key];
+        out.textContent = '';
+        inp.addEventListener('change', () => {
+          if (r) r.obj[r.key] = inp.value;
+          opts.onChange && opts.onChange(it.path);
+          // 换了目标之后 u/v/yaw 会被重写成那件物件的现状 —— 把滑条刷回来
+          sync();
+        });
+        row.append(inp);
+        controls.push({ it, inp, out });
+        body.appendChild(row);
+        if (it.hint) {
+          const p = document.createElement('div');
+          p.className = 'note';
+          p.textContent = it.hint;
+          body.appendChild(p);
+        }
+        continue;
+      }
       if (it.type === 'check') {
         const inp = document.createElement('input');
         inp.type = 'checkbox';
@@ -232,7 +266,9 @@ export function openTuner(root, schema, opts = {}) {
     for (const { it, inp, out } of controls) {
       const r = resolve(rootOf(it), it.path);
       if (!r) continue;
-      if (it.type === 'check') {
+      if (it.type === 'select') {
+        inp.value = r.obj[r.key];
+      } else if (it.type === 'check') {
         inp.checked = !!r.obj[r.key];
         out.textContent = inp.checked ? '开' : '关';
       } else if (it.type === 'select') {
