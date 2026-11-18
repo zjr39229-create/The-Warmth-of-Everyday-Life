@@ -97,8 +97,9 @@ export const CONFIG = {
   // 想让镜头"更正对着面"，就单独拖这一组，不要动 propShift。
   eyeShift: { along: 0.01, across: -0.29 },
   // 孩子那张米色凳子的**摆放微调**（?tune=seat 实时生效）。
-  // u/v 是相对 props.json 里 S02_D 的 at 的平面偏移（米），沿地面两条轴：
-  //   u → e1（世界 X 投到 UP 平面的方向）　v → e2（= UP × e1）
+  // u/v 是相对 props.json 里 S02_D 的 at 的偏移（米），沿**桌子自己的两条轴**：
+  //   u → 桌宽（= 原来拼桌那张的方向）　v → 桌深（远离玩家 / 朝柜台）
+  // ⚠ 不是世界 x/z：世界 X 投到地面那条轴和桌宽差 45°，拖"左右"会斜着走（用户抓过）。
   // 走的是和 propShift 同一套"改 uOrigin + 同步 pr.at"，所以 OBB 影子跟着一起走。
   // 定稿：面板 [复制 JSON] 里的 stool.at 抄回 props.json 的 S02_D，再把这里归零。
   stool: { id: 'S02_D', u: 0, v: 0, yaw: 0 },

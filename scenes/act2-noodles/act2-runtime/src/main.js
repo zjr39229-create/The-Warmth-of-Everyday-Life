@@ -293,8 +293,8 @@ function refreshAnchors() {
 // 但走的是同一套"改 uOrigin + 同步 pr.at"，所以静物的 OBB 影子会自动跟着走
 // （proxy-shadow 每帧用当前 uOrigin 变换缓存的本地 bbox）。
 const _stoolBase = new THREE.Vector3();
-const _stoolU = new THREE.Vector3(1, 0, 0);
-const _stoolV = new THREE.Vector3();
+const _stoolU = new THREE.Vector3();       // 桌宽方向（场景轴，不是世界 X）
+const _stoolV = new THREE.Vector3();       // 桌深方向
 let _stoolRec = null;
 
 /** 当前凳子的世界位置（面板读数 / 导出 / 之后给小孩当座位锚点都用它） */
@@ -319,18 +319,29 @@ function applyStool() {
   return p;
 }
 
-/** 认位 + 把 CONFIG.stool 的偏移应用上去（boot 里调一次；之后面板改值走 applyStool） */
+/** 认位 + 把 CONFIG.stool 的偏移应用上去（boot 里调一次；之后面板改值走 applyStool）。
+ *
+ *  ★ 两条轴是**场景自己的轴**（桌宽 / 桌深，yaw 44.5°），不是世界 x/z 投到地面：
+ *  世界 X 投到地面那条轴和桌宽差 45°，拖"左右"会斜着走（2026-11-18 用户抓到）。
+ *  这里直接复用 applyShift 用的 `_shiftDirW` / `_shiftFwdW`，全仓库只有一套"桌面轴"定义。 */
 function initStool() {
   const rec = layout.getRec ? layout.getRec(CONFIG.stool.id) : null;
   if (!rec || !rec.pr || !Array.isArray(rec.pr.at)) { _stoolRec = null; return null; }
   _stoolRec = rec;
   _stoolBase.fromArray(rec.pr.at);
-  _stoolU.set(1, 0, 0).addScaledVector(UP, -UP.x).normalize();   // 世界 X 投到 UP 平面
-  _stoolV.crossVectors(UP, _stoolU).normalize();                 // 地面平面里的第二条轴
+  if (_shiftDirW.lengthSq() > 0.5) {
+    _stoolU.copy(_shiftDirW).normalize();      // 桌宽方向（= 原来拼桌那张的方向）
+    _stoolV.copy(_shiftFwdW).normalize();      // 桌深方向（远离玩家 / 朝柜台）
+  } else {
+    // 兜底：万一 applyShift 那段没跑（顺序变了），自己按 yaw 44.5° 重建一次
+    const Y = 44.5 * Math.PI / 180;
+    _stoolU.set(Math.sin(Y), 0, Math.cos(Y)).addScaledVector(UP, -_stoolU.dot(UP)).normalize().negate();
+    _stoolV.crossVectors(UP, _stoolU).negate().normalize();
+  }
   return applyStool();
 }
 
-/** 面板读数：位置 / 平面坐标 / 离地高度 / 到眼睛的距离 */
+/** 面板读数：位置 / 沿桌宽·桌深的偏移 / 离地高度 / 到眼睛的距离 */
 function stoolInfo() {
   const p = stoolPos();
   const eye = postureEye({ fwd: 0, drop: 0 });
@@ -338,7 +349,7 @@ function stoolInfo() {
     ok: !!_stoolRec,
     id: CONFIG.stool.id,
     at: p.toArray(),
-    u: p.dot(_stoolU), v: p.dot(_stoolV),
+    u: CONFIG.stool.u || 0, v: CONFIG.stool.v || 0,     // 相对基准的偏移（就是滑条上的值）
     h: p.dot(UP) - (RIG.ground ? RIG.ground.d : -1.1194034432406412),
     dist: p.distanceTo(eye),
   };
@@ -915,12 +926,16 @@ async function boot() {
   // 路径在玩家**背后**的斜带里：A(-2,-4) → B(5,-7)，长 7.63 m，左后→右后。
   // 两个 y 都由 h(p)=p·UP+1.1194034=0 反解（世界 Y 向下、地面是斜面，固定 y 会浮/穿）。
   // 车头朝向不在这里：由 props.json 的 VEH.yaw 决定（-156.8° = atan2(dz,-dx)）。
-  const vehRec = layout.getRec('VEH');
+  // 换车开关：默认校车；?veh=old 回到大运（干净回退），?veh=lit 用运行时受光版。
+  // 三条资产都在 props.json 里，路径/刷新机制/淡入淡出完全不变。
+  const vehSel = QS.get('veh') || 'bus';
+  const vehId = vehSel === 'old' ? 'VEH' : (vehSel === 'lit' ? 'BUS_LIT' : 'BUS');
+  const vehRec = layout.getRec(vehId);
   if (vehRec) {
     vehicle = new Vehicle(vehRec, {
       from: new THREE.Vector3(-2.0, 1.6196, -4.0),
       to: new THREE.Vector3(5.0, 2.0417, -7.0),
-      dur: 3.0,
+      dur: 2.6,
       forceNow: QS.has('vehicleNow'),
     });
     stage.add(vehicle.pts, 'prop');
@@ -1239,21 +1254,6 @@ async function boot() {
       ],
     });
   }
-  // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
-  // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
-  // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'dof', 'vig'].includes(QS.get('tune'))) {
-    const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/look-tune.js'),
-    ]);
-    window.__tuner = openTuner(CONFIG, LOOK_SCHEMA, {
-      title: 'LOOK 镜头',
-      status: makeLookStatus(look, view, canvas),
-      onChange: (path) => {
-        // 调参台改的就是 CONFIG，这里只需要把派生状态同步过来
-        if (path === '*' || path === 'look.sway.enabled') swayOn = CONFIG.look.sway.enabled !== false;
-      },
-    });
   // ?tune=dof：景深调参台（焦点策略 / 虚化强度 / bloom）。
   // schema 在 dev/dof-tune.js；改完 [复制 JSON] 贴回 config.js 的 dof 段。
   if (QS.get('tune') === 'dof') {
@@ -1290,6 +1290,21 @@ async function boot() {
       ],
     });
   }
+  // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
+  // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
+  // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'dof', 'vig'].includes(QS.get('tune'))) {
+    const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/look-tune.js'),
+    ]);
+    window.__tuner = openTuner(CONFIG, LOOK_SCHEMA, {
+      title: 'LOOK 镜头',
+      status: makeLookStatus(look, view, canvas),
+      onChange: (path) => {
+        // 调参台改的就是 CONFIG，这里只需要把派生状态同步过来
+        if (path === '*' || path === 'look.sway.enabled') swayOn = CONFIG.look.sway.enabled !== false;
+      },
+    });
   }
   // ?mood=1：亮度 / 温暖程度调参台。
   // 关键帧在 CONFIG.mood.keys（第一口前中后 / 第二口 / 第三口 / 蒸汽转场起终），

@@ -2,7 +2,10 @@
 //
 // 为什么单独做一个：凳子摆在"原来拼桌那块空地"上，位置对不对只有眼睛知道，
 // 而空地四周是桌子外沿、两张有人坐的凳子、柜台，靠数值推不出来。
-// 所以这里给两个平面滑条（沿地面两条轴）+ 一个朝向，拖到满意 → [复制 JSON]。
+// 所以这里给两个平面滑条 + 一个朝向，拖到满意 → [复制 JSON]。
+//
+// ★ 两条轴是**场景自己的轴**（桌宽 / 桌深，yaw 44.5°），不是世界 x/z。
+//   早先版本用的是"世界 X 投到地面"那条轴，和桌宽差 45°，拖"左右"会斜着走 —— 已改。
 //
 // 导出的 JSON 长这样（stool.at 是**算出来的世界坐标**，由 main.js 的 decorate 补上）：
 //   { "stool": { "id": "S02_D", "u": 0.12, "v": -0.05, "yaw": 0,
@@ -13,18 +16,18 @@ import { CONFIG } from '../core/config.js';
 export const SEAT_SCHEMA = {
   groups: [
     {
-      name: '平面位置（米）',
+      name: '位置（沿桌子的两条轴，米）',
       items: [
         { type: 'note',
-          text: 'u / v 是沿**地面**两条轴的偏移，不是世界 x/z：\n' +
-                'u ≈ 世界 X 方向（左右），v ≈ 垂直于 u 的水平方向（前后）。\n' +
-                '原来拼桌那块空地大约占 U 3.0–4.2 / V −0.55–0.70（0.61×1.20 m），\n' +
+          text: 'u / v 沿**桌子自己的两条轴**，不是世界 x/z：\n' +
+                'u = 桌宽（也就是原来拼桌那张的方向），v = 桌深（离人远近）。\n' +
+                '原来那块空地大约 ±0.30 m（桌宽）× ±0.60 m（桌深），以基准位为中心；\n' +
                 '拖出这个范围就会压到桌子外沿或旁边两张凳子。\n' +
                 '凳子影子会跟着走 —— 影子对不上就说明位置还没落好。' },
-        { path: 'stool.u', label: '左右 U', min: -2.0, max: 2.0, step: 0.005, fmt: 3, unit: 'm',
-          hint: '正值往画面右边（≈世界 +X）；基准位在原来拼桌的中心' },
-        { path: 'stool.v', label: '前后 V', min: -2.0, max: 2.0, step: 0.005, fmt: 3, unit: 'm',
-          hint: '正值往柜台/凳子那一排走（远），负值往玩家怀里收（近）' },
+        { path: 'stool.u', label: '沿桌宽 u', min: -2.0, max: 2.0, step: 0.005, fmt: 3, unit: 'm',
+          hint: '正 = 往原来拼桌那一侧（远离桌面中心）' },
+        { path: 'stool.v', label: '沿桌深 v', min: -2.0, max: 2.0, step: 0.005, fmt: 3, unit: 'm',
+          hint: '正 = 往柜台/凳子那一排走（远），负 = 往玩家怀里收（近）' },
       ],
     },
     {
@@ -37,7 +40,7 @@ export const SEAT_SCHEMA = {
   ],
 };
 
-/** 每帧读数：位置 / 平面坐标 / 离地高度 / 到眼睛的距离。
+/** 每帧读数：世界位置 / 沿两条轴的偏移 / 离地高度 / 到眼睛的距离。
  *  "离地高度"不是 0 就说明位置算错了（不该往地里或天上飘）。 */
 export function makeSeatStatus(info) {
   return () => {
@@ -46,7 +49,7 @@ export function makeSeatStatus(info) {
     const [x, y, z] = i.at;
     return [
       `<b>${i.id}</b>  at (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)})`,
-      `平面 U ${i.u.toFixed(2)}　V ${i.v.toFixed(2)}　离地 ${i.h.toFixed(3)} m`,
+      `桌宽 ${i.u >= 0 ? '+' : ''}${i.u.toFixed(3)}　桌深 ${i.v >= 0 ? '+' : ''}${i.v.toFixed(3)} m　离地 ${i.h.toFixed(3)} m`,
       `到眼睛 ${i.dist.toFixed(2)} m　朝向 ${(CONFIG.stool.yaw || 0).toFixed(0)}°`,
     ].join('\n');
   };

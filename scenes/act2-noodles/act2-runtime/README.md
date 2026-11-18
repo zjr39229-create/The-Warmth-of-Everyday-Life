@@ -336,7 +336,7 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 | `?tune=refl` | 地面湿反射调参台：增益 / 上限 / 贴地高度 / 距离衰减 / 湿度 |
 | `?tune=lit` | 静物受光调参台：整体亮度 / 环境光 / 方向项（全局倍率，乘在每件 props.json 的底数上） |
 | `?tune=shift` | 桌上一组东西 + 人眼位的整体平移（沿桌子自己的宽/深两轴，米） |
-| `?tune=seat` | 孩子那张米色凳子的摆位（地面 U/V + 朝向）；导出 JSON 里的 `stool.at` 抄回 props.json 的 S02_D |
+| `?tune=seat` | 孩子那张米色凳子的摆位（沿**桌宽 / 桌深**两条场景轴 + 朝向）；导出 JSON 里的 `stool.at` 抄回 props.json 的 S02_D |
 | `?shadow=0` | 关闭地面接触阴影 |
 | `?rig=old` | 光照 rig 旧版对照 |
 | `?pitch=..&yaw=..` | 固定机位 |
