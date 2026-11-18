@@ -45,6 +45,15 @@ export const SIT_DEFAULTS = {
   leftOnKnee: 1,      // 1 = 手搭在自己左膝上；0 = 自然下垂
   leftFwd: 0.10,
   leftUp: 0.06,
+  // ── 哪只手吃手指 / 手"没事干"时放哪（2026-11-19 加）
+  //   默认值全部等于旧行为，所以两份成人资产逐帧不变；
+  //   幼童在 props.json 里改成 fingerHand:'L' + leftRest:1 + restThigh:1。
+  fingerHand: 'R',     // 'R' | 'L'：抬到嘴边的是哪只手。另一只手整个序列都放在 rest
+  leftRest: 0,         // 1 = 左手也用"自然放置"（和右手同一个目标，镜像）；0 = 旧的搭膝/垂下
+  restThigh: 0,        // 0 = 手悬在胸前（旧公式）；1 = 放在大腿上（坐着时人手本来就放这儿）
+  restThighUp: 0.045,  // 放大腿上时，腕比大腿中轴高多少米
+  restThighFwd: 0.02,  // 再朝膝盖方向往前一点
+  restThighSide: 0.02, // 再朝自己那一侧外扩一点（不放在大腿内侧挤着）
   // ── 吃面节奏（variant='eat' 时生效）
   eatPeriod: 3.6,     // 一个循环多少秒（挑面 → 送到嘴边 → 嚼）
   eatLift: 0.26,      // 手从碗抬到嘴边的高度差
@@ -93,7 +102,11 @@ export class SitMotion {
     this._footX = null;
 
     // 每帧复用的临时量（apply 里不再现 new）
-    this._rest = new THREE.Vector3();    // 手"没事干"时的位置（= idle 的目标）
+    this._rest = new THREE.Vector3();    // 右手"没事干"时的位置（= idle 的目标）
+    this._restL = new THREE.Vector3();   // 左手同一位置（镜像）；leftRest=1 时才用
+    this._vTmp = new THREE.Vector3();
+    this._vTmp2 = new THREE.Vector3();
+    this._hipsV = new THREE.Vector3();
     this._raw = new THREE.Vector3();     // 这一帧该变体想要的右手目标（未插值）
     this._ltRaw = new THREE.Vector3();
     this._lt = new THREE.Vector3();      // 左手最终目标（可能被换段插值过）
@@ -126,12 +139,12 @@ export class SitMotion {
     // 骨架实测出来的量（enter 里填；−1 / null = 这具骨架没有这根骨）
     this._headIdx = -1;
     this._neckIdx = -1;
-    this._handIdx = -1;
+    this._handIdx = -1;     // = 吃手指那只手（enter 里按 fingerHand 定）
+    this._handR = null;     // 两只手的用法参数（骨索引 / 掌心轴 / 朝中线方向），见 _makeHand
+    this._handL = null;
+    this._fingerHand = null;
     this._headScale = 0;    // Neck→Head 的距离：嘴、手长的换算基准（随体型走）
     this._handSpan = 0;     // 腕→指尖的估计长度
-    this._palmAxis = null;  // 掌心法线落在手骨局部坐标的哪一根轴上：'x' | 'y'
-    this._palmSign = 1;     // 那根轴的正负；两者合起来才是"掌心朝内"的真正方向
-    this._medialSign = -1;  // 从手朝身体中线是 +x 还是 −x（按绑定姿势定，之后不再变）
 
     this._seq = null;
     this._seqTotal = 0;
@@ -212,7 +225,6 @@ export class SitMotion {
     //    这样 0.98 m 的幼童和 1.75 m 的成人共用一套代码，代码里不用再写死"成人米数"。
     this._headIdx = sk.bone('Head');
     this._neckIdx = sk.bone('Neck');
-    this._handIdx = sk.bone('Hand.R');
     this._headScale = 0;
     this._handSpan = 0;
     if (this._headIdx >= 0 && this._neckIdx >= 0) {
@@ -222,30 +234,43 @@ export class SitMotion {
       //（两份资产的手掌点云实测都 ≈ 头骨间距 ×1.1）
       this._handSpan = 1.1 * this._headScale;
     }
+    // ── 两只手各量一份用法参数（左右分开量：镜像绑定时"掌心朝内"的方向正好相反）
+    this._handR = this._makeHand(sk, 'R');
+    this._handL = this._makeHand(sk, 'L');
+    this._fingerHand = this.p.fingerHand === 'L' ? this._handL : this._handR;
+    this._handIdx = this._fingerHand.idx;   // HUD / 调试统一盯"吃手的那只"
+  }
+
+  /** 量一只手的用法参数：骨索引、掌心轴、朝身体中线的方向。
+   *  这些只跟**绑定姿势**有关，enter 里量一次就够，之后姿势怎么变都不重算。 */
+  _makeHand(sk, side) {
+    const idx = sk.bone('Hand.' + side);
+    const hd = {
+      side: side === 'L' ? 1 : -1,   // 模型空间 x 的符号（.L 在 +x 那一侧）
+      name: side, idx,
+      palmAxis: null,   // 掌心法线落在手骨局部坐标的哪一根轴上：'x' | 'y'
+      palmSign: 1,      // 那根轴的正负。两者合起来才是"掌心朝内"的真正方向
+      medialSign: -1,   // 从手朝身体中线是 +x 还是 −x（按绑定姿势定死，之后不再变）
+    };
+    if (idx < 0) return hd;
+    const hq = sk.restWorldQ[idx];
+    const hp = sk.pos(idx, new THREE.Vector3());
+    // "中线在哪一侧"只在这里定一次。不能每帧按手当前的 x 判 —— 含住时手就在 x≈0 上，
+    // 呼吸/晃动会让它来回跨零，一跨零掌心就翻 180°（实测每 43 s 抖 4 次）。
+    hd.medialSign = hp.x > 0 ? -1 : 1;
     // 掌心法线：拿手骨局部轴去对"朝身体中线"那一侧。
     // 必须实测：成人绑定的掌心朝 +Y，幼童朝 −X，写死一根会在另一具身上翻 90°。
-    this._palmAxis = null;
-    this._palmSign = 1;
-    if (this._handIdx >= 0) {
-      const hq = sk.restWorldQ[this._handIdx];
-      const hp = sk.pos(this._handIdx, new THREE.Vector3());
-      // "中线在哪一侧"只在这里定一次。不能每帧按手当前的 x 判 —— 含住时手就在 x≈0 上，
-      // 呼吸/晃动会让它来回跨零，一跨零掌心就翻 180°（实测每 43 s 抖 4 次）。
-      this._medialSign = hp.x > 0 ? -1 : 1;
-      const medial = new THREE.Vector3(this._medialSign, 0, 0);
-      let best = 0.35;   // 两根轴都不怎么朝内（绑定姿势掌心朝后）就认 +Y，别乱猜
-      this._palmAxis = 'y';
-      this._palmSign = 1;
-      for (const ax of ['x', 'y']) {
-        const dot = this._vA.set(ax === 'x' ? 1 : 0, ax === 'y' ? 1 : 0, 0)
-          .applyQuaternion(hq).dot(medial);
-        if (Math.abs(dot) > best) {
-          best = Math.abs(dot);
-          this._palmAxis = ax;
-          this._palmSign = dot >= 0 ? 1 : -1;
-        }
+    let best = 0.35;   // 两根轴都不怎么朝内（绑定姿势掌心朝后）就认 +Y，别乱猜
+    for (const ax of ['x', 'y']) {
+      const dot = this._vA.set(ax === 'x' ? 1 : 0, ax === 'y' ? 1 : 0, 0)
+        .applyQuaternion(hq).dot(this._vB.set(hd.medialSign, 0, 0));
+      if (Math.abs(dot) > best) {
+        best = Math.abs(dot);
+        hd.palmAxis = ax;
+        hd.palmSign = dot >= 0 ? 1 : -1;
       }
     }
+    return hd;
   }
 
   /** 每个变体「这一帧的节奏曲线」：头要用、手也要用，所以一帧只算一次。
@@ -401,6 +426,27 @@ export class SitMotion {
       .normalize();
   }
 
+  /** 一只手"没事干"时的目标点。
+   *  默认（restThigh=0）就是旧公式：胸腔 + 前/侧/上偏移，成人逐帧不变；
+   *  restThigh>0 时往"大腿上"混 —— 锚点取骨盆↔同侧膝盖的中点，
+   *  所以坐着、腿怎么摆都不用另外调（换凳子高度、换腿长都跟得上）。 */
+  _restOf(sk, hd, chest, out) {
+    const p = this.p;
+    out.copy(chest)
+      .addScaledVector(FWD, p.handFwd * 0.5)
+      // 侧向偏移按手分正负：右手沿用旧公式（+handSide，成人逐帧不变），
+      // 左手取反 —— 否则两手会叠在同一个点上（面板把「放大腿上」拖到 0 就会看到）。
+      .addScaledVector(RIGHT, hd.side > 0 ? -p.handSide : p.handSide)
+      .addScaledVector(UP, p.handUp);
+    if (!(p.restThigh > 0)) return out;
+    const knee = sk.pos(sk.bone(hd.side > 0 ? 'LowerLeg.L' : 'LowerLeg.R'), this._vTmp);
+    this._vTmp2.copy(this._hipsV).lerp(knee, 0.5)
+      .addScaledVector(UP, p.restThighUp)
+      .addScaledVector(FWD, p.restThighFwd)
+      .addScaledVector(RIGHT, hd.side * p.restThighSide);
+    return out.lerp(this._vTmp2, Math.min(1, p.restThigh));
+  }
+
   /** 把右手朝向做成「指尖指向嘴、掌心朝身体中线」，并写进 this._qFix。
    *  lift 只插值"手指朝哪"（0 = 照 IK 的方向、1 = 指到嘴上），掌心始终朝中线。
    *
@@ -408,7 +454,8 @@ export class SitMotion {
    *  ik.js 的 aimAt 用 setFromUnitVectors 求最近弧，这条弧的**滚转**在大角度折叠时不稳定 ——
    *  实测这只胳膊折到含住那个姿势时，手骨朝向会整根翻 180°（位置不动）。所以这里只借
    *  IK 的"手指方向"（那根轴是稳的），掌心朝哪由自己定，IK 的 roll 一点都不漏进来。 */
-  _correctHand(sk, hi, lift) {
+  _correctHand(sk, hd, lift) {
+    const hi = hd.idx;
     const hp = sk.pos(hi, this._vA);
     const q0 = sk.worldQuat(hi, this._qTmp);
     const z0 = this._vB.copy(Z).applyQuaternion(q0).normalize();   // IK 的手指方向
@@ -421,7 +468,7 @@ export class SitMotion {
     zW.normalize();
     // 掌心法线：朝身体中线（x=0 那侧，正负号在 enter 里定死），
     // 再把沿手指的分量投掉（法线必须垂直于手指）。
-    const medial = this._vA.set(this._medialSign, 0, 0);
+    const medial = this._vA.set(hd.medialSign, 0, 0);
     const palmW = this._vB.copy(medial).addScaledVector(zW, -medial.dot(zW));
     if (palmW.lengthSq() < 1e-9) {
       palmW.copy(Y).addScaledVector(zW, -zW.y);   // 退化（手指正好沿 x）就退而求其次用"后"
@@ -430,12 +477,12 @@ export class SitMotion {
     palmW.normalize();
     // 手骨局部轴的约定：+Z = 腕→指尖；掌心法线是 ±X 或 ±Y（enter 里按绑定姿势量出来的）。
     // 直接由这三根世界轴造旋转矩阵，比 slerp 一个来路不明的四元数稳。
-    if (this._palmAxis === 'x') {
-      const xW = this._vA.copy(palmW).multiplyScalar(this._palmSign);
+    if (hd.palmAxis === 'x') {
+      const xW = this._vA.copy(palmW).multiplyScalar(hd.palmSign);
       const yW = this._vC.copy(zW).cross(xW);
       this._m.makeBasis(xW, yW, zW);
     } else {
-      const yW = this._vA.copy(palmW).multiplyScalar(this._palmSign);
+      const yW = this._vA.copy(palmW).multiplyScalar(hd.palmSign);
       const xW = this._vC.copy(yW).cross(zW);
       this._m.makeBasis(xW, yW, zW);
     }
@@ -449,12 +496,12 @@ export class SitMotion {
    *  aimAt 顺手解出来的；不管它，指尖可能朝外、手背贴嘴 —— "吃手指"会变成"手背糊脸"。
    *  为什么不用"手→嘴"当掌面法线：那个方向就是 +Z 本身，而掌面法线必须垂直于 +Z，
    *  真正能控的只有绕 +Z 的滚转角。指头进嘴、手掌侧对脸，靠的是掌心朝中线（x=0 那一侧）。 */
-  _aimHand(sk, fix, lift, k) {
-    const hi = this._handIdx;
+  _aimHand(sk, hd, fix, lift, k) {
+    const hi = hd.idx;
     if (hi < 0) return;
     const qIK = sk.worldQuat(hi, this._qIK);
-    const corrected = fix && this._palmAxis !== null && this._headScale > 0
-      ? this._correctHand(sk, hi, lift)
+    const corrected = fix && hd.palmAxis !== null && this._headScale > 0
+      ? this._correctHand(sk, hd, lift)
       : false;
     if (!corrected && k >= 1) {
       // 没动它：记一下 IK 给的角度 —— 下一段要是换到 finger，slerp 的起点得是真的
@@ -544,13 +591,25 @@ export class SitMotion {
     const chest = sk.pos(sk.bone('Chest'), new THREE.Vector3());
     const head = sk.pos(sk.bone('Head'), new THREE.Vector3());
     const kneeL = sk.pos(sk.bone('LowerLeg.L'), new THREE.Vector3());
+    sk.pos(hips, this._hipsV);
 
-    // 手"没事干"时的位置：idle 的目标，也是 finger 抬手 / 放手的起终点。
-    // 共用同一个位置，sequence 从 idle 切到 finger 时手就在原地开始抬，不会从别处甩过来。
-    const rest = this._rest.copy(chest)
-      .addScaledVector(FWD, p.handFwd * 0.5)
-      .addScaledVector(RIGHT, p.handSide)
-      .addScaledVector(UP, p.handUp);
+    // 两只手"没事干"时的位置：同一套公式，左右各算一次。
+    // restThigh=0 时就是旧那条（右手那一路数值一个字没改，成人逐帧不变）；
+    // restThigh=1 时换成"放在大腿上" —— 坐着的人手本来就该在那儿，
+    // 原来悬在胸前那一档看着像"在捧一个看不见的碗"。
+    const fingerL = this._fingerHand === this._handL;
+    const restR = this._restOf(sk, this._handR, chest, this._rest);
+    const restL = this._restOf(sk, this._handL, chest, this._restL);
+
+    // 含住点只由头决定，和用哪只手无关 —— 先算一次，谁吃都能用。
+    let hasHold = false;
+    if (variant === 'finger' && this._headIdx >= 0 && this._headScale > 0) {
+      const mouth = this._mouthOf(sk, head);
+      // 腕从嘴沿"手指朝嘴的方向"退一个手掌长：指尖正好落回嘴上。
+      // 方向里带 0.35 的"朝脸"分量，于是手腕落在嘴下方、脸前面，不会顶进下巴。
+      this._hold.copy(mouth).addScaledVector(this._fingerDir(sk), -this._handSpan);
+      hasHold = true;
+    }
 
     // 右手目标：每个变体算一个"这一帧想把手放哪"
     const raw = this._raw;
@@ -564,18 +623,10 @@ export class SitMotion {
         .addScaledVector(FWD, p.handFwd)
         .addScaledVector(RIGHT, p.handSide)
         .addScaledVector(UP, p.handUp + 0.008 * beat.bob);
-    } else if (variant === 'finger') {
-      if (this._headIdx >= 0 && this._headScale > 0) {
-        const mouth = this._mouthOf(sk, head);
-        // 腕从嘴沿"手指朝嘴的方向"退一个手掌长：指尖正好落回嘴上。
-        // 方向里带 0.35 的"朝脸"分量，于是手腕落在嘴下方、脸前面，不会顶进下巴。
-        this._hold.copy(mouth).addScaledVector(this._fingerDir(sk), -this._handSpan);
-        raw.copy(rest).lerp(this._hold, beat.lift);
-      } else {
-        raw.copy(rest);   // 没有 Head 骨就退化成发呆，别硬算一个嘴出来
-      }
+    } else if (hasHold && !fingerL) {
+      raw.copy(restR).lerp(this._hold, beat.lift);
     } else {
-      raw.copy(rest);
+      raw.copy(restR);   // 发呆 / 张望 / 这只手不吃手指 → 自然放置
     }
 
     // 换段时目标点从上一帧的位置淡过来（0.35 s），手臂才不会被 IK 瞬移到另一个姿势
@@ -585,14 +636,20 @@ export class SitMotion {
     armOver = solveArm(sk, 'R', tgt, p.handBend);
 
     // 左手：
-    //   eat   → 端碗（胸口偏下），右手从碗里挑面送到嘴 —— 两手都有事干，才像在吃
-    //   其它  → 搭在左膝上
+    //   eat        → 端碗（胸口偏下），右手从碗里挑面送到嘴 —— 两手都有事干，才像在吃
+    //   finger(L)  → 和右手吃手同一套动作，只是换了只手
+    //   leftRest   → 自然放置（与右手同一个目标，镜像）
+    //   其它        → 旧的「搭在左膝上 / 自然下垂」（成人资产走这条，逐帧不变）
     const ltRaw = this._ltRaw;
     if (variant === 'eat') {
       ltRaw.copy(chest)
         .addScaledVector(FWD, p.bowlFwd)
         .addScaledVector(RIGHT, p.bowlSide)
         .addScaledVector(UP, p.bowlUp);
+    } else if (hasHold && fingerL) {
+      ltRaw.copy(restL).lerp(this._hold, beat.lift);
+    } else if (p.leftRest > 0.5) {
+      ltRaw.copy(restL);
     } else if (p.leftOnKnee > 0.5) {
       ltRaw.copy(kneeL)
         .addScaledVector(FWD, p.leftFwd)
@@ -606,9 +663,9 @@ export class SitMotion {
     else lt.copy(ltRaw);
     armOver = Math.max(armOver, solveArm(sk, 'L', lt, 0));
 
-    // ⑦ 手掌朝向（只有 finger 修正，但换段时都要插一帧）
+    // ⑦ 手掌朝向（只有吃手指那只手要修正，但换段时都要插一帧）
     const isFinger = variant === 'finger';
-    this._aimHand(sk, isFinger, isFinger ? beat.lift : 0, k);
+    this._aimHand(sk, this._fingerHand, isFinger, isFinger ? beat.lift : 0, k);
 
     // 存下这一帧**实际应用**的值：下一段换进来时要拿它们当插值起点
     this._lastHand.copy(tgt);

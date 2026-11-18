@@ -756,6 +756,11 @@ function applyChild() {
     m.p.seatH = seatH;
     m.p.hipBack = c.hipBack;
     m.p.ankleZ = c.ankleZ;
+    // 手"没事干"时放哪（发呆 / 张望 / 另一只手在吃手）。同样只喂参数，位置由 IK 解。
+    m.p.restThigh = c.restThigh;
+    m.p.restThighUp = c.restThighUp;
+    m.p.restThighFwd = c.restThighFwd;
+    m.p.restThighSide = c.restThighSide;
   }
 
   // 受光：NPC 的 shadowReceive=false，所以 stage 每帧**不会**覆盖这几个 uniform，
