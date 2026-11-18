@@ -109,7 +109,7 @@ export const CONFIG = {
   //   on   显示/收起**当前选中的那件**（收起时 OBB 影子一起消失）
   //   u/v  沿**桌子自己的两条轴**（桌宽 / 桌深），不是世界 x/z；换选中物件时归零
   //   yaw  绝对朝向（度）：选中时自动取那件物件当前的 pr.yaw，所以不拖它就不动
-  pink: { id: 'pink_stool', on: true, sel: 'pink_stool_3', u: 0, v: 0, yaw: 62 },
+  pink: { id: 'pink_stool', on: true, sel: 'pink_stool', u: 0, v: 0, yaw: 62 },
   // 幼童 NPC 的**实时覆盖**（?tune=child）。默认值 = props.json 里的出厂值，
   // 所以不开调参台时 applyChild() 写回去的数与 props 一致，等于没动。
   // 定稿流程：面板 [复制 JSON] → 把 yawAbs / 坐姿 / 光值抄回 props.json 的 child_01，
