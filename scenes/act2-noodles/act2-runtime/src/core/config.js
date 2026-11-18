@@ -76,6 +76,35 @@ export const CONFIG = {
       fadeOut: 0.25,        // 一动就淡出（秒）
     },
   },
+  // 代理阴影（路线 A 的"投影"）：给每个 NPC 一串**骨头胶囊**，场景点被胶囊挡住 sign 光时压暗。
+  // 为什么用胶囊而不是网格：点云没有面、没有阴影贴图，而胶囊的求交是 O(1) 的解析式，
+  // 且形状永远跟着骨骼走 —— 人走路、抬手、坐下，影子自动跟着变，不需要重新烘焙。
+  //
+  // 预算控制：每帧只取离眼睛最近的 maxNpc 个 NPC、每个 bones.length 个胶囊，
+  // 总数不超过 maxCaps（着色器里是定长数组，多了会编译不过）。
+  // 着色器里还有一次"水平包围圆"早退：离所有胶囊都远的点连循环都不进。
+  shadow: {
+    enabled: true,
+    strength: 0.70,     // 压暗强度（0 = 关，1 = 全黑）
+    soft: 0.18,         // 软边宽度（米）：大了会糊成一团，小了像剪纸
+    rayLen: 2.0,        // 沿光线回溯多远还认为被挡住（米）
+    maxNpc: 2,          // 每帧最多给几个 NPC 投影（按离眼睛的距离取近的）
+    maxCaps: 20,        // 着色器数组上限（改这个要同步 MAX_SH）
+    // 每骨一个胶囊：从 bone 的位置到 child 的位置，r 是半径（米）。
+    // 手臂的半径给得小，是为了别把整个人糊成一根柱子。
+    bones: [
+      { bone: 'Hips', child: 'Spine', r: 0.170 },
+      { bone: 'Chest', child: 'Neck', r: 0.160 },
+      { bone: 'Head', r: 0.110 },
+      { bone: 'UpperArm.L', child: 'LowerArm.L', r: 0.055 },
+      { bone: 'UpperArm.R', child: 'LowerArm.R', r: 0.055 },
+      { bone: 'UpperLeg.L', child: 'LowerLeg.L', r: 0.085 },
+      { bone: 'LowerLeg.L', child: 'Foot.L', r: 0.065 },
+      { bone: 'UpperLeg.R', child: 'LowerLeg.R', r: 0.085 },
+      { bone: 'LowerLeg.R', child: 'Foot.R', r: 0.065 },
+      { bone: 'Hips', child: 'UpperLeg.L', r: 0.120 },
+    ],
+  },
   // 逐点漂浮（"墨迹微漂"）：移植自参考实现 site/src/core/ParticleField.js 的 uIdle。
   //   参考：pos += drift * uIdle，uIdle = 0.012 + 0.006*sin(t*0.4)，全体粒子都有；
   //         相位 = seed*31 + t*hz + pos.<轴>*spatial —— **带空间项**，相邻点相位接近，

@@ -362,6 +362,7 @@ export class Layout {
       isNpc: true,
       scatter: 0,
       role: pr.role || 'npc',
+      shadowReceive: false,          // NPC 不吃投影（自阴影是另一件事，先不做）
     };
     this.stage.add(pts, pts.userData.role);
 
@@ -431,6 +432,7 @@ export class Layout {
           drift: this._driftFor(pr),   // 默认按 role（scene=1 / prop=0），props.json 可逐件覆盖
           fade: 1,
           role: pr.kind || 'prop',
+          shadowReceive: true,     // 场景/道具接代理阴影（NPC 自己不吃，见 addRig）
         };
         this.stage.add(pts, pts.userData.role);
         const rec = { pr, pts, mat: m, frameIndex: fi, clip: spec.name, frameCount: spec.bins.length };

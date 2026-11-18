@@ -155,7 +155,9 @@ export class Stage {
         // 两层乘起来，props.json 的 "drift" 逐件覆盖，channels.driftScale 给 ?drift= 调试用。
         u.uDrift.value = (channels.drift ?? 1) * (channels.driftScale ?? 1) * (pts.userData.drift ?? 1);
         if (u.uDriftAmp && channels.driftAmp !== undefined) u.uDriftAmp.value = channels.driftAmp;
-        u.uFade.value = pts.userData.fade ?? 1;
+        if (u.uFade) u.uFade.value = pts.userData.fade ?? 1;
+        // 代理阴影：只有"接收"的物体开（场景/道具），NPC 与补点层不吃
+        if (u.uShOn) u.uShOn.value = pts.userData.shadowReceive ? 1 : 0;
       }
       // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
       if (u.uPoolPos && this.pool && pts.material.userData && pts.material.userData.isScene) {

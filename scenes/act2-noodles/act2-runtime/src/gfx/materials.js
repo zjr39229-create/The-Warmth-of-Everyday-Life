@@ -58,6 +58,25 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
 #endif
 `;
 
+// ---------------------------------------------------------------- 代理阴影
+// 场景点被"骨头胶囊"挡住 sign 光时压暗。胶囊由 scene/proxy-shadow.js 每帧按骨骼位置算好，
+// 所有材质**共享同一组 uniform 对象**（改一次全网生效，不用逐材质抄）。
+//
+// 为什么不用阴影贴图：点云没有面，但也不需要有 —— 胶囊求交是解析的，
+// 而且它天然跟着骨骼走（人走路/抬手/坐下，影子自动变），不需要每帧重烘。
+export const MAX_SHADOW = 20;
+export const SHADOW_U = {
+  uShN: { value: 0 },                                            // 有效胶囊数
+  uShA: { value: new Float32Array(MAX_SHADOW * 4) },             // xyz = A 端, w = 半径
+  uShB: { value: new Float32Array(MAX_SHADOW * 4) },             // xyz = B 端
+  uShC: { value: new THREE.Vector3() },                          // 全部胶囊的水平包围圆心
+  uShR: { value: 0 },                                            // 包围圆半径（早退用）
+  uShDir: { value: new THREE.Vector3(0.351, -0.921, 0.170) },    // 指向光源（= −sign.dir）
+  uShSoft: { value: 0.30 },
+  uShRayLen: { value: 2.0 },
+  uShStrength: { value: 0.55 },
+};
+
 export const POINT_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
@@ -102,6 +121,13 @@ uniform float uCutBelow;
 // 之所以用 #ifdef：非受光物件（现有 40 个道具 + 场景）的程序必须**逐字节不变**，
 // 否则"保底"的那条烘焙路线会被一起改到。
 ${LIT_GLSL}
+// 代理阴影：uShOn 只有"接收阴影"的材质（场景/道具）打开；NPC 自己不吃（自阴影是另一件事）。
+#define MAX_SH ${MAX_SHADOW}
+uniform int uShN;
+uniform vec4 uShA[MAX_SH];
+uniform vec4 uShB[MAX_SH];
+uniform vec3 uShC, uShDir;
+uniform float uShR, uShSoft, uShRayLen, uShStrength, uShOn;
 out vec4 vCol;
 out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
 const float LNLO = -7.824046, LNSC = 5.703782;
@@ -194,6 +220,30 @@ void main(){
 #endif
   // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
   if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
+
+  // 代理阴影：先做一次"水平包围圆"早退，远离所有胶囊的点连循环都不进。
+  // 判据用的是"点是否在胶囊沿光线方向的背后"：把点投到最近的骨轴上，
+  // 沿光线的分量 t<0 说明骨头在点的上方（朝光那一侧），再看垂直距离是否小于半径。
+  if (uShOn > 0.5 && uShN > 0) {
+    vec3 dh = p - uShC;
+    dh -= uUp * dot(dh, uUp);          // 只留水平分量：光近垂直，影子不会跑很远
+    if (dot(dh, dh) < uShR * uShR) {
+      float occ = 0.0;
+      for (int i = 0; i < MAX_SH; i++) {
+        if (i >= uShN) break;
+        vec3 A = uShA[i].xyz;
+        vec3 ab = uShB[i].xyz - A;
+        float tt = clamp(dot(p - A, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+        vec3 w = p - (A + ab * tt);
+        float t = dot(w, uShDir);
+        if (t < 0.0 && t > -uShRayLen) {
+          float dp = length(w - uShDir * t);
+          occ = max(occ, 1.0 - smoothstep(uShA[i].w * 0.85, uShA[i].w + uShSoft, dp));
+        }
+      }
+      c *= mix(1.0, 1.0 - uShStrength, occ);
+    }
+  }
 
   // L2 地面光池：把灶台的暖光补到场景点云上（资产已经按 rig 烘过 practical，
   // 场景点云没有 → 所以"灶台的暖"到不了地面，这片暖光就是补这个缺口）。
@@ -438,6 +488,9 @@ export function makePointMaterial(opts = {}) {
       uGrain: { value: 0 }, uScatter: { value: 0 }, uGhost: { value: 1 }, uRound: { value: 0 },
       uViewPush: { value: 0 }, uFillJitter: { value: 0 }, uFillSeed: { value: 0 },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
+      // 代理阴影：整组 uniform 对象在模块级共享（见 SHADOW_U），uShOn 是每材质自己的开关
+      ...SHADOW_U,
+      uShOn: { value: 0 },
       uPoolPos: { value: new THREE.Vector3() },
       uPoolColour: { value: new THREE.Vector3(1.0, 0.72, 0.45) },
       uPoolR: { value: 2.8 }, uPoolGain: { value: 0 }, uPoolC: { value: 1.1194034432406412 },

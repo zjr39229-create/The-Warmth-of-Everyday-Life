@@ -10,6 +10,7 @@ import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial } from './gfx/materials.js';
 import { Layout, basisFromYaw } from './scene/layout.js';
+import { ProxyShadow } from './scene/proxy-shadow.js';
 import { applyGroundShadows } from './gfx/groundshadow.js';
 import { applyGroundReflection } from './gfx/groundreflection.js';
 import { BinNoodles } from './scene/noodles.js';
@@ -186,6 +187,7 @@ let paperBurst = null;     // 抽纸的纸屑反馈
 let saucerFx = null;       // 料碟撒料的飞行/落料
 let vehicle = null;        // 后街车辆
 let dialogueLabel = null;  // NPC 台词（世界锚点）
+let proxyShadow = null;    // 代理阴影：骨头胶囊 → 场景点压暗（见 scene/proxy-shadow.js）
 // 会动的 NPC：交互锚点每帧跟着 rig 实例的原点走。注册时给的 anchor 会被 interact.register
 // clone 一份冻住 —— 走路 NPC 走出 10 m 后焦点锥还留在出生点，于是"看着空地也亮白框、
 // 看着人反而不亮"。这里存 { rec, item, dy }，由 loop() 每帧重算。
@@ -406,6 +408,9 @@ function startEat() {
 async function boot() {
   // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
   await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
+  // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。?pshadow=0 关。
+  proxyShadow = new ProxyShadow(CONFIG.shadow);
+  if (QS.get('pshadow') === '0') proxyShadow.setEnabled(false);
   // P2：地面接触阴影（加载时一次性；?shadow=0 = 完全不改点色，用于干净 A/B）
   applyGroundShadows(layout);
   // P3：地面湿反射（加载时一次性；?refl=0 = 不加反射，干净 A/B）
@@ -1021,6 +1026,7 @@ async function boot() {
     startIntro: () => { if (intro) intro.start(); },
     startEat,
     get look() { return look; },
+    get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
     // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
     lookProbe: (dx = 500, fps = 60) => {
@@ -1206,6 +1212,8 @@ function loop(now) {
   // 交互（B）：注册表每帧算焦点、驱动白 outline；光球/外壳通过 interact.anchors() 取落点。
   // 走路 NPC：A/B 两帧每 frameSec 交替（同一原点，只切 visible）
   layout.updateFrames(performance.now(), FREEZE);
+  // 代理阴影要在骨架更新之后、渲染之前算：它读的是本帧的骨骼位置。
+  if (proxyShadow) proxyShadow.update(layout.items, view);
   if (paperBurst) paperBurst.update(performance.now(), view);
   if (saucerFx) saucerFx.update(performance.now(), view);
   if (vehicle) vehicle.update(performance.now());

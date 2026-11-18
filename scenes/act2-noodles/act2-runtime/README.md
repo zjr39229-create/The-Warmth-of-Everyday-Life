@@ -312,6 +312,7 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 | `?mood=1` | 亮度 / 温暖程度调参台：三口的「前中后」+ 蒸汽转场起终共 11 个关键帧，实时读数 + 实时接管 |
 | `?litTest=1` | 双轨验收探针：桌上并排两个球，左=烘焙色 / 右=运行时受光（`&litOnly=baked\|runtime` 同位置 A/B） |
 | `?npcLit=all\|<id>` | 把 NPC 换成运行时受光的孪生资产（`data/rig/*_lit.bin`，20 B/点：反照率+法线） |
+| `?pshadow=0` | 关掉代理阴影（NPC 骨头胶囊在地面/桌面投的接触影） |
 | `?bright=N` / `?warmth=N` / `?lift=N` | 直接锁死三通道（走 override，不吃时间轴），静态出图用 |
 | `?refl=0` | 关闭地面湿反射 |
 | `?shadow=0` | 关闭地面接触阴影 |
