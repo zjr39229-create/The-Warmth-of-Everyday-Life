@@ -106,6 +106,7 @@ export const SHADOW_U = {
   uShObbX: { value: new Float32Array(MAX_SH_OBB * 3) },
   uShObbY: { value: new Float32Array(MAX_SH_OBB * 3) },
   uShObbZ: { value: new Float32Array(MAX_SH_OBB * 3) },
+  uShObbSoft: { value: 0.14 },      // 影子边缘的渐变宽度（米）：从物件边往外越来越浅
   uShDir: { value: new THREE.Vector3(0.351, -0.921, 0.170) },    // 指向光源（= −sign.dir）
   // ⚠ 世界 up，**不是**相机 up。顶点里的 uUp 会跟着俯仰一起歪，
   //   用它算"水平距离"会在抬头/低头时把早退球压扁（低头的吃面视角正好中招）。
@@ -203,6 +204,7 @@ uniform int uShObbN;
 uniform vec4 uShObbC[MAX_OBB];       // xyz = 世界中心, w = 早退半径
 uniform vec4 uShObbH[MAX_OBB];       // xyz = 本地半尺寸（已含软边）
 uniform vec3 uShObbX[MAX_OBB], uShObbY[MAX_OBB], uShObbZ[MAX_OBB];   // 本地三轴（世界方向）
+uniform float uShObbSoft;            // 边缘渐变宽度（米）
 uniform vec3 uShDir, uShUp;
 uniform float uShSoft, uShRayLen, uShStrength, uShOn;
 uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
@@ -390,7 +392,12 @@ void main(){
         vec3 tmn = min(tc0, tc1), tmx = max(tc0, tc1);
         float tn = max(max(tmn.x, tmn.y), tmn.z);
         float tf = min(min(tmx.x, tmx.y), tmx.z);
-        if (tf >= max(tn, 0.0)) shOcc = max(shOcc, 1.0);
+        if (tf >= max(tn, 0.0)) {
+          // 边缘渐变：离物件脚印边界越远越浅（贴着物件最深），和人影的软边同一个观感。
+          vec2 q = max(abs(pl.xy) - uShObbH[k].xy, vec2(0.0));
+          float occo = 1.0 - smoothstep(0.0, max(uShObbSoft, 1e-3), length(q));
+          shOcc = max(shOcc, occo);
+        }
       }
     }
     // ③ 胶囊投影（只有 NPC）

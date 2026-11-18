@@ -200,6 +200,12 @@ export class ProxyShadow {
     const Zo = SHADOW_U.uShObbZ.value;
     const poolR = poolOn ? (cfg.pool.radius ?? 0.16) : 0;
     const soft = cfg.soft ?? 0.11;
+    // 静物影子的两个可调量（?tune=shadow 里有滑条）：
+    //   soft   边缘渐变宽度 —— 从物件边界往外越来越浅，和人影的软边同一个观感
+    //   inflate 盒子往外胀/往里收，直接改影子大小（负值收，正值胀）
+    const obbCfg = cfg.obb || {};
+    const obbPad = soft + (obbCfg.inflate ?? 0);
+    SHADOW_U.uShObbSoft.value = Math.max(0.005, obbCfg.soft ?? 0.14);
 
     let nNpc = 0, nCaps = 0, nPool = 0, nObb = 0;
     for (const rec of cand) {
@@ -263,9 +269,9 @@ export class ProxyShadow {
         const basis = u.uBasis.value, origin = u.uOrigin.value;
         const bb = this._bbox(pts);
         const cx0 = (bb.x0 + bb.x1) * 0.5, cy0 = (bb.y0 + bb.y1) * 0.5, cz0 = (bb.z0 + bb.z1) * 0.5;
-        const hx = (bb.x1 - bb.x0) * 0.5 + soft;
-        const hy = (bb.y1 - bb.y0) * 0.5 + soft;
-        const hz = (bb.z1 - bb.z0) * 0.5 + soft;
+        const hx = (bb.x1 - bb.x0) * 0.5 + obbPad;
+        const hy = (bb.y1 - bb.y0) * 0.5 + obbPad;
+        const hz = (bb.z1 - bb.z0) * 0.5 + obbPad;
         const e3 = basis.elements;                 // 列主序：列 0/1/2 = 本地 x/y/z 轴
         _wa.set(cx0, cy0, cz0).applyMatrix3(basis).add(origin);
         // 盒子沿 UP 的半高（用于"承接面门槛"与影子拖出去的长度）

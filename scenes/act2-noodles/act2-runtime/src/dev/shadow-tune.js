@@ -53,6 +53,10 @@ export const SHADOW_SCHEMA = {
           text: '每个静物是一个 OBB：影子 = 盒子的体积沿光线投到承接面上，\n所以纸巾盒和椅子是不同大小、不同形状的两个影，不是两圈圆。' },
         { path: 'shadow.props.on', label: '启用', type: 'check',
           hint: '关掉 = 静物完全不投影（人和场景影不受影响），用来干净 A/B' },
+        { path: 'shadow.obb.soft', label: '边缘渐变', min: 0.01, max: 0.6, step: 0.005, fmt: 3, unit: 'm',
+          hint: '贴边最深、往外越来越浅。越大越像"散开"，越小越像"剪影"' },
+        { path: 'shadow.obb.inflate', label: '影子大小', min: -0.15, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
+          hint: '盒子往外胀 / 往里收，直接改影子轮廓大小；负值收一圈' },
       ],
     },
     {

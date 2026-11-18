@@ -598,8 +598,10 @@ async function boot() {
       stage.add(pts, 'prop');
       return pts;
     };
-    // 第二张：与主角桌并排（沿桌宽方向 0.61 m，留一条接缝）
-    addTable(dir.multiplyScalar(0.61));
+    // 2026-11-18 用户：保留左边两块板子（= T01 本体，折叠桌自带的那两片），
+    // 右边拼接的那张去掉，给身后的 NPC 让位。
+    // 保留成开关而不是删代码：以后想把桌子摆回来，改这里一行即可。
+    if (CONFIG.table && CONFIG.table.dup) addTable(dir.multiplyScalar(CONFIG.table.dupOffset ?? 0.61));
     // 第三张（远处）：2026-11-16 用户指出它正好落在 S02 凳子后方、绿色桌腿露在画面里，
     // 判定为"不该有的桌子"，直接删除（不是隐藏，是不再创建）。
     // addTable(new THREE.Vector3(0.8, -0.55, 4.4));
