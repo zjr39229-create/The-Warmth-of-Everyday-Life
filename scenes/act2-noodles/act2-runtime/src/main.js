@@ -186,50 +186,54 @@ const _shiftAtBase = new Map();              // id → 物件的基准 pr.at（P
 const _shiftBowlBase = new THREE.Vector3();  // 碗位基准（面条/交互锚点都挂在它上面）
 const _shiftCur = new THREE.Vector3();
 
-/** along = 沿桌宽，across = 沿桌深（米）。幂等：每次都从基准位置重算，不会越拖越偏。 */
-function applyTableShift(along, across) {
+/** along = 沿桌宽，across = 沿桌深（米）。幂等：每次都从基准位置重算，不会越拖越偏。
+ *  props / eye 两个开关分开：desk 调"桌上的东西"，view 调"人眼位"，互不影响。 */
+function applyShift(along, across, what = 'both') {
   const d = _shiftCur.set(0, 0, 0)
     .addScaledVector(_shiftDirW, along)
     .addScaledVector(_shiftFwdW, across);
-  for (const id of SHIFT_IDS) {
-    // ⚠ 是 getRec 不是 get：get() 返回 THREE.Points（没有 .mat），
-    // 用它的话这里会静默跳过 —— 表现就是"滑条只动了视角、静物不动"（2026-11-18 用户抓到）。
-    const r = layout.getRec ? layout.getRec(id) : null;
-    const b = _shiftBase.get(id);
-    if (r && b && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
-      r.mat.uniforms.uOrigin.value.copy(b).add(d);
+  if (what === 'both' || what === 'props') {
+    for (const id of SHIFT_IDS) {
+      // ⚠ 是 getRec 不是 get：get() 返回 THREE.Points（没有 .mat），
+      // 用它的话这里会静默跳过 —— 表现就是"滑条只动了视角、静物不动"（2026-11-18 用户抓到）。
+      const r = layout.getRec ? layout.getRec(id) : null;
+      const b = _shiftBase.get(id);
+      if (r && b && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
+        r.mat.uniforms.uOrigin.value.copy(b).add(d);
+      }
+      // pr.at 必须同步：PBR 手机的位置、纸巾/料碟的交互锚点、充电时间线都读它。
+      const a0 = _shiftAtBase.get(id);
+      if (r && a0 && r.pr && Array.isArray(r.pr.at)) {
+        r.pr.at[0] = a0[0] + d.x; r.pr.at[1] = a0[1] + d.y; r.pr.at[2] = a0[2] + d.z;
+      }
     }
-    // pr.at 必须同步：PBR 手机的位置（main.js "root.position.copy(V3(phn.pr.at))"）、
-    // 纸巾/料碟的交互锚点、充电时间线的中心，读的都是 pr.at —— 只动 uOrigin 会让它们错位。
-    const a0 = _shiftAtBase.get(id);
-    if (r && a0 && r.pr && Array.isArray(r.pr.at)) {
-      r.pr.at[0] = a0[0] + d.x; r.pr.at[1] = a0[1] + d.y; r.pr.at[2] = a0[2] + d.z;
-    }
+    BOWL_POS.copy(_shiftBowlBase).add(d);
+    if (noodles && noodles.setBowl) noodles.setBowl(BOWL_POS);   // 面/汤/料跟着碗走
   }
-  BOWL_POS.copy(_shiftBowlBase).add(d);
-  if (noodles && noodles.setBowl) noodles.setBowl(BOWL_POS);   // 面/汤/料跟着碗走
-  setEyeShift(d);
-  // 交互锚点是在 register 时 clone 的一份，拖滑条不会自己跟 —— 这里补一次，
-  // 免得"拖完不刷新页面就点不到东西"。竖直偏移量抄的是各处的注册值。
-  if (interact && interact.get && interact.get('bowl')) {
-    const bump = (id, up) => {
-      const r = layout.getRec(id);
-      const it = interact.get(id);
-      if (r && it && Array.isArray(r.pr.at)) it.anchor.copy(V3(r.pr.at)).addScaledVector(UP, up);
-    };
-    interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, 0.09);
-    bump('tissue', 0.07);
-    bump('saucer', 0.03);
-    if (charge) {
-      try {
-        const c = charge.centers();
-        const pb = interact.get('powerbank'), ph = interact.get('phone');
-        if (pb && c && c.power) pb.anchor.copy(c.power);
-        if (ph && c && c.phone) ph.anchor.copy(c.phone);
-      } catch (e) { /* charge 还没绑定时忽略 */ }
-    }
-  }
+  if (what === 'both' || what === 'view') setEyeShift(d);
+  refreshAnchors();
   return d;
+}
+
+/** 交互锚点在 register 时是 clone 的一份，拖滑条不会自己跟 —— 这里重新对一次。 */
+function refreshAnchors() {
+  if (!interact || !interact.get || !interact.get('bowl')) return;
+  const bump = (id, up) => {
+    const r = layout.getRec(id);
+    const it = interact.get(id);
+    if (r && it && Array.isArray(r.pr.at)) it.anchor.copy(V3(r.pr.at)).addScaledVector(UP, up);
+  };
+  interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, 0.09);
+  bump('tissue', 0.07);
+  bump('saucer', 0.03);
+  if (charge) {
+    try {
+      const c = charge.centers();
+      const pb = interact.get('powerbank'), ph = interact.get('phone');
+      if (pb && c && c.power) pb.anchor.copy(c.power);
+      if (ph && c && c.phone) ph.anchor.copy(c.phone);
+    } catch (e) { /* charge 还没绑定时忽略 */ }
+  }
 }
 
 let noodles = null;
@@ -484,9 +488,10 @@ async function boot() {
       if (r && r.pr && Array.isArray(r.pr.at)) _shiftAtBase.set(id, r.pr.at.slice());
     }
     _shiftBowlBase.copy(BOWL_POS);
-    const qa = QS.has('shiftAlong') ? +QS.get('shiftAlong') : CONFIG.tableShift.along;
-    const qc = QS.has('shiftAcross') ? +QS.get('shiftAcross') : CONFIG.tableShift.across;
-    applyTableShift(Number.isFinite(qa) ? qa : 0, Number.isFinite(qc) ? qc : 0);
+    const qa = QS.has('shiftAlong') ? +QS.get('shiftAlong') : CONFIG.propShift.along;
+    const qc = QS.has('shiftAcross') ? +QS.get('shiftAcross') : CONFIG.propShift.across;
+    applyShift(Number.isFinite(qa) ? qa : 0, Number.isFinite(qc) ? qc : 0, 'props');
+    applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
   }
   // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
   //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
@@ -1011,7 +1016,15 @@ async function boot() {
     ]);
     window.__shiftTuner = openTuner(CONFIG, S.SHIFT_SCHEMA, {
       title: 'SHIFT 桌子这一组',
-      onChange: () => applyTableShift(CONFIG.tableShift.along || 0, CONFIG.tableShift.across || 0),
+      onChange: (path) => {
+        // 两组滑条各自只动自己那一半：拖"视角"不会带着碗跑，反之亦然。
+        if (!path || path === '*' || path.startsWith('eyeShift')) {
+          applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
+        }
+        if (!path || path === '*' || path.startsWith('propShift')) {
+          applyShift(CONFIG.propShift.along || 0, CONFIG.propShift.across || 0, 'props');
+        }
+      },
     });
   }
   // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
@@ -1174,8 +1187,8 @@ async function boot() {
     get look() { return look; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
     get refl() { return reflection; },          // 地面湿反射调试：__act2.refl.setEnabled(false)
-    // 桌子这一组的整体平移（?tune=shift 的滑条最终调的就是它）：__act2.shiftTable(0.2, 0)
-    shiftTable: (along = 0, across = 0) => applyTableShift(along, across),
+    // 平移（?tune=shift）：__act2.shift(along, across, 'props'|'view'|'both')
+    shift: (along = 0, across = 0, what = 'both') => applyShift(along, across, what),
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
     // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
     lookProbe: (dx = 500, fps = 60) => {

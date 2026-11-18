@@ -1,23 +1,31 @@
-// 桌上小物件 + 眼位整体平移的调参台（?tune=shift）—— 纯数据 schema。
+// 位置调参台（?tune=shift）：**视角**和**桌面静物**两组，完全解耦。
 //
-// 为什么单独一块：桌子本身不动，只挪「碗/纸巾/手机/充电宝」和座位；
-// 位移沿**桌子自己的两条轴**分解（yaw 44.5°，跟世界 xy 轴不平行），单位是米。
+// 为什么分开：原来一个滑条同时推眼位和碗，调出来"人没正对着面"就只能整组挪。
+// 现在两组各自有自己的基准，拖这边不会动那边。
+//
+// 单位：米，沿**桌子自己的两条轴**分解（yaw 44.5°，跟世界 xy 轴不平行）：
+//   along  = 桌宽方向（原来拼桌那张的朝向）
+//   across = 桌深方向（离人远近）
 export const SHIFT_SCHEMA = {
   groups: [
     {
-      name: '桌上一组东西的整体平移',
+      name: '视角（人眼位）',
       items: [
         { type: 'note',
-          text: '桌子不动，动的是：碗（含面条/汤）、纸巾、手机、充电宝 + 人眼位。\n四件东西之间、以及它们和眼位的相对关系保持不变。' },
-        { path: 'tableShift.along', label: '沿桌宽', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm',
-          hint: '桌子的宽度方向（原来拼桌那张的朝向）。正负号看画面往哪边走' },
-        { path: 'tableShift.across', label: '沿桌深', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm',
-          hint: '桌子的进深方向（离人远近）' },
+          text: '只动座位，不动桌上的东西。\n觉得"没正对着面"就拖这里 —— 眼位横移会改变碗在画面里的方位。' },
+        { path: 'eyeShift.along', label: '左右（桌宽）', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm' },
+        { path: 'eyeShift.across', label: '前后（桌深）', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm',
+          hint: '正值往桌子对面走（远），负值往自己怀里收（近）' },
+      ],
+    },
+    {
+      name: '桌面静物',
+      items: [
+        { type: 'note',
+          text: '碗（含面/汤）、纸巾、手机、充电宝、料碟 —— 五件整体平移，\n它们彼此的相对关系不变；交互锚点会跟着一起走。' },
+        { path: 'propShift.along', label: '左右（桌宽）', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm' },
+        { path: 'propShift.across', label: '前后（桌深）', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm' },
       ],
     },
   ],
 };
-
-export function makeShiftStatus() {
-  return () => '';
-}
