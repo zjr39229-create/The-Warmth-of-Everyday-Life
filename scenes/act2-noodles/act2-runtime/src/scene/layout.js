@@ -13,7 +13,7 @@ import { RigInstance } from '../rig/instance.js';
 import { GhostTrail } from '../rig/ghost.js';
 import { createMotion } from '../rig/motions/index.js';
 import {
-  loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine,
+  loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine, loadAssetSizes,
 } from '../core/assetcache.js';
 
 export const SCHEMA_VERSION = 2;
@@ -236,6 +236,10 @@ export class Layout {
     //   加物件 / 改 bin 路径 → 哈希变 → 自动换版本，旧条目由 main 的 pruneCache 清掉；
     //   只重烘同名 bin（内容变了、路径没变）→ 必须手动改 props.assetVersion。
     setAssetVersion(`${hash}-${this.data.assetVersion || 'v1'}`);
+    // 尺寸台账必须在**第一个 loadBin 之前**就位（下面 ② 才开始取字节）。
+    // 缺失是软失败：没有 assets.json 就退化成"只靠版本号"，与改前行为一致。
+    // 见 core/assetcache.js 顶部关于"同名文件重烘"的说明。
+    if (!opts.skipAssetSizes) await loadAssetSizes();
     this.concurrency = Math.max(1, opts.concurrency ?? 6);
     const pool = makePool(this.concurrency);
 

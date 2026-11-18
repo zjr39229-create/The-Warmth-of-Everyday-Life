@@ -29,6 +29,8 @@ export const cacheStats = {
   bytes: 0,    // 实际下载的字节数（不含命中）
   put: 0,      // 写进缓存的文件数
   errors: 0,
+  stale: 0,    // 缓存里的字节和尺寸台账不符 → 判定为旧版本，已丢弃重下
+  mismatch: 0, // 下载回来的字节和台账不符 → 台账过期或被中间层缓存，拒绝写进缓存
 };
 
 let BASE_VERSION = 'v1';
@@ -47,6 +49,67 @@ export function setAssetVersion(v) {
 }
 
 export function assetVersion() { return BASE_VERSION; }
+
+// ---------------------------------------------------------------- 尺寸台账（缓存自愈）
+// 为什么需要它（2026-11-18，同一类坑第四遍）：
+//   缓存键 = props.json 内容哈希 + assetVersion。这两个东西只要不变，"内容变了、路径没变"
+//   的重烘 bin 就会一直读到旧字节。以前的对策是"每次改 bin 记得手改 assetVersion" ——
+//   靠人记。2026-11-18 那次就是这么中的：scene.bin 压平了、assetVersion 也改了，但换版本
+//   那一下 Cache API miss，落到 fetch('default') 被浏览器 HTTP 缓存直接满足，旧字节被写进
+//   *新版本*的键里。之后无论刷新几次都是旧的，而且 pruneCache 只清别的版本，清不到它。
+//
+// 现在改成"按尺寸自证"：离线跑 tools/gen_asset_manifest.py 生成本文件旁边的 assets.json，
+// 记下每个 bin 的字节数；loadBin 拿到字节后先对尺寸 ——
+//   · 缓存命中但尺寸不符 → 判毒，删条目、重新下载（不靠人改版本号也能自愈）；
+//   · 下载回来尺寸不符 → 台账过期（改完 bin 忘了重生成），警告并且**不写缓存**，
+//     免得把错的字节再存一遍（这次中毒就是这么来的）。
+// 为什么不存哈希：21 MB 的文件每次进页面算一遍 sha 太重；字节数已经足够区分
+//   "同一路径被重烘"（尺寸几乎必变），而且离线生成零成本。真要更强的校验，
+//   把 assets.json 的数值换成 {bytes, hash} 即可，这里留了扩展位。
+let _sizes = null;          // Map<相对路径, 字节数>
+let _sizesStatus = 'off';   // off（没调用）| ok | missing（没有 assets.json）
+
+/** 把 URL 归一成"相对页面目录"的路径，台账用它当键。
+ *  props.json 里可能写 `./data/x.bin`，也可能写 `data/x.bin`；页面可能挂在
+ *  /act2-runtime/ 也可能挂在根目录 —— 统一成 posix 相对路径才对得上。 */
+function relPath(url) {
+  try {
+    const abs = new URL(url, document.baseURI);
+    const base = new URL('./', document.baseURI).pathname;
+    return abs.pathname.startsWith(base) ? abs.pathname.slice(base.length) : abs.pathname.replace(/^\/+/, '');
+  } catch (e) {
+    return null;
+  }
+}
+
+/** 台账里这个 URL 应该有多少字节；没有台账 / 查不到 → 0（= 不校验，行为与改前一致）。 */
+function wantBytes(url) {
+  if (!_sizes) return 0;
+  const k = relPath(url);
+  return (k && _sizes.get(k)) || 0;
+}
+
+/** 读 assets.json（走 netFetch，同样 no-cache）。缺失 / 404 一律软失败。 */
+export async function loadAssetSizes(url = './assets.json') {
+  try {
+    const { data } = await fetchJSON(url);
+    const src = (data && data.sizes) || {};
+    const m = new Map();
+    for (const k of Object.keys(src)) {
+      const n = +src[k];
+      if (n > 0) m.set(String(k).replace(/^\.?\//, ''), n);
+    }
+    _sizes = m; _sizesStatus = m.size ? 'ok' : 'missing';
+    if (m.size) console.log(`[cache] 尺寸台账 ${m.size} 条（${url}）`);
+    else console.warn('[cache] assets.json 里没有 sizes，跳过尺寸校验');
+  } catch (e) {
+    _sizes = null; _sizesStatus = 'missing';
+    console.log('[cache] 没有 assets.json，跳过尺寸校验（tools/gen_asset_manifest.py 可生成）');
+  }
+  return _sizesStatus;
+}
+
+export function sizesStatus() { return _sizesStatus; }
 
 /** FNV-1a 32 位：只用来做缓存键，不承担密码学职责。 */
 export function hash32(u8) {
@@ -114,11 +177,20 @@ export async function loadBin(url, ver = BASE_VERSION) {
     return buf;
   }
   const key = cacheKey(url, ver);
+  const want = wantBytes(url);
   try {
     const hit = await c.match(key);
     if (hit) {
-      cacheStats.hit++;
-      return await hit.arrayBuffer();
+      const buf = await hit.arrayBuffer();
+      if (!want || buf.byteLength === want) {
+        cacheStats.hit++;
+        return buf;
+      }
+      // 键对得上、字节对不上：这就是"同名文件被重烘 + 键没换"留下的毒。
+      // 不靠人改 assetVersion，直接丢条目重下（这就是自愈）。
+      cacheStats.stale++;
+      console.warn(`[cache] ${url}：缓存 ${buf.byteLength} B ≠ 台账 ${want} B，判为旧字节，丢弃重下`);
+      try { await c.delete(key); } catch (e) {}
     }
   } catch (e) {
     cacheStats.errors++;
@@ -126,6 +198,15 @@ export async function loadBin(url, ver = BASE_VERSION) {
   cacheStats.miss++;
   const res = await netFetch(url);
   const buf = await res.arrayBuffer();
+  if (want && buf.byteLength !== want) {
+    // 两种可能：① 改完 bin 忘了跑 tools/gen_asset_manifest.py（台账过期）；
+    //           ② 中间还有一层缓存给了旧字节。
+    // 两种都不该写进 Cache API，否则就是把毒存住 —— 这次就是这么中的。
+    cacheStats.mismatch++;
+    console.warn(`[cache] ${url}：下载 ${buf.byteLength} B ≠ 台账 ${want} B；本次不写缓存`
+      + `（若是刚重烘过，跑 tools/gen_asset_manifest.py 更新台账）`);
+    return buf;
+  }
   cacheStats.bytes += buf.byteLength;
   // 写缓存不阻塞当前这帧的解析；load() 末尾会 flushCache() 等它落盘，
   // 否则"下一次进入"可能刚好撞上还没写完的那几个文件。
@@ -204,5 +285,8 @@ export function makePool(n = 6) {
 export function formatCacheLine() {
   const s = cacheStats;
   const mb = (s.bytes / 1048576).toFixed(1);
-  return `调用 ${s.calls} · 命中 ${s.hit} / 下载 ${s.miss}（${mb} MB）/ 写入 ${s.put}` + (s.errors ? ` / 写失败 ${s.errors}` : '');
+  return `调用 ${s.calls} · 命中 ${s.hit} / 下载 ${s.miss}（${mb} MB）/ 写入 ${s.put}`
+    + (s.stale ? ` / 旧字节 ${s.stale}` : '')
+    + (s.mismatch ? ` / 尺寸不符 ${s.mismatch}` : '')
+    + (s.errors ? ` / 写失败 ${s.errors}` : '');
 }
