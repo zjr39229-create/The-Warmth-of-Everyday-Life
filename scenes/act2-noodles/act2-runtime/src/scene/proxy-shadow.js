@@ -38,11 +38,34 @@ export class ProxyShadow {
     if (!this.enabled) SHADOW_U.uShN.value = 0;
   }
 
-  _applyStatic() {
+  /** 把 cfg 里的数值刷进共享 uniform。改完参数（调参台 / __act2.shadow.cfg）调一次即可。 */
+  apply() {
     const c = this.cfg;
     SHADOW_U.uShSoft.value = c.soft ?? 0.30;
     SHADOW_U.uShRayLen.value = c.rayLen ?? 2.0;
-    SHADOW_U.uShStrength.value = c.strength ?? 0.55;
+    SHADOW_U.uShStrength.value = c.strength ?? 0.85;
+    SHADOW_U.uShMinDelta.value = c.minDelta ?? 0.035;
+    const pool = c.pool || {};
+    SHADOW_U.uShPoolOn.value = pool.on === false ? 0 : 1;
+    SHADOW_U.uShPoolR.value = pool.radius ?? 0.62;
+    SHADOW_U.uShPoolH.value = pool.height ?? 0.45;
+    SHADOW_U.uShDebug.value = c.debug ? 1 : 0;
+  }
+  _applyStatic() { this.apply(); }
+
+  /** ?pshadow=2 诊断视图：遮挡率画成品红（不影响其它任何东西） */
+  setDebug(on) { this.cfg.debug = !!on; SHADOW_U.uShDebug.value = on ? 1 : 0; }
+
+  /** 给调参台 / 控制台看的一行读数 */
+  stats() {
+    return {
+      n: SHADOW_U.uShN.value,
+      r: +SHADOW_U.uShR.value.toFixed(2),
+      c: SHADOW_U.uShC.value.toArray().map((v) => +v.toFixed(2)),
+      strength: SHADOW_U.uShStrength.value,
+      minDelta: SHADOW_U.uShMinDelta.value,
+      pool: [SHADOW_U.uShPoolOn.value, SHADOW_U.uShPoolR.value, SHADOW_U.uShPoolH.value],
+    };
   }
 
   _index(skel) {
@@ -134,7 +157,10 @@ export class ProxyShadow {
       r2 = Math.max(r2, ex * ex + ey * ey + ez * ez);
     }
     SHADOW_U.uShC.value.set(cx, cy, cz);
-    SHADOW_U.uShR.value = Math.sqrt(r2) + maxR + (this.cfg.soft ?? 0.3) * 2;
+    // 包围圆必须把"贴地暗区"也圈进去：暗区半径可能比最远的骨头还远，
+    // 圈小了会被早退切掉，原地出现一条笔直的暗边（看起来像贴图错位）。
+    const poolR = (cfg.pool && cfg.pool.on !== false) ? (cfg.pool.radius ?? 0.62) : 0;
+    SHADOW_U.uShR.value = Math.sqrt(r2) + maxR + (this.cfg.soft ?? 0.3) * 2 + poolR;
     SHADOW_U.uShN.value = n;
     return n;
   }

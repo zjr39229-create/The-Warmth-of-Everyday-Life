@@ -72,9 +72,18 @@ export const SHADOW_U = {
   uShC: { value: new THREE.Vector3() },                          // 全部胶囊的水平包围圆心
   uShR: { value: 0 },                                            // 包围圆半径（早退用）
   uShDir: { value: new THREE.Vector3(0.351, -0.921, 0.170) },    // 指向光源（= −sign.dir）
+  // ⚠ 世界 up，**不是**相机 up。顶点里的 uUp 会跟着俯仰一起歪，
+  //   用它算"水平距离"会在抬头/低头时把早退球压扁（低头的吃面视角正好中招）。
+  uShUp: { value: new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]) },
+  uShGroundC: { value: RIG.ground ? -RIG.ground.d : 1.1194034432406412 },  // h(p) = p·up + 这个值 = 离地高度
   uShSoft: { value: 0.30 },
   uShRayLen: { value: 2.0 },
-  uShStrength: { value: 0.55 },
+  uShStrength: { value: 0.85 },                                  // 相对压暗上限（亮处按比例）
+  uShMinDelta: { value: 0.035 },                                 // 绝对最小亮度差（暗处补到这儿）
+  uShPoolOn: { value: 1 },                                       // 贴地接触暗区开关
+  uShPoolR: { value: 0.62 },                                     // 暗区半径（米，水平）
+  uShPoolH: { value: 0.45 },                                     // 只影响这么高以下的点（米）
+  uShDebug: { value: 0 },                                        // 1 = 把遮挡率画成品红
 };
 
 export const POINT_VERT = /* glsl */`
@@ -126,8 +135,9 @@ ${LIT_GLSL}
 uniform int uShN;
 uniform vec4 uShA[MAX_SH];
 uniform vec4 uShB[MAX_SH];
-uniform vec3 uShC, uShDir;
+uniform vec3 uShC, uShDir, uShUp;
 uniform float uShR, uShSoft, uShRayLen, uShStrength, uShOn;
+uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
 out vec4 vCol;
 out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
 const float LNLO = -7.824046, LNSC = 5.703782;
@@ -221,14 +231,20 @@ void main(){
   // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
   if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
 
-  // 代理阴影：先做一次"水平包围圆"早退，远离所有胶囊的点连循环都不进。
-  // 判据用的是"点是否在胶囊沿光线方向的背后"：把点投到最近的骨轴上，
-  // 沿光线的分量 t<0 说明骨头在点的上方（朝光那一侧），再看垂直距离是否小于半径。
+  // 代理阴影：三件事叠成一个 shOcc（0..1）。
+  //   ① 胶囊投影：点是否在某根骨头沿光线方向的背后（跟着姿势走，人走路/抬手就变）；
+  //   ② 贴地接触暗区：贴近地面、又在身体柱子的水平范围内就压暗。近垂直的灯照出来，
+  //      影子本来缩在脚底，平视时整块躲在腿后面 —— 等于没有。这一层不看光线方向，
+  //      只回答"人和地接触了没有"，所以从任何机位都读得出来；
+  //   ③ 自适应对比度：见下面的注释。
+  float shOcc = 0.0;
   if (uShOn > 0.5 && uShN > 0) {
     vec3 dh = p - uShC;
-    dh -= uUp * dot(dh, uUp);          // 只留水平分量：光近垂直，影子不会跑很远
+    dh -= uShUp * dot(dh, uShUp);        // 只留水平分量（世界 up —— 相机 up 会跟着俯仰歪）
     if (dot(dh, dh) < uShR * uShR) {
-      float occ = 0.0;
+      float gH = dot(p, uShUp) + uShGroundC;     // 离地高度（米）
+      float poolGate = (uShPoolOn > 0.5 && gH < uShPoolH)
+        ? 1.0 - smoothstep(uShPoolH * 0.55, uShPoolH, gH) : 0.0;
       for (int i = 0; i < MAX_SH; i++) {
         if (i >= uShN) break;
         vec3 A = uShA[i].xyz;
@@ -238,10 +254,16 @@ void main(){
         float t = dot(w, uShDir);
         if (t < 0.0 && t > -uShRayLen) {
           float dp = length(w - uShDir * t);
-          occ = max(occ, 1.0 - smoothstep(uShA[i].w * 0.85, uShA[i].w + uShSoft, dp));
+          shOcc = max(shOcc, 1.0 - smoothstep(uShA[i].w * 0.85, uShA[i].w + uShSoft, dp));
+        }
+        if (poolGate > 0.0) {
+          vec3 wh = w - uShUp * dot(w, uShUp);
+          shOcc = max(shOcc, poolGate * (1.0 - smoothstep(uShPoolR * 0.35, uShPoolR, length(wh))));
         }
       }
-      c *= mix(1.0, 1.0 - uShStrength, occ);
+      // ⚠ 这里**只算遮挡率，不改 c**。压暗必须放到所有"加法项"之后再做：
+      //   下面的地面光池是 c += 暖光，如果先乘阴影再相加，影子会被那层暖光重新填满 ——
+      //   地面上一条影子都看不见（2026-11-18 踩过，表现为"参数怎么加都看不出来"）。
     }
   }
 
@@ -262,6 +284,21 @@ void main(){
   if (uAssetWarm > 0.001) {
     c *= mix(vec3(1.0), vec3(1.06, 0.99, 0.90), uAssetWarm);
   }
+
+  // 代理阴影·压暗（放在所有加法项之后，见上面的 ⚠）。
+  // 自适应对比度：影子"看不看得出来"取决于它和周围的**绝对亮度差**，不是压暗比例。
+  // 亮处（吃面时提亮变暖的场面）按 strength 压就够了，不再额外加黑；
+  // 暗处（黑地面）按比例压完只剩几个色阶，就补到 uShMinDelta 为止。
+  //   want = min( max(lum×strength, minDelta), lum )   // 但不能暗过全黑
+  if (shOcc > 0.001) {
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float want = min(max(lum * uShStrength, uShMinDelta), lum);
+    c *= 1.0 - shOcc * want / max(lum, 1e-5);
+  }
+
+  // 诊断视图（?pshadow=2）：把遮挡率叠成品红，底图压暗留一点上下文 —— 用来确认
+  // "影子到底落在哪、覆盖了多大一片"，不受曝光/暖度/前后帧差异干扰。
+  if (uShDebug > 0.5) c = c * 0.30 + vec3(1.0, 0.05, 0.85) * shOcc;
 
   vCol = vec4(c, ps > 0.01 ? 1.0 : 0.0);
 }`;

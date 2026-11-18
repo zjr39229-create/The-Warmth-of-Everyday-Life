@@ -408,9 +408,11 @@ function startEat() {
 async function boot() {
   // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
   await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
-  // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。?pshadow=0 关。
+  // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
+  //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
   proxyShadow = new ProxyShadow(CONFIG.shadow);
   if (QS.get('pshadow') === '0') proxyShadow.setEnabled(false);
+  if (QS.get('pshadow') === '2') proxyShadow.setDebug(true);
   // P2：地面接触阴影（加载时一次性；?shadow=0 = 完全不改点色，用于干净 A/B）
   applyGroundShadows(layout);
   // P3：地面湿反射（加载时一次性；?refl=0 = 不加反射，干净 A/B）
@@ -911,10 +913,27 @@ async function boot() {
       status: N.makeNpcStatus(layout),
     });
   }
+  // ?tune=shadow：代理阴影调参台（强度 / 最小亮度差 / 贴地暗区 / 软边）。
+  // schema 在 dev/shadow-tune.js；改完 [复制 JSON] 贴回 config.js 的 shadow 段。
+  // 面板上还有两个"看"的按钮：诊断视图（遮挡率画成品红）、A/B 关掉阴影。
+  if (QS.get('tune') === 'shadow') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/shadow-tune.js'),
+    ]);
+    window.__shadowTuner = openTuner(CONFIG, S.SHADOW_SCHEMA, {
+      title: 'SHADOW 代理阴影',
+      status: S.makeShadowStatus(proxyShadow),
+      onChange: () => { if (proxyShadow) proxyShadow.apply(); },
+      footerButtons: [
+        { label: '诊断视图 开/关', fn: () => { if (proxyShadow) proxyShadow.setDebug(!proxyShadow.cfg.debug); } },
+        { label: 'A/B 关掉阴影', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
+      ],
+    });
+  }
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && QS.get('tune') !== 'npc') {
+  if (QS.has('tune') && !['npc', 'shadow'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
