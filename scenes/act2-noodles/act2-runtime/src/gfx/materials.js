@@ -45,6 +45,7 @@ uniform float uLitGain;
 //          留得住顶部亮/侧面暗，又不至于前后打架。
 uniform vec3 uLEnv;
 uniform float uLDir;
+uniform float uLSheen;
 vec3 octDecode(vec2 e) {
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
@@ -82,6 +83,9 @@ export const SHADOW_STRIDE = MAX_SHADOW / MAX_SH_NPC;   // 每具占几个槽（
 // 接触暗斑的投射物上限（人 + 所有落地/桌面物件）。一个物件 = 一条池记录（中心+半径+落脚平面），
 // 所以这个数可以给得比胶囊那边宽裕：新加一件静物只占 1 条，不用改代码。
 export const MAX_SH_POOL = 16;
+// 静物的投射体：一个物件 = 一个 OBB（本地包围盒 + 它自己的坐标架）。
+// 影子的形状因此是"盒子的体积沿光线投到承接面上"，不是一圈圆。
+export const MAX_SH_OBB = 12;
 
 export const SHADOW_U = {
   uShN: { value: 0 },                                            // 有效胶囊数（总数）
@@ -95,6 +99,13 @@ export const SHADOW_U = {
   uShPoolC: { value: new Float32Array(MAX_SH_POOL * 4) },
   uShPoolB: { value: new Float32Array(MAX_SH_POOL) },
   uShPoolN: { value: 0 },
+  // 静物投射体（OBB）：xyz = 世界中心, w = 早退半径；H = 本地半尺寸；X/Y/Z = 本地三轴（世界方向）
+  uShObbN: { value: 0 },
+  uShObbC: { value: new Float32Array(MAX_SH_OBB * 4) },
+  uShObbH: { value: new Float32Array(MAX_SH_OBB * 4) },
+  uShObbX: { value: new Float32Array(MAX_SH_OBB * 3) },
+  uShObbY: { value: new Float32Array(MAX_SH_OBB * 3) },
+  uShObbZ: { value: new Float32Array(MAX_SH_OBB * 3) },
   uShDir: { value: new THREE.Vector3(0.351, -0.921, 0.170) },    // 指向光源（= −sign.dir）
   // ⚠ 世界 up，**不是**相机 up。顶点里的 uUp 会跟着俯仰一起歪，
   //   用它算"水平距离"会在抬头/低头时把早退球压扁（低头的吃面视角正好中招）。
@@ -178,6 +189,7 @@ ${LIT_GLSL}
 #define MAX_SH ${MAX_SHADOW}
 #define MAX_SH_N ${MAX_SH_NPC}
 #define MAX_POOL ${MAX_SH_POOL}
+#define MAX_OBB ${MAX_SH_OBB}
 #define SH_STRIDE ${SHADOW_STRIDE}
 uniform int uShN, uShNpcN, uShPoolN;
 uniform vec4 uShA[MAX_SH];
@@ -186,6 +198,11 @@ uniform vec4 uShNpcC[MAX_SH_N];      // xyz = 这具的包围球心, w = 半径
 uniform float uShNpcK[MAX_SH_N];     // 这具实际有几个胶囊
 uniform vec4 uShPoolC[MAX_POOL];     // xyz = 落脚点（水平中心）, w = 半径
 uniform float uShPoolB[MAX_POOL];    // 这个物件自己的落脚平面高度（沿 UP）
+// 静物投射体：一个物件 = 一个 OBB。影子 = 盒子的体积沿光线投到承接面上（形状跟着物件走）。
+uniform int uShObbN;
+uniform vec4 uShObbC[MAX_OBB];       // xyz = 世界中心, w = 早退半径
+uniform vec4 uShObbH[MAX_OBB];       // xyz = 本地半尺寸（已含软边）
+uniform vec3 uShObbX[MAX_OBB], uShObbY[MAX_OBB], uShObbZ[MAX_OBB];   // 本地三轴（世界方向）
 uniform vec3 uShDir, uShUp;
 uniform float uShSoft, uShRayLen, uShStrength, uShOn;
 uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
@@ -293,6 +310,23 @@ void main(){
   // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
   if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
 
+#ifdef LIT
+  // 环境镜面（sheen）：桌面那层"靠招牌那侧亮、背光侧暗"就来自这里。
+  // 旧版是烘死的常量；现在用同一张地面 envmap 采反射方向，所以它跟着场景一起变。
+  // 只在 uLSheen > 0 的静物上生效（NPC 是 0，着色与以前完全一样）。
+  if (uLSheen > 0.001) {
+    vec3 nWs = normalize(uBasis * nModel);
+    vec3 Vv = normalize(p - uEye);
+    vec3 Rw = Vv - 2.0 * dot(Vv, nWs) * nWs;
+    float thS = acos(clamp(dot(Rw, uShUp), -1.0, 1.0));
+    float phS = atan(dot(Rw, uReflE2), dot(Rw, uReflE1));
+    vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
+    vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
+    float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
+    c += envS * (uLSheen * (0.55 + 0.45 * pow(1.0 - ndvS, 3.0)));
+  }
+#endif
+
   // 代理阴影：所有遮挡叠成一个 shOcc（0..1）。
   //   ① 接触暗斑（uShPool*）：**每个投射物一条记录** —— 中心、半径、以及它自己的落脚平面。
   //      近垂直的灯照出来，影子本来就缩在物件底下，平视时整块躲在物件后面等于没有；
@@ -333,7 +367,33 @@ void main(){
         shOcc = max(shOcc, upFace * gate * (1.0 - smoothstep(pc.w * 0.35, pc.w, sqrt(d2h))));
       }
     }
-    // ② 胶囊投影（只有 NPC）
+    // ② 静物投射体（OBB）：从点出发沿光方向走，看能不能穿过这个盒子 ——
+    //    这就是"把物体的体积投到承接面上"，所以影子是物件自己的形状（外加高度带来的偏移），
+    //    而不是围着它画的一个圆。纸巾盒和椅子自然就是两个不同大小的影子。
+    if (uShObbN > 0) {
+      vec3 dl0 = uShDir;
+      for (int k = 0; k < MAX_OBB; k++) {
+        if (k >= uShObbN) break;
+        vec4 oc = uShObbC[k];
+        // 承接面门槛：只有"不高于物件底面"的点才吃它的影 —— 否则物件会把自己整块压黑
+        // （点落在盒子上，沿光方向的射线当然会穿回盒子里）。
+        if (gH > uShObbH[k].w + 0.03) continue;
+        vec3 dc = p - oc.xyz;
+        vec3 dch = dc - uShUp * dot(dc, uShUp);
+        if (dot(dch, dch) >= oc.w * oc.w) continue;      // 早退
+        vec3 ax = uShObbX[k], ay = uShObbY[k], az = uShObbZ[k];
+        vec3 pl = vec3(dot(dc, ax), dot(dc, ay), dot(dc, az));    // 点（本地）
+        vec3 dl = vec3(dot(dl0, ax), dot(dl0, ay), dot(dl0, az)); // 光方向（本地）
+        vec3 inv = 1.0 / (dl + vec3(1e-6));
+        vec3 tc0 = (-uShObbH[k].xyz - pl) * inv;
+        vec3 tc1 = ( uShObbH[k].xyz - pl) * inv;
+        vec3 tmn = min(tc0, tc1), tmx = max(tc0, tc1);
+        float tn = max(max(tmn.x, tmn.y), tmn.z);
+        float tf = min(min(tmx.x, tmx.y), tmx.z);
+        if (tf >= max(tn, 0.0)) shOcc = max(shOcc, 1.0);
+      }
+    }
+    // ③ 胶囊投影（只有 NPC）
     for (int k = 0; k < MAX_SH_N; k++) {
       if (k >= uShNpcN) break;
       vec4 circ = uShNpcC[k];
@@ -724,6 +784,7 @@ export function makeLitPointMaterial(opts = {}) {
   m.defines = { ...(m.defines || {}), LIT: '' };
   m.uniforms.uLEnv = { value: new THREE.Vector3().fromArray(opts.envAmb || [0, 0, 0]) };
   m.uniforms.uLDir = { value: opts.dirGain ?? 1 };
+  m.uniforms.uLSheen = { value: opts.sheen ?? 0 };
   m.uniforms.uLAmb = { value: new THREE.Vector3().fromArray(RIG.ambient.colour) };
   m.uniforms.uLKeyC = { value: new THREE.Vector3().fromArray(RIG.key.colour) };
   m.uniforms.uLKeyD = { value: new THREE.Vector3().fromArray(RIG.key.direction).normalize() };

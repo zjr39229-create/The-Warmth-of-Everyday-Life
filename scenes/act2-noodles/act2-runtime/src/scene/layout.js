@@ -412,7 +412,7 @@ export class Layout {
         const g = geometryFromBin(buf, { lit });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
-          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir })
+          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen })
           : makePointMaterial({ drift: CONFIG.drift });
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;

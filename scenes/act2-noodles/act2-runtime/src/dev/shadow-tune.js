@@ -47,15 +47,12 @@ export const SHADOW_SCHEMA = {
       ],
     },
     {
-      name: '静物接触影（凳 / 桌 / 碗 / 碟 …）',
+      name: '静物投影（形状）',
       items: [
         { type: 'note',
-          text: '每件静物按自己的 bbox 生成一条暗斑，落在它自己的落脚平面上 ——\n所以"碗放在桌上"和"人站在街上"是同一段代码。新物件不用改代码。' },
-        { path: 'shadow.props.on', label: '启用', type: 'check' },
-        { path: 'shadow.props.scale', label: '半径倍率', min: 0.4, max: 2.0, step: 0.02, fmt: 2,
-          hint: '半径 = 水平半宽 × 它。小于 1 = 只压最贴着的那一圈' },
-        { path: 'shadow.props.minRadius', label: '最小半径', min: 0.01, max: 0.3, step: 0.005, fmt: 3, unit: 'm' },
-        { path: 'shadow.props.maxRadius', label: '最大半径', min: 0.2, max: 2.0, step: 0.05, fmt: 2, unit: 'm' },
+          text: '每个静物是一个 OBB：影子 = 盒子的体积沿光线投到承接面上，\n所以纸巾盒和椅子是不同大小、不同形状的两个影，不是两圈圆。' },
+        { path: 'shadow.props.on', label: '启用', type: 'check',
+          hint: '关掉 = 静物完全不投影（人和场景影不受影响），用来干净 A/B' },
       ],
     },
     {
@@ -77,7 +74,7 @@ export function makeShadowStatus(proxy) {
     const skip = (cfg.skip || []).join(', ') || '（无）';
     const circles = s.circles.map((c) => `r${c.r}×${c.k}`).join('  ') || '—';
     return [
-      `NPC <b>${s.npc}</b> 具 / 胶囊 <b>${s.caps}</b>　接触暗斑 <b>${s.pools}</b> 条`,
+      `NPC <b>${s.npc}</b> 具 / 胶囊 <b>${s.caps}</b>　静物投射体 <b>${s.obbs}</b>　接触暗斑 ${s.pools}`,
       `包围球 ${circles}`,
       `${proxy.enabled ? '启用' : '⚠ 已关'}　strength ${s.strength.toFixed(2)}　minDelta ${s.minDelta.toFixed(3)}`,
       `贴地暗区 ${s.pool[0] ? '开' : '关'}　r ${s.pool[1]} m　h ${s.pool[2]} m`,

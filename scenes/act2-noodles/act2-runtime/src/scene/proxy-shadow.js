@@ -20,7 +20,7 @@
 // 自己的包围球做早退，所以"每个 NPC 都给"并不会变成"每点测 40 个胶囊"。
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { SHADOW_U, MAX_SH_NPC, SHADOW_STRIDE, MAX_SH_POOL } from '../gfx/materials.js';
+import { SHADOW_U, MAX_SH_NPC, SHADOW_STRIDE, MAX_SH_POOL, MAX_SH_OBB } from '../gfx/materials.js';
 import { RIG } from '../gfx/lightrig.js';
 
 const _a = new THREE.Vector3();
@@ -89,7 +89,8 @@ export class ProxyShadow {
     return {
       npc: n,
       caps: SHADOW_U.uShN.value,
-      pools: SHADOW_U.uShPoolN.value,          // 接触暗斑条数（人 + 静物）
+      obbs: SHADOW_U.uShObbN.value,            // 静物投射体（形状投出来的影）
+      pools: SHADOW_U.uShPoolN.value,          // 接触暗斑条数（目前只有人）
       circles,
       strength: SHADOW_U.uShStrength.value,
       minDelta: SHADOW_U.uShMinDelta.value,
@@ -173,6 +174,7 @@ export class ProxyShadow {
   update(recs) {
     if (!this.enabled) {
       SHADOW_U.uShN.value = 0; SHADOW_U.uShNpcN.value = 0; SHADOW_U.uShPoolN.value = 0;
+      SHADOW_U.uShObbN.value = 0;
       return 0;
     }
     const cfg = this.cfg;
@@ -191,10 +193,15 @@ export class ProxyShadow {
     const B = SHADOW_U.uShB.value;
     const C = SHADOW_U.uShNpcC.value;
     const K = SHADOW_U.uShNpcK.value;
+    const OBB_C = SHADOW_U.uShObbC.value;
+    const OBB_H = SHADOW_U.uShObbH.value;
+    const Xo = SHADOW_U.uShObbX.value;
+    const Yo = SHADOW_U.uShObbY.value;
+    const Zo = SHADOW_U.uShObbZ.value;
     const poolR = poolOn ? (cfg.pool.radius ?? 0.16) : 0;
     const soft = cfg.soft ?? 0.11;
 
-    let nNpc = 0, nCaps = 0, nPool = 0;
+    let nNpc = 0, nCaps = 0, nPool = 0, nObb = 0;
     for (const rec of cand) {
       if (nNpc >= capNpc) break;
       const list = this._index(rec.rig);
@@ -243,42 +250,43 @@ export class ProxyShadow {
       }
     }
 
-    // 静物：一条 bbox → 一条接触暗斑（落在它自己的落脚平面上）
+    // 静物：一个物件 = 一个 OBB（本地包围盒 × 它自己的坐标架）。
+    // 影子不再是"围着它画个圆"，而是把盒子的体积沿光线投到承接面上 ——
+    // 纸巾盒和椅子自然就是两个不同大小、不同形状的影子。
     if (propsOn) {
       for (const rec of recs) {
-        if (nPool >= MAX_SH_POOL) break;
+        if (nObb >= MAX_SH_OBB) break;
         if (!this._wantProp(rec)) continue;
-        const pr = rec.pr, pts = rec.pts;
+        const pts = rec.pts;
         if (pts.visible === false) continue;
         const u = rec.mat.uniforms;
         const basis = u.uBasis.value, origin = u.uOrigin.value;
         const bb = this._bbox(pts);
-        // 8 个角变换到世界，取包围盒 + 最低点（= 落脚平面）
-        let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
-        let minH = Infinity;
-        for (let ci = 0; ci < 8; ci++) {
-          _corner.set(
-            ci & 1 ? bb.x1 : bb.x0,
-            ci & 2 ? bb.y1 : bb.y0,
-            ci & 4 ? bb.z1 : bb.z0,
-          ).applyMatrix3(basis).add(origin);
-          const h = _corner.dot(UP_V) + GROUND_C;
-          if (h < minH) minH = h;
-          if (_corner.x < mnx) mnx = _corner.x; if (_corner.x > mxx) mxx = _corner.x;
-          if (_corner.y < mny) mny = _corner.y; if (_corner.y > mxy) mxy = _corner.y;
-          if (_corner.z < mnz) mnz = _corner.z; if (_corner.z > mxz) mxz = _corner.z;
-        }
-        const cx2 = (mnx + mxx) * 0.5, cy2 = (mny + mxy) * 0.5, cz2 = (mnz + mxz) * 0.5;
-        // 半径取水平方向的较大半宽（圆斑近似矩形脚印；斜着放的东西也稳）
-        const hx2 = (mxx - mnx) * 0.5, hz2 = (mxz - mnz) * 0.5;
-        let r2 = Math.max(hx2, hz2) * (propsCfg.scale ?? 1.0);
-        r2 = Math.min(propsCfg.maxRadius ?? 0.9, Math.max(propsCfg.minRadius ?? 0.05, r2));
-        // 落脚平面：贴着地面的物件一律按地面（h=0）算。
-        // 直接用 bbox 底会掉进两个坑：桌腿插进地面 15 cm（底面 h 是负的，暗斑被 gate 削掉一半），
-        // 或者模型原点没对齐。桌面上的小件离地远，就用它自己的底面。
-        const baseH = Math.abs(minH) < 0.30 ? 0 : minH;
-        if (baseH < -0.5 || baseH > 2.0) continue;        // 悬在半空/穿到地下的都不做
-        this._pushPool(nPool++, cx2, cy2, cz2, r2, baseH);
+        const cx0 = (bb.x0 + bb.x1) * 0.5, cy0 = (bb.y0 + bb.y1) * 0.5, cz0 = (bb.z0 + bb.z1) * 0.5;
+        const hx = (bb.x1 - bb.x0) * 0.5 + soft;
+        const hy = (bb.y1 - bb.y0) * 0.5 + soft;
+        const hz = (bb.z1 - bb.z0) * 0.5 + soft;
+        const e3 = basis.elements;                 // 列主序：列 0/1/2 = 本地 x/y/z 轴
+        _wa.set(cx0, cy0, cz0).applyMatrix3(basis).add(origin);
+        // 盒子沿 UP 的半高（用于"承接面门槛"与影子拖出去的长度）
+        const hUp = Math.abs(e3[2]) * hx + Math.abs(e3[5]) * hy + Math.abs(e3[8]) * hz;
+        const cH = _wa.dot(UP_V) + GROUND_C;
+        const bboxBottom = cH - hUp;
+        // 贴着地面的物件一律按 h=0（桌腿插进地面 15 cm，直接用 bbox 底会把地面漏掉）
+        const bottomH = Math.abs(bboxBottom) < 0.30 ? 0 : bboxBottom;
+        if (bottomH < -0.5 || bottomH > 2.0) continue;
+
+        const o = nObb * 3;
+        Xo[o] = e3[0]; Xo[o + 1] = e3[1]; Xo[o + 2] = e3[2];
+        Yo[o] = e3[3]; Yo[o + 1] = e3[4]; Yo[o + 2] = e3[5];
+        Zo[o] = e3[6]; Zo[o + 1] = e3[7]; Zo[o + 2] = e3[8];
+        const q = nObb * 4;
+        OBB_C[q] = _wa.x; OBB_C[q + 1] = _wa.y; OBB_C[q + 2] = _wa.z;
+        // 早退半径：半对角线 + 影子沿光线拖出去的那一段
+        OBB_C[q + 3] = Math.sqrt(hx * hx + hy * hy + hz * hz) + hUp * 0.9;
+        OBB_H[q] = hx; OBB_H[q + 1] = hy; OBB_H[q + 2] = hz;
+        OBB_H[q + 3] = bottomH;       // 只有"不高于物件底面"的点才吃它的影（防自遮蔽）
+        nObb++;
       }
     }
 
@@ -286,6 +294,7 @@ export class ProxyShadow {
     SHADOW_U.uShNpcN.value = nNpc;
     SHADOW_U.uShPoolN.value = nPool;
     SHADOW_U.uShPoolH.value = poolH;
+    SHADOW_U.uShObbN.value = nObb;
     return nCaps;
   }
 }
