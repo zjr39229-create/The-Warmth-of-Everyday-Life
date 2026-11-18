@@ -506,33 +506,103 @@ function childRec() {
   return _childRec;
 }
 
-/** 把 CONFIG.child 写进场景。幂等：每次都从 props 的基准值重算，不会累积。 */
+/** 凳子的座面高度 —— 直接从凳子自己的几何量（模型空间 z 的最大值），不手填。
+ *  换一张凳子、或者凳子被重新烘过，"屁股坐多高"都会自动跟上。 */
+let _seatTop = null;
+function seatTop() {
+  if (_seatTop != null) return _seatTop;
+  const r = layout.getRec ? layout.getRec(CONFIG.stool.id) : null;
+  if (!r || !r.pts) return (_seatTop = 0.30);
+  const pos = r.pts.geometry.getAttribute('position');
+  let m = 0;
+  for (let i = 0; i < pos.count; i++) m = Math.max(m, pos.getZ(i));
+  return (_seatTop = m);
+}
+
+/** 当前朝向下的水平前向：模型 −y 是正面 → 世界 +f */
+function childFacing(out = new THREE.Vector3()) {
+  const a = CONFIG.child.yaw * Math.PI / 180;
+  out.set(Math.sin(a), 0, Math.cos(a));
+  return out.addScaledVector(UP, -out.dot(UP)).normalize();
+}
+
+/** 屁股（骨盆关节）的世界坐标 —— 面板靠它判断"到底有没有坐在凳子上" */
+function childPelvis(out = new THREE.Vector3()) {
+  const r = childRec();
+  if (!r) return out.set(0, 0, 0);
+  return r.rig.pos(r.rig.bone('Hips'), out);
+}
+
+/** 把 CONFIG.child 写进场景。
+ *
+ *  ★ 锚点是**屁股**，不是脚。骨架里骨盆在模型空间 (0, hipBack, seatH)，而模型原点在脚底 ——
+ *    所以"改朝向 / 改脚的位置"如果只动 uBasis，转的就是**脚**那个点，屁股会绕圈跑。
+ *    这里的做法反过来：先把骨盆钉在座面正上方，再由它反推模型原点（脚底）写回 at/origin。
+ *    ⇒ 转朝向 = 绕屁股转；改脚 = 脚动、屁股不动。
+ *
+ *  幂等：每次都从凳心和座面重算，不会累积。 */
 function applyChild() {
   const r = childRec();
   if (!r) return null;
   const c = CONFIG.child;
   const u = r.mat.uniforms;
-  // ① 朝向：uBasis 三列 = (r, −f, UP)，和中列取负的原因见 layout.basisFromYaw
-  const { r: rr, f } = basisFromYaw(c.yaw || 0, UP);
+
+  const top = seatTop();
+  const seatH = top + c.hipOffset;            // 骨盆离地高度 = 座面 + 屁股那层厚度
+  const f = childFacing();
+  const stool = stoolPos();                   // S02_D 的原点（地面点）
+  // 骨盆坐点：座面正上方。**式子里没有 f** —— 所以转朝向时屁股原地不动。
+  const pelvisWorld = stool.clone().addScaledVector(UP, seatH);
+  // 反推模型原点：world_pelvis = at − f·hipBack + UP·seatH
+  const at = pelvisWorld.clone().addScaledVector(f, c.hipBack).addScaledVector(UP, -seatH);
+  // 化简后 at = 凳心 + f·hipBack，是一个地面点；脚就落在它附近（高度由 ankleZ 定）
+
+  const inst = r.instance;
+  if (inst) { inst.baseOrigin.copy(at); inst.origin.copy(at); }
+  if (r.pr) r.pr.at = at.toArray();
+
+  // 朝向：uBasis 三列 = (r, −f, UP)，中列取负的原因见 layout.basisFromYaw
+  const { r: rr } = basisFromYaw(c.yaw, UP);
   u.uBasis.value.set(rr.x, -f.x, UP.x,
                      rr.y, -f.y, UP.y,
                      rr.z, -f.z, UP.z);
-  // ② 坐姿：直接改 motion 的参数（下一帧 apply() 就生效，不用重建骨架）
-  const m = r.instance && r.instance.motion;
+
+  // 坐姿：只喂"骨盆高度 + 脚在哪"，脚怎么弯由 IK 解 —— 这两项都不会挪屁股
+  const m = inst && inst.motion;
   if (m && m.p) {
+    m.p.seatH = seatH;
     m.p.hipBack = c.hipBack;
-    m.p.seatH = c.seatH;
     m.p.ankleZ = c.ankleZ;
   }
-  // ③ 受光：NPC 的 shadowReceive=false，所以 stage 每帧**不会**覆盖这几个 uniform，
-  //    写一次就一直有效（静物那条路是每帧按 litProp 覆盖的，两者互不影响）。
+
+  // 受光：NPC 的 shadowReceive=false，所以 stage 每帧**不会**覆盖这几个 uniform，
+  // 写一次就一直有效（静物那条路是每帧按 litProp 覆盖的，两者互不影响）。
   u.uLitGain.value = c.litGain;
   u.uLDir.value = c.dirK;
   u.uLEnv.value.set(c.envAdd, c.envAdd, c.envAdd);
   if (u.uLSheen) u.uLSheen.value = c.sheen;
-  // ④ 影子：proxy-shadow 优先读 pr.shadowScale
+  // 影子：proxy-shadow 优先读 pr.shadowScale
   if (r.pr) r.pr.shadowScale = c.shadowScale;
   return r;
+}
+
+/** 屁股 ↔ 凳心的读数：水平距离应该**恒等于 0**（= 真的坐在上面），
+ *  高度应该 = 座面 + 厚度。转朝向时这两个数都不该变。
+ *  ⚠ 骨架 `rig.pos()` 给的是**模型空间**，必须过一遍 uBasis+uOrigin 才是世界坐标
+ *    （直接拿模型坐标去减凳心会得到 5 m 这种离谱值）。 */
+function childSeatCheck() {
+  const r = childRec();
+  if (!r) return null;
+  const u = r.mat.uniforms;
+  const world = childPelvis().applyMatrix3(u.uBasis.value).add(u.uOrigin.value);
+  const d = world.clone().sub(stoolPos());
+  const up = d.dot(UP);
+  return {
+    horiz: +d.clone().addScaledVector(UP, -up).length().toFixed(4),
+    height: +up.toFixed(4),
+    seatTop: +seatTop().toFixed(3),
+    pelvis: world.toArray().map((v) => +v.toFixed(3)),
+  };
 }
 
 /** 光影读数：用材质里**当前**那组 uniform 手算三个朝向的亮度，给出明暗比。
@@ -1478,7 +1548,7 @@ async function boot() {
         const r = childRec();
         if (!r) return null;
         const e = postureEye({ fwd: 0, drop: 0 });
-        return { dist: r.instance.origin.distanceTo(e) };
+        return { dist: r.instance.origin.distanceTo(e), seat: childSeatCheck() };
       }),
       onChange: () => { applyChild(); },
       decorate: (out) => {
@@ -1718,6 +1788,8 @@ async function boot() {
       apply: () => applyChild() && true,
       probe: () => childShadeProbe(),
       aim: () => aimAtChild(),
+      pelvis: () => childPelvis().toArray(),
+      seatCheck: () => childSeatCheck(),
       get rec() { return childRec(); },
     },
     // 孩子那张凳子的摆位（?tune=seat）：__act2.stool.set(u, v, yaw) / __act2.stool.info()

@@ -21,17 +21,16 @@ export const CHILD_SCHEMA = {
       ],
     },
     {
-      name: '坐姿（三个米数）',
+      name: '坐姿（脚的位置，不动屁股）',
       items: [
         { type: 'note',
-          text: '凳子 0.30 m、幼童腿全长 0.367 m ⇒ 脚本来就够不到地，是悬空的。\n' +
-                '「骨盆高」贴着 0.36（= 凳面 + 髋厚 0.06）。调高 = 悬空在凳子上方；调低 = 陷进凳面。' },
-        { path: 'child.hipBack', label: '骨盆往后', min: 0.05, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
-          hint: '越大越往凳子后沿坐；太大会让腿伸直、够不到悬空位置' },
-        { path: 'child.seatH', label: '骨盆高度', min: 0.28, max: 0.48, step: 0.005, fmt: 3, unit: 'm',
-          hint: '凳面 0.30 + 髋厚约 0.06 → 0.36。低了会穿进凳子，高了像悬空' },
-        { path: 'child.ankleZ', label: '脚踝高度', min: 0.08, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
-          hint: '0.19 ≈ 脚离地 12 cm 自然垂着；调到 0.10 以下腿会伸直（看起来像站着）' },
+          text: '**骨盆（屁股）是锚点**：它永远钉在座面正上方，转朝向也是绕它转。\n' +
+                '这里两个滑条只改"脚在哪"：往前伸多少、垂多低。屁股不会动。\n' +
+                '凳子 0.30 m、幼童腿全长 0.367 m ⇒ 脚本来就够不到地，是悬空的。' },
+        { path: 'child.hipBack', label: '脚往前伸', min: 0.05, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
+          hint: '脚相对骨盆往前伸多少。调大 = 腿伸直、脚更远；屁股不动' },
+        { path: 'child.ankleZ', label: '脚垂多低', min: 0.08, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
+          hint: '脚踝离地高度。0.19 ≈ 离地 12 cm 自然垂着；调到 0.10 以下腿会伸直（看起来像站着）' },
       ],
     },
     {
@@ -72,10 +71,16 @@ export function makeChildStatus(probe, extra) {
     const e = extra && extra();
     const face = s.faceSide < 0.25 ? '脸在阴影里'
       : s.faceSide < 0.55 ? '脸有明暗（正常）' : '脸被照亮';
+    // 屁股是不是还坐在凳子上：水平距离 ~0、高度 = 座面 + 0.06
+    const seat = e && e.seat;
+    const seatLine = seat
+      ? `屁股↔凳心 ${seat.horiz.toFixed(3)} m　高 ${seat.height.toFixed(3)}（座面 ${seat.seatTop}）`
+      : '';
     return [
       `朝向 <b>${CONFIG.child.yaw.toFixed(1)}°</b>` + (e ? `　距眼 ${e.dist.toFixed(2)} m` : ''),
+      seatLine,
       `亮度 正 ${s.front}　顶 ${s.top}　侧 ${s.side}`,
       `脸/侧 <b>${s.faceSide.toFixed(2)}</b>（${face}）　脸/顶 ${s.faceTop.toFixed(2)}`,
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   };
 }
