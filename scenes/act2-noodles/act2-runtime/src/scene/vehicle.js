@@ -113,6 +113,17 @@ export class Vehicle {
     } catch (e) { /* 静音降级 */ }
   }
 
+  /** 换路径（调参台实时改起点用）。跑着改也安全：下一帧按新的 from/to/dur 重新插值。 */
+  setPath({ from, to, dur }) {
+    if (from) this.from.copy(from);
+    if (to) this.to.copy(to);
+    if (dur) this.dur = Math.max(0.3, dur);
+    if (this.t0 === null) return;
+    this.pts.material.uniforms.uOrigin.value.copy(this.from);
+    this.shadow.material.uniforms.uOrigin.value.copy(this.from);
+    this.reflection.material.uniforms.uOrigin.value.copy(this.from);
+  }
+
   /** 把淡入淡出同时写到本体 / 车底影 / 地面光带，并统一决定显隐。
    *  ⚠ 三件是**各自独立的材质**（shadow/reflection 是 clone 出来的），
    *  只改本体的话，车身淡出了影子还留在原地 —— 必须一起写。

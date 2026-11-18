@@ -1044,19 +1044,41 @@ async function boot() {
   }
 
   // F：后街车辆（15–25s 一辆，偶尔驶过；头尾灯是夜景唯一强光点）
-  // 路径在玩家**背后**的斜带里：A(-2,-4) → B(5,-7)，长 7.63 m，左后→右后。
+  // 路径在玩家**背后**的斜带里：终点固定 B(5,-7)，起点由 CONFIG.vehicle 决定。
   // 两个 y 都由 h(p)=p·UP+1.1194034=0 反解（世界 Y 向下、地面是斜面，固定 y 会浮/穿）。
   // 车头朝向不在这里：由 props.json 的 VEH.yaw 决定（-156.8° = atan2(dz,-dx)）。
   // 换车开关：默认校车；?veh=old 回到大运（干净回退），?veh=lit 用运行时受光版。
   // 三条资产都在 props.json 里，路径/刷新机制/淡入淡出完全不变。
+  /** 从 CONFIG.vehicle 算这一趟的起点 / 终点 / 时长。
+   *  ★ 只有**起点**可调：终点 B 焊死（用户要求），速度固定 ——
+   *    起点往后拉多少，路径就长多少，时长按 speed 自动跟着变，观感速度不变。
+   *  ★ 起点沿"路径自己的方向"退，不是世界 X/Z：这条斜带和世界轴差着一个角度，
+   *    按世界轴退会斜着走（和凳子那两条轴一个道理）。 */
+  function vehPathFromConfig() {
+    const c = CONFIG.vehicle || {};
+    const A0 = new THREE.Vector3(-2.0, 1.6196, -4.0);
+    const B = new THREE.Vector3(5.0, 2.0417, -7.0);
+    const f = new THREE.Vector3().subVectors(B, A0);
+    f.addScaledVector(UP, -f.dot(UP)).normalize();          // 路径方向（投到地面）
+    const r = new THREE.Vector3().crossVectors(UP, f).normalize();  // 路径右手
+    const A = A0.clone()
+      .addScaledVector(f, -(c.startBack || 0))
+      .addScaledVector(r, (c.startLat || 0));
+    // 车底贴地：h(p) = p·UP + 1.1194034 = 0 → 反解 y
+    A.y = (A.x * UP.x + A.z * UP.z + 1.1194034432406412) / (-UP.y);
+    const len = A.distanceTo(B);
+    const speed = Math.max(0.2, c.speed || 2.935);
+    return { from: A, to: B.clone(), dur: Math.max(0.5, len / speed), len, speed };
+  }
   const vehSel = QS.get('veh') || 'bus';
   const vehId = vehSel === 'old' ? 'VEH' : (vehSel === 'lit' ? 'BUS_LIT' : 'BUS');
   const vehRec = layout.getRec(vehId);
   if (vehRec) {
+    const path0 = vehPathFromConfig();
     vehicle = new Vehicle(vehRec, {
-      from: new THREE.Vector3(-2.0, 1.6196, -4.0),
-      to: new THREE.Vector3(5.0, 2.0417, -7.0),
-      dur: 2.6,
+      from: path0.from,
+      to: path0.to,
+      dur: path0.dur,
       forceNow: QS.has('vehicleNow'),
     });
     stage.add(vehicle.pts, 'prop');
@@ -1382,6 +1404,22 @@ async function boot() {
       ],
     });
   }
+  // ?tune=veh：校车起点调参台（起点后延 / 横移 / 车速）。
+  // 终点 B(5,-7) 焊死，速度默认不变 —— 起点往后拉只会让路径变长、车更早出现。
+  // 滑条改的是 CONFIG.vehicle，onChange 里立刻重算路径并喂给车辆（跑着的这一趟也生效）。
+  if (QS.get('tune') === 'veh') {
+    const [{ openTuner }, V] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/veh-tune.js'),
+    ]);
+    window.__vehTuner = openTuner(CONFIG, V.VEH_SCHEMA, {
+      title: 'VEH 校车起点',
+      status: V.makeVehStatus(vehPathFromConfig),
+      onChange: () => { if (vehicle) vehicle.setPath(vehPathFromConfig()); },
+      footerButtons: [
+        { label: '立刻重开一趟', fn: () => { if (vehicle) { vehicle.t0 = null; vehicle.next = 0; } } },
+      ],
+    });
+  }
   // ?tune=dof：景深调参台（焦点策略 / 虚化强度 / bloom）。
   // schema 在 dev/dof-tune.js；改完 [复制 JSON] 贴回 config.js 的 dof 段。
   if (QS.get('tune') === 'dof') {
@@ -1429,7 +1467,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'dof', 'vig'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
