@@ -18,6 +18,7 @@
 //   - this.sceneRT 带 depthTexture，合成 pass 已预置 uOutline 插槽；
 //   - 后续只需在 composite 前把 mask/outline 纹理填进 uniform 即可。
 import * as THREE from 'three';
+import { Dof } from './dof.js';
 
 const QUAD_VERT = /* glsl */`
 precision highp float;
@@ -82,6 +83,16 @@ uniform float uFlash;         // 相机快门白闪（0..1）
 uniform vec4 uPhoneRect;      // 手机屏幕矩形（uv 空间 x,y,w,h）
 uniform vec2 uDofTexel;       // 1/画面尺寸（物理像素）
 uniform float uDof;           // 0..1：相机页背景失焦强度（屏幕矩形内保持清晰）
+uniform sampler2D tDof;       // 半分辨率虚化图（gfx/dof.js 产出）
+uniform sampler2D tCoc;       // 半分辨率 CoC（rg = 近 / 远，0..1 的 maxCoc 比例）
+uniform float uDofOn;         // 0 = 关（关掉时 tDof/tCoc 绑空图，不采样）
+uniform float uDofMax;        // maxCoc 的全分辨率像素数（已含 900p 归一化）
+uniform float uDofDbg;        // 1 = CoC 可视化（红 = 近虚，蓝 = 远虚）
+uniform float uVig;           // 暗角强度（0 = 关）
+uniform float uVigIn, uVigOut;
+uniform vec2 uVigCenter;
+uniform float uVigAspect;     // 宽高比：不做校正的话超宽屏会拉成扁椭圆
+uniform vec3 uVigTint;        // 暗角处的"暖黑"，不是死黑
 uniform float uDark;          // 0..1：压黑（白场前一段）
 uniform float uEntryBlack;    // 入场：黑场 0..1
 uniform float uEntryBlur;     // 入场：模糊 0..1（大半径）
@@ -101,6 +112,23 @@ uniform float uWarmth;      // L1 暖光：色温推暖 + 暗部去蓝（0 = 原
 uniform float uLift;        // L1 暖光：暗部抬升（0 = 不抬，1 = 最强）
 void main(){
   vec3 c = texture(tScene, vUv).rgb;
+
+  // 0) 景深（P1–P2）：把半分辨率的虚化图按**全分辨率** CoC 混进来。
+  //    - 过渡带 0.75–2 px：窄到看不出"切"，又宽到不会在剪影上留一圈没虚的边缘；
+  //    - 必须在 bloom 之前：bloom 的亮部要么从原图提、要么从虚化图提（?dofBloom），
+  //      两条路都得先有"虚化后的画面"；
+  //    - uDofDbg 在这里 early-return，方便单独看深度/焦点对不对（红近蓝远）。
+  if (uDofOn > 0.5) {
+    vec2 coc2 = texture(tCoc, vUv).rg;
+    if (uDofDbg > 0.5) {
+      o = vec4(clamp(coc2.r * 1.6, 0.0, 1.0), 0.06, clamp(coc2.g * 1.6, 0.0, 1.0), 1.0);
+      return;
+    }
+    float cmax = max(coc2.r, coc2.g);
+    float wDoF = smoothstep(0.75, 2.0, cmax * uDofMax);
+    if (wDoF > 0.001) c = mix(c, texture(tDof, vUv).rgb, wDoF);
+  }
+
   vec3 b = texture(tBloom, vUv).rgb;
   vec3 w = texture(tWide, vUv).rgb;
   c += (b + w * uWide) * uBloom;
@@ -246,6 +274,21 @@ void main(){
     c = mix(c, warm, uWarmShift);
   }
 
+  // 6) 暗角（P0）：纵横比校正的椭圆，只压四角，用"暖黑"而不是纯黑。
+  //    为什么从 index.html 的 #vig 搬进来：
+  //      · 那一层是以视口为中心的对称渐变，会把画面正下方的碗一起压暗；
+  //      · 不能做宽高比校正（超宽屏下压成扁椭圆）、不能偏心、只能是纯黑；
+  //      · 放在合成里就能和 S 曲线/暖光按同一顺序结算，也少一个全屏合成层。
+  //    ?vig=css 仍然可回退到 DOM 那层做 A/B（main.js 里切换）。
+  //    距离 d 归一化到"四角 = 1.0"：d 在边中点是 0.87（16:9），所以 inner 给 0.72 时
+  //    边中点只压 ~6%，四角压 ~20% —— 就是"有一点点"这个量级。
+  if (uVig > 0.001) {
+    vec2 q = (vUv - uVigCenter) * vec2(uVigAspect, 1.0);
+    float d = length(q) / (0.5 * length(vec2(uVigAspect, 1.0)));
+    float v = smoothstep(uVigIn, uVigOut, d) * uVig;
+    c = c * (1.0 - v) + uVigTint * v;
+  }
+
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
@@ -292,6 +335,9 @@ export class PostFX {
       warmShift: 0,      // 暗部暖色抬升（0 = 关；0.3–0.5 可辨）
       warmth: 0,         // L1 暖光（0 = 原观感；运行时由 channels.warmth 覆盖）
       lift: 0,           // L1 暗部抬升（运行时由 channels.lift 覆盖）
+      dofOn: 1,          // 景深总开关（?dof=0）；相机页/取景期间由 Stage 临时关
+      dofBloom: 0,       // 1 = bloom 的亮部从虚化图提（虚化的光斑自己发光）
+      dofDbg: 0,         // 1 = CoC 可视化（红 = 近虚，蓝 = 远虚）
       ...params,
     };
 
@@ -316,6 +362,16 @@ export class PostFX {
 
     // 蒸汽 RT（pre-multiplied alpha，无深度；遮挡/软边在蒸汽 shader 里用场景深度算）
     this.steamRT = this._makeRT(1, 1, type, false);
+
+    // 景深：独立类，自管两张半分辨率 RT（见 gfx/dof.js）。
+    // 放在 PostFX 里而不是 Stage 里，是因为它必须插在「蒸汽合并之后、提亮部之前」，
+    // 那个位置只有 PostFX.render 知道。
+    this.dof = new Dof(renderer);
+    this._dof = null;
+    // 与点云顶点着色器同一套深度映射（materials.js: ndcZ = (z-0.1)/(uFar-0.1)*2-1）。
+    // far 由 Stage 每帧按 channels.far 写进来 —— 换了 far 而这里不同步，焦点距离就偏了。
+    this.near = 0.1;
+    this.far = 60;
 
     // 全屏三角形：position 必须给 3 分量（three 的 computeBoundingSphere 会读 z，
     // 给 2 分量会得到 NaN 半径并刷警告），实际只用 xy。
@@ -353,10 +409,21 @@ export class PostFX {
       uRolloff: { value: 1 }, uRolloffKnee: { value: 0.9 }, uCurve: { value: 0.45 },
       uDither: { value: 1 }, uFiber: { value: 0 }, uWarmShift: { value: 0 },
       uWarmth: { value: 0 }, uLift: { value: 0 },
+      // 景深（P1–P2）：tCoc 与 tDof 在 _composite 里绑，关掉时绑 1x1 空图
+      tDof: { value: null }, tCoc: { value: null },
+      uDofOn: { value: 0 }, uDofMax: { value: 1 }, uDofDbg: { value: 0 },
+      // 暗角（P0）
+      uVig: { value: 0 }, uVigIn: { value: 0.72 }, uVigOut: { value: 1.18 },
+      uVigCenter: { value: new THREE.Vector2(0.5, 0.47) },
+      uVigAspect: { value: 1.7778 },
+      uVigTint: { value: new THREE.Vector3(0.030, 0.020, 0.011) },
     });
     // 没有 outline 时也绑一张 1x1 黑图，避免采样未绑定的 sampler2D
     this.emptyMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
     this.emptyMask.needsUpdate = true;
+    // 景深关掉时 tCoc 也要有东西可绑（WebGL 里 sampler2D 绑 null 会取到未定义内容）
+    this.emptyCoc = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+    this.emptyCoc.needsUpdate = true;
     this._outline = null;
     this._time = 0;
     // 蒸汽合成 pass：pre-multiplied over（src=1, dst=1-srcAlpha）
@@ -417,6 +484,73 @@ export class PostFX {
     u.uLift.value = Number.isFinite(lift) ? lift : 0;
   }
 
+  // ---------------------------------------------------------------- 景深（P1–P2）
+  /** 景深参数。boot 时一次；?dof 系列覆盖。undefined = 不改。 */
+  setDofParams(o = {}) {
+    if (o.on !== undefined) {
+      this.params.dofOn = o.on ? 1 : 0;
+      if (this.dof) this.dof.on = !!o.on;
+    }
+    if (o.bloom !== undefined) this.params.dofBloom = o.bloom ? 1 : 0;
+    if (o.dbg !== undefined) this.params.dofDbg = o.dbg ? 1 : 0;
+    const d = this.dof;
+    if (d) {
+      if (o.maxCoc !== undefined) d.params.maxCoc = o.maxCoc;
+      if (o.rad !== undefined) d.params.rad = o.rad;
+      if (o.nearK !== undefined) d.params.nearK = o.nearK;
+      if (o.farK !== undefined) d.params.farK = o.farK;
+    }
+    return this;
+  }
+
+  /** 焦点视距（米）。Stage 每帧按"眼位 → 焦点物件"的实距写进来。 */
+  setDofFocus(m) {
+    if (this.dof && Number.isFinite(m)) this.dof.focus = m;
+  }
+
+  setDofSmooth(sec) {
+    if (this.dof && Number.isFinite(sec)) this.dof.smooth = Math.max(0, sec);
+  }
+
+  /** 相机页 / 取景期间临时关掉世界景深（取景画面走另一条渲染，不走这里） */
+  setDofEnabled(v) { if (this.dof) this.dof.on = !!v; }
+
+  /** 与点云顶点着色器同步 near/far（线性深度还原要用） */
+  setDepthRange(near, far) {
+    if (Number.isFinite(near)) this.near = near;
+    if (Number.isFinite(far)) this.far = far;
+  }
+
+  // ---------------------------------------------------------------- 暗角（P0）
+  /**
+   * @param {{on?:boolean, strength?:number, inner?:number, outer?:number,
+   *          centerX?:number, centerY?:number, tint?:number[]}} c
+   */
+  setVignette(c = {}) {
+    const u = this.matComposite.uniforms;
+    if (c.on !== undefined) u.uVig.value = c.on ? (c.strength ?? 0.30) : 0;
+    else if (c.strength !== undefined) u.uVig.value = c.strength;
+    if (c.inner !== undefined) u.uVigIn.value = c.inner;
+    if (c.outer !== undefined) u.uVigOut.value = c.outer;
+    if (c.centerX !== undefined || c.centerY !== undefined) {
+      u.uVigCenter.value.set(c.centerX ?? u.uVigCenter.value.x,
+                             c.centerY ?? u.uVigCenter.value.y);
+    }
+    if (c.tint) u.uVigTint.value.fromArray(c.tint);
+    return this;
+  }
+
+  /** 调试读数 */
+  stats() {
+    return {
+      dof: this.dof ? this.dof.stats() : null,
+      dofBloom: !!this.params.dofBloom,
+      dofDbg: !!this.params.dofDbg,
+      near: this.near, far: this.far,
+      vig: this.matComposite.uniforms.uVig.value,
+    };
+  }
+
   get strength() { return this.params.strength; }
   set strength(v) { this.configure({ strength: v }); }
   get rolloff() { return this.params.rolloff > 0.5; }
@@ -438,6 +572,7 @@ export class PostFX {
     this.quarterA.setSize(qw, qh);
     this.quarterB.setSize(qw, qh);
     this.steamRT.setSize(w, h);
+    this.dof.setSize(w, h);
   }
 
   /** 全屏 pass：把 mat 画到 target（null = 画布） */
@@ -505,6 +640,16 @@ export class PostFX {
     if (steamScene && steamScene.children.length) this._renderSteam(steamScene, camera);
 
     const p = this.params;
+
+    // 1.5 景深：必须在蒸汽合并**之后**（汽也要一起虚），在提亮部**之前**（?dofBloom 时
+    //     亮部要从虚化图里提，虚化的光斑才会自己发光）。
+    this._dof = null;
+    if (this.dof && p.dofOn) {
+      this._dof = this.dof.render(
+        this.sceneRT.texture, this.sceneRT.depthTexture,
+        this.w, this.h, this.near, this.far);
+    }
+
     if (p.strength <= 0) { this._composite(); return; }
 
     const hw = this.halfA.width, hh = this.halfA.height;
@@ -514,7 +659,8 @@ export class PostFX {
     const k = this.h / 900;
 
     // 2. 亮部 → 1/2
-    this.matBright.uniforms.tSrc.value = this.sceneRT.texture;
+    this.matBright.uniforms.tSrc.value = (this._dof && p.dofBloom)
+      ? this._dof.color : this.sceneRT.texture;
     this._pass(this.matBright, this.halfA);
 
     // 3. 1/2 两级高斯：halfA → halfB → halfA
@@ -535,6 +681,15 @@ export class PostFX {
     u.tScene.value = this.sceneRT.texture;
     u.tBloom.value = this.halfA.texture;
     u.tWide.value = this.quarterA.texture;
+    // 景深：没有产物时绑空图 + uDofOn=0，shader 整段跳过
+    const d = this._dof;
+    u.tDof.value = d ? d.color : this.sceneRT.texture;
+    u.tCoc.value = d ? d.coc : this.emptyCoc;
+    u.uDofOn.value = d ? 1 : 0;
+    u.uDofMax.value = d ? d.maxCoc : 1;
+    u.uDofDbg.value = d && this.params.dofDbg ? 1 : 0;
+    // 暗角的椭圆要跟着画面比例走，不然超宽屏会压成扁的
+    u.uVigAspect.value = this.w / Math.max(1, this.h);
     const fx = this._cameraFx || {};
     u.uBloom.value = this.params.strength * (fx.bloomMul || 1);
     u.uWide.value = this.params.wide;
@@ -566,7 +721,9 @@ export class PostFX {
 
   dispose() {
     for (const rt of [this.sceneRT, this.steamRT, this.halfA, this.halfB, this.quarterA, this.quarterB]) rt.dispose();
+    if (this.dof) this.dof.dispose();
     this.emptyMask.dispose();
+    this.emptyCoc.dispose();
     this.quad.geometry.dispose();
     for (const m of [this.matBright, this.matBlur, this.matComposite, this.matSteamMerge]) m.dispose();
   }

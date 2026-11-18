@@ -202,6 +202,38 @@ export class Stage {
       const m = resolveMood(channels);
       this.post.setWarmth(m.warmth, m.lift);
     }
+    // 景深（P1–P2）：焦点距离。三种模式（CONFIG.dof.mode）：
+    //   auto  —— 跟俯仰走（默认）：低头看碗对到碗（~0.6 m），抬头看街对到街上（~4.5 m）。
+    //            这就是人眼"看哪儿对哪儿"的适应，只是慢了半拍 —— 不是自动对焦那种来回抽。
+    //   bowl  —— 死锁到 channels.dofTarget（碗），结尾凝视时会被换成灶口；
+    //   fixed —— 写死米数，出图最稳。
+    // 为什么必须有 auto：锁死碗的实距时，一抬头整条街全糊 —— 那是"眼睛坏了"，不是景深。
+    if (this.post && this.post.setDofFocus) {
+      this.post.setDepthRange(0.1, channels.far);
+      const D = channels.dof;
+      if (D) {
+        const e = view.eye;
+        const t = channels.dofTarget;
+        const dTarget = t ? Math.hypot(t[0] - e.x, t[1] - e.y, t[2] - e.z) : D.dist;
+        let fd = D.dist;
+        if (D.mode === 'bowl') {
+          fd = dTarget;
+        } else if (!D.mode || D.mode === 'auto') {
+          // 低头为正（pitch = -25° 就是低头 25°）；两档之间用对数插值，和人眼的感知一致
+          const down = -view.pitch * 180 / Math.PI;
+          const a = D.pitchNear ?? 4, b = D.pitchFar ?? 26;
+          const k = Math.min(1, Math.max(0, (down - a) / Math.max(1e-3, b - a)));
+          const s = k * k * (3 - 2 * k);
+          const near = Math.max(0.2, dTarget || 0.6);
+          const far = Math.max(near, D.farDist ?? 4.5);
+          fd = Math.exp(Math.log(near) * s + Math.log(far) * (1 - s));
+        }
+        this.post.setDofFocus(fd);
+        // 相机页取景走另一条渲染（phoneRT，不经 PostFX）—— 世界景深这时必须让位，
+        // 否则会和合成里那个屏幕矩形外的均匀模糊叠成"糊两次"。
+        this.post.setDofEnabled(D.enabled !== false && !(this.cameraMode && this.cameraMode.active));
+      }
+    }
     // 出图：默认走后期（离屏 + bloom）；?post=0 时严格直出，供 A/B 对比
     const hasSteam = !!(this.steamScene.children.length && (channels.steam ?? 0) > 0.001);
     if (this.post && this.post.enabled) {

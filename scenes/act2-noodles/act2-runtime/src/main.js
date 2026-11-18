@@ -90,6 +90,34 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
     fiber: QS.has('fiber') ? +QS.get('fiber') : undefined,
     warmShift: QS.has('warmShift') ? +QS.get('warmShift') : undefined,
   });
+
+  // 景深 / 暗角（P0–P2）：默认值在 CONFIG，URL 只做 A/B 覆盖，不参与常规流程。
+  //   ?dof=0 关　?dof=2 极限档（半径 ×1.8，验证深度是否真的通）
+  //   ?dofMax=N 直接给半径　?dofBloom=1 让 bloom 吃虚化图（两版对照）
+  //   ?dofDbg=1 CoC 可视化（红 = 近虚，蓝 = 远虚）
+  //   ?vig=0 关　?vig=css 回退 DOM 那层渐变（旧观感的基准）　?vigStr=0.3
+  const DV = QS.get('dof');
+  const dofOn = DV !== '0' && CONFIG.dof.enabled;
+  //   ?dofMode=auto|bowl|fixed 切焦点策略（A/B"锁碗"和"跟俯仰"用）
+  if (QS.has('dofMode')) CONFIG.dof.mode = QS.get('dofMode');
+  if (QS.has('dofFar')) CONFIG.dof.farDist = +QS.get('dofFar');
+  stage.post.setDofParams({
+    on: dofOn,
+    maxCoc: QS.has('dofMax') ? +QS.get('dofMax') : CONFIG.dof.maxCoc,
+    rad: DV === '2' ? 1.8 : 1,
+    bloom: QS.has('dofBloom') ? QS.get('dofBloom') === '1' : CONFIG.dof.bloom,
+    dbg: QS.has('dofDbg'),
+    nearK: CONFIG.dof.nearK,
+    farK: CONFIG.dof.farK,
+  });
+  stage.post.setDofSmooth(QS.has('dofSmooth') ? +QS.get('dofSmooth') : CONFIG.dof.smooth);
+  const VIG = QS.get('vig') || 'shader';
+  CONFIG.vig.css = VIG === 'css';
+  CONFIG.vig.on = CONFIG.vig.on && VIG !== '0';
+  if (QS.has('vigStr')) CONFIG.vig.strength = +QS.get('vigStr');
+  if (QS.has('vigIn')) CONFIG.vig.inner = +QS.get('vigIn');
+  if (QS.has('vigOut')) CONFIG.vig.outer = +QS.get('vigOut');
+  stage.post.setVignette(CONFIG.vig);
 }
 const FREEZE = QS.has('freeze');
 // 静止晃动（相机呼吸）默认关（CONFIG.look.sway.enabled=false，原因见 config 里那段注释：
@@ -121,6 +149,10 @@ const channels = {
   // 调参台改一下，下一帧 applyUniforms 就读到新值，不需要重启。
   npc: CONFIG.npc,
   litProp: CONFIG.litProp,
+  // 景深：dof 是参数（CONFIG.dof 的引用，面板改一下下一帧生效），
+  // dofTarget 是"焦点跟谁"——默认碗，结尾凝视时换成灶口（见 startGaze）。
+  dof: CONFIG.dof,
+  dofTarget: CONFIG.refs.bowl,
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
@@ -399,6 +431,11 @@ function startGaze() {
   state.busy = true;
   state.focus = null;
   promptEl.classList.remove('on');
+  // 景深：结尾推镜是"看蒸汽"，焦点要跟着挪过去 ——
+  // 不然镜头推到 2 m 处、焦点还锁在碗上，蒸汽是糊的、碗反而最清楚，整段反了。
+  // 同时切成 bowl 模式（死跟目标）：推镜过程中眼到灶口的距离一直在变，auto 的俯仰映射不适用。
+  channels.dofTarget = CONFIG.refs.steam;
+  CONFIG.dof.mode = 'bowl';
   emit(EVENTS.ENDING_BEGIN);
   director.play(CONFIG.ending.steps, () => {
     document.title = 'END';
@@ -411,7 +448,9 @@ function startGaze() {
 function applyWorld() {
   // ?freeze=1 时关掉暗角的 1.2 s CSS 过渡：对比图必须逐像素可复现
   if (FREEZE) vigEl.style.transition = 'none';
-  vigEl.style.opacity = WORLD.vignette.toFixed(3);
+  // 暗角默认已搬进合成 shader（CONFIG.vig）；DOM 那层只在 ?vig=css 时用，
+  // 其余情况必须显式藏掉，否则会和 shader 那圈叠成"压两次"。
+  vigEl.style.opacity = CONFIG.vig.css ? WORLD.vignette.toFixed(3) : '0';
   layout.applyClarity(1);
   audio.setClarity(1);
   // L2 地面光池：中心 = 灶口，强度来自 CONFIG.mood；?pool=0 可关（A/B 用）
