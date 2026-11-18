@@ -338,7 +338,7 @@ export class Layout {
 
     const skel = new Skeleton(rigJson);
     const mat = lit
-      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain })
+      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir })
       : makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
     // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）
@@ -412,7 +412,7 @@ export class Layout {
         const g = geometryFromBin(buf, { lit });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
-          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain })
+          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir })
           : makePointMaterial({ drift: CONFIG.drift });
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;

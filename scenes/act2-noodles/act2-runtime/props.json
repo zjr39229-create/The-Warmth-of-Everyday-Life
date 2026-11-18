@@ -192,7 +192,10 @@
     },
     {
       "id": "S02_A",
-      "bin": "./data/S02.bin",
+      "bin": "./data/S02_lit.bin",
+      "lit": "runtime",
+      "litAmb": [1.15, 0.95, 0.88],
+      "litDir": 0.55,
       "space": "local",
       "at": [
         2.81,
@@ -243,7 +246,10 @@
     },
     {
       "id": "S02_B",
-      "bin": "./data/S02.bin",
+      "bin": "./data/S02_lit.bin",
+      "lit": "runtime",
+      "litAmb": [1.15, 0.95, 0.88],
+      "litDir": 0.55,
       "space": "local",
       "at": [
         4,
@@ -296,7 +302,10 @@
     },
     {
       "id": "S02_C",
-      "bin": "./data/S02.bin",
+      "bin": "./data/S02_lit.bin",
+      "lit": "runtime",
+      "litAmb": [1.15, 0.95, 0.88],
+      "litDir": 0.55,
       "space": "local",
       "at": [
         5.4,

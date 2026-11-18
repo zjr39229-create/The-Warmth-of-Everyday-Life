@@ -37,6 +37,14 @@ uniform float uLKeyI, uLSgnI;
 uniform vec3 uLPracP, uLPracC;
 uniform float uLPracI, uLPracF;
 uniform float uLitGain;
+// 静物专用两项（NPC 用默认值，行为完全不变）：
+//   uLEnv  局部环境辐照度（烘焙时用 SH 算出来的"周围一片的反弹光"）。
+//          静物贴地、旁边就是亮着的店面，只靠 rig 的 ambient 会暗掉 3~4 倍；
+//   uLDir  方向项的整体缩放。点云没有背面剔除，圆柱的前后两层点会叠在同一像素上 ——
+//          方向项太强，亮暗两层就变成"椒盐噪点"。静物调到 0.3~0.4 正好：
+//          留得住顶部亮/侧面暗，又不至于前后打架。
+uniform vec3 uLEnv;
+uniform float uLDir;
 vec3 octDecode(vec2 e) {
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
@@ -48,11 +56,11 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
   float top = max(dot(nW, -uLSgnD), 0.0);
   vec3 vw = normalize(uEye - p);
   float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
-  vec3 lit = uLAmb + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim);
+  vec3 lit = uLEnv + uLDir * (uLAmb + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim));
   vec3 lv = uLPracP - p;
   float pd = max(length(lv), 1e-6);
   float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
-  lit += uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
+  lit += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
   return alb * lit * uLitGain;
 }
 #endif
@@ -296,6 +304,16 @@ void main(){
   float shOcc = 0.0;
   if (uShOn > 0.5) {
     float gH = dot(p, uShUp) + uShGroundC;     // 离地高度（米）
+    // 接触暗斑只落在"朝上的承接面"上。
+    // 否则一个物件会被自己的暗斑吃掉：凳子 0.30 m 高，暗斑的作用高度 0.19 m，
+    // 侧壁整片都在范围内 → 整个凳子直接黑掉（2026-11-18 踩过）。
+    // 承接面（地面/桌面）都是朝上的，所以这个判据是物理上站得住的；
+    // 场景点没有法线，直接给 1（它们本来就是地面/墙，不做区分反而安全）。
+#ifdef LIT
+    float upFace = clamp(dot(normalize(uBasis * nModel), uShUp), 0.0, 1.0);
+#else
+    float upFace = 1.0;
+#endif
     // ① 接触暗斑：**相对各自的落脚平面**，不是相对地面。
     //    这一条让"桌面上的碗"自动成立：它的平面在 0.75 m，桌面上 h−0.75≈0 的点就吃它。
     if (uShPoolOn > 0.5 && uShPoolN > 0) {
@@ -312,7 +330,7 @@ void main(){
         float d2h = dot(dh, dh);
         if (d2h >= pc.w * pc.w) continue;
         float gate = 1.0 - smoothstep(uShPoolH * 0.55, uShPoolH, relc);
-        shOcc = max(shOcc, gate * (1.0 - smoothstep(pc.w * 0.35, pc.w, sqrt(d2h))));
+        shOcc = max(shOcc, upFace * gate * (1.0 - smoothstep(pc.w * 0.35, pc.w, sqrt(d2h))));
       }
     }
     // ② 胶囊投影（只有 NPC）
@@ -665,7 +683,7 @@ export function makeTrailMaterial(ringTex, bones, liveMat = null) {
   if (liveMat && liveMat.defines && 'LIT' in liveMat.defines) {
     m.defines.LIT = '';
     for (const k of ['uLAmb', 'uLKeyC', 'uLKeyD', 'uLKeyI', 'uLSgnC', 'uLSgnD', 'uLSgnI',
-                     'uLPracP', 'uLPracC', 'uLPracI', 'uLPracF', 'uLitGain']) {
+                     'uLPracP', 'uLPracC', 'uLPracI', 'uLPracF', 'uLitGain', 'uLEnv', 'uLDir']) {
       if (liveMat.uniforms[k]) m.uniforms[k] = liveMat.uniforms[k];
     }
   }
@@ -704,6 +722,8 @@ export function makeTrailMaterial(ringTex, bones, liveMat = null) {
 export function makeLitPointMaterial(opts = {}) {
   const m = makePointMaterial(opts);
   m.defines = { ...(m.defines || {}), LIT: '' };
+  m.uniforms.uLEnv = { value: new THREE.Vector3().fromArray(opts.envAmb || [0, 0, 0]) };
+  m.uniforms.uLDir = { value: opts.dirGain ?? 1 };
   m.uniforms.uLAmb = { value: new THREE.Vector3().fromArray(RIG.ambient.colour) };
   m.uniforms.uLKeyC = { value: new THREE.Vector3().fromArray(RIG.key.colour) };
   m.uniforms.uLKeyD = { value: new THREE.Vector3().fromArray(RIG.key.direction).normalize() };
