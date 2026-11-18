@@ -95,9 +95,12 @@ export function makeShadowStatus(proxy) {
     const cfg = CONFIG.shadow;
     const skip = (cfg.skip || []).join(', ') || '（无）';
     const circles = s.circles.map((c) => `r${c.r}×${c.k}`).join('  ') || '—';
+    // 体型比例：胶囊半径按"这具几何高度/1.76"缩放（幼童 ≈0.55，成人 =1.00）。
+    const ks = (s.k || []).map((v) => v.toFixed(2)).join('  ') || '—';
     return [
       `NPC <b>${s.npc}</b> 具 / 胶囊 <b>${s.caps}</b>　静物投射体 <b>${s.obbs}</b>　接触暗斑 ${s.pools}`,
       `包围球 ${circles}`,
+      `体型缩放 k ${ks}`,
       `${proxy.enabled ? '启用' : '⚠ 已关'}　strength ${s.strength.toFixed(2)}　minDelta ${s.minDelta.toFixed(3)}`,
       `贴地暗区 ${s.pool[0] ? '开' : '关'}　r ${s.pool[1]} m　h ${s.pool[2]} m`,
       `不投影：${skip}`,

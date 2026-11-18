@@ -379,6 +379,57 @@
       "role": "prop",
       "lintRole": "stool",
       "note": "孩子那张米色圆凳（0.30 m）。位置定稿 2026-11-18：?tune=seat 拖到 u 0.45 / v −2.00 导出（基准是原来的拼桌中心，面板 u/v 已归零）。离地 h≈−0.00004 m（贴地）、距眼睛 2.18 m（stoolInfo 读数）。改摆位仍用 ?tune=seat，定稿后照旧把导出的 at 抄回这里、把 CONFIG.stool 归零。"
+    },
+    {
+      "id": "child_01",
+      "space": "local",
+      "at": [
+        4.5242,
+        1.3372,
+        -1.4316
+      ],
+      "yaw": -65.3,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/child_01_lit.rig.json",
+      "bin": "./data/rig/child_01_lit.bin",
+      "skin": "./data/rig/child_01_lit.skin.bin",
+      "lit": "runtime",
+      "shadowScale": 0.55,
+      "motion": {
+        "name": "sit",
+        "params": {
+          "variant": "idle",
+          "sequence": [
+            ["idle", 12],
+            ["finger", 9],
+            ["idle", 12],
+            ["gaze", 10]
+          ],
+          "seatH": 0.36,
+          "hipBack": 0.19,
+          "footY": 0,
+          "footOut": 0.02,
+          "ankleZ": 0.19,
+          "reach": 0.985,
+          "lean": 5,
+          "twist": 0,
+          "breath": 0.9,
+          "breathHz": 0.26,
+          "sway": 0.8,
+          "swayHz": 0.05,
+          "headDown": 8,
+          "headTurn": 0,
+          "handFwd": 0.12,
+          "handSide": 0.03,
+          "handUp": 0.06,
+          "leftOnKnee": 1,
+          "leftFwd": 0.02,
+          "leftUp": 0.10
+        }
+      },
+      "note": "幼童（0.98 m / 22 骨 / 受光轨）。坐在 S02_D 米色圆凳上，面向玩家（yaw = 凳心→眼位）。at = 凳心 + 朝玩家方向 × 0.15 m（= hipBack，骨盆正好落回凳心，脚在 origin）。坐姿参数按体型标定：seatH 0.36 = 凳面 0.30 + 幼童髋 0.06；ankleZ 0.063 是 GLB 实测踝高；hipBack 0.15 让髋踝距离 0.328 m < 腿长 0.367×0.985，腿够得着且膝微弯。sequence：发呆 12s → 吃手指 9s → 发呆 12s → 四处张望 10s。资产来源 GPT_work/child_character_work/delivery/child_color0/child_poseable_v002.glb（COLOR_0 = u16 顶点色），烘焙用 neutral_child.json（空表，模型本来就是低 A-pose）。"
     }
   ],
   "pending": [

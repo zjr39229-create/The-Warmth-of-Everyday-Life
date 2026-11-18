@@ -1,0 +1,124 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "child_01",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\rig\\child_01_lit.bin",
+  "role": "npc",
+  "space": "local",
+  "at": [
+    4.5605,
+    1.3396,
+    -1.4483
+  ],
+  "yaw": -65.3,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "metrics": {
+    "points": 11085,
+    "height": 0.9793,
+    "foot": -0.0001,
+    "p16": 0.2764,
+    "p50": 0.3763,
+    "p84": 0.5163,
+    "p90": 0.6684,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.475,
+    "median_size_m": 0.00907,
+    "coverage": null,
+    "neighbors": {
+      "n": 70760,
+      "p50": 0.1671035294117647,
+      "p16": 0.06038274509803921,
+      "p84": 0.3805043137254902,
+      "emissive_frac": 3.7166624668380793e-06
+    },
+    "ratio": 2.252
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 11085,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.9793,
+      "expected": [
+        0.9,
+        1.95
+      ],
+      "note": "NPC 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "foot-contact",
+      "ok": true,
+      "value": -0.0001,
+      "expected": "|foot| <= 0.035",
+      "note": "最低点应贴地（脚底/轮底）",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.3763,
+      "expected": [
+        0.1,
+        0.78
+      ],
+      "note": "资产中位亮度",
+      "required": false
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": 2.252,
+      "expected": [
+        0.55,
+        1.45
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=70760（受光轨：反照率 vs 受光色，不可比，仅参考）",
+      "required": false
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.475,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    }
+  ],
+  "warnings": [
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": 2.252,
+      "expected": [
+        0.55,
+        1.45
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=70760（受光轨：反照率 vs 受光色，不可比，仅参考）",
+      "required": false
+    }
+  ],
+  "verdict": "PASS"
+}

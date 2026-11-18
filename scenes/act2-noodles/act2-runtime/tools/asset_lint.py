@@ -30,6 +30,9 @@ sys.path.insert(0, str(HERE))
 import act2_rig  # noqa: E402
 
 REC = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1")])
+# 20 B/点：受光轨（rgb = 反照率，后接八面体法线 u8x2 + 对齐）。lint 只取前 16 字节。
+REC_LIT = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1"),
+                    ("nrm", "u1", 2), ("pad", "u1", 2)])
 LUM = np.array([0.2126, 0.7152, 0.0722], dtype=float)
 SZ_LO, SZ_HI = 0.0004, 0.12
 GROUND_H = act2_rig.GROUND_H
@@ -112,11 +115,39 @@ def resolve(p):
     return p
 
 
-def load_bin(path):
-    a = np.fromfile(path, dtype=REC)
-    if len(a) == 0:
+def load_bin(path, force_lit=False):
+    """读点云。**两种步长都要认**：
+
+    * 16 B/点 = 烘焙色（rgb 已经是受光后的颜色）；
+    * 20 B/点 = 路线 A 的受光资产（rgb 是**反照率**，后面还有八面体法线 + 2 字节对齐）。
+
+    lint 只用到 xyz / rgb / s 三样，所以 20 B 那条也按 "前 16 字节 + 跳过 4" 读，
+    这样高度、贴地、亮度这些度量在两条轨上走同一套代码。
+    判步长不靠调用方记得传参：先看字节数能不能整除，再用"沿 UP 的高度是否合理"当仲裁
+    （读错步长会得到垃圾坐标，高度会离谱）。
+    """
+    n = os.path.getsize(path)
+    cands = []
+    if force_lit and n % 20 == 0:
+        cands.append((REC_LIT, True))
+    for rec, lit in ((REC, False), (REC_LIT, True)):
+        if n % rec.itemsize == 0:
+            cands.append((rec, lit))
+    best = None
+    for rec, lit in cands:
+        a = np.fromfile(path, dtype=rec)
+        if len(a) == 0:
+            continue
+        h = a["xyz"].astype(np.float64) @ UP
+        H = float(h.max() - h.min())
+        if 0.01 < H < 4.0:          # 合理的"物件高度"，读错步长不会有这种结果
+            best = (a, lit)
+            break
+        if best is None:
+            best = (a, lit)
+    if best is None:
         raise SystemExit(f"empty bin: {path}")
-    return a
+    return best
 
 
 def decode_size(s):
@@ -133,7 +164,7 @@ def world_positions(P, space, at, yaw):
 def load_scene(path):
     if not path.exists():
         return None
-    return load_bin(path)
+    return load_bin(path)[0]
 
 
 def neighbor_stats(scene, W, c, r_in=0.6, r_out=2.5):
@@ -198,6 +229,8 @@ def main():
     ap.add_argument("--scene", default=str(RT / "data" / "scene.bin"))
     ap.add_argument("--json", default=None)
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--lit", action="store_true",
+                    help="强制按 20 B/点（受光轨：反照率 + 法线）读；不给也会按字节数自动判")
     ap.add_argument("--clip", default=None, help="多 clip 物件指定 clip 名；默认第一个")
     ap.add_argument("--frame", type=int, default=None, help="多帧 clip 指定帧号；默认 0")
     a = ap.parse_args()
@@ -235,7 +268,7 @@ def main():
 
     if not bin_path.exists():
         raise SystemExit(f"bin not found: {bin_path}")
-    arr = load_bin(bin_path)
+    arr, is_lit = load_bin(bin_path, force_lit=a.lit)
     P = arr["xyz"].astype(np.float64)
     C = arr["rgb"].astype(np.float64) / 255.0
     sizes = decode_size(arr["s"])
@@ -273,13 +306,18 @@ def main():
         chk("foot-contact", abs(foot) <= thr["foot"], round(foot, 4),
             f"|foot| <= {thr['foot']}", "最低点应贴地（脚底/轮底）")
     chk("p50", thr["p50"][0] <= p50 <= thr["p50"][1], round(p50, 4),
-        list(thr["p50"]), "资产中位亮度")
+        list(thr["p50"]), "资产中位亮度",
+        # 受光轨存的是**反照率**，天生比"受光后的场景"亮；p50 / ratio 这两条是给
+        # 烘焙色轨道标定的，套到反照率上必然报假阳性 —— 降级为参考值，不参与 PASS/FAIL。
+        required=not is_lit)
     chk("clip95", clip95 <= thr["clip"], round(clip95, 4),
         f"<= {thr['clip']}", "过曝像素占比")
     if thr["ratio"] is not None and ratio is not None:
         chk("local-ratio", thr["ratio"][0] <= ratio <= thr["ratio"][1],
             round(ratio, 3), list(thr["ratio"]),
-            f"资产 p50 / 邻居 p50；邻居 n={nb['n']}")
+            f"资产 p50 / 邻居 p50；邻居 n={nb['n']}" +
+            ("（受光轨：反照率 vs 受光色，不可比，仅参考）" if is_lit else ""),
+            required=not is_lit)
     elif thr["ratio"] is not None:
         chk("local-ratio", False, None, list(thr["ratio"]),
             nb.get("reason", "no neighbors"), required=False)

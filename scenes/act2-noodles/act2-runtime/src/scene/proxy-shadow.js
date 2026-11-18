@@ -36,12 +36,23 @@ const GROUND_C = RIG.ground ? -RIG.ground.d : 1.1194034432406412;
  *  这里只是给"没有 props 覆盖"的情况兜底。 */
 const DEFAULT_SKIP = [];
 
+/** 体型比例 k 的标定：CONFIG.shadow.bones[].r 是按 1.76 m 成人写死的（髋 0.17 m ≈ 身高 10%）。
+ *  同一串半径套到 0.98 m 的幼童身上，髋/胸会占身高 17%/16%，影子明显"胖一圈"。
+ *  所以每具按自己的几何高度等比例缩放胶囊半径与贴地暗斑 —— 只缩放影子，不动骨架和点云。 */
+const ADULT_H = 1.76;                       // 成人基准身高（米），与 bones[].r 的标定同源
+const SCALE_MIN = 0.35, SCALE_MAX = 1.6;    // 钳制：异常几何不许把影子放大/缩小到荒谬
+// 成人中性带：实测现有三具成人 NPC 的 bin 高度是 1.6997~1.7009 m（烘焙时就不是 1.76），
+// 照 h/1.76 算会得到 0.966 —— 半径全体缩 3.4%，与"现有观感一像素不变"直接冲突。
+// 带内一律取 1.0（乘 1.0 逐位不变），只有明显偏离成人身高（幼童 0.979）才真正缩放。
+const ADULT_K_LO = 0.94, ADULT_K_HI = 1.06; // 1.76 m × 这两档 = 1.65~1.87 m
+
 export class ProxyShadow {
   constructor(cfg = CONFIG.shadow) {
     this.cfg = cfg || {};
     this.enabled = this.cfg.enabled !== false;
     this._bones = new WeakMap();     // Skeleton → [{ ia, ib, r }]，骨名只在第一次查一次
     this._box = new WeakMap();       // BufferGeometry → 本地包围盒（静物只算一次）
+    this._ks = [];                   // 上一帧每具 NPC 的体型比例 k（stats() 读，顺序同 cand）
     // 阴影方向 = 指向光源 = −sign.dir（近垂直的灯箱光）。
     // 不能用 key：key 是掠射的，影子会投成一道水平长条（仓库里踩过，见 lightrig.js 的注释）。
     const d = RIG.sign.direction;
@@ -53,7 +64,10 @@ export class ProxyShadow {
 
   setEnabled(on) {
     this.enabled = !!on;
-    if (!this.enabled) { SHADOW_U.uShN.value = 0; SHADOW_U.uShNpcN.value = 0; }
+    if (!this.enabled) {
+      SHADOW_U.uShN.value = 0; SHADOW_U.uShNpcN.value = 0;
+      this._ks = [];                 // 关掉后 stats() 不该还留着上一帧的 k
+    }
   }
 
   /** 把 cfg 里的数值刷进共享 uniform。改完参数（调参台 / __act2.shadow.cfg）调一次即可。 */
@@ -92,6 +106,9 @@ export class ProxyShadow {
       obbs: SHADOW_U.uShObbN.value,            // 静物投射体（形状投出来的影）
       pools: SHADOW_U.uShPoolN.value,          // 接触暗斑条数（目前只有人）
       circles,
+      // 每具的体型比例 k（1 = 按成人原尺寸，幼童 ≈0.55）。顺序与 circles 一一对应 ——
+      // 调参台里看"这具缩了多少"就看这一项；circles[].k 仍是胶囊根数，保持原样。
+      k: this._ks.map((x) => +x.toFixed(3)),
       strength: SHADOW_U.uShStrength.value,
       minDelta: SHADOW_U.uShMinDelta.value,
       pool: [SHADOW_U.uShPoolOn.value, SHADOW_U.uShPoolR.value, SHADOW_U.uShPoolH.value],
@@ -160,6 +177,30 @@ export class ProxyShadow {
     return b;
   }
 
+  /** 这具体型比例 k：几何包围盒高度 / 1.76 m（成人基准），用于缩放胶囊半径和贴地暗斑。
+   *
+   *  高度取**模型空间的 z**（`_bbox` 的 z1 − z0，不是 y）：layout.js 里 uCutBelow 就是拿
+   *  localP.z 跟柜台沿 1.12 m 比较，模型空间是 z 向上；uBasis 的第 3 列 = up，
+   *  所以 yaw 旋转不会改变这个高度，也不需要换到世界空间再量。
+   *
+   *  _bbox 按 geometry 缓存（每具只扫一遍点云），这里每帧只做一次减法 + 除法，不是热点。
+   *  props.json 的 shadowScale 优先（调试特殊体型不用重烘 bin），但同样过钳制。
+   *  成人带内返回精确的 1.0 —— 保证现有三具 NPC 的 uniform 数值逐位不变。
+   */
+  _scale(rec) {
+    const pr = rec.pr || {};
+    const ov = pr.shadowScale;
+    if (ov !== undefined && ov !== null && Number.isFinite(+ov)) {
+      // 数据驱动优先：props.json 写 "shadowScale": 0.5 就直接用 0.5（仍然防手滑写出 10 倍影子）
+      return Math.min(SCALE_MAX, Math.max(SCALE_MIN, +ov));
+    }
+    const bb = this._bbox(rec.pts);
+    const raw = (bb.z1 - bb.z0) / ADULT_H;
+    if (!Number.isFinite(raw) || raw <= 0) return 1;      // 空几何 / 异常值：按成人兜底
+    if (raw >= ADULT_K_LO && raw <= ADULT_K_HI) return 1; // 成人带：恒等，肉眼/像素都不变
+    return Math.min(SCALE_MAX, Math.max(SCALE_MIN, raw));
+  }
+
   /** 把一条"接触暗斑"写进 uniform：中心（水平）、半径、落脚平面高度 */
   _pushPool(nPool, cx, cy, cz, r, baseH) {
     const C = SHADOW_U.uShPoolC.value;
@@ -175,6 +216,7 @@ export class ProxyShadow {
     if (!this.enabled) {
       SHADOW_U.uShN.value = 0; SHADOW_U.uShNpcN.value = 0; SHADOW_U.uShPoolN.value = 0;
       SHADOW_U.uShObbN.value = 0;
+      this._ks = [];
       return 0;
     }
     const cfg = this.cfg;
@@ -208,10 +250,12 @@ export class ProxyShadow {
     SHADOW_U.uShObbSoft.value = Math.max(0.005, obbCfg.soft ?? 0.14);
 
     let nNpc = 0, nCaps = 0, nPool = 0, nObb = 0;
+    const ks = [];        // 这一帧每具的 k，顺序和写入 uShNpcC 的顺序一致（stats 用）
     for (const rec of cand) {
       if (nNpc >= capNpc) break;
       const list = this._index(rec.rig);
       if (!list.length) continue;
+      const k = this._scale(rec);
       const u = rec.mat.uniforms;
       const basis = u.uBasis.value, origin = u.uOrigin.value;
       const fade = Math.max(0.35, Math.min(1, rec.instance.fade ?? 1));
@@ -225,8 +269,9 @@ export class ProxyShadow {
         rec.rig.pos(c.ia, _a); rec.rig.pos(c.ib, _b);
         _wa.copy(_a).applyMatrix3(basis).add(origin);
         _wb.copy(_b).applyMatrix3(basis).add(origin);
+        const r = c.r * k;                 // 体型缩放只作用在半径上；k=1 时 r ≡ c.r（乘 1 精确）
         const o = (base + cnt) * 4;
-        A[o] = _wa.x; A[o + 1] = _wa.y; A[o + 2] = _wa.z; A[o + 3] = c.r * fade;
+        A[o] = _wa.x; A[o + 1] = _wa.y; A[o + 2] = _wa.z; A[o + 3] = r * fade;
         B[o] = _wb.x; B[o + 1] = _wb.y; B[o + 2] = _wb.z; B[o + 3] = 0;
         if (_wa.x < minX) minX = _wa.x; if (_wa.x > maxX) maxX = _wa.x;
         if (_wa.y < minY) minY = _wa.y; if (_wa.y > maxY) maxY = _wa.y;
@@ -234,7 +279,7 @@ export class ProxyShadow {
         if (_wb.x < minX) minX = _wb.x; if (_wb.x > maxX) maxX = _wb.x;
         if (_wb.y < minY) minY = _wb.y; if (_wb.y > maxY) maxY = _wb.y;
         if (_wb.z < minZ) minZ = _wb.z; if (_wb.z > maxZ) maxZ = _wb.z;
-        if (c.r > maxR) maxR = c.r;
+        if (r > maxR) maxR = r;
         cnt++;
       }
       if (!cnt) continue;
@@ -244,15 +289,17 @@ export class ProxyShadow {
       const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
       const hx = (maxX - minX) * 0.5, hy = (maxY - minY) * 0.5, hz = (maxZ - minZ) * 0.5;
       C[nNpc * 4] = cx; C[nNpc * 4 + 1] = cy; C[nNpc * 4 + 2] = cz;
-      C[nNpc * 4 + 3] = Math.sqrt(hx * hx + hy * hy + hz * hz) + maxR + soft * 2 + poolR;
+      // 早退球必须用**缩放后**的暗斑半径，否则幼童（k<1）的球偏大、k>1 时球偏小会切掉影子边
+      C[nNpc * 4 + 3] = Math.sqrt(hx * hx + hy * hy + hz * hz) + maxR + soft * 2 + poolR * k;
       K[nNpc] = cnt;
+      ks.push(k);
       nNpc++;
       nCaps += cnt;
 
-      // 人自己也是一条接触暗斑：脚底 + 地面
+      // 人自己也是一条接触暗斑：脚底 + 地面。半径跟着体型缩（幼童 0.55 × 成人圈）
       if (poolR > 0 && nPool < MAX_SH_POOL) {
         const o = origin;
-        this._pushPool(nPool++, o.x, o.y, o.z, poolR, 0);
+        this._pushPool(nPool++, o.x, o.y, o.z, poolR * k, 0);
       }
     }
 
@@ -301,6 +348,7 @@ export class ProxyShadow {
     SHADOW_U.uShPoolN.value = nPool;
     SHADOW_U.uShPoolH.value = poolH;
     SHADOW_U.uShObbN.value = nObb;
+    this._ks = ks;
     return nCaps;
   }
 }

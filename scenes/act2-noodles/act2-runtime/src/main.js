@@ -1545,6 +1545,8 @@ async function boot() {
     for (const rec of rigs) {
       const pr = rec.pr;
       if (sel !== 'all' && sel !== pr.id) continue;
+      // 已经是受光版的直接跳过：再换一次会去找 `*_lit_lit.*`，必然 404 并刷一条 warn。
+      if (pr.lit === 'runtime') continue;
       const base = String(pr.rig).replace(/\.rig\.json$/, '_lit');
       try {
         await layout.addRig({

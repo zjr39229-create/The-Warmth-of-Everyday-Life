@@ -442,6 +442,40 @@ python tools/gen_asset_manifest.py --check    # 提交前校验
 
 `?pshadow=2` 是诊断视图（遮挡率直接画成品红），`?tune=shadow` 是调参台。
 
+### 幼童 NPC（`child_01`）
+
+第 4 具蒙皮 NPC，约 0.98 m，22 骨（比成人多 `Toe.L/R`），坐在 `S02_D` 米色圆凳上。
+资产来自外包交付的 `child_poseable_v002.glb`（121,604 顶点、`COLOR_0` 是 **u16 VEC4** 顶点色，
+无贴图、自包含），烘焙走受光轨：
+
+```
+python tools/bake_rig.py --id child_01 --glb <交付>.glb \
+  --neutral data/rig/neutral_child.json --spacing 0.009 --lit \
+  --out data/rig/child_01_lit.bin \
+  --skin-out data/rig/child_01_lit.skin.bin --rig-out data/rig/child_01_lit.rig.json
+```
+
+**四个非显然的点**（都是踩过才知道的）：
+
+1. `neutral_child.json` 是**空对象**。这份模型交付时就是低 A-pose（上臂下垂约 20°），
+   成人那份 `neutral.json` 会把 `UpperArm` 再转 74°，套上去手臂直接折进身体。
+2. **坐 0.30 m 凳子时脚是悬空的**，不能按"脚踩地"设 `ankleZ`。幼童腿全长 0.367 m，
+   髋在 0.36、凳面 0.30 → 脚踝自然落在 0.19 m 高（离地 12 cm 左右晃着）。
+   一开始按踩地设 `ankleZ=0.063`，腿被迫伸直，看起来像站着 —— 这是最容易搞错的一处。
+3. `at` 是**脚底**（模型原点），骨盆在模型空间 `(0, hipBack, seatH)`、y 是"后"，
+   所以 `at = 凳心 + 朝玩家方向 × hipBack`。写成"凳心 + 0.28"（成人数据约定）会让骨盆离开凳面。
+4. 影子胶囊半径按体型自动缩：`proxy-shadow._scale()` 用**绑定姿势几何包围盒的 z 高度 / 1.76**，
+   成人落在 ±6% 的中性带里返回**精确 1.0**（保证现有观感一像素不变），幼童 0.979 → k=0.55。
+   也可以用 `props.shadowScale` 覆盖。
+
+动作是 `sit` 的一个序列（`props.motion.params.sequence`）：
+`发呆 12 s → 吃手指 9 s → 发呆 12 s → 四处张望 10 s`，43 s 一轮。
+段与段之间有 0.35 s 的手/头**目标点插值**（`SitMotion._stepSequence`），不是瞬移。
+坐着的人速度为 0，所以残影不会出（这是设计上顺带好处）。
+
+⚠ **影子槽位已经满载**：4 具 NPC × 10 胶囊 = 40 = `MAX_SHADOW`，NPC 数 = `MAX_SH_NPC`。
+再加第 5 具要同时抬 `MAX_SH_NPC` / `MAX_SHADOW` / `SHADOW_STRIDE` 三个宏（着色器数组会变大）。
+
 ### 调参台的「暂时保存」
 每一块调参台（`?tune=1` / `?tune=npc` / `?tune=shadow` / `?mood=1`）底部都有四个按钮：
 

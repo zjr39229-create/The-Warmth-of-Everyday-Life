@@ -85,7 +85,7 @@ export const SHADOW_STRIDE = MAX_SHADOW / MAX_SH_NPC;   // 每具占几个槽（
 export const MAX_SH_POOL = 16;
 // 静物的投射体：一个物件 = 一个 OBB（本地包围盒 + 它自己的坐标架）。
 // 影子的形状因此是"盒子的体积沿光线投到承接面上"，不是一圈圆。
-export const MAX_SH_OBB = 12;
+export const MAX_SH_OBB = 16;
 
 export const SHADOW_U = {
   uShN: { value: 0 },                                            // 有效胶囊数（总数）
