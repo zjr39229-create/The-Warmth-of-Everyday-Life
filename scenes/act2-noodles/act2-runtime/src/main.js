@@ -492,6 +492,101 @@ function doPick() {
   return _pick;
 }
 
+// ---------------------------------------------------------------- 幼童 NPC 的实时覆盖（?tune=child）
+// 为什么单独做一块：这个 NPC 是唯一一具"坐矮凳、脚悬空、体型只有成人一半"的角色，
+// 朝向、坐高、以及"他在这个暗位置够不够亮"三件事都只能靠眼睛定，靠数值推不出来。
+// 覆盖项全部写在 CONFIG.child 上，applyChild() 负责把它们写进材质 uniform / 骨架参数 / 影子倍率。
+const _childBase = { yaw: 0, amb: null, dir: 1, sheen: 0, gain: 1 };
+let _childRec = null;
+
+function childRec() {
+  if (_childRec) return _childRec;
+  const r = layout.getRec ? layout.getRec(CONFIG.child.id) : null;
+  _childRec = (r && r.isRig) ? r : null;
+  return _childRec;
+}
+
+/** 把 CONFIG.child 写进场景。幂等：每次都从 props 的基准值重算，不会累积。 */
+function applyChild() {
+  const r = childRec();
+  if (!r) return null;
+  const c = CONFIG.child;
+  const u = r.mat.uniforms;
+  // ① 朝向：uBasis 三列 = (r, −f, UP)，和中列取负的原因见 layout.basisFromYaw
+  const { r: rr, f } = basisFromYaw(c.yaw || 0, UP);
+  u.uBasis.value.set(rr.x, -f.x, UP.x,
+                     rr.y, -f.y, UP.y,
+                     rr.z, -f.z, UP.z);
+  // ② 坐姿：直接改 motion 的参数（下一帧 apply() 就生效，不用重建骨架）
+  const m = r.instance && r.instance.motion;
+  if (m && m.p) {
+    m.p.hipBack = c.hipBack;
+    m.p.seatH = c.seatH;
+    m.p.ankleZ = c.ankleZ;
+  }
+  // ③ 受光：NPC 的 shadowReceive=false，所以 stage 每帧**不会**覆盖这几个 uniform，
+  //    写一次就一直有效（静物那条路是每帧按 litProp 覆盖的，两者互不影响）。
+  u.uLitGain.value = c.litGain;
+  u.uLDir.value = c.dirK;
+  u.uLEnv.value.set(c.envAdd, c.envAdd, c.envAdd);
+  if (u.uLSheen) u.uLSheen.value = c.sheen;
+  // ④ 影子：proxy-shadow 优先读 pr.shadowScale
+  if (r.pr) r.pr.shadowScale = c.shadowScale;
+  return r;
+}
+
+/** 光影读数：用材质里**当前**那组 uniform 手算三个朝向的亮度，给出明暗比。
+ *  这不是从屏幕取色（点云没有 readback），而是同一个 litShade 公式在 CPU 上的复算。
+ *  为什么不只看"总亮度"：他面朝镜头、光从头顶来，正面几乎吃不到方向光 ——
+ *  只看平均亮度会以为"还行"，实际是「顶亮脸黑」的剪影。 */
+const _cpA = new THREE.Vector3();
+const _cpB = new THREE.Vector3();
+const _cpN = new THREE.Vector3();
+const _cpD = new THREE.Vector3();   // ⚠ 必须和 _cpN 分开：lum() 里要 copy 光方向，
+                                    //   共用会把传进来的法线覆盖掉（顶面读数曾因此翻倍）。
+function childShadeProbe() {
+  const r = childRec();
+  if (!r) return null;
+  const u = r.mat.uniforms;
+  const amb = u.uLAmb.value, keyC = u.uLKeyC.value, keyD = u.uLKeyD.value;
+  const sgnC = u.uLSgnC.value, sgnD = u.uLSgnD.value, env = u.uLEnv.value;
+  const keyI = u.uLKeyI.value, sgnI = u.uLSgnI.value, dirK = u.uLDir.value, gain = u.uLitGain.value;
+  const yaw = CONFIG.child.yaw * Math.PI / 180;
+  _cpA.set(Math.sin(yaw), 0, Math.cos(yaw)).addScaledVector(UP, -_cpA.dot(UP)).normalize();  // 正面
+  _cpB.crossVectors(UP, _cpA).normalize();                                                   // 侧面
+  const lum = (n) => {
+    const lam = Math.max(0, n.dot(_cpD.copy(keyD).negate()));
+    const top = Math.max(0, n.dot(_cpD.copy(sgnD).negate()));
+    const R = env.x + dirK * (amb.x + keyC.x * lam * keyI + sgnC.x * top * sgnI);
+    const G = env.y + dirK * (amb.y + keyC.y * lam * keyI + sgnC.y * top * sgnI);
+    const B = env.z + dirK * (amb.z + keyC.z * lam * keyI + sgnC.z * top * sgnI);
+    return (0.2126 * R + 0.7152 * G + 0.0722 * B) * gain;
+  };
+  const front = lum(_cpA);
+  const top = lum(_cpN.copy(UP));
+  const side = (lum(_cpB) + lum(_cpB.negate())) * 0.5;
+  return {
+    front: +front.toFixed(3), top: +top.toFixed(3), side: +side.toFixed(3),
+    // 脸 vs 侧：判断"脸是不是在阴影里"最直接的一对数（两者都是竖直面）
+    faceSide: +(front / Math.max(side, 1e-4)).toFixed(2),
+    // 脸 vs 顶：判断"是不是只剩剪影"
+    faceTop: +(front / Math.max(top, 1e-4)).toFixed(2),
+  };
+}
+
+/** 把镜头对准孩子（瞄准胸口，不是脚底） */
+function aimAtChild() {
+  const r = childRec();
+  if (!r || !look || !look.set) return;
+  const c = r.instance.origin.clone().addScaledVector(UP, 0.55);
+  const e = postureEye({ fwd: 0, drop: 0 });
+  const d = c.sub(e);
+  const len = Math.max(1e-6, d.length());
+  const up = d.dot(UP);
+  look.set(Math.atan2(d.x - UP.x * up, d.z - UP.z * up),
+           Math.asin(Math.max(-1, Math.min(1, up / len))));
+}
+
 let noodles = null;
 let steamPts = null;
 let interact = null;       // B：可交互物注册表（boot 里建）
@@ -769,6 +864,16 @@ async function boot() {
                   `U ${i.u.toFixed(2)} V ${i.v.toFixed(2)} h ${i.h.toFixed(3)} 距眼 ${i.dist.toFixed(2)} m`);
     } else {
       console.warn(`[stool] props.json 里没有 ${CONFIG.stool.id}，凳子摆位调参台会空转`);
+    }
+  }
+  // ---------------------------------------------------------- 幼童 NPC（child_01）
+  // 默认值就是出厂值，所以这里调不调都一样；?tune=child 打开后才真正用得上。
+  {
+    if (applyChild()) {
+      const s = childShadeProbe();
+      console.log(`[child] yaw ${CONFIG.child.yaw}°  光影 正/顶/侧 ${s.front}/${s.top}/${s.side}  对比 ${s.contrast}:1`);
+    } else {
+      console.warn(`[child] props.json 里没有 ${CONFIG.child.id}`);
     }
   }
   // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
@@ -1361,6 +1466,31 @@ async function boot() {
     });
     window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
+  // ?tune=child：幼童 NPC 的调参台（朝向 / 坐姿 / 光影对比 / 影子倍率）。
+  // schema 在 dev/child-tune.js；改完 [复制 JSON]，把 yawAbs 与光值抄回 props.json 的 child_01。
+  if (QS.get('tune') === 'child') {
+    const [{ openTuner }, C] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/child-tune.js'),
+    ]);
+    window.__childTuner = openTuner(CONFIG, C.CHILD_SCHEMA, {
+      title: 'CHILD 幼童',
+      status: C.makeChildStatus(childShadeProbe, () => {
+        const r = childRec();
+        if (!r) return null;
+        const e = postureEye({ fwd: 0, drop: 0 });
+        return { dist: r.instance.origin.distanceTo(e) };
+      }),
+      onChange: () => { applyChild(); },
+      decorate: (out) => {
+        if (out.child) out.child.yawAbs = +CONFIG.child.yaw.toFixed(1);
+      },
+      footerButtons: [
+        { label: '对准孩子', fn: () => aimAtChild() },
+        { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
+      ],
+    });
+    aimAtChild();
+  }
   // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
   // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
   if (QS.get('tune') === 'lit') {
@@ -1467,7 +1597,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1582,6 +1712,14 @@ async function boot() {
     startEat,
     get look() { return look; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
+    // 幼童（?tune=child）：__act2.child.apply() / .probe() / .aim()
+    child: {
+      get cfg() { return CONFIG.child; },
+      apply: () => applyChild() && true,
+      probe: () => childShadeProbe(),
+      aim: () => aimAtChild(),
+      get rec() { return childRec(); },
+    },
     // 孩子那张凳子的摆位（?tune=seat）：__act2.stool.set(u, v, yaw) / __act2.stool.info()
     stool: {
       get cfg() { return CONFIG.stool; },

@@ -342,7 +342,7 @@ export class Layout {
 
     const skel = new Skeleton(rigJson);
     const mat = lit
-      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir })
+      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen })
       : makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
     // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）

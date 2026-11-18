@@ -103,6 +103,22 @@ export const CONFIG = {
   // 走的是和 propShift 同一套"改 uOrigin + 同步 pr.at"，所以 OBB 影子跟着一起走。
   // 定稿：面板 [复制 JSON] 里的 stool.at 抄回 props.json 的 S02_D，再把这里归零。
   stool: { id: 'S02_D', u: 0, v: 0, yaw: 0 },
+  // 幼童 NPC 的**实时覆盖**（?tune=child）。默认值 = props.json 里的出厂值，
+  // 所以不开调参台时 applyChild() 写回去的数与 props 一致，等于没动。
+  // 定稿流程：面板 [复制 JSON] → 把 yawAbs / 坐姿 / 光值抄回 props.json 的 child_01，
+  // 再把这里改回同一组数（保证下次加载时两者不打架）。
+  child: {
+    id: 'child_01',
+    yaw: -65.3,          // 绝对朝向（度，0 = 面向世界 +Z）
+    hipBack: 0.19,       // 骨盆相对脚底往后的距离（米）
+    seatH: 0.36,         // 骨盆离地高度（米）
+    ankleZ: 0.19,        // 脚踝离地高度（米）—— 0.19 = 脚悬空约 12 cm
+    litGain: 1.0,        // 总亮度倍率（乘在 litShade 的结果上）
+    envAdd: 0.0,         // 额外补的环境光（标量，把暗处的他提起来）
+    dirK: 1.0,           // 方向项倍率：越大，明暗对比越强
+    sheen: 0.0,          // 环境镜面（额头/衣料高光）
+    shadowScale: 0.55,   // 影子胶囊半径倍率（0.55 ≈ 按身高自动算出来的值）
+  },
   litProp: { gain: 1.0, env: 0.6, dir: 0.58, sheen: 0.36 },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），
