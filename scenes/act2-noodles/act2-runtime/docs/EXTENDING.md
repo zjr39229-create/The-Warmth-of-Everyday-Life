@@ -148,6 +148,35 @@ story: {
 
 ---
 
+## 6.5 景深焦点锁定（给 NPC 交互用）
+
+景深默认 `auto`：把**俯仰角**映射成焦点距离（低头 → 碗 0.62 m，平视 → 街上 `farDist`）。
+它**不读深度、也不找"画面里最近的东西"** —— 所以它永远不会猜到你在看哪个 NPC。
+
+对话 / 特写要"焦点死锁在那个人身上、并且虚化再压重一点"时，用这套接口：
+
+```js
+// 锁定：焦点死跟这个世界点，虚化整体 × CONFIG.dof.lock.gain（默认 1.6）
+dofFocusOn('npc_a', npcWorldPos);   // 点可以是 [x,y,z] / Vector3 / {at} / {anchor}
+// 解锁：只解自己那把（别的锁不受影响）
+dofFocusOff('npc_a');
+```
+
+| 从哪儿用 | 写法 |
+|---|---|
+| `main.js` / 剧情 | `dofFocusOn(id, 点)` / `dofFocusOff(id)` |
+| 外壳 / 光球 / 别的模块 | `emit('dof:focus', { id, at })` · `emit('dof:release', { id })` |
+| 控制台 | `__act2.dofLock('x', __act2.layout.getRec('npc_boss').pr.at)` · `__act2.dofUnlock('x')` |
+| 调参 | `?tune=dof` 第三组（放大倍率 / 锁上用时 / 松开用时），底部 `[试锁灶口]` 现场演示 |
+
+锁定时 `auto` / `bowl` / `fixed` **全部让位**。焦点是"挪过去"而不是"跳过去"：
+渐变在 `Stage.frame` 里按 `lock.inTime` / `lock.outTime` 走，和虚化放大同一支时钟。
+
+> id 不是可选的礼貌，是必需的：将来出现"A 说话时 B 插一句"，或者特写结束顺带触发下一段对话时，
+> 不带 id 的写法会让先结束的那个把后开的锁一起解掉（焦点突然弹回 auto）。
+
+---
+
 ## 7. 加一个 NPC（程序化角色 / rig）
 
 > 2026-11-17 起，NPC 不再用「烘 N 帧 → 运行时切帧」，而是**一份静态点云 + 骨架 + 运行时动作**。

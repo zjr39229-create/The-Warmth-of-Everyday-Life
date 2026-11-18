@@ -496,10 +496,24 @@ export class PostFX {
     const d = this.dof;
     if (d) {
       if (o.maxCoc !== undefined) d.params.maxCoc = o.maxCoc;
-      if (o.rad !== undefined) d.params.rad = o.rad;
+      if (o.rad !== undefined) {
+        // rad 的"底数"单独记：对话锁定时要在它上面再乘一个倍率（setDofRadScale）
+        this.params.dofRad = o.rad;
+        d.params.rad = o.rad;
+      }
       if (o.nearK !== undefined) d.params.nearK = o.nearK;
       if (o.farK !== undefined) d.params.farK = o.farK;
     }
+    return this;
+  }
+
+  /** 虚化半径的总倍率（相对 setDofParams 给的 rad 底数）。
+   *  NPC 对话时焦点锁定并把虚化拉大，就是这一层在动：1 = 原样，1.6 = 半径 ×1.6。 */
+  setDofRadScale(scale) {
+    if (!this.dof) return this;
+    const base = this.params.dofRad ?? 1;
+    const k = Number.isFinite(scale) ? Math.max(0, scale) : 1;
+    this.dof.params.rad = base * k;
     return this;
   }
 

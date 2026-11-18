@@ -139,6 +139,54 @@ function pushDof() {
 function pushVig() {
   if (stage && stage.post && stage.post.setVignette) stage.post.setVignette(CONFIG.vig);
 }
+
+// ---------------------------------------------------------------- 景深焦点锁定（NPC 交互）
+// 语义：**完全盖掉** auto/bowl/fixed —— 焦点死跟一个世界点，虚化整体 ×gain
+// （CONFIG.dof.lock.gain）。对话/特写开始时调 dofFocusOn，结束时 dofFocusOff。
+//
+// 为什么要 id：将来很可能出现"A 说话时 B 插一句"，或者特写结束顺带触发下一段对话。
+// 不带 id 的写法里，先结束的那个会把后开的那个一起解掉（焦点突然弹回 auto）；
+// 带 id 就只解自己，别人的锁不受影响。
+//
+// 为什么不写进 interact.js：景深是"看"的事，交互是"做什么"的事。让交互那边
+// 直接 emit('dof:focus', …) 或调 __act2.dofLock(…)，两边都不用知道对方的内部结构。
+const _dofLock = { id: null, at: null, gain: null };
+
+/** 任意"点状物" → [x,y,z]：数组 / THREE.Vector3 / {at} / {anchor} / interact 记录都认 */
+function dofPoint(v) {
+  if (!v) return null;
+  if (Array.isArray(v)) return Number.isFinite(v[0]) ? [v[0], v[1], v[2]] : null;
+  if (typeof v.x === 'number' && typeof v.z === 'number') return [v.x, v.y, v.z];
+  if (v.at) return dofPoint(v.at);
+  if (v.anchor) return dofPoint(v.anchor);
+  return null;
+}
+
+/** 把景深焦点锁到某个东西上。
+ *  @param {string} [id]  谁锁的（只解自己那一把）；省略则用 'lock'
+ *  @param {*} target     世界坐标：数组 / Vector3 / {at} / {anchor}
+ *  @param {{gain?:number}} [opts] 虚化放大倍率；省略用 CONFIG.dof.lock.gain
+ *  @returns {boolean}    目标认不出来就是 false（不会把相机锁到 0,0,0） */
+function dofFocusOn(id, target, opts = {}) {
+  const at = dofPoint(target);
+  if (!at) return false;
+  _dofLock.id = id ?? 'lock';
+  _dofLock.at = at;
+  _dofLock.gain = Number.isFinite(opts.gain) ? opts.gain : null;
+  channels.dofLock = _dofLock;
+  emit('dof:focus', { id: _dofLock.id, at: at.slice(), gain: _dofLock.gain ?? CONFIG.dof.lock.gain });
+  return true;
+}
+
+/** 解除锁定。传 id 时只在"当前是它锁的"才解（A 释放不会解掉 B 的锁）。*/
+function dofFocusOff(id) {
+  if (id != null && _dofLock.id !== id) return false;
+  const was = _dofLock.id;
+  _dofLock.id = null; _dofLock.at = null; _dofLock.gain = null;
+  emit('dof:release', { id: was });
+  return true;
+}
+
 const FREEZE = QS.has('freeze');
 // 静止晃动（相机呼吸）默认关（CONFIG.look.sway.enabled=false，原因见 config 里那段注释：
 // 它是亚像素位移，看不出"相机在动"，却会把 190 万个硬边方点逐帧重采样成"整场震动"）。
@@ -171,8 +219,10 @@ const channels = {
   litProp: CONFIG.litProp,
   // 景深：dof 是参数（CONFIG.dof 的引用，面板改一下下一帧生效），
   // dofTarget 是"焦点跟谁"——默认碗，结尾凝视时换成灶口（见 startGaze）。
+  // dofLock 是"对话/特写锁定"的那把锁（at 非空就完全接管焦点），见 dofFocusOn/Off。
   dof: CONFIG.dof,
   dofTarget: CONFIG.refs.bowl,
+  dofLock: _dofLock,
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
@@ -1349,6 +1399,9 @@ async function boot() {
           CONFIG.dof.mode = order[(order.indexOf(CONFIG.dof.mode) + 1) % order.length];
           pushDof();
         } },
+        // 锁定效果的现场演示：锁到灶口（6 m 外），桌上一片立刻就虚了
+        { label: '试锁灶口', fn: () => { dofFocusOn('demo', CONFIG.refs.steam); } },
+        { label: '解除锁定', fn: () => { dofFocusOff(); } },
       ],
     });
   }
@@ -1500,6 +1553,11 @@ async function boot() {
       },
     },
     get refl() { return reflection; },          // 地面湿反射调试：__act2.refl.setEnabled(false)
+    // 景深焦点锁定（NPC 交互用）：
+    //   __act2.dofLock('npc_a', 点或 {at}/{anchor}/Vector3, 1.6)   ← 锁
+    //   __act2.dofUnlock('npc_a')                                  ← 只解自己那一把
+    dofLock: (id, at, gain) => dofFocusOn(id, at, { gain }),
+    dofUnlock: (id) => dofFocusOff(id),
     // 平移（?tune=shift）：__act2.shift(along, across, 'props'|'view'|'both')
     shift: (along = 0, across = 0, what = 'both') => applyShift(along, across, what),
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。

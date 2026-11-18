@@ -84,6 +84,9 @@ export class Stage {
     this.outlineItems = [];
     this.outlineEnabled = true;      // B 出 A/B 时用 ?outline=0 关掉
     this.cameraMode = null;          // 第三批：相机页转场（main 里建）
+    // 景深焦点锁定的淡入淡出权重（0 = 没锁，1 = 完全锁定），对话时会爬到 1
+    this._lockW = 0;
+    this._lockT = 0;
     // L2 地面光池：只有场景点云吃这个光（资产已按 rig 烘过 practical）。
     // pos 由 main.js 用 CONFIG.refs.steam 填；gain 0 = 关。
     this.pool = {
@@ -202,11 +205,12 @@ export class Stage {
       const m = resolveMood(channels);
       this.post.setWarmth(m.warmth, m.lift);
     }
-    // 景深（P1–P2）：焦点距离。三种模式（CONFIG.dof.mode）：
-    //   auto  —— 跟俯仰走（默认）：低头看碗对到碗（~0.6 m），抬头看街对到街上（~4.5 m）。
-    //            这就是人眼"看哪儿对哪儿"的适应，只是慢了半拍 —— 不是自动对焦那种来回抽。
+    // 景深（P1–P2）：焦点距离。四种来源，优先级从高到低：
+    //   lock  —— NPC 对话 / 特写：焦点死跟一个世界点，虚化再放大（CONFIG.dof.lock）
     //   bowl  —— 死锁到 channels.dofTarget（碗），结尾凝视时会被换成灶口；
-    //   fixed —— 写死米数，出图最稳。
+    //   fixed —— 写死米数，出图最稳；
+    //   auto  —— 跟俯仰走（默认）：低头看碗对到碗（~0.6 m），抬头看街对到街上（farDist）。
+    // 注意 auto **不是**自动对焦：它不读深度、不找"最近的东西"，只是把俯仰角映射成距离。
     // 为什么必须有 auto：锁死碗的实距时，一抬头整条街全糊 —— 那是"眼睛坏了"，不是景深。
     if (this.post && this.post.setDofFocus) {
       this.post.setDepthRange(0.1, channels.far);
@@ -215,20 +219,40 @@ export class Stage {
         const e = view.eye;
         const t = channels.dofTarget;
         const dTarget = t ? Math.hypot(t[0] - e.x, t[1] - e.y, t[2] - e.z) : D.dist;
+
+        // ① 锁定优先：盖掉下面三种模式
+        const L = channels.dofLock;
+        const locked = !!(L && L.at);
         let fd = D.dist;
-        if (D.mode === 'bowl') {
+        if (locked) {
+          fd = Math.hypot(L.at[0] - e.x, L.at[1] - e.y, L.at[2] - e.z);
+        } else if (D.mode === 'bowl') {
           fd = dTarget;
         } else if (!D.mode || D.mode === 'auto') {
           // 低头为正（pitch = -25° 就是低头 25°）；两档之间用对数插值，和人眼的感知一致
           const down = -view.pitch * 180 / Math.PI;
-          const a = D.pitchNear ?? 4, b = D.pitchFar ?? 26;
+          const a = D.pitchNear ?? 7, b = D.pitchFar ?? 40;
           const k = Math.min(1, Math.max(0, (down - a) / Math.max(1e-3, b - a)));
           const s = k * k * (3 - 2 * k);
           const near = Math.max(0.2, dTarget || 0.6);
-          const far = Math.max(near, D.farDist ?? 4.5);
+          const far = Math.max(near, D.farDist ?? 10);
           fd = Math.exp(Math.log(near) * s + Math.log(far) * (1 - s));
         }
         this.post.setDofFocus(fd);
+
+        // ② 锁定权重 0..1：焦点"啪"地切过去很假，虚化放大也要一起渐变。
+        //    用独立时钟（performance.now）而不是剧情时间 —— 对话中途暂停时不该卡在半路。
+        const now = performance.now();
+        const dt = this._lockT ? Math.min(0.1, (now - this._lockT) / 1000) : 1 / 60;
+        this._lockT = now;
+        const want = locked ? 1 : 0;
+        const lk = D.lock || {};
+        const tau = Math.max(0.02, want > this._lockW ? (lk.inTime ?? 0.35) : (lk.outTime ?? 0.6));
+        this._lockW += (want - this._lockW) * Math.min(1, 1 - Math.exp(-3 * dt / tau));
+        if (!want && this._lockW < 1e-3) this._lockW = 0;
+        const gain = (locked && L.gain) || lk.gain || 1.6;
+        if (this.post.setDofRadScale) this.post.setDofRadScale(1 + (gain - 1) * this._lockW);
+
         // 相机页取景走另一条渲染（phoneRT，不经 PostFX）—— 世界景深这时必须让位，
         // 否则会和合成里那个屏幕矩形外的均匀模糊叠成"糊两次"。
         this.post.setDofEnabled(D.enabled !== false && !(this.cameraMode && this.cameraMode.active));

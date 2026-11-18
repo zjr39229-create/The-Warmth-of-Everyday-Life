@@ -293,14 +293,18 @@ export const CONFIG = {
     enabled: true,
     mode: 'auto',      // 'auto' = 跟俯仰（默认）｜'bowl' = 锁目标｜'fixed' = 用 dist
     dist: 0.62,        // mode='fixed' 时的焦点距离（米）
-    farDist: 4.5,      // mode='auto'：抬头平视时对到多远（街上招牌/行人）
-    pitchNear: 4,      // 低头超过这个角度（°）就完全对到碗
-    pitchFar: 26,      // 低头超过这个角度（°）算"正在看桌面/碗"
-    maxCoc: 6,         // 最大虚化半径（900p 像素）；点云是硬方块，再大就糊成泥了
-    nearK: 0.85,       // 近侧（手、桌沿）倍率：糊得比远端慢一点更像眼睛
-    farK: 1.0,         // 远侧（街、人、招牌）倍率
+    farDist: 10,       // mode='auto'：抬头平视时对到多远（街上招牌/行人）
+    pitchNear: 7,      // 低于这个俯角开始往"碗"那边拉焦点
+    pitchFar: 40,      // 超过这个俯角就完全对到碗
+    maxCoc: 7,         // 最大虚化半径（900p 像素）；点云是硬方块，再大就糊成泥了
+    nearK: 0.2,        // 近侧（手、桌沿、碗沿）倍率：糊得比远端慢一点更像眼睛
+    farK: 1.4,         // 远侧（街、人、招牌）倍率
     bloom: false,      // true = bloom 从虚化图提（虚化的光斑自己发光）；实测几乎无差别
-    smooth: 0.20,      // 焦点距离平滑（秒）；0 = 硬切
+    smooth: 0.2,       // 焦点距离平滑（秒）；0 = 硬切
+    // 对话 / 特写时的焦点锁定（NPC 交互用）。
+    // 语义是"完全盖掉 auto/bowl/fixed"：焦点死跟目标点，虚化整体 ×gain。
+    // 用法见 main.js 的 dofFocusOn() / dofFocusOff()，或 __act2.dofLock(id, 点)。
+    lock: { gain: 1.6, inTime: 0.35, outTime: 0.6 },
   },
   // 暗角：纵横比校正的椭圆，只压四角，用"暖黑"。
   // 纯黑在夜市里会把边角压"脏"；暖黑才留得住烟火气。

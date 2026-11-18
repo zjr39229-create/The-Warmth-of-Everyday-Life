@@ -47,6 +47,20 @@ export const DOF_SCHEMA = {
       ],
     },
     {
+      name: '对话 / 锁定（NPC）',
+      items: [
+        { type: 'note',
+          text: '对话或特写时把焦点死锁到目标点，虚化整体 ×gain。\n'
+              + '用法：dofFocusOn(id, 点) / dofFocusOff(id)，或 emit(\'dof:focus\', {at})。\n'
+              + '锁定时 auto/bowl/fixed 全部让位。面板底部 [试锁灶口] 可以直接看效果。' },
+        { path: 'dof.lock.gain', label: '虚化放大', min: 1, max: 3, step: 0.05, fmt: 2,
+          hint: '1 = 只换焦点、虚化不变；1.6 = 半径 ×1.6（锁定期间）' },
+        { path: 'dof.lock.inTime', label: '锁上用时', min: 0.05, max: 2, step: 0.05, fmt: 2, unit: 's',
+          hint: '焦点挪过去 + 虚化放大一起渐变，别硬切' },
+        { path: 'dof.lock.outTime', label: '松开用时', min: 0.05, max: 3, step: 0.05, fmt: 2, unit: 's' },
+      ],
+    },
+    {
       name: 'bloom / 调试',
       items: [
         { path: 'dof.bloom', label: 'bloom 吃虚化图', type: 'check',
@@ -67,17 +81,21 @@ export function makeDofStatus(post) {
     const modeName = { auto: '跟俯仰', bowl: '锁目标', fixed: '固定米数' }[D.mode] || D.mode;
     // 900p 归一化 → 当前分辨率下的真实像素
     const k = (post && post.dof && post.dof.h ? post.dof.h : 900) / 900;
-    const px = (D.maxCoc || 0) * k;
+    // 锁定态直接读"当前 rad 相对底数的倍数"——那正是 lock 权重作用在虚化上的结果
+    const scale = (d.rad ?? 1) / Math.max(1e-3, (post && post.params && post.params.dofRad) || 1);
+    const px = (D.maxCoc || 0) * k * scale;
     const lines = [
       `模式 <b>${modeName}</b>　焦点 <b>${(d.focus ?? 0).toFixed(2)} m</b>`
         + `　（目标 ${(d.target ?? 0).toFixed(2)} m）`,
-      `最大虚化 <b>${px.toFixed(1)} px</b>　= ${(D.maxCoc || 0).toFixed(1)} @900p`,
+      `最大虚化 <b>${px.toFixed(1)} px</b>　= ${(D.maxCoc || 0).toFixed(1)} @900p`
+        + (scale > 1.01 ? ` ×${scale.toFixed(2)}` : ''),
     ];
+    if (scale > 1.01) lines.push('<b>锁定中</b>：焦点死跟目标点，auto/bowl/fixed 全部让位');
     if (!D.enabled) lines.push('<span class="warn">已关：勾上"景深开"或去掉 URL 里的 ?dof=0</span>');
-    if (D.mode === 'auto' && (D.pitchNear ?? 4) >= (D.pitchFar ?? 26)) {
+    if (D.mode === 'auto' && (D.pitchNear ?? 7) >= (D.pitchFar ?? 40)) {
       lines.push('<span class="warn">起点 ≥ 终点：auto 的映射是反的</span>');
     }
-    if (D.mode === 'auto' && d.focus > 1.5) lines.push('（现在在"平视"档，焦点在街上）');
+    if (D.mode === 'auto' && d.focus > 2) lines.push('（现在在"平视"档，焦点在街上）');
     return lines.join('\n');
   };
 }
