@@ -449,16 +449,16 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        5.138,
-        1.0961,
-        0.513
+        5.0995,
+        1.3067,
+        -1.1604
       ],
-      "yaw": 126,
+      "yaw": 219,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "第四把粉色凳子：同样共用 data/pink_stool_lit.bin。初始位置是占位（照 pink_stool_3 沿桌宽方向再挪 0.5 m，h 按地面反解成贴地），**未定稿** —— ?tune=pink 默认选中它，拖到位后把导出的 at/yaw 抄回这里。"
+      "note": "第四把粉色凳子：同样共用 data/pink_stool_lit.bin。位置 2026-11-19 定稿：?tune=pink 选中它拖到 u +1.225 / v −1.16 / yaw 219 导出（at 就是导出值，h≈0 贴地）。"
     },
     {
       "id": "child_01",
