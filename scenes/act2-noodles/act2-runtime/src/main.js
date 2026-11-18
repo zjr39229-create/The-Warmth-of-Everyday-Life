@@ -236,6 +236,78 @@ function refreshAnchors() {
   }
 }
 
+// ---------------------------------------------------------------- 孩子那张凳子的摆位（?tune=seat）
+// 为什么不并进 applyShift：那张凳子不属于"桌面一组"，它要能被自由摆到空地上任何地方。
+// 但走的是同一套"改 uOrigin + 同步 pr.at"，所以静物的 OBB 影子会自动跟着走
+// （proxy-shadow 每帧用当前 uOrigin 变换缓存的本地 bbox）。
+const _stoolBase = new THREE.Vector3();
+const _stoolU = new THREE.Vector3(1, 0, 0);
+const _stoolV = new THREE.Vector3();
+let _stoolRec = null;
+
+/** 当前凳子的世界位置（面板读数 / 导出 / 之后给小孩当座位锚点都用它） */
+function stoolPos(out = new THREE.Vector3()) {
+  const s = CONFIG.stool;
+  return out.copy(_stoolBase)
+    .addScaledVector(_stoolU, s.u || 0)
+    .addScaledVector(_stoolV, s.v || 0);
+}
+
+function applyStool() {
+  const r = _stoolRec;
+  if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) return null;
+  const p = stoolPos();
+  r.mat.uniforms.uOrigin.value.copy(p);
+  if (Array.isArray(r.pr.at)) { r.pr.at[0] = p.x; r.pr.at[1] = p.y; r.pr.at[2] = p.z; }
+  // 圆凳转不转看不出来，但将来换方凳/高凳就要用；顺手也把 uBasis 刷成同一套约定
+  const { r: rr, f } = basisFromYaw(CONFIG.stool.yaw || 0, UP);
+  r.mat.uniforms.uBasis.value.set(rr.x, -f.x, UP.x,
+                                  rr.y, -f.y, UP.y,
+                                  rr.z, -f.z, UP.z);
+  return p;
+}
+
+/** 认位 + 把 CONFIG.stool 的偏移应用上去（boot 里调一次；之后面板改值走 applyStool） */
+function initStool() {
+  const rec = layout.getRec ? layout.getRec(CONFIG.stool.id) : null;
+  if (!rec || !rec.pr || !Array.isArray(rec.pr.at)) { _stoolRec = null; return null; }
+  _stoolRec = rec;
+  _stoolBase.fromArray(rec.pr.at);
+  _stoolU.set(1, 0, 0).addScaledVector(UP, -UP.x).normalize();   // 世界 X 投到 UP 平面
+  _stoolV.crossVectors(UP, _stoolU).normalize();                 // 地面平面里的第二条轴
+  return applyStool();
+}
+
+/** 面板读数：位置 / 平面坐标 / 离地高度 / 到眼睛的距离 */
+function stoolInfo() {
+  const p = stoolPos();
+  const eye = postureEye({ fwd: 0, drop: 0 });
+  return {
+    ok: !!_stoolRec,
+    id: CONFIG.stool.id,
+    at: p.toArray(),
+    u: p.dot(_stoolU), v: p.dot(_stoolV),
+    h: p.dot(UP) - (RIG.ground ? RIG.ground.d : -1.1194034432406412),
+    dist: p.distanceTo(eye),
+  };
+}
+
+/** 把镜头对准凳子（瞄准凳面高度，不是地面）。
+ *  boot 时调一次只是为了给个起点；真正好用的是面板上的 [对准凳子] 按钮 ——
+ *  启动阶段入场/姿态还会覆盖一次 yaw/pitch，点按钮时那些已经结算完了，才真的钉得住。 */
+function aimAtStool() {
+  if (!look || !look.set) return;
+  const p = stoolPos().addScaledVector(UP, 0.30);       // 凳面高度（+UP = 往上，Y 是向下的）
+  const e = postureEye({ fwd: 0, drop: 0 });
+  const d = p.sub(e);
+  const len = Math.max(1e-6, d.length());
+  // ⚠ 俯仰必须按**世界 up** 投影算，不能直接用 d.y：世界是 Y 向下、而且 UP ≠ −Y（z 还有 −0.125），
+  //   用原始 y 分量会把高差算大一圈（实测 -43°，正确的是 -26°，凳子直接顶到画面边上去）。
+  const up = d.dot(UP);
+  look.set(Math.atan2(d.x - UP.x * up, d.z - UP.z * up),
+           Math.asin(Math.max(-1, Math.min(1, up / len))));
+}
+
 let noodles = null;
 let steamPts = null;
 let interact = null;       // B：可交互物注册表（boot 里建）
@@ -492,6 +564,21 @@ async function boot() {
     const qc = QS.has('shiftAcross') ? +QS.get('shiftAcross') : CONFIG.propShift.across;
     applyShift(Number.isFinite(qa) ? qa : 0, Number.isFinite(qc) ? qc : 0, 'props');
     applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
+  }
+  // ---------------------------------------------------------- 孩子那张凳子（S02_D）
+  // 位置 = 原来被删掉的拼桌中心；?tune=seat 可实时拖动，?seatU/?seatV/?seatYaw 直接钉值出图。
+  {
+    if (QS.has('seatU')) CONFIG.stool.u = +QS.get('seatU') || 0;
+    if (QS.has('seatV')) CONFIG.stool.v = +QS.get('seatV') || 0;
+    if (QS.has('seatYaw')) CONFIG.stool.yaw = +QS.get('seatYaw') || 0;
+    const p = initStool();
+    if (p) {
+      const i = stoolInfo();
+      console.log(`[stool] ${i.id} at (${i.at.map((v) => v.toFixed(3)).join(', ')}) ` +
+                  `U ${i.u.toFixed(2)} V ${i.v.toFixed(2)} h ${i.h.toFixed(3)} 距眼 ${i.dist.toFixed(2)} m`);
+    } else {
+      console.warn(`[stool] props.json 里没有 ${CONFIG.stool.id}，凳子摆位调参台会空转`);
+    }
   }
   // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
   //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
@@ -1027,6 +1114,29 @@ async function boot() {
       },
     });
   }
+  // ?tune=seat：孩子那张米色凳子的**摆位调参台**（平面位置 + 朝向）。
+  // schema 在 dev/seat-tune.js；改完 [复制 JSON]，里面的 stool.at 抄回 props.json 的 S02_D。
+  if (QS.get('tune') === 'seat') {
+    // 开台时把镜头对准凳子 —— 默认机位是低头看碗的，凳子正好在画外，
+    // 不给一个"起点"的话用户第一眼找不到可以拖的东西。
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtStool();
+    const [{ openTuner }, S] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/seat-tune.js'),
+    ]);
+    window.__seatTuner = openTuner(CONFIG, S.SEAT_SCHEMA, {
+      title: 'SEAT 孩子凳子',
+      status: S.makeSeatStatus(stoolInfo),
+      onChange: () => { applyStool(); },
+      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
+      decorate: (out) => {
+        if (out.stool) out.stool.at = stoolPos().toArray().map((v) => +v.toFixed(4));
+      },
+      footerButtons: [
+        { label: '对准凳子', fn: () => aimAtStool() },
+        { label: '回到拼桌原位', fn: () => { CONFIG.stool.u = 0; CONFIG.stool.v = 0; applyStool(); } },
+      ],
+    });
+  }
   // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
   // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
   if (QS.get('tune') === 'lit') {
@@ -1073,7 +1183,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1186,6 +1296,19 @@ async function boot() {
     startEat,
     get look() { return look; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
+    // 孩子那张凳子的摆位（?tune=seat）：__act2.stool.set(u, v, yaw) / __act2.stool.info()
+    stool: {
+      get cfg() { return CONFIG.stool; },
+      info: () => stoolInfo(),
+      pos: () => stoolPos().toArray(),
+      aim: () => aimAtStool(),
+      set: (u, v, yaw) => {
+        if (Number.isFinite(u)) CONFIG.stool.u = u;
+        if (Number.isFinite(v)) CONFIG.stool.v = v;
+        if (Number.isFinite(yaw)) CONFIG.stool.yaw = yaw;
+        return applyStool() && stoolInfo();
+      },
+    },
     get refl() { return reflection; },          // 地面湿反射调试：__act2.refl.setEnabled(false)
     // 平移（?tune=shift）：__act2.shift(along, across, 'props'|'view'|'both')
     shift: (along = 0, across = 0, what = 'both') => applyShift(along, across, what),

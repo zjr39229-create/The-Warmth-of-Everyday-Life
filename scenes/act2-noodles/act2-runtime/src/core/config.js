@@ -96,6 +96,12 @@ export const CONFIG = {
   // 人眼位的平移，**和物件解耦**（同一套两轴分解）。
   // 想让镜头"更正对着面"，就单独拖这一组，不要动 propShift。
   eyeShift: { along: 0.01, across: -0.29 },
+  // 孩子那张米色凳子的**摆放微调**（?tune=seat 实时生效）。
+  // u/v 是相对 props.json 里 S02_D 的 at 的平面偏移（米），沿地面两条轴：
+  //   u → e1（世界 X 投到 UP 平面的方向）　v → e2（= UP × e1）
+  // 走的是和 propShift 同一套"改 uOrigin + 同步 pr.at"，所以 OBB 影子跟着一起走。
+  // 定稿：面板 [复制 JSON] 里的 stool.at 抄回 props.json 的 S02_D，再把这里归零。
+  stool: { id: 'S02_D', u: 0, v: 0, yaw: 0 },
   litProp: { gain: 1.0, env: 0.6, dir: 0.58, sheen: 0.36 },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），
