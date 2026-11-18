@@ -89,7 +89,7 @@ export const CONFIG = {
   //   across = 桌深方向
   // ⚠ 桌子的长宽跟世界 xy 轴不是平行的（yaw 44.5°），所以绝不能用世界 x/z 直接加。
   // 桌子本身不动 —— 只挪"碗/纸巾/手机/充电宝"和座位，四件东西彼此、以及跟眼位的相对关系不变。
-  tableShift: { along: 0.005, across: -0.33 },
+  tableShift: { along: 0.01, across: -0.255 },
   litProp: { gain: 1.0, env: 0.74, dir: 0.6, sheen: 0.36 },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），

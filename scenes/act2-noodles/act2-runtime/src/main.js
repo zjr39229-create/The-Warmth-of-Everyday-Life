@@ -182,6 +182,7 @@ const SHIFT_IDS = ['B01', 'SAUCER', 'TISSUE', 'PHN', 'PWR'];
 const _shiftDirW = new THREE.Vector3();      // 桌宽方向
 const _shiftFwdW = new THREE.Vector3();      // 桌深方向
 const _shiftBase = new Map();                // id → 物件的基准 uOrigin
+const _shiftAtBase = new Map();              // id → 物件的基准 pr.at（PBR 手机/交互锚点读它）
 const _shiftBowlBase = new THREE.Vector3();  // 碗位基准（面条/交互锚点都挂在它上面）
 const _shiftCur = new THREE.Vector3();
 
@@ -198,10 +199,36 @@ function applyTableShift(along, across) {
     if (r && b && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
       r.mat.uniforms.uOrigin.value.copy(b).add(d);
     }
+    // pr.at 必须同步：PBR 手机的位置（main.js "root.position.copy(V3(phn.pr.at))"）、
+    // 纸巾/料碟的交互锚点、充电时间线的中心，读的都是 pr.at —— 只动 uOrigin 会让它们错位。
+    const a0 = _shiftAtBase.get(id);
+    if (r && a0 && r.pr && Array.isArray(r.pr.at)) {
+      r.pr.at[0] = a0[0] + d.x; r.pr.at[1] = a0[1] + d.y; r.pr.at[2] = a0[2] + d.z;
+    }
   }
   BOWL_POS.copy(_shiftBowlBase).add(d);
   if (noodles && noodles.setBowl) noodles.setBowl(BOWL_POS);   // 面/汤/料跟着碗走
   setEyeShift(d);
+  // 交互锚点是在 register 时 clone 的一份，拖滑条不会自己跟 —— 这里补一次，
+  // 免得"拖完不刷新页面就点不到东西"。竖直偏移量抄的是各处的注册值。
+  if (interact && interact.get && interact.get('bowl')) {
+    const bump = (id, up) => {
+      const r = layout.getRec(id);
+      const it = interact.get(id);
+      if (r && it && Array.isArray(r.pr.at)) it.anchor.copy(V3(r.pr.at)).addScaledVector(UP, up);
+    };
+    interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, 0.09);
+    bump('tissue', 0.07);
+    bump('saucer', 0.03);
+    if (charge) {
+      try {
+        const c = charge.centers();
+        const pb = interact.get('powerbank'), ph = interact.get('phone');
+        if (pb && c && c.power) pb.anchor.copy(c.power);
+        if (ph && c && c.phone) ph.anchor.copy(c.phone);
+      } catch (e) { /* charge 还没绑定时忽略 */ }
+    }
+  }
   return d;
 }
 
@@ -454,6 +481,7 @@ async function boot() {
       if (r && r.mat && r.mat.uniforms && r.mat.uniforms.uOrigin) {
         _shiftBase.set(id, r.mat.uniforms.uOrigin.value.clone());
       }
+      if (r && r.pr && Array.isArray(r.pr.at)) _shiftAtBase.set(id, r.pr.at.slice());
     }
     _shiftBowlBase.copy(BOWL_POS);
     const qa = QS.has('shiftAlong') ? +QS.get('shiftAlong') : CONFIG.tableShift.along;
