@@ -1,5 +1,10 @@
 // 背街车辆（A 方案）：沿背街车道行驶 + 接触暗部 + 车流声起止
 import * as THREE from 'three';
+import { RIG } from '../gfx/lightrig.js';
+
+// 世界上方（Y 向下，所以 UP 是"上"）。朝向计算要用**世界 up**，
+// 不能用相机的 up —— 相机一低头，"水平"就歪了（代理阴影那会儿踩过同一个坑）。
+const UP = new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]).normalize();
 
 export class Vehicle {
   constructor(rec, { from, to, dur = 6.0, forceNow = false }) {
@@ -103,6 +108,29 @@ export class Vehicle {
     this.reflection = new THREE.Points(rg, rmat);
     this.reflection.frustumCulled = false;
     this.reflection.visible = false;
+    // 朝向最后统一算：起点一横移，路径方向就变了，车头必须跟着变
+    this._aim();
+  }
+
+  /** 车头朝向 = from→to 这条向量。
+   *  ★ 模型长轴在局部 +X；layout 的 uBasis 三列 = (r, −f, up)，
+   *    所以直接把 r 设成行进方向、f = r×UP 就完事 —— 不需要反算 yaw，
+   *    起点怎么挪（后延/横移）朝向都自动跟得上。
+   *  ★ shadow / reflection 是 clone 出来的材质，各有各的 uBasis，三件都要写。 */
+  _aim() {
+    const dir = new THREE.Vector3().subVectors(this.to, this.from);
+    dir.addScaledVector(UP, -dir.dot(UP));          // 投到地面
+    if (dir.lengthSq() < 1e-8) return;
+    dir.normalize();
+    const r = dir;
+    const f = new THREE.Vector3().crossVectors(r, UP).normalize();
+    for (const p of [this.pts, this.shadow, this.reflection]) {
+      const u = p && p.material && p.material.uniforms && p.material.uniforms.uBasis;
+      if (!u) continue;
+      u.value.set(r.x, -f.x, UP.x,
+                  r.y, -f.y, UP.y,
+                  r.z, -f.z, UP.z);
+    }
   }
 
   _audio(action) {
@@ -118,6 +146,7 @@ export class Vehicle {
     if (from) this.from.copy(from);
     if (to) this.to.copy(to);
     if (dur) this.dur = Math.max(0.3, dur);
+    this._aim();                    // 方向变了，车头跟着变
     if (this.t0 === null) return;
     this.pts.material.uniforms.uOrigin.value.copy(this.from);
     this.shadow.material.uniforms.uOrigin.value.copy(this.from);
