@@ -145,8 +145,10 @@ def main():
 
     bake_cmd = [
         sys.executable, str(HERE / "bake_local_lit.py"),
-        "--obj", str(obj), "--at", a.at, "--yaw", str(a.yaw),
-        "--spacing", str(a.spacing), "--out", str(out), "--report", str(report),
+        # --at / --yaw 用 `=` 形式：负坐标（例 -2,1.6,-4）单独作为下一个参数时，
+        # argparse 会把它当成选项而不是值，直接报 "--at: expected one argument"。
+        "--obj", str(obj), f"--at={a.at}", f"--yaw={a.yaw}",
+        f"--spacing={a.spacing}", "--out", str(out), "--report", str(report),
         "--space", a.space,
     ]
     params = dict(PRESET[a.role])
@@ -171,7 +173,7 @@ def main():
         # 世界坐标的 bin 不能再套 at/yaw，否则会被旋转到 UP 基（高度/邻居都会错）
         lint_cmd += ["--space", "world"]
     else:
-        lint_cmd += ["--at", a.at, "--yaw", str(a.yaw)]
+        lint_cmd += [f"--at={a.at}", f"--yaw={a.yaw}"]
     if a.strict:
         lint_cmd.append("--strict")
     rc = run(lint_cmd)

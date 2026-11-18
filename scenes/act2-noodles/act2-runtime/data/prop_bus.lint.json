@@ -1,0 +1,130 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "prop_bus",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\prop_bus.bin",
+  "role": "vehicle",
+  "space": "local",
+  "at": [
+    -2.0,
+    1.6196,
+    -4.0
+  ],
+  "yaw": -156.8,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "metrics": {
+    "points": 27195,
+    "height": 2.2237,
+    "foot": 0.0001,
+    "p16": 0.0558,
+    "p50": 0.1271,
+    "p84": 0.2879,
+    "p90": 0.3327,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.52,
+    "median_size_m": 0.03993,
+    "coverage": 0.997,
+    "neighbors": {
+      "n": 0,
+      "p50": null,
+      "reason": "too few solid neighbors"
+    },
+    "ratio": null
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 27195,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 2.2237,
+      "expected": [
+        0.8,
+        2.25
+      ],
+      "note": "车辆 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "foot-contact",
+      "ok": true,
+      "value": 0.0001,
+      "expected": "|foot| <= 0.06",
+      "note": "最低点应贴地（脚底/轮底）",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.1271,
+      "expected": [
+        0.05,
+        0.5
+      ],
+      "note": "资产中位亮度",
+      "required": true
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": null,
+      "expected": [
+        0.7,
+        1.4
+      ],
+      "note": "too few solid neighbors",
+      "required": false
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.52,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    },
+    {
+      "name": "coverage",
+      "ok": true,
+      "value": 0.997,
+      "expected": ">=0.85",
+      "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+      "required": true
+    }
+  ],
+  "warnings": [
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": null,
+      "expected": [
+        0.7,
+        1.4
+      ],
+      "note": "too few solid neighbors",
+      "required": false
+    }
+  ],
+  "verdict": "PASS"
+}

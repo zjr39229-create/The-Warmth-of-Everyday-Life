@@ -331,6 +331,7 @@ python tools/regress_metrics.py --a3-dir shots/a3 --b-dir shots/b --out shots/re
 | `?tune=shadow` | 代理阴影调参台：相对压暗 / 最小亮度差 / 贴地暗区 / 软边，改完 [复制 JSON] 贴回 `config.shadow` |
 | `?bright=N` / `?warmth=N` / `?lift=N` | 直接锁死三通道（走 override，不吃时间轴），静态出图用 |
 | `?refl=0` | 关闭地面湿反射 |
+| `?veh=bus\|lit\|old` | 后街那辆车：默认校车（烘死色）/ 运行时受光版 / 回到原大运 |
 | `?refl=2` | 地面湿反射诊断视图：把反射的贡献叠成品红 |
 | `?tune=refl` | 地面湿反射调参台：增益 / 上限 / 贴地高度 / 距离衰减 / 湿度 |
 | `?tune=lit` | 静物受光调参台：整体亮度 / 环境光 / 方向项（全局倍率，乘在每件 props.json 的底数上） |

@@ -172,6 +172,40 @@
       "role": "vehicle"
     },
     {
+      "id": "BUS",
+      "bin": "./data/prop_bus.bin",
+      "space": "local",
+      "at": [
+        -2,
+        1.6196,
+        -4
+      ],
+      "yaw": -156.8,
+      "dotPx": 12,
+      "dotRatio": 1.35,
+      "visible": false,
+      "note": "校车（彬的建模 → Blender 缩放 4.9 m → OBJ → 0.04 m 采样 27,195 点，贴图按 UV 采样）。与大运同一路径、同一 yaw，淡入淡出由 scene/vehicle.js 管。?veh=old 回到大运。",
+      "role": "vehicle"
+    },
+    {
+      "id": "BUS_LIT",
+      "bin": "./data/prop_bus_lit.bin",
+      "lit": "runtime",
+      "litGain": 0.55,
+      "space": "local",
+      "at": [
+        -2,
+        1.6196,
+        -4
+      ],
+      "yaw": -156.8,
+      "dotPx": 12,
+      "dotRatio": 1.35,
+      "visible": false,
+      "note": "校车的运行时受光版（20 B/点：反照率 + 八面体法线）。?veh=lit 切换。litGain 调的是整体亮度——贴图里已经带烘死的高光，gain=1 会砍白。",
+      "role": "vehicle"
+    },
+    {
       "id": "npc_boss",
       "space": "local",
       "at": [

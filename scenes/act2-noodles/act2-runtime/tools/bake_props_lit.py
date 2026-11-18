@@ -93,7 +93,110 @@ def load_obj(path, mtl_linear=True):
     return np.array(V), np.array(F), fmats, cols, vc
 
 
-def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None):
+# ---------------------------------------------------------------- UV 贴图色
+# 为什么要有这一段：颜色不一定在顶点色或 Kd 里。AI 生成 / 扫描来的模型（Tripo 等）
+# 颜色全在 2048² 的 UV 图集里，Kd 是空的 —— 不读贴图的话，烘出来是一台灰白的车。
+# 这里只补"读 vt + map_Kd 并按 UV 采样"这一条路，别的分支（顶点色 / Kd）完全不动。
+def load_uv(path):
+    """读 OBJ 的 vt 表、每个三角面的 UV 索引、以及 MTL 的 map_Kd。
+
+    返回 (vt, ft, texmap)：
+      vt     (n_vt, 2) 的 UV 坐标
+      ft     (n_face, 3) 的 UV 索引（与 load_obj 里 F 的三角化顺序**逐个对应**）
+      texmap {材质名: 贴图相对路径}
+    没有 vt / 没有 map_Kd 时返回 (None, None, {})，调用方自动退回老路径。
+    """
+    VT, FT = [], []
+    mtllib = None
+    with open(path, "r", errors="ignore") as f:
+        for line in f:
+            if line.startswith("vt "):
+                p = line.split()
+                VT.append([float(p[1]), float(p[2])])
+            elif line.startswith("f "):
+                toks = line.split()[1:]
+                uv = []
+                ok = True
+                for t in toks:
+                    parts = t.split("/")
+                    if len(parts) < 2 or not parts[1]:
+                        ok = False
+                        break
+                    uv.append(int(parts[1]) - 1)
+                if not ok:
+                    continue
+                # 与 load_obj 相同的扇形三角化：f 的顶点顺序必须一致，索引才对得上
+                for k in range(1, len(uv) - 1):
+                    FT.append([uv[0], uv[k], uv[k + 1]])
+            elif line.startswith("mtllib"):
+                mtllib = line.split(None, 1)[1].strip()
+    texmap = {}
+    if mtllib:
+        mp = os.path.join(os.path.dirname(os.path.abspath(path)), mtllib)
+        if os.path.exists(mp):
+            name = None
+            for line in open(mp, errors="ignore"):
+                if line.startswith("newmtl"):
+                    name = line.split(None, 1)[1].strip()
+                elif line.startswith("map_Kd") and name:
+                    texmap[name] = line.split(None, 1)[1].strip()
+    if not VT or not FT:
+        return None, None, texmap
+    return np.array(VT, dtype=np.float64), np.array(FT, dtype=np.int64), texmap
+
+
+def load_textures(texmap, base_dir):
+    """按 MTL 的 map_Kd 载入贴图，返回 {材质名: (H,W,3) 的 sRGB 0..1 数组}。
+
+    取 sRGB 而不是线性：bin 里的 rgb 本来就是 sRGB（Kd 那条路也是 linear_to_srgb 过的），
+    两条路必须落在同一个色彩空间，否则同一批资产一半偏亮一半偏暗。
+    """
+    from PIL import Image
+    out = {}
+    for name, rel in (texmap or {}).items():
+        p = rel if os.path.isabs(rel) else os.path.join(base_dir, rel.replace("\\", "/"))
+        if not os.path.exists(p):
+            print(f"  [warn] map_Kd 找不到: {p}")
+            continue
+        im = Image.open(p).convert("RGB")
+        out[name] = np.asarray(im).astype(np.float64) / 255.0
+        print(f"  tex {name}: {p} {im.size[0]}x{im.size[1]}")
+    return out
+
+
+def sample_tex(tex, uv):
+    """双线性采样。OBJ 的 v 轴朝上、图像行朝下，所以 y 要翻转一次。"""
+    H, W = tex.shape[:2]
+    x = np.clip(uv[:, 0], 0.0, 0.999999) * (W - 1)
+    y = np.clip(1.0 - uv[:, 1], 0.0, 0.999999) * (H - 1)
+    x0 = x.astype(np.int64); y0 = y.astype(np.int64)
+    x1 = np.minimum(x0 + 1, W - 1); y1 = np.minimum(y0 + 1, H - 1)
+    fx = (x - x0)[:, None]; fy = (y - y0)[:, None]
+    return (tex[y0, x0] * (1 - fx) * (1 - fy) + tex[y0, x1] * fx * (1 - fy)
+            + tex[y1, x0] * (1 - fx) * fy + tex[y1, x1] * fx * fy)
+
+
+def sample_uv_color(vt, ft_pick, texs, mats_pick, r1, r2, cols):
+    """按重心权重插值 UV，再按材质查贴图。没有贴图的材质退回 Kd。"""
+    uv3 = vt[ft_pick]                                    # (n, 3, 2)
+    uv = ((1 - r1)[:, None] * uv3[:, 0]
+          + (r1 * (1 - r2))[:, None] * uv3[:, 1]
+          + (r1 * r2)[:, None] * uv3[:, 2])
+    fallback = np.array([0.72, 0.72, 0.72])
+    Col = np.empty((len(uv), 3), dtype=np.float64)
+    mats = np.array(mats_pick, dtype=object)
+    for name in set(mats.tolist()):
+        m = (mats == name)
+        tex = texs.get(name)
+        if tex is None:
+            Col[m] = cols.get(name, fallback)
+        else:
+            Col[m] = sample_tex(tex, uv[m])
+    return Col
+
+
+def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None,
+                   vt=None, ft=None, texs=None):
     """表面采样。
 
     vw：可选的"每顶点骨骼权重"，形状 (顶点数, 骨骼数)，行和为 1。
@@ -118,6 +221,9 @@ def sample_surface(V, F, fmats, cols, vc, spacing, oversample, rng, vw=None):
     if vc is not None:
         Pv = vc[F[keep][pick].ravel()].reshape(len(pick), 3, 3)
         Col = (1 - r1)[:, None] * Pv[:, 0] + (r1 * (1 - r2))[:, None] * Pv[:, 1] + (r1 * r2)[:, None] * Pv[:, 2]
+    elif texs and ft is not None and vt is not None:
+        # 贴图物件：颜色在 UV 图集里（AI/扫描模型都是这条路），按重心坐标插 UV 再双线性采样
+        Col = sample_uv_color(vt, ft[keep][pick], texs, [fmats[i] for i in pick], r1, r2, cols)
     else:
         fallback = np.array([0.72, 0.72, 0.72])
         Col = np.array([cols.get(fmats[i], fallback) for i in pick])

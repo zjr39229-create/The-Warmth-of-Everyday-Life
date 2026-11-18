@@ -211,15 +211,21 @@ def main():
 
     at = np.array([float(x) for x in a.at.split(",")])
     V, F, fmats, cols, vc = bp.load_obj(a.obj)
+    # 颜色可能只在 UV 图集里（AI 生成/扫描模型，Kd 是空的）—— 有 vt+map_Kd 就走贴图采样
+    vt, ft, texmap = bp.load_uv(a.obj)
+    texs = bp.load_textures(texmap, os.path.dirname(os.path.abspath(a.obj))) if texmap else {}
+    uv_kw = dict(vt=vt, ft=ft, texs=texs) if texs else {}
+    if uv_kw:
+        print(f"  UV 贴图色：{len(texs)} 张  vt={len(vt)}  face={len(ft)}")
     rng = np.random.default_rng(39229)
     if a.weights:
         vw = np.load(a.weights).astype(np.float64)
         if vw.shape[0] != len(V):
             raise SystemExit(f"weights 顶点数 {vw.shape[0]} != obj 顶点数 {len(V)}")
-        P, N, C, M, W8 = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng, vw=vw)
+        P, N, C, M, W8 = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng, vw=vw, **uv_kw)
         P, N, C, M, W8 = bp.voxel_thin(P, N, C, M, a.spacing, W=W8)
     else:
-        P, N, C, M = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng)
+        P, N, C, M = bp.sample_surface(V, F, fmats, cols, vc, a.spacing, 2.5, rng, **uv_kw)
         P, N, C, M = bp.voxel_thin(P, N, C, M, a.spacing)
     print(f"  {os.path.basename(a.obj)}: {len(P):,} pts @ {a.spacing*1000:.1f} mm")
     Pw = P if a.space == "world" else to_world(P, at, a.yaw)

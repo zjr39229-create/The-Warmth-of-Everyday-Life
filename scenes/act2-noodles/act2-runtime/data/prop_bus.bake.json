@@ -1,0 +1,32 @@
+{
+  "obj": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\vehicle\\bus_v001\\bus_v001.obj",
+  "at": [
+    -2.0,
+    1.6196,
+    -4.0
+  ],
+  "yaw": -156.8,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "points": 27195,
+  "spacing": 0.04,
+  "env_L0": [
+    0.05105590288459192,
+    0.03741128119031616,
+    0.03296790070030582
+  ],
+  "irradiance_mean": [
+    0.014164177414452363,
+    0.01037553364544146,
+    0.009119074173642463
+  ],
+  "prop_p50": 0.12919483947472338,
+  "prop_p90": 0.334679855313611,
+  "clip956": 0.0,
+  "env_diffuse": 0.85,
+  "base_scale": 0.95,
+  "ambient_mode": "local",
+  "highlight_knee": 0.0
+}

@@ -5,14 +5,36 @@ export class Vehicle {
   constructor(rec, { from, to, dur = 6.0, forceNow = false }) {
     this.rec = rec;
     this.pts = rec.pts;
+    // 车身平面尺寸从点云 bbox 自适应：换车（大运 → 校车）不用改这里。
+    // 局部 +X = 车长、+Y = 车宽、Z 向上（与 props.json 的 space:local 约定一致）。
+    {
+      const pos = rec.pts.geometry.getAttribute('position');
+      let hx = 0.1, hy = 0.1;
+      for (let i = 0; i < pos.count; i++) {
+        const ax = Math.abs(pos.getX(i)), ay = Math.abs(pos.getY(i));
+        if (ax > hx) hx = ax;
+        if (ay > hy) hy = ay;
+      }
+      this.halfL = hx;      // 半车长
+      this.halfW = hy;      // 半车宽
+    }
     // 路径坐标只由 main 定义（绝对世界坐标），不叠加 props.at
     this.from = from.clone();
     this.to = to.clone();
     this.dur = dur;
     this.next = forceNow ? 0 : performance.now() + 4000 + Math.random() * 6000;
     this.t0 = null;
+    this.fade = 0;
+    // 淡入淡出占全程的比例：进场 12%、退场从 86% 起。
+    // 目的不是好看，是**遮住"凭空出现/消失"**——尤其校车有 4.9 m 长，
+    // 在 7.6 m 的路径上，车头进画和车尾出画差不了几帧。
+    this.fadeInK = 0.12;
+    this.fadeOutK = 0.86;
     this.pts.visible = false;
     this._rnd = () => 15000 + Math.random() * 10000;
+    const SR = this.halfL * 1.19;   // 影子椭圆半长（比车身略大一圈）
+    const SW = this.halfW * 1.19;   // 影子椭圆半宽
+    const LAMP = this.halfL * 0.95; // 车灯在本地 ±X 的位置
 
     // 接触暗部（车底影）：暗色椭圆点云，跟随车身
     const N = 220;
@@ -23,8 +45,8 @@ export class Vehicle {
     const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     for (let i = 0; i < N; i++) {
       const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd());
-      pos[i * 3] = r * 1.9 * Math.cos(a);
-      pos[i * 3 + 1] = r * 0.95 * Math.sin(a);
+      pos[i * 3] = r * SR * Math.cos(a);
+      pos[i * 3 + 1] = r * SW * Math.sin(a);
       pos[i * 3 + 2] = 0;
       pack[i * 4] = 6; pack[i * 4 + 1] = 6; pack[i * 4 + 2] = 7; pack[i * 4 + 3] = sb;
     }
@@ -47,7 +69,7 @@ export class Vehicle {
     for (let i = 0; i < RN; i++) {
       const front = i < RN * 0.72;
       const t = rnd2();
-      const x0 = front ? 1.6 : -1.6;
+      const x0 = front ? LAMP : -LAMP;
       const dir = front ? 1 : -1;            // 本地 +x 是车头，世界 -x = 行驶方向
       const len = front ? (1.2 + t * 0.8) : (0.8 + t * 0.6);   // 前灯 1.2–2.0m，尾灯 0.8–1.4m
       rp[i * 3] = x0 + dir * len;
@@ -91,14 +113,28 @@ export class Vehicle {
     } catch (e) { /* 静音降级 */ }
   }
 
+  /** 把淡入淡出同时写到本体 / 车底影 / 地面光带，并统一决定显隐。
+   *  ⚠ 三件是**各自独立的材质**（shadow/reflection 是 clone 出来的），
+   *  只改本体的话，车身淡出了影子还留在原地 —— 必须一起写。
+   *  ⚠ 显隐也要每帧写：layout.updateFrames 会按 props.json 的 visible:false
+   *  把这一件强制关掉，只有车辆自己知道"这一趟正在跑"。 */
+  _applyFade(f) {
+    this.fade = f;
+    this.pts.userData.fade = f;
+    this.shadow.userData.fade = f;
+    this.reflection.userData.fade = f;
+    const on = f > 0.001;
+    this.pts.visible = on;
+    this.shadow.visible = on;
+    this.reflection.visible = on;
+  }
+
   _kick(t) {
     this.t0 = t;
     this.pts.material.uniforms.uOrigin.value.copy(this.from);
-    this.pts.visible = true;
-    this.shadow.visible = true;
     this.shadow.material.uniforms.uOrigin.value.copy(this.from);
-    this.reflection.visible = true;
     this.reflection.material.uniforms.uOrigin.value.copy(this.from);
+    this._applyFade(0);            // 从全透明开始，靠后面的淡入补上
     this._audio('play');
   }
 
@@ -108,6 +144,11 @@ export class Vehicle {
       return;
     }
     const k = Math.min(Math.max((now - this.t0) / 1000 / this.dur, 0), 1);
+    // 淡入 / 淡出：两端各留一段，盖住"凭空出现 / 凭空消失"。
+    // 用 uFade 的逐点溶解（NPC 换装同一套），点径不变，所以过程中不会漏孔。
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const fade = ss(0, this.fadeInK, k) * (1 - ss(this.fadeOutK, 1, k));
+    this._applyFade(fade);
     const e = Math.pow(k, 1.8);
     const u = this.pts.material.uniforms.uOrigin.value;
     u.copy(this.from).lerp(this.to, e);
@@ -127,9 +168,7 @@ export class Vehicle {
       }
     } catch (e) { /* 静音降级 */ }
     if (k >= 1) {
-      this.pts.visible = false;
-      this.shadow.visible = false;
-      this.reflection.visible = false;
+      this._applyFade(0);
       this.t0 = null;
       this.next = now + this._rnd();
       this._audio('stop');
