@@ -91,7 +91,7 @@ uniform float uDofDbg;        // 1 = CoC 可视化（红 = 近虚，蓝 = 远虚
 uniform float uVig;           // 暗角强度（0 = 关）
 uniform float uVigIn, uVigOut;
 uniform vec2 uVigCenter;
-uniform float uVigAspect;     // 宽高比：不做校正的话超宽屏会拉成扁椭圆
+uniform float uVigDbg;        // 1 = 形状可视化（白 = 压满，黑 = 不动）
 uniform vec3 uVigTint;        // 暗角处的"暖黑"，不是死黑
 uniform float uDark;          // 0..1：压黑（白场前一段）
 uniform float uEntryBlack;    // 入场：黑场 0..1
@@ -274,17 +274,21 @@ void main(){
     c = mix(c, warm, uWarmShift);
   }
 
-  // 6) 暗角（P0）：纵横比校正的椭圆，只压四角，用"暖黑"而不是纯黑。
-  //    为什么从 index.html 的 #vig 搬进来：
-  //      · 那一层是以视口为中心的对称渐变，会把画面正下方的碗一起压暗；
-  //      · 不能做宽高比校正（超宽屏下压成扁椭圆）、不能偏心、只能是纯黑；
-  //      · 放在合成里就能和 S 曲线/暖光按同一顺序结算，也少一个全屏合成层。
-  //    ?vig=css 仍然可回退到 DOM 那层做 A/B（main.js 里切换）。
-  //    距离 d 归一化到"四角 = 1.0"：d 在边中点是 0.87（16:9），所以 inner 给 0.72 时
-  //    边中点只压 ~6%，四角压 ~20% —— 就是"有一点点"这个量级。
+  // 6) 暗角（P0）：等值线是**恰好内接于屏幕的椭圆**，不是圆。
+  //    归一化尺子：屏幕四边中点 = 1.0，四角 = √2 ≈ 1.414。
+  //    p = (uv - center) * 2 这一步就是把 0..1 的 uv 拉成 -1..1，
+  //    于是 d=1 的椭圆正好穿过上下左右四条边的中点 —— 形状随宽高比自动伸缩，
+  //    21:9 和 4:3 上都是"贴边的一圈"，不会出现左右压得比上下重。
+  //    （2026-11-18 修：之前乘了 aspect，等值线是**圆**，超宽屏上左右两侧先黑 —— 用户抓到。）
+  //    参数 inner / outer 都在这把尺子上：inner 1.1 = 边外一点才开始压。
+  if (uVigDbg > 0.5) {
+    float dd = length((vUv - uVigCenter) * 2.0);
+    float vv = smoothstep(uVigIn, uVigOut, dd) * uVig;
+    o = vec4(vec3(vv / max(uVig, 1e-3)), 1.0);   // 白 = 压满，黑 = 不动
+    return;
+  }
   if (uVig > 0.001) {
-    vec2 q = (vUv - uVigCenter) * vec2(uVigAspect, 1.0);
-    float d = length(q) / (0.5 * length(vec2(uVigAspect, 1.0)));
+    float d = length((vUv - uVigCenter) * 2.0);
     float v = smoothstep(uVigIn, uVigOut, d) * uVig;
     c = c * (1.0 - v) + uVigTint * v;
   }
@@ -413,10 +417,10 @@ export class PostFX {
       tDof: { value: null }, tCoc: { value: null },
       uDofOn: { value: 0 }, uDofMax: { value: 1 }, uDofDbg: { value: 0 },
       // 暗角（P0）
-      uVig: { value: 0 }, uVigIn: { value: 0.72 }, uVigOut: { value: 1.18 },
+      uVig: { value: 0 }, uVigIn: { value: 1.1 }, uVigOut: { value: 2.0 },
       uVigCenter: { value: new THREE.Vector2(0.5, 0.5) },
-      uVigAspect: { value: 1.7778 },
-      uVigTint: { value: new THREE.Vector3(0.030, 0.020, 0.011) },
+      uVigDbg: { value: 0 },
+      uVigTint: { value: new THREE.Vector3(0.020, 0.015, 0.010) },
     });
     // 没有 outline 时也绑一张 1x1 黑图，避免采样未绑定的 sampler2D
     this.emptyMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
@@ -542,6 +546,7 @@ export class PostFX {
    */
   setVignette(c = {}) {
     const u = this.matComposite.uniforms;
+    if (c.dbg !== undefined) u.uVigDbg.value = c.dbg ? 1 : 0;
     if (c.on !== undefined) u.uVig.value = c.on ? (c.strength ?? 0.30) : 0;
     else if (c.strength !== undefined) u.uVig.value = c.strength;
     if (c.inner !== undefined) u.uVigIn.value = c.inner;
@@ -551,6 +556,12 @@ export class PostFX {
                              c.centerY ?? u.uVigCenter.value.y);
     }
     if (c.tint) u.uVigTint.value.fromArray(c.tint);
+    return this;
+  }
+
+  /** 形状可视化：白 = 压满，黑 = 不动。用来确认椭圆到底贴没贴边。 */
+  setVigDebug(on) {
+    this.matComposite.uniforms.uVigDbg.value = on ? 1 : 0;
     return this;
   }
 
@@ -702,8 +713,6 @@ export class PostFX {
     u.uDofOn.value = d ? 1 : 0;
     u.uDofMax.value = d ? d.maxCoc : 1;
     u.uDofDbg.value = d && this.params.dofDbg ? 1 : 0;
-    // 暗角的椭圆要跟着画面比例走，不然超宽屏会压成扁的
-    u.uVigAspect.value = this.w / Math.max(1, this.h);
     const fx = this._cameraFx || {};
     u.uBloom.value = this.params.strength * (fx.bloomMul || 1);
     u.uWide.value = this.params.wide;

@@ -120,7 +120,7 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
   if (QS.has('vigStr')) CONFIG.vig.strength = +QS.get('vigStr');
   if (QS.has('vigIn')) CONFIG.vig.inner = +QS.get('vigIn');
   if (QS.has('vigOut')) CONFIG.vig.outer = +QS.get('vigOut');
-  stage.post.setVignette(CONFIG.vig);
+  stage.post.setVignette({ ...CONFIG.vig, dbg: QS.has('vigDbg') });
 }
 
 // 调参台改的是 CONFIG，但 uniform 在 PostFX 里 —— 这一层负责把"值"翻译成"参数"。
@@ -1413,11 +1413,16 @@ async function boot() {
     ]);
     window.__vigTuner = openTuner(CONFIG, S.VIG_SCHEMA, {
       title: 'VIG 暗角',
-      status: S.makeVigStatus(stage.post),
+      status: S.makeVigStatus(),
       onChange: () => pushVig(),
       footerButtons: [
         { label: 'A/B 关/开暗角', fn: () => { CONFIG.vig.on = !CONFIG.vig.on; pushVig(); } },
         { label: '回正中', fn: () => { CONFIG.vig.centerX = 0.5; CONFIG.vig.centerY = 0.5; pushVig(); } },
+        // 把"压掉多少"本身画出来：白 = 压满，黑 = 不动 —— 一眼看出椭圆贴没贴边
+        { label: '形状可视化', fn: () => {
+          const on = !stage.post.matComposite.uniforms.uVigDbg.value;
+          stage.post.setVigDebug(!!on);
+        } },
       ],
     });
   }
