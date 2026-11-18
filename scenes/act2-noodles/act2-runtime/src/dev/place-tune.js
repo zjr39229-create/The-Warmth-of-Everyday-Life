@@ -37,11 +37,12 @@ export function makePlaceSchema(idsFn) {
         items: [
           { type: 'note',
             text: 'u / v 沿**桌子自己的两条轴**，不是世界 x/z —— 场景和世界坐标差约 45°。\n' +
-                  '拖 u 是"横着挪"，拖 v 是"往柜台 / 往怀里挪"。影子会跟着走。' },
-          { path: 'pink.u', label: '沿桌宽 u', min: -4.0, max: 4.0, step: 0.005, fmt: 3, unit: 'm',
-            hint: '正 = 往原来拼桌那一侧（远离桌面中心）' },
-          { path: 'pink.v', label: '沿桌深 v', min: -4.0, max: 4.0, step: 0.005, fmt: 3, unit: 'm',
-            hint: '正 = 往柜台/凳子那一排走（远），负 = 往玩家怀里收（近）' },
+                  '拖 u 是"横着挪"，拖 v 是"往柜台 / 往怀里挪"。影子会跟着走。\n' +
+                  '范围 ±8 m（够摆到街对面）。拖到大概位置后，点一下滑条按 ← / → 微调 5 mm。' },
+          { path: 'pink.u', label: '沿桌宽 u', min: -8.0, max: 8.0, step: 0.005, fmt: 3, unit: 'm',
+            hint: '正 = 往原来拼桌那一侧（远离桌面中心）；键盘 ← / → 每次 5 mm' },
+          { path: 'pink.v', label: '沿桌深 v', min: -8.0, max: 8.0, step: 0.005, fmt: 3, unit: 'm',
+            hint: '正 = 往柜台/凳子那一排走（远），负 = 往玩家怀里收（近）；键盘 ← / → 每次 5 mm' },
         ],
       },
       {
