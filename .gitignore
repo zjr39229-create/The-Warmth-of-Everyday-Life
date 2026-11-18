@@ -44,3 +44,7 @@ dsh-blender-plugin/
 __pycache__/
 *.pyc
 
+
+# tex-bump debug bin (22 B dual-normal, only loaded by ?tune=bump).
+# The shipped asset is the 20 B re-bake at the chosen strength.
+**/data/T01_green_p*.bin

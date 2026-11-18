@@ -1304,8 +1304,19 @@ async function boot() {
   // ps 会被算成 3 倍点距，点互相覆盖 → 桌面又糊回一块（这正是老桌"像光滑贴图"的成因之一）。
   const SCAN_BIN = './data/T01_green_rt.bin';
   const isScan = tableMode === 'scan';
+  // ?tune=bump：粗糙度调参。**每一档都是单独烘的真 bin**，下拉切换整套几何。
+  // 试过用一份 22 B 双法线 bin 在着色器里插值，但半档会让桌面 sheen 扫过一条亮
+  // 反射带，亮度先升后降，反而看不出糙不糙 —— 真烘焙才是所见即所得。
+  const wantBump = QS.get('tune') === 'bump';
   // ?tableBin=./data/_t01/xxx.bin  通用调试口：任意 bin 当 T01_alt 载入（调桌面用，不动原始 bin）
   const tableBin = QS.get('tableBin');
+  const useBumpVariants = isScan && wantBump && !tableBin;
+  const bumpVariants = useBumpVariants ? (await import('./dev/bump-tune.js')).BUMP_VARIANTS : null;
+  // 默认档 = config 里的 bump.preset（发布版是 p3）。它占 T01_alt，其余各占一件。
+  const bumpDefaultId = (CONFIG.bump && CONFIG.bump.preset) || 'p3';
+  const bumpIds = bumpVariants
+    ? bumpVariants.map((v) => (v.id === bumpDefaultId ? 'T01_alt' : `T01_bump_${v.id}`))
+    : null;
   if (tableMode === 'green' || tableMode === 'flat' || isScan || tableBin) {
     // 关掉本体要走 pr.visible，不能只写 pts.visible：
     // applyClarity 每帧按 pr.visible 重算可见性，直接改 pts.visible 会被它覆盖回来，
@@ -1313,7 +1324,9 @@ async function boot() {
     // 写成 pr.visible=false 之后 applyClarity 会跳过它，pts 保持 add 时的 false。
     const baseRec = layout.getRec('T01');
     if (baseRec) { baseRec.pr.visible = false; baseRec.pts.visible = false; }
-    const bin = tableBin || (isScan ? SCAN_BIN
+    const bin = tableBin || (isScan ? (useBumpVariants
+        ? (bumpVariants.find((v) => v.id === bumpDefaultId) || bumpVariants[0]).bin
+        : SCAN_BIN)
       : (tableMode === 'green' ? './data/T01_table_lit.bin' : './data/T01_table_lit_white_flat.bin'));
     // 点径策略：扫描件按「点径≈间距的倍数」，其余沿用原来的绝对 px
     const dot = isScan ? { dotRatio: 1.25 } : { dotPx: 14 };
@@ -1331,10 +1344,15 @@ async function boot() {
     // 影子要按桌子自身的朝向盒量，否则世界 AABB 会大一圈（桌前沿外多 0.28 m 方角）。
     // ?tableYaw= 可覆盖（换摆位/换模型时用）。
     const tableYaw = QS.has('tableYaw') ? +QS.get('tableYaw') : 44.5;
-    await layout.add({
-      id: 'T01_alt', bin, at: [0, 0, 0], yaw: 0,
-      shadowYaw: tableYaw, ...litOpts, ...dot, kind: 'prop',
-    });
+    const tableOpts = { at: [0, 0, 0], yaw: 0, shadowYaw: tableYaw, ...litOpts, ...dot, kind: 'prop' };
+    await layout.add({ id: 'T01_alt', bin, ...tableOpts });
+    // 其余档位各占一件（同一批点位，只差反照率与法线），默认全关，由调参台按选择点亮
+    if (useBumpVariants) {
+      for (const v of bumpVariants) {
+        if (v.id === bumpDefaultId) continue;
+        await layout.add({ id: `T01_bump_${v.id}`, bin: v.bin, ...tableOpts });
+      }
+    }
   }
   const table = layout.getRec((tableMode === 'green' || tableMode === 'flat' || isScan || tableBin) ? 'T01_alt' : 'T01');
   if (table) {
@@ -1867,6 +1885,33 @@ async function boot() {
     });
     aimAtChild();
   }
+  // ?tune=bump：贴图法线微扰（粗糙度）调参台。需要配合 ?table=scan ——
+  // 那时会把每一档各烘的 bin 都载进来，下拉切换整套几何（同一批点位，只差法线）。
+  // schema 在 dev/bump-tune.js；调完报选中的档位，我重烘 20 B 发布版。
+  if (wantBump) {
+    const [{ openTuner }, BT] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/bump-tune.js'),
+    ]);
+    if (!useBumpVariants) {
+      console.warn('[bump] 需要 ?table=scan 才会载入多档 bin，当前下拉不会有反应');
+    }
+    const ids = bumpIds;
+    const applyVariant = () => {
+      const cur = String((CONFIG.bump && CONFIG.bump.preset) || 'p3');
+      BT.BUMP_VARIANTS.forEach((v, i) => {
+        const r = layout.getRec(ids[i]);
+        if (!r) return;
+        const on = (v.id === cur);
+        r.pr.visible = on; r.pts.visible = on;
+      });
+    };
+    window.__bumpTuner = openTuner(CONFIG, BT.BUMP_SCHEMA, {
+      title: 'BUMP 贴图法线微扰',
+      status: BT.makeBumpStatus(layout, ids),
+      onChange: applyVariant,
+    });
+    applyVariant();
+  }
   // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
   // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
   if (QS.get('tune') === 'lit') {
@@ -1973,7 +2018,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'bump', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -2328,6 +2373,20 @@ function loop(now) {
   // 代理阴影要在骨架更新之后、渲染之前算：它读的是本帧的骨骼位置。
   // 注意：**不传相机**了 —— 谁在场景里谁就有影子，不看镜头（见 proxy-shadow.js 的头注释）。
   if (proxyShadow) proxyShadow.update(layout.items);
+  // 主角桌的点径比（?tune=bump 的滑条）：桌面 2mm 点距在近景只有 ~1.6 px，
+  // 1.25 倍时点间露缝、背景透上来读成麻点 —— 这是"糙"的主要来源，而且不用重烘。
+  // 每帧推一次（userData 会被 stage 读走），只碰 T01 系列，别影响到别的道具。
+  {
+    const dr = (CONFIG.table && CONFIG.table.dotRatio) || 0;
+    if (dr > 0) {
+      for (const it of layout.items) {
+        const ud = it.pts && it.pts.userData;
+        // 只碰"当前在用的那张桌子"（T01_alt / 调参台的各档），不碰被隐藏的 T01 本体
+        if (ud && typeof ud.id === 'string'
+            && (ud.id === 'T01_alt' || ud.id.startsWith('T01_bump_'))) ud.dotRatio = dr;
+      }
+    }
+  }
   if (paperBurst) paperBurst.update(performance.now(), view);
   if (saucerFx) saucerFx.update(performance.now(), view);
   if (vehicle) vehicle.update(performance.now());
