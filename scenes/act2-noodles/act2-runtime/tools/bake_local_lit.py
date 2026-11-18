@@ -193,6 +193,10 @@ def main():
     ap.add_argument("--space", default="local", choices=["local", "world"],
                     help="local=输入是局部坐标（按 at/yaw 变换）；"
                          "world=输入已是世界坐标（重烘 B01 这类世界烘死的资产）")
+    # 反照率染色：只对 --lit 生效。用途：同一份 OBJ 要出不同配色的孪生资产时
+    # （比如绿桌/白桌），不必回头改 OBJ 的顶点色 —— 乘一组通道系数就行。
+    ap.add_argument("--albedo-mul", default="1,1,1",
+                    help="反照率通道系数 r,g,b（默认 1,1,1）")
     ap.add_argument("--fallback", default="global", choices=["global"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--lit", action="store_true",
@@ -270,7 +274,7 @@ def main():
         enc = np.clip(np.rint((np.stack([ex, ey], 1) * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
         rl = np.empty(len(Pl), dtype=REC_LIT)
         rl["xyz"] = Pl.astype(np.float32)
-        rl["rgb"] = np.clip(np.rint(C * 255.0), 0, 255).astype(np.uint8)
+        rl["rgb"] = np.clip(np.rint(C * np.array([float(x) for x in a.albedo_mul.split(",")], float) * 255.0), 0, 255).astype(np.uint8)
         rl["s"] = sb
         rl["nrm"] = enc
         rl["pad"] = 0

@@ -434,6 +434,12 @@ export class Layout {
           role: pr.kind || 'prop',
           shadowReceive: true,     // 场景/道具接代理阴影（NPC 自己不吃，见 addRig）
         };
+        // 静物受光的底数：全局倍率（CONFIG.litProp / ?tune=lit）每帧在它上面再乘一层。
+        if (lit) {
+          pts.userData.litGain0 = m.uniforms.uLitGain.value;
+          pts.userData.litDir0 = m.uniforms.uLDir.value;
+          pts.userData.litEnv0 = m.uniforms.uLEnv.value.clone();
+        }
         this.stage.add(pts, pts.userData.role);
         const rec = { pr, pts, mat: m, frameIndex: fi, clip: spec.name, frameCount: spec.bins.length };
         this.items.push(rec);

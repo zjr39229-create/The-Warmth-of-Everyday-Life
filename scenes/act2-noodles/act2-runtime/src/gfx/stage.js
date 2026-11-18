@@ -159,6 +159,16 @@ export class Stage {
         // 代理阴影：只有"接收"的物体开（场景/道具），NPC 与补点层不吃
         if (u.uShOn) u.uShOn.value = pts.userData.shadowReceive ? 1 : 0;
       }
+      // 静物受光的全局倍率：只作用于"受光 + 接收阴影"的物件（NPC 不接收阴影，天然排除）。
+      // 底数存在 pts.userData 里（每件物件自己的 litAmb/litDir/litGain），这里只乘全局层。
+      // ⚠ 桌子的 3 张克隆表是 material.clone()，各自持有一份 uniform —— 所以倍率必须每帧刷，
+      //   不能只在创建时算一次。
+      if (u.uLEnv && pts.userData.shadowReceive && channels.litProp) {
+        const LP = channels.litProp;
+        u.uLitGain.value = (pts.userData.litGain0 ?? 1) * (LP.gain ?? 1);
+        u.uLDir.value = (pts.userData.litDir0 ?? 1) * (LP.dir ?? 1);
+        if (pts.userData.litEnv0) u.uLEnv.value.copy(pts.userData.litEnv0).multiplyScalar(LP.env ?? 1);
+      }
       // 地面湿反射：只有 scene 接（贴地判定在着色器里，按离地高度）
       if (u.uReflOn) u.uReflOn.value = (pts.material.userData && pts.material.userData.isScene) ? 1 : 0;
       // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新

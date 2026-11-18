@@ -120,6 +120,7 @@ const channels = {
   // NPC 点阵质感参数（点径/颗粒噪声/运动散射/残影）：直接引用 CONFIG.npc，
   // 调参台改一下，下一帧 applyUniforms 就读到新值，不需要重启。
   npc: CONFIG.npc,
+  litProp: CONFIG.litProp,
   fog: WORLD.fog,
   exposure: WORLD.exposure,
   far: WORLD.far,
@@ -590,7 +591,10 @@ async function boot() {
       m.uniforms.uOrigin.value.copy(t01.material.uniforms.uOrigin.value).add(offset);
       const pts = new THREE.Points(t01.geometry, m);
       pts.frustumCulled = false;
-      pts.userData = { id: 'table_dup', dotPx: 9, drift: 1, fade: 1, role: 'prop' };
+      // ⚠ 别只写 id：这些是**拼桌副本**，光影语义必须和主桌一致 ——
+      //   缺 shadowReceive 就不接投影，缺 litEnv0/litDir0 就吃不到 ?tune=lit 的全局倍率
+      //   （2026-11-18 踩过：调大环境光，桌子纹丝不动，因为它们不是同一个 userData）。
+      pts.userData = { ...t01.userData, id: 'table_dup' };
       stage.add(pts, 'prop');
       return pts;
     };
@@ -919,6 +923,17 @@ async function boot() {
       status: N.makeNpcStatus(layout),
     });
   }
+  // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
+  // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
+  if (QS.get('tune') === 'lit') {
+    const [{ openTuner }, LT] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/lit-tune.js'),
+    ]);
+    window.__litTuner = openTuner(CONFIG, LT.LIT_SCHEMA, {
+      title: 'LIT 静物受光',
+      status: LT.makeLitStatus(layout),
+    });
+  }
   // ?tune=refl：地面湿反射调参台（增益 / 上限 / 贴地高度 / 距离 / 湿度）。
   // schema 在 dev/refl-tune.js；改完 [复制 JSON] 贴回 config.js 的 refl 段。
   if (QS.get('tune') === 'refl') {
@@ -954,7 +969,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
