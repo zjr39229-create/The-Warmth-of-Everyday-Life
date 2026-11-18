@@ -62,6 +62,24 @@ uniform float uAssetWarm;
 // 用途：老板的长勺要"伸到柜台后面去"——蒙皮的挂件没法在烘焙时切（它在绑定姿势里
 // 挂在腰间，切了就整只没了），只能在摆完姿势之后按高度切。柜台沿 ≈ 1.12 m。
 uniform float uCutBelow;
+// ---- 运行时受光（路线 A 的另一条轨，只对 pr.lit === 'runtime' 的物件开启）----
+// 与 tools/act2_rig.py 的 shade() 同构：ambient + key·N·L + sign·N·L + rim + practical。
+// 数值来自 lightrig.js（同一份 rig，所以和烘焙出来的道具落在一个色彩空间里）。
+// 之所以用 #ifdef：非受光物件（现有 40 个道具 + 场景）的程序必须**逐字节不变**，
+// 否则"保底"的那条烘焙路线会被一起改到。
+#ifdef LIT
+in vec2 aNrm;                 // 八面体压缩的法线（u8×2，归一化到 0..1）
+uniform vec3 uLAmb, uLKeyC, uLKeyD, uLSgnC, uLSgnD;
+uniform float uLKeyI, uLSgnI;
+uniform vec3 uLPracP, uLPracC;
+uniform float uLPracI, uLPracF;
+uniform float uLitGain;
+vec3 octDecode(vec2 e) {
+  vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
+  return normalize(n);
+}
+#endif
 out vec4 vCol;
 out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
 const float LNLO = -7.824046, LNSC = 5.703782;
@@ -134,7 +152,25 @@ void main(){
   float ps  = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul;
   gl_PointSize = ps;
 
-  vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  // 颜色：两条轨走同一个出口。
+  //   LIT（新）：反照率 × 实时算出来的光照 —— 物件可以动、可以换姿势而光照跟得上。
+  //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
+  float fogK = exp(-uFog * max(0.0, z - 1.5));
+#ifdef LIT
+  vec3 nW = normalize(uBasis * octDecode(aNrm * 2.0 - 1.0));
+  float lam = max(dot(nW, -uLKeyD), 0.0);
+  float top = max(dot(nW, -uLSgnD), 0.0);
+  vec3 vw = normalize(uEye - p);
+  float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
+  vec3 lit = uLAmb + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim);
+  vec3 lv = uLPracP - p;
+  float pd = max(length(lv), 1e-6);
+  float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
+  lit += uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
+  vec3 c = aPacked.rgb * lit * uLitGain * uExposure * fogK;
+#else
+  vec3 c = aPacked.rgb * uExposure * fogK;
+#endif
   // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
   if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
 
@@ -412,6 +448,30 @@ export function makeTrailMaterial(ringTex, bones) {
   // 普通 alpha 混合：颜色就是本体原色（不提亮），不会叠加到发白
   m.blending = THREE.NormalBlending;
   m.needsUpdate = true;
+  return m;
+}
+
+/** 运行时受光的点材质（路线 A 的新轨）。和 makePointMaterial 的区别只有两处：
+ *  · defines 加 LIT → 顶点着色器走"反照率 × 实时光照"那条分支；
+ *  · 多一组光照 uniform，数值直接取自 lightrig.js —— 与 tools/act2_rig.py 用的是同一份 rig，
+ *    所以运行时着色和烘焙结果落在同一个色彩空间，不会一边偏暖一边偏冷。
+ *  几何必须带 aNrm（八面体压缩的 u8×2 法线）。 */
+export function makeLitPointMaterial(opts = {}) {
+  const m = makePointMaterial(opts);
+  m.defines = { ...(m.defines || {}), LIT: '' };
+  m.uniforms.uLAmb = { value: new THREE.Vector3().fromArray(RIG.ambient.colour) };
+  m.uniforms.uLKeyC = { value: new THREE.Vector3().fromArray(RIG.key.colour) };
+  m.uniforms.uLKeyD = { value: new THREE.Vector3().fromArray(RIG.key.direction).normalize() };
+  m.uniforms.uLKeyI = { value: RIG.key.intensity };
+  m.uniforms.uLSgnC = { value: new THREE.Vector3().fromArray(RIG.sign.colour) };
+  m.uniforms.uLSgnD = { value: new THREE.Vector3().fromArray(RIG.sign.direction).normalize() };
+  m.uniforms.uLSgnI = { value: RIG.sign.intensity };
+  m.uniforms.uLPracP = { value: new THREE.Vector3().fromArray(RIG.practical.position) };
+  m.uniforms.uLPracC = { value: new THREE.Vector3().fromArray(RIG.practical.colour) };
+  m.uniforms.uLPracI = { value: RIG.practical.intensity };
+  m.uniforms.uLPracF = { value: RIG.practical.falloffM };
+  m.uniforms.uLitGain = { value: opts.gain ?? 1 };
+  m.userData.isLit = true;
   return m;
 }
 

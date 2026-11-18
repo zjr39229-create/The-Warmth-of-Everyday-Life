@@ -941,6 +941,42 @@ async function boot() {
     window.__moodTuner = ref.current;
     M.applyLive(channels, live);
   }
+  // ?litTest=1：路线 A 的双轨验收探针 —— 桌上并排两个一样的盒子：
+  //   左 16 字节/点（颜色在 CPU 按 rig 烘死，走现有烘焙材质）
+  //   右 20 字节/点（反照率 + 八面体法线，走运行时受光材质）
+  // 两者用同一个公式，画面上应当看不出差别；差别在于右边可以动、可以换视角。
+  if (QS.has('litTest')) {
+    const { makeLitProbe } = await import('./scene/lit-probe.js');
+    const { RIG: LR } = await import('./gfx/lightrig.js');
+    const right = new THREE.Vector3().fromArray(LR.right).normalize();
+    const upT = new THREE.Vector3().fromArray(LR.up).normalize();  // UP 本身就是"上"（世界是 Y 向下）
+    const eyeAt = postureEye(CONFIG.posture.A).toArray();   // 出图机位：烘焙的 rim 才对得上
+    const gain = QS.has('litGain') ? +QS.get('litGain') : 1;
+    const half = QS.has('litHalf') ? +QS.get('litHalf') : 0.075;
+    const albedo = QS.has('litAlbedo')
+      ? QS.get('litAlbedo').split(',').map(Number)
+      : [0.60, 0.58, 0.55];
+    const shape = QS.get('litShape') === 'box' ? 'box' : 'sphere';
+    // 碗底心 = 桌面高度；球心抬到半径高度，底边贴桌面
+    const base = new THREE.Vector3().fromArray(CONFIG.refs.bowl).addScaledVector(upT, half);
+    // ?litOnly=baked|runtime：只放一个、放在同一位置 —— 用来做逐像素 A/B。
+    // 并排摆放会被 rim / practical 的位置差污染，严格对比必须同位置单独出图。
+    const only = QS.get('litOnly');
+    const list = only
+      ? [[`lit_${only}`, 0, only === 'runtime']]
+      : [['lit_baked', -1, false], ['lit_runtime', 1, true]];
+    for (const [id, side, lit] of list) {
+      const center = base.clone().addScaledVector(right, side * (half * 3.4)).toArray();
+      const probe = makeLitProbe({ center, shape, half, albedo, eye: eyeAt });
+      await layout.add({
+        id, kind: 'prop',
+        buffer: lit ? probe.runtime : probe.baked,
+        lit: lit ? 'runtime' : undefined,
+        litGain: gain,
+        dotPx: 4,
+      });
+    }
+  }
   // 可验证的读数：场景点数必须是 135 万，否则就是没加载。
   // 残影 / 深层补点都是"同一份几何多画几遍"，不算进对象数/总点数，否则 HUD 上的数字会虚高。
   const solid = stage.points.filter((p) => !p.userData.isGhost && !p.userData.isFill);

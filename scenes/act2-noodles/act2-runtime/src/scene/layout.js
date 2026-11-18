@@ -7,7 +7,7 @@
 // 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial } from '../gfx/materials.js';
+import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial, makeLitPointMaterial } from '../gfx/materials.js';
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
 import { GhostTrail } from '../rig/ghost.js';
@@ -20,22 +20,34 @@ export const SCHEMA_VERSION = 2;
 /** 深层补点最多建几层（CONFIG.npc.fill.layers ≤ 它）；多建只是多几个 draw，不占内存 */
 const MAX_FILL = 8;
 
-export function geometryFromBin(buf) {
-  const n = Math.floor(buf.byteLength / 16);
+/** bin → BufferGeometry。
+ *  两种记录长度：
+ *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 现有全部资产（烘焙色）
+ *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ 2 字节对齐   ← lit:'runtime' 的资产（反照率）
+ *  第 17/18 字节是八面体压缩的法线；着色器里展开成单位向量。8 bit 的八面体精度约 0.5°，
+ *  对漫反射足够，换来的是比 float×3 省 10 字节/点。
+ *  两种长度**可以共存**：同一个场景里既有烘焙道具也有实时光物件，各走各的材质。 */
+export function geometryFromBin(buf, opts = {}) {
+  const lit = !!opts.lit;
+  const stride = lit ? 20 : 16;
+  const n = Math.floor(buf.byteLength / stride);
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
   const pos = new Float32Array(n * 3);
   const pack = new Uint8Array(n * 4);
+  const nrm = lit ? new Uint8Array(n * 2) : null;
   for (let i = 0; i < n; i++) {
-    const o = i * 16;
+    const o = i * stride;
     pos[i*3  ] = dv.getFloat32(o, true);
     pos[i*3+1] = dv.getFloat32(o+4, true);
     pos[i*3+2] = dv.getFloat32(o+8, true);
     pack[i*4  ] = u8[o+12]; pack[i*4+1] = u8[o+13];
     pack[i*4+2] = u8[o+14]; pack[i*4+3] = u8[o+15];
+    if (lit) { nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17]; }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aPacked', new THREE.BufferAttribute(pack, 4, true));
+  if (lit) g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
   return g;
 }
@@ -167,6 +179,11 @@ export function basisFromYaw(yawDeg, UP) {
  */
 export function clipSpecs(pr) {
   const out = [];
+  // 运行时构造的点云（没有 bin 路径）：走和资产完全相同的建对象流程，
+  // 只是数据来自内存。lit 探针、以后程序化生成的小物件都走这里。
+  if (pr.buffer) {
+    return [{ name: 'default', bins: ['@buffer'], frameSec: 0.5, loop: true, onEnd: null, fadeSec: 0 }];
+  }
   if (pr.clips && typeof pr.clips === 'object') {
     for (const [name, c] of Object.entries(pr.clips)) {
       const bins = c.bins || (c.bin ? [c.bin] : []);
@@ -383,10 +400,14 @@ export class Layout {
       const frames = [];
       for (let fi = 0; fi < spec.bins.length; fi++) {
         const url = spec.bins[fi];
-        const buf = bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url);
-        const g = geometryFromBin(buf);
-        this._tintPacked(g, pr);
-        const m = makePointMaterial({ drift: CONFIG.drift });
+        const buf = pr.buffer
+          || (bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url));
+        const lit = pr.lit === 'runtime';
+        const g = geometryFromBin(buf, { lit });
+        if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
+        const m = lit
+          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain })
+          : makePointMaterial({ drift: CONFIG.drift });
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
         if (pr.space === 'local') {
