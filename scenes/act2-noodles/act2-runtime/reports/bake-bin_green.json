@@ -1,0 +1,32 @@
+{
+  "obj": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-assets\\props\\bin_green\\bin_green.obj",
+  "at": [
+    3.2,
+    0.7453,
+    3.2
+  ],
+  "yaw": 0.0,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "points": 10269,
+  "spacing": 0.018,
+  "env_L0": [
+    0.22350544179903228,
+    0.17968793384568565,
+    0.17806366701616447
+  ],
+  "irradiance_mean": [
+    0.05792565190045274,
+    0.04668777839909222,
+    0.04594408078003179
+  ],
+  "prop_p50": 0.29251740641942214,
+  "prop_p90": 0.9459509944148385,
+  "clip956": 0.09854903106436849,
+  "env_diffuse": 0.85,
+  "base_scale": 0.92,
+  "ambient_mode": "local",
+  "highlight_knee": 0.0
+}

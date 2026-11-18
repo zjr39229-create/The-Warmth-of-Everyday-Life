@@ -1,0 +1,12 @@
+# Blender 5.0.1 MTL File: '垃圾桶.blend'
+# www.blender.org
+
+newmtl bin_green_mat
+Ns 10.000005
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd tripo_image_9045afc8-4590-4990-b83f-b20cfb03868f_0_0.jpg
