@@ -383,12 +383,10 @@ export class Layout {
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
     // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。
-    // 受光版暂时不建残影：TRAIL_VERT 读的是 aPacked.rgb，而受光版的 rgb 是**反照率**
-    // （没乘光照），拖出来会是一团比本体亮得多的白影。等残影也走受光分支再打开。
-    const trail = lit
-      ? null
-      : new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
-    if (trail) this.stage.add(trail.object, 'npc');
+    // 受光版也能拖影：TRAIL_VERT 与本体共用 litShade()，光照用的是**出生那一格**的姿势与法线，
+    // 所以空中的残影停在被点亮的那一刻，不会跟着本体继续变亮变暗。
+    const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
+    this.stage.add(trail.object, 'npc');
     const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail, fills };
     this.items.push(rec);
     return rec;

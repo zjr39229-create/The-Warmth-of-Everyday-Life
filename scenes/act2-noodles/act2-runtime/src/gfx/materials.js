@@ -23,6 +23,41 @@ mat4 boneMat(int i){
 #endif
 `;
 
+// 运行时受光的公共着色段（POINT_VERT 与 TRAIL_VERT 共用）。
+// 两个 shader 必须用**同一段代码**：残影的颜色是被冻住的姿势算出来的，
+// 一旦和本体用两套公式，本体一转身、拖尾的明暗就对不上，看起来像"另一个人的影子"。
+//
+// 公式与 tools/act2_rig.py 的 shade() 同构（ambient + key·N·L + sign·N·L + rim + practical），
+// 数值由 lightrig.js 经 uniform 注入。
+const LIT_GLSL = /* glsl */`
+#ifdef LIT
+in vec2 aNrm;                 // 八面体压缩的法线（u8×2，归一化到 0..1）
+uniform vec3 uLAmb, uLKeyC, uLKeyD, uLSgnC, uLSgnD;
+uniform float uLKeyI, uLSgnI;
+uniform vec3 uLPracP, uLPracC;
+uniform float uLPracI, uLPracF;
+uniform float uLitGain;
+vec3 octDecode(vec2 e) {
+  vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
+  return normalize(n);
+}
+/** 世界位置 p、世界法线 nW、反照率 alb → 受光后的颜色（0..1，未乘 exposure/fog） */
+vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
+  float lam = max(dot(nW, -uLKeyD), 0.0);
+  float top = max(dot(nW, -uLSgnD), 0.0);
+  vec3 vw = normalize(uEye - p);
+  float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
+  vec3 lit = uLAmb + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim);
+  vec3 lv = uLPracP - p;
+  float pd = max(length(lv), 1e-6);
+  float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
+  lit += uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
+  return alb * lit * uLitGain;
+}
+#endif
+`;
+
 export const POINT_VERT = /* glsl */`
 precision highp float;
 in vec3 position;
@@ -63,23 +98,10 @@ uniform float uAssetWarm;
 // 挂在腰间，切了就整只没了），只能在摆完姿势之后按高度切。柜台沿 ≈ 1.12 m。
 uniform float uCutBelow;
 // ---- 运行时受光（路线 A 的另一条轨，只对 pr.lit === 'runtime' 的物件开启）----
-// 与 tools/act2_rig.py 的 shade() 同构：ambient + key·N·L + sign·N·L + rim + practical。
-// 数值来自 lightrig.js（同一份 rig，所以和烘焙出来的道具落在一个色彩空间里）。
+// 声明的 uniform 与 litShade() 都在下面的 LIT_GLSL 里，本体和残影共用同一段。
 // 之所以用 #ifdef：非受光物件（现有 40 个道具 + 场景）的程序必须**逐字节不变**，
 // 否则"保底"的那条烘焙路线会被一起改到。
-#ifdef LIT
-in vec2 aNrm;                 // 八面体压缩的法线（u8×2，归一化到 0..1）
-uniform vec3 uLAmb, uLKeyC, uLKeyD, uLSgnC, uLSgnD;
-uniform float uLKeyI, uLSgnI;
-uniform vec3 uLPracP, uLPracC;
-uniform float uLPracI, uLPracF;
-uniform float uLitGain;
-vec3 octDecode(vec2 e) {
-  vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
-  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
-  return normalize(n);
-}
-#endif
+${LIT_GLSL}
 out vec4 vCol;
 out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain / 散射 dither
 const float LNLO = -7.824046, LNSC = 5.703782;
@@ -166,17 +188,7 @@ void main(){
   //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
   float fogK = exp(-uFog * max(0.0, z - 1.5));
 #ifdef LIT
-  vec3 nW = normalize(uBasis * nModel);
-  float lam = max(dot(nW, -uLKeyD), 0.0);
-  float top = max(dot(nW, -uLSgnD), 0.0);
-  vec3 vw = normalize(uEye - p);
-  float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
-  vec3 lit = uLAmb + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim);
-  vec3 lv = uLPracP - p;
-  float pd = max(length(lv), 1e-6);
-  float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
-  lit += uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
-  vec3 c = aPacked.rgb * lit * uLitGain * uExposure * fogK;
+  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb) * uExposure * fogK;
 #else
   vec3 c = aPacked.rgb * uExposure * fogK;
 #endif
@@ -244,6 +256,8 @@ uniform float uTrailDebug;     // 1 = 纯品红定位图
 
 uniform vec3 uEye, uRight, uUp, uFwd;
 uniform mat3 uBasis;
+// 受光残影：同一段 litShade（必须放在 uEye 声明之后）
+${LIT_GLSL}
 uniform float uFocal, uW, uH, uSizeMul, uDpr, uDotPx, uDotRatio, uFar, uExposure, uFog, uTime;
 uniform float uAssetWarm;      // 与本体的暖化项一致（applyUniforms 每帧写）
 out vec4 vCol;
@@ -296,6 +310,11 @@ void main(){
   S += aWeights.z * boneMat(int(aJoints.z + 0.5), slot);
   S += aWeights.w * boneMat(int(aJoints.w + 0.5), slot);
   vec3 localP = (S * vec4(position, 1.0)).xyz;
+#ifdef LIT
+  // 用**同一格**的骨骼转法线：拖尾的光照必须停在出生那一刻，
+  // 否则本体一抬手，已经在空中的残影会跟着"重新被照亮"。
+  vec3 nModel = mat3(S) * octDecode(aNrm * 2.0 - 1.0);
+#endif
 
   // 出生位置 = 出生姿势的点 + 那一格记录的出生原点 → 之后完全定死
   vec3 p = uBasis * localP + uTrailOrigin[slot];
@@ -328,8 +347,13 @@ void main(){
                 * (uTrailDebug > 0.5 ? 1.5 : 1.0);
   gl_PointSize = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul * sizeMul;
 
-  // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），不提亮
+  // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），不提亮。
+  // 受光版：用出生那一格的姿势算光照，所以残影和本体在"那一刻"是同一个颜色。
+#ifdef LIT
+  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb) * uExposure * exp(-uFog * max(0.0, z - 1.5));
+#else
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
+#endif
   if (uAssetWarm > 0.001) c *= mix(vec3(1.0), vec3(1.06, 0.99, 0.90), uAssetWarm);
   float a = alpha;
   if (uTrailDebug > 0.5) { c = vec3(1.0, 0.05, 0.75); a = 1.0; }
@@ -427,12 +451,21 @@ export function makePointMaterial(opts = {}) {
 /** 粒子拖尾材质：从普通点材质派生（uniform 名字全部沿用，applyUniforms 不用改），
  *  只换顶点着色器 + 加一组拖尾专用 uniform。
  *  加法混合、不写深度：只加光，不会和雾/蒸汽/地面反射打架。 */
-export function makeTrailMaterial(ringTex, bones) {
+export function makeTrailMaterial(ringTex, bones, liveMat = null) {
   const m = makePointMaterial();
   const K = 8;
   m.vertexShader = TRAIL_VERT;
   m.fragmentShader = TRAIL_FRAG;
   m.defines = { TRAIL: '' };
+  // 受光版 NPC 的残影也要受光，而且必须用**同一组 uniform 对象**（共享引用）：
+  // 本体换了光照参数，空中的残影要立刻跟着换，否则会出现"本体暖、影子冷"。
+  if (liveMat && liveMat.defines && 'LIT' in liveMat.defines) {
+    m.defines.LIT = '';
+    for (const k of ['uLAmb', 'uLKeyC', 'uLKeyD', 'uLKeyI', 'uLSgnC', 'uLSgnD', 'uLSgnI',
+                     'uLPracP', 'uLPracC', 'uLPracI', 'uLPracF', 'uLitGain']) {
+      if (liveMat.uniforms[k]) m.uniforms[k] = liveMat.uniforms[k];
+    }
+  }
   m.uniforms.uBoneRing = { value: ringTex };
   m.uniforms.uBoneN = { value: bones };
   m.uniforms.uTrailK = { value: K };

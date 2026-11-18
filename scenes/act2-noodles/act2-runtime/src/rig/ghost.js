@@ -47,7 +47,7 @@ export class GhostTrail {
     this.times = new Float32Array(this.k).fill(-1e9);
     this.ages = new Float32Array(this.k).fill(1);
 
-    this.mat = makeTrailMaterial(this.tex, this.n);
+    this.mat = makeTrailMaterial(this.tex, this.n, liveMat);
     // 必须抄本体的 uBasis（模型空间 → 世界的旋转）。
     // 漏了这一句，拖尾材质就是单位矩阵：模型空间"上"是 +z、世界"上"是 −y，
     // 整份点云被放平摊在地上 —— 这就是"粒子全堆在脚下"的真因。
