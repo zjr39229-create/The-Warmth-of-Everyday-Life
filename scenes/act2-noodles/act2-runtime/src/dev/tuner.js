@@ -28,6 +28,8 @@ const CSS = `
 #tuner .row label{flex:0 0 104px;color:#9aa8a5;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tuner .row input[type=range]{flex:1;height:14px;min-width:60px}
 #tuner .row input[type=checkbox]{flex:0 0 auto;margin:0}
+#tuner .row select{flex:1;min-width:60px;background:#0d1114;color:#cfe;border:1px solid #2a3138;
+  border-radius:3px;font:11px Consolas,monospace;padding:1px 2px}
 #tuner .row .v{flex:0 0 58px;text-align:right;color:#e8f0ec;font-size:11px}
 #tuner .note{color:#8f9a97;font-size:10px;line-height:1.5;margin:4px 0 2px;white-space:pre-line}
 #tuner .warn{color:#e8b96a}
@@ -179,6 +181,23 @@ export function openTuner(root, schema, opts = {}) {
         });
         row.append(inp, out);
         controls.push({ it, inp, out });
+      } else if (it.type === 'select') {
+        // 枚举参数（比如景深的焦点模式）：值可以是字符串，也可以 numeric:true 存成数字。
+        // 导出走 collect()，字符串原样带出去 —— 所以 config 里能直接写 mode: 'auto'。
+        const inp = document.createElement('select');
+        for (const o of it.options || []) {
+          const op = document.createElement('option');
+          op.value = String(o.value !== undefined ? o.value : o);
+          op.textContent = o.label !== undefined ? o.label : op.value;
+          inp.appendChild(op);
+        }
+        if (r) inp.value = String(r.obj[r.key]);
+        inp.addEventListener('change', () => {
+          if (r) r.obj[r.key] = it.numeric ? +inp.value : inp.value;
+          opts.onChange && opts.onChange(it.path);
+        });
+        row.append(inp, out);
+        controls.push({ it, inp, out });
       } else {
         const inp = document.createElement('input');
         inp.type = 'range';
@@ -216,6 +235,8 @@ export function openTuner(root, schema, opts = {}) {
       if (it.type === 'check') {
         inp.checked = !!r.obj[r.key];
         out.textContent = inp.checked ? '开' : '关';
+      } else if (it.type === 'select') {
+        inp.value = String(r.obj[r.key]);
       } else {
         const v = it.scale ? r.obj[r.key] / it.scale : r.obj[r.key];
         inp.value = v;

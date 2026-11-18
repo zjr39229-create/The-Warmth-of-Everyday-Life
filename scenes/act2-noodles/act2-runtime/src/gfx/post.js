@@ -414,7 +414,7 @@ export class PostFX {
       uDofOn: { value: 0 }, uDofMax: { value: 1 }, uDofDbg: { value: 0 },
       // 暗角（P0）
       uVig: { value: 0 }, uVigIn: { value: 0.72 }, uVigOut: { value: 1.18 },
-      uVigCenter: { value: new THREE.Vector2(0.5, 0.47) },
+      uVigCenter: { value: new THREE.Vector2(0.5, 0.5) },
       uVigAspect: { value: 1.7778 },
       uVigTint: { value: new THREE.Vector3(0.030, 0.020, 0.011) },
     });

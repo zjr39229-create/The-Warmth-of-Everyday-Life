@@ -97,7 +97,10 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
   //   ?dofDbg=1 CoC 可视化（红 = 近虚，蓝 = 远虚）
   //   ?vig=0 关　?vig=css 回退 DOM 那层渐变（旧观感的基准）　?vigStr=0.3
   const DV = QS.get('dof');
-  const dofOn = DV !== '0' && CONFIG.dof.enabled;
+  // ?dof=0 顺手把 CONFIG 也关掉：这样 ?tune=dof 的勾选框会如实显示"关"，
+  // 而不是显示"开"却控制着一个已经关死的路径。
+  if (DV === '0') CONFIG.dof.enabled = false;
+  const dofOn = CONFIG.dof.enabled;
   //   ?dofMode=auto|bowl|fixed 切焦点策略（A/B"锁碗"和"跟俯仰"用）
   if (QS.has('dofMode')) CONFIG.dof.mode = QS.get('dofMode');
   if (QS.has('dofFar')) CONFIG.dof.farDist = +QS.get('dofFar');
@@ -118,6 +121,23 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
   if (QS.has('vigIn')) CONFIG.vig.inner = +QS.get('vigIn');
   if (QS.has('vigOut')) CONFIG.vig.outer = +QS.get('vigOut');
   stage.post.setVignette(CONFIG.vig);
+}
+
+// 调参台改的是 CONFIG，但 uniform 在 PostFX 里 —— 这一层负责把"值"翻译成"参数"。
+// 面板本身不认识任何 uniform 名字（和 lit/shadow/refl 那几台是同一套分工）。
+function pushDof() {
+  if (!stage || !stage.post || !stage.post.setDofParams) return;
+  stage.post.setDofParams({
+    on: CONFIG.dof.enabled,
+    maxCoc: CONFIG.dof.maxCoc,
+    nearK: CONFIG.dof.nearK,
+    farK: CONFIG.dof.farK,
+    bloom: CONFIG.dof.bloom,
+  });
+  stage.post.setDofSmooth(CONFIG.dof.smooth);
+}
+function pushVig() {
+  if (stage && stage.post && stage.post.setVignette) stage.post.setVignette(CONFIG.vig);
 }
 const FREEZE = QS.has('freeze');
 // 静止晃动（相机呼吸）默认关（CONFIG.look.sway.enabled=false，原因见 config 里那段注释：
@@ -1222,7 +1242,7 @@ async function boot() {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat'].includes(QS.get('tune'))) {
+  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'dof', 'vig'].includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./dev/tuner.js'), import('./dev/look-tune.js'),
     ]);
@@ -1234,6 +1254,42 @@ async function boot() {
         if (path === '*' || path === 'look.sway.enabled') swayOn = CONFIG.look.sway.enabled !== false;
       },
     });
+  // ?tune=dof：景深调参台（焦点策略 / 虚化强度 / bloom）。
+  // schema 在 dev/dof-tune.js；改完 [复制 JSON] 贴回 config.js 的 dof 段。
+  if (QS.get('tune') === 'dof') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/dof-tune.js'),
+    ]);
+    window.__dofTuner = openTuner(CONFIG, S.DOF_SCHEMA, {
+      title: 'DOF 景深',
+      status: S.makeDofStatus(stage.post),
+      onChange: () => pushDof(),
+      footerButtons: [
+        { label: 'A/B 关/开景深', fn: () => { CONFIG.dof.enabled = !CONFIG.dof.enabled; pushDof(); } },
+        { label: '切焦点模式', fn: () => {
+          const order = ['auto', 'bowl', 'fixed'];
+          CONFIG.dof.mode = order[(order.indexOf(CONFIG.dof.mode) + 1) % order.length];
+          pushDof();
+        } },
+      ],
+    });
+  }
+  // ?tune=vig：暗角调参台（半径 / 强度 / 中心 / 暖黑）。
+  // schema 在 dev/vig-tune.js；改完 [复制 JSON] 贴回 config.js 的 vig 段。
+  if (QS.get('tune') === 'vig') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./dev/tuner.js'), import('./dev/vig-tune.js'),
+    ]);
+    window.__vigTuner = openTuner(CONFIG, S.VIG_SCHEMA, {
+      title: 'VIG 暗角',
+      status: S.makeVigStatus(stage.post),
+      onChange: () => pushVig(),
+      footerButtons: [
+        { label: 'A/B 关/开暗角', fn: () => { CONFIG.vig.on = !CONFIG.vig.on; pushVig(); } },
+        { label: '回正中', fn: () => { CONFIG.vig.centerX = 0.5; CONFIG.vig.centerY = 0.5; pushVig(); } },
+      ],
+    });
+  }
   }
   // ?mood=1：亮度 / 温暖程度调参台。
   // 关键帧在 CONFIG.mood.keys（第一口前中后 / 第二口 / 第三口 / 蒸汽转场起终），
