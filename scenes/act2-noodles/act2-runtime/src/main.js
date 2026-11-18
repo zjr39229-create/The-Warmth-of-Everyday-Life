@@ -977,6 +977,30 @@ async function boot() {
       });
     }
   }
+  // ?npcLit=all|<id>：把指定 NPC 换成"运行时受光"的孪生资产（*_lit.bin / .skin.bin / .rig.json）。
+  // 原资产一个字节不动 —— 这就是双轨制的意义：换坏了，去掉这个参数就回到烘焙版。
+  // 孪生版每个点 20 字节（反照率 + 八面体法线），法线跟着骨骼转，所以摆姿势时明暗是对的。
+  if (QS.has('npcLit')) {
+    const sel = QS.get('npcLit') || 'all';
+    const rigs = layout.items.filter((r) => r.isRig);
+    let swapped = 0;
+    for (const rec of rigs) {
+      const pr = rec.pr;
+      if (sel !== 'all' && sel !== pr.id) continue;
+      const base = String(pr.rig).replace(/\.rig\.json$/, '_lit');
+      try {
+        await layout.addRig({
+          ...pr, id: `${pr.id}_lit`, lit: 'runtime',
+          rig: `${base}.rig.json`, bin: `${base}.bin`, skin: `${base}.skin.bin`,
+        });
+        layout.hide([pr.id]);
+        swapped++;
+      } catch (e) {
+        console.warn('[npcLit] 换受光版失败', pr.id, e && e.message);
+      }
+    }
+    console.log('[npcLit] 受光版 NPC', swapped, '/', rigs.length);
+  }
   // 可验证的读数：场景点数必须是 135 万，否则就是没加载。
   // 残影 / 深层补点都是"同一份几何多画几遍"，不算进对象数/总点数，否则 HUD 上的数字会虚高。
   const solid = stage.points.filter((p) => !p.userData.isGhost && !p.userData.isFill);

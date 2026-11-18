@@ -154,6 +154,9 @@ def main():
     ap.add_argument("--attach", action="append", default=None,
                     help="挂件 GLB（手机 / 长勺）：同骨架、按 Hand.R 权重一起蒙；可重复")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--lit", action="store_true",
+                    help="route A：输出 20 字节/点（反照率 + 八面体法线），运行时受光。"
+                         "不带就是原来的 16 字节烘焙色。")
     ap.add_argument("--skin-out", default=None)
     ap.add_argument("--rig-out", default=None)
     ap.add_argument("--env-diffuse", type=float, default=None)
@@ -331,6 +334,8 @@ def main():
            "--base-scale", str(a.base_scale), "--refl-gain", str(a.refl_gain),
            "--env-spec", str(a.env_spec), "--occlusion", str(a.occlusion),
            "--shoulder", str(a.shoulder)]
+    if getattr(a, "lit", False):
+        cmd.append("--lit")
     print("  →", os.path.basename(cmd[1]), " ".join(cmd[2:]))
     if subprocess.call(cmd) != 0:
         raise SystemExit("bake_local_lit 失败")

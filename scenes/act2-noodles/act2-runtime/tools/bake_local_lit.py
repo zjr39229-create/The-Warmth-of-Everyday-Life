@@ -27,6 +27,12 @@ sys.path.insert(0, HERE)
 import bake_props_lit as bp   # noqa: E402  复用环境图/SH/着色
 
 REC = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1")])
+# 运行时受光版（--lit）：20 字节/点。
+#   rgb 存**反照率**而不是烘焙色；第 17/18 字节是八面体压缩的模型空间法线（u8×2），
+#   19/20 字节补齐。着色器里 decode 成单位向量，跟着蒙皮矩阵旋转，再做 N·L。
+# 为什么是 20 而不是 16+2=18：4 字节对齐，属性指针步长好写（stride=20）。
+REC_LIT = np.dtype([("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1"),
+                    ("nrm", "u1", 2), ("pad", "u1", 2)])
 LUM = np.array([0.2126, 0.7152, 0.0722])
 UP = bp.UP
 
@@ -189,6 +195,9 @@ def main():
                          "world=输入已是世界坐标（重烘 B01 这类世界烘死的资产）")
     ap.add_argument("--fallback", default="global", choices=["global"])
     ap.add_argument("--out", required=True)
+    ap.add_argument("--lit", action="store_true",
+                    help="输出 20 字节/点：反照率 + 八面体法线（运行时受光用）。"
+                         "不带这个参数就是原来的 16 字节烘焙色。")
     ap.add_argument("--report", default=None)
     ap.add_argument("--weights", default=None,
                     help="每顶点骨骼权重 .npy（顶点数×骨骼数，行和=1）。给了就额外产出蒙皮权重 sidecar")
@@ -249,10 +258,29 @@ def main():
     t = (np.log(size) - np.log(0.0004)) / (np.log(0.12) - np.log(0.0004))
     sb = np.clip(np.rint(t * 254) + 1, 1, 255).astype(np.uint8)
     rec = np.empty(len(Pl), dtype=REC)
-    rec["xyz"] = Pl.astype(np.float32)
-    rec["rgb"] = (out * 255).astype(np.uint8)
-    rec["s"] = sb
-    open(a.out, "wb").write(rec.tobytes())
+    if a.lit:
+        # 反照率 + 八面体法线（模型空间；运行时会跟着蒙皮矩阵旋转）
+        n = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+        p = n / np.maximum(np.abs(n).sum(1, keepdims=True), 1e-9)
+        neg = p[:, 2] < 0
+        ox = (1.0 - np.abs(p[:, 1])) * np.where(p[:, 0] >= 0, 1.0, -1.0)
+        oy = (1.0 - np.abs(p[:, 0])) * np.where(p[:, 1] >= 0, 1.0, -1.0)
+        ex = np.where(neg, ox, p[:, 0])
+        ey = np.where(neg, oy, p[:, 1])
+        enc = np.clip(np.rint((np.stack([ex, ey], 1) * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+        rl = np.empty(len(Pl), dtype=REC_LIT)
+        rl["xyz"] = Pl.astype(np.float32)
+        rl["rgb"] = np.clip(np.rint(C * 255.0), 0, 255).astype(np.uint8)
+        rl["s"] = sb
+        rl["nrm"] = enc
+        rl["pad"] = 0
+        open(a.out, "wb").write(rl.tobytes())
+        print(f"  wrote {a.out}: {len(rl):,} pts  (lit: albedo + oct-normal, 20 B/pt)")
+    else:
+        rec["xyz"] = Pl.astype(np.float32)
+        rec["rgb"] = (out * 255).astype(np.uint8)
+        rec["s"] = sb
+        open(a.out, "wb").write(rec.tobytes())
     if a.weights and a.skin_out:
         j = np.clip(np.rint(W8[:, 0:4]), 0, 255).astype(np.int64)
         w = np.rint(W8[:, 4:8] * 255.0).astype(np.int64)

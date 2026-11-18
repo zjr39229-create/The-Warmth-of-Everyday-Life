@@ -85,6 +85,11 @@ out float vSeed;          // 每个点的随机种子 [0,1)：片元里做 grain
 const float LNLO = -7.824046, LNSC = 5.703782;
 void main(){
   vec3 localP = position;
+#ifdef LIT
+  // 法线先解码在**模型空间**。蒙皮物件要跟着骨骼转，否则人一换姿势，
+  // 高光和明暗还停在绑定姿势上（比位置不同步更刺眼）。
+  vec3 nModel = octDecode(aNrm * 2.0 - 1.0);
+#endif
 #ifdef SKIN
   {
     mat4 S = mat4(0.0);
@@ -93,6 +98,10 @@ void main(){
     S += aWeights.z * boneMat(int(aJoints.z + 0.5));
     S += aWeights.w * boneMat(int(aJoints.w + 0.5));
     localP = (S * vec4(position, 1.0)).xyz;
+#ifdef LIT
+    // 骨矩阵是刚体变换，3×3 部分直接当旋转用（无需逆转置）
+    nModel = mat3(S) * nModel;
+#endif
   }
 #endif
   // 柜台遮挡：丢弃柜台沿以下的点。放在蒙皮之后，所以它跟着姿势走，
@@ -157,7 +166,7 @@ void main(){
   //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
   float fogK = exp(-uFog * max(0.0, z - 1.5));
 #ifdef LIT
-  vec3 nW = normalize(uBasis * octDecode(aNrm * 2.0 - 1.0));
+  vec3 nW = normalize(uBasis * nModel);
   float lam = max(dot(nW, -uLKeyD), 0.0);
   float top = max(dot(nW, -uLSgnD), 0.0);
   vec3 vw = normalize(uEye - p);
@@ -472,6 +481,15 @@ export function makeLitPointMaterial(opts = {}) {
   m.uniforms.uLPracF = { value: RIG.practical.falloffM };
   m.uniforms.uLitGain = { value: opts.gain ?? 1 };
   m.userData.isLit = true;
+  return m;
+}
+
+/** 蒙皮 + 运行时受光（NPC 专用）：SKIN 与 LIT 两个宏同时成立。
+ *  法线跟着骨骼转，所以摆姿势、走路、抬手时明暗都对。 */
+export function makeLitSkinnedPointMaterial(boneTex = null, opts = {}) {
+  const m = makeLitPointMaterial(opts);
+  m.defines = { ...(m.defines || {}), SKIN: '' };
+  m.uniforms.uBoneTex = { value: boneTex };
   return m;
 }
 

@@ -7,7 +7,7 @@
 // 旧写法（顶层 bin / bins + frameSec）自动等价于 clips.default，不写也能跑。
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
-import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial, makeLitPointMaterial } from '../gfx/materials.js';
+import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial, makeLitPointMaterial, makeLitSkinnedPointMaterial } from '../gfx/materials.js';
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
 import { GhostTrail } from '../rig/ghost.js';
@@ -318,7 +318,8 @@ export class Layout {
     const [buf, skinBuf, rigRes] = await Promise.all([get(pr.bin), get(pr.skin), fetchJSON(pr.rig)]);
     const rigJson = rigRes.data;
 
-    const g = geometryFromBin(buf);
+    const lit = pr.lit === 'runtime';
+    const g = geometryFromBin(buf, { lit });
     const n = g.getAttribute('position').count;
     const src = new Uint8Array(skinBuf);
     const joints = new Uint8Array(n * 4);
@@ -333,10 +334,12 @@ export class Layout {
     }
     g.setAttribute('aJoints', new THREE.BufferAttribute(joints, 4, false));
     g.setAttribute('aWeights', new THREE.BufferAttribute(weights, 4, true));
-    this._tintPacked(g, pr);
+    if (!lit) this._tintPacked(g, pr);      // 受光物件的 rgb 是反照率，不能压暗
 
     const skel = new Skeleton(rigJson);
-    const mat = makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
+    const mat = lit
+      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain })
+      : makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
     // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）
     if (pr.cutBelowModel) mat.uniforms.uCutBelow.value = pr.cutBelowModel;
@@ -380,8 +383,12 @@ export class Layout {
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
     // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。
-    const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
-    this.stage.add(trail.object, 'npc');
+    // 受光版暂时不建残影：TRAIL_VERT 读的是 aPacked.rgb，而受光版的 rgb 是**反照率**
+    // （没乘光照），拖出来会是一团比本体亮得多的白影。等残影也走受光分支再打开。
+    const trail = lit
+      ? null
+      : new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
+    if (trail) this.stage.add(trail.object, 'npc');
     const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail, fills };
     this.items.push(rec);
     return rec;
@@ -477,6 +484,8 @@ export class Layout {
         // 补层跟着本体走：同样的淡入淡出、同样的散射、同样的显隐（?hide 时一起消失）。
         // 层数/深度/抖动每帧从 CONFIG.npc.fill 读，所以调参台拖滑条立刻见效。
         const fc = N.fill || {};
+        // 补点层对受光版同样适用：makeFillMaterial 会照抄 defines（含 LIT）和 uniform 引用，
+        // 所以补出来的点也是"同一套光照"，只是沿视线推深一点。不需要特判。
         const nLayer = Math.min(MAX_FILL, Math.max(0, Math.round(fc.layers ?? 0)));
         for (let li = 0; li < it.fills.length; li++) {
           const f = it.fills[li];
