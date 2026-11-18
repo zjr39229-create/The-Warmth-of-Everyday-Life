@@ -371,6 +371,77 @@ function aimAtStool() {
            Math.asin(Math.max(-1, Math.min(1, up / len))));
 }
 
+// ---------------------------------------------------------------- 准星拾取（?pick=1 / ?tune=seat 下按 P）
+// 为什么需要它：scene.bin 是人眼重建的，同一块"黑粒子"没法靠"把凳子拖过去重叠"来定位 ——
+// 屏幕重叠只说明遮挡关系，定不了深度。这里直接做**反投影**：把准星对准那块、按 P，
+// 就把屏幕上那一点对应的场景点找出来，再把它周围一圈离地的点聚成盒子打出去。
+// 拿到盒子就能用 tools/squash_region.py 压平。
+let _pick = null;                 // 最近一次拾取的结果（面板会读它）
+
+/** 屏幕中心（或给定像素）拾取：找投影落在这个像素附近、且离眼睛最近的场景点。 */
+function pickScene(cx, cy, tolPx = 10) {
+  const rec = layout.getRec ? layout.getRec('scene') : null;
+  if (!rec || !rec.pts) return null;
+  const g = rec.pts.geometry;
+  const pos = g.getAttribute('position');
+  const n = pos.count;
+  const W = canvas.width, H = canvas.height;
+  const focal = (H * 0.5) / Math.tan(view.fov * Math.PI / 360);
+  const { fwd, right, up } = view.basis();
+  const ex = view.eye.x, ey = view.eye.y, ez = view.eye.z;
+  let best = -1, bestZ = Infinity, bx = 0, by = 0, bz = 0;
+  const arr = pos.array;
+  for (let i = 0; i < n; i++) {
+    const qx = arr[i * 3] - ex, qy = arr[i * 3 + 1] - ey, qz = arr[i * 3 + 2] - ez;
+    const z = qx * fwd.x + qy * fwd.y + qz * fwd.z;
+    if (z <= 0.05) continue;
+    const sx = W * 0.5 + focal * (qx * right.x + qy * right.y + qz * right.z) / z;
+    const sy = H * 0.5 - focal * (qx * up.x + qy * up.y + qz * up.z) / z;
+    if (Math.abs(sx - cx) > tolPx || Math.abs(sy - cy) > tolPx) continue;
+    if (z < bestZ) { bestZ = z; best = i; bx = arr[i * 3]; by = arr[i * 3 + 1]; bz = arr[i * 3 + 2]; }
+  }
+  if (best < 0) return null;
+  // 以命中点为中心，把 1.0 m 内、离地 >0.04 m 的点收成一个盒子
+  const gc = RIG.ground ? -RIG.ground.d : 1.1194034432406412;
+  const hh = (x, y, z) => x * UP.x + y * UP.y + z * UP.z + gc;
+  const eu = new THREE.Vector3(1, 0, 0).addScaledVector(UP, -UP.x).normalize();   // 仅用于比较（非场景轴）
+  const ev = new THREE.Vector3().crossVectors(UP, eu).normalize();
+  const bu = bx * eu.x + by * eu.y + bz * eu.z;
+  const bv = bx * ev.x + by * ev.y + bz * ev.z;
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, h0 = Infinity, h1 = -Infinity, cnt = 0;
+  for (let i = 0; i < n; i++) {
+    const x = arr[i * 3], y = arr[i * 3 + 1], z = arr[i * 3 + 2];
+    const pu = x * eu.x + y * eu.y + z * eu.z, pv = x * ev.x + y * ev.y + z * ev.z;
+    if ((pu - bu) * (pu - bu) + (pv - bv) * (pv - bv) > 1.0) continue;
+    const ph = hh(x, y, z);
+    if (ph < 0.04) continue;
+    cnt++;
+    if (pu < u0) u0 = pu; if (pu > u1) u1 = pu;
+    if (pv < v0) v0 = pv; if (pv > v1) v1 = pv;
+    if (ph < h0) h0 = ph; if (ph > h1) h1 = ph;
+  }
+  return {
+    hit: [+bx.toFixed(3), +by.toFixed(3), +bz.toFixed(3)],
+    hitH: +hh(bx, by, bz).toFixed(3),
+    dist: +bestZ.toFixed(2),
+    pts: cnt,
+    box: cnt ? [+u0.toFixed(2), +u1.toFixed(2), +v0.toFixed(2), +v1.toFixed(2), +h0.toFixed(2), +h1.toFixed(2)] : null,
+  };
+}
+
+function doPick() {
+  _pick = pickScene(canvas.width * 0.5, canvas.height * 0.5);
+  window.__lastPick = _pick;
+  if (_pick) {
+    console.log('[pick] 命中', _pick.hit, 'h=' + _pick.hitH, '距离', _pick.dist, 'm');
+    console.log('[pick] 周围 1 m 内离地点', _pick.pts, '盒子 u0,u1,v0,v1,h0,h1 =',
+                _pick.box && _pick.box.join(','));
+  } else {
+    console.log('[pick] 准星没打到任何场景点');
+  }
+  return _pick;
+}
+
 let noodles = null;
 let steamPts = null;
 let interact = null;       // B：可交互物注册表（boot 里建）
@@ -1188,6 +1259,10 @@ async function boot() {
       },
     });
   }
+  // ?pick=1：只开准星拾取（不开面板）。按 P 把准星对着的场景点打出来。
+  if (QS.get('pick') === '1') {
+    window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
+  }
   // ?tune=seat：孩子那张米色凳子的**摆位调参台**（平面位置 + 朝向）。
   // schema 在 dev/seat-tune.js；改完 [复制 JSON]，里面的 stool.at 抄回 props.json 的 S02_D。
   if (QS.get('tune') === 'seat') {
@@ -1204,12 +1279,15 @@ async function boot() {
       // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
       decorate: (out) => {
         if (out.stool) out.stool.at = stoolPos().toArray().map((v) => +v.toFixed(4));
+        if (_pick) out.pick = _pick;          // 最近一次准星拾取（给"压平这块"用）
       },
       footerButtons: [
         { label: '对准凳子', fn: () => aimAtStool() },
+        { label: '拾取准星 P', fn: () => doPick() },
         { label: '回到拼桌原位', fn: () => { CONFIG.stool.u = 0; CONFIG.stool.v = 0; applyStool(); } },
       ],
     });
+    window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
   // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
   // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
@@ -1412,6 +1490,8 @@ async function boot() {
       info: () => stoolInfo(),
       pos: () => stoolPos().toArray(),
       aim: () => aimAtStool(),
+      pick: () => doPick(),
+      get lastPick() { return _pick; },
       set: (u, v, yaw) => {
         if (Number.isFinite(u)) CONFIG.stool.u = u;
         if (Number.isFinite(v)) CONFIG.stool.v = v;

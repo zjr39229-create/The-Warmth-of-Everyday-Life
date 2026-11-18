@@ -47,10 +47,17 @@ export function makeSeatStatus(info) {
     const i = info();
     if (!i || !i.ok) return '⚠ 场景里找不到这张凳子（props.json 里没有这个 id？）';
     const [x, y, z] = i.at;
-    return [
+    const pk = typeof window !== 'undefined' ? window.__lastPick : null;
+    const lines = [
       `<b>${i.id}</b>  at (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)})`,
       `桌宽 ${i.u >= 0 ? '+' : ''}${i.u.toFixed(3)}　桌深 ${i.v >= 0 ? '+' : ''}${i.v.toFixed(3)} m　离地 ${i.h.toFixed(3)} m`,
       `到眼睛 ${i.dist.toFixed(2)} m　朝向 ${(CONFIG.stool.yaw || 0).toFixed(0)}°`,
-    ].join('\n');
+    ];
+    if (pk) {
+      lines.push(`拾取 hit (${pk.hit.join(', ')})　h ${pk.hitH} m　距 ${pk.dist} m`);
+    } else {
+      lines.push('把准星对着目标、按 P（或点 [拾取准星 P]）');
+    }
+    return lines.join('\n');
   };
 }
