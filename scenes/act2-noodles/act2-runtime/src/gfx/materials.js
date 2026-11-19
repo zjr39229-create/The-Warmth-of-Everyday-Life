@@ -68,7 +68,7 @@ vec3 octDecode(vec2 e) {
   return normalize(n);
 }
 /** 世界位置 p、世界法线 nW、反照率 alb、逐点 AO（0..1）→ 受光后的颜色（未乘 exposure/fog） */
-vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao) {
+vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   float lam = max(dot(nW, -uLKeyD), 0.0);
   float top = max(dot(nW, -uLSgnD), 0.0);
   vec3 vw = normalize(uEye - p);
@@ -78,11 +78,14 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao) {
   float aoK = mix(1.0, ao, uLAO);
   vec3 env = mix(uLEnv, mix(uLEnvDown, uLEnvUp, hemi), uLHem) * aoK;
   // AO 只乘"环境"，不乘直射光（否则受光面也会被压暗，等于把灯关小）
-  vec3 lit = env + uLDir * (uLAmb * aoK + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim));
+  // 阴影只衰减**直射光**，环境项不动：这样物件被自己挡住的地方变成"暗"而不是"死黑一片"。
+  // 留 15% 的直射残余，是为了让影子里的形体仍然读得出来（纯 0 会变成剪影）。
+  float shVis = mix(0.15, 1.0, 1.0 - clamp(shOcc, 0.0, 1.0));
+  vec3 lit = env + uLDir * (uLAmb * aoK + (uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim)) * shVis);
   vec3 lv = uLPracP - p;
   float pd = max(length(lv), 1e-6);
   float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
-  lit += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
+  lit += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att) * shVis;
   // 桌面反弹（uLBncI = 0 时整段跳过，不影响任何老资产）
   if (uLBncI > 0.0005) {
     vec3 bl = uLBncP - p;
@@ -118,6 +121,26 @@ export const MAX_SH_POOL = 24;
 // 2026-11-19 实测 15/16 已贴顶（粉凳×4 + 米色凳×4 + 桌 + 饺子 + 垃圾桶…），抬到 24。
 export const MAX_SH_OBB = 24;
 
+// ---------------------------------------------------------------- 点溅射阴影图（P3）
+// 光源空间的一张深度图：所有投射静物的点沿光线方向正交投影、按世界尺寸溅射，
+// 深度测试留下的就是"最近表面"，承接面再投影进去比深度 —— 影子就是物件自己的剪影。
+// 这组 uniform 同样是**模块级共享**（所有点云材质读同一份）。
+// 初始纹理是 1×1 的白（= 远平面）；没开图时 uShMapOn = 0，采样根本进不去。
+const EMPTY_DEPTH_TEX = (() => {
+  const d = new Uint8Array([255, 255, 255, 255]);
+  const t = new THREE.DataTexture(d, 1, 1, THREE.RGBAFormat);
+  t.needsUpdate = true;
+  return t;
+})();
+export const SHADOW_MAP_U = {
+  uShMap: { value: EMPTY_DEPTH_TEX },
+  uShMapOn: { value: 0 },
+  uShVP: { value: new THREE.Matrix4() },
+  uShMapTexel: { value: 1 / 1024 },
+  uShMapBias: { value: 0.0018 },
+  uShMapSoft: { value: 1.0 },
+};
+
 export const SHADOW_U = {
   uShN: { value: 0 },                                            // 有效胶囊数（总数）
   uShA: { value: new Float32Array(MAX_SHADOW * 4) },             // xyz = A 端, w = 半径
@@ -130,6 +153,7 @@ export const SHADOW_U = {
   uShPoolC: { value: new Float32Array(MAX_SH_POOL * 4) },
   uShPoolB: { value: new Float32Array(MAX_SH_POOL) },
   uShPoolN: { value: 0 },
+  uShObbOn: { value: 1 },                                      // 0 = 关掉盒子投影（换了点溅射阴影图时）
   // 静物投射体（OBB）：xyz = 世界中心, w = 早退半径；H = 本地半尺寸；X/Y/Z = 本地三轴（世界方向）
   uShObbN: { value: 0 },
   uShObbC: { value: new Float32Array(MAX_SH_OBB * 4) },
@@ -239,6 +263,11 @@ uniform float uShObbSoft;            // 边缘渐变宽度（米）
 uniform vec3 uShDir, uShUp;
 uniform float uShSoft, uShRayLen, uShStrength, uShOn;
 uniform float uShGroundC, uShMinDelta, uShPoolOn, uShPoolR, uShPoolH, uShDebug;
+uniform float uShObbOn;
+// 点溅射阴影图（P3）：uShMap = 光源空间最近表面深度，uShVP = 世界 → 光空间
+uniform sampler2D uShMap;
+uniform mat4 uShVP;
+uniform float uShMapOn, uShMapTexel, uShMapBias, uShMapSoft;
 // 地面湿反射（运行时 envmap）：同样只有 scene 打开 uReflOn。
 uniform sampler2D uReflTex;
 uniform vec3 uReflE1, uReflE2;
@@ -336,46 +365,6 @@ void main(){
   float ps  = clamp(uFocal * scale * 3.0 / z, lo, max(cap, lo)) * uSizeMul;
   gl_PointSize = ps;
 
-  // 颜色：两条轨走同一个出口。
-  //   LIT（新）：反照率 × 实时算出来的光照 —— 物件可以动、可以换姿势而光照跟得上。
-  //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
-  float fogK = exp(-uFog * max(0.0, z - 1.5));
-#ifdef LIT
-  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV) * uExposure * fogK;
-#else
-  vec3 c = aPacked.rgb * uExposure * fogK;
-#endif
-  // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
-  if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
-
-#ifdef LIT
-  // 环境镜面（sheen）：桌面那层"靠招牌那侧亮、背光侧暗"就来自这里。
-  // 旧版是烘死的常量；现在用同一张地面 envmap 采反射方向，所以它跟着场景一起变。
-  // 只在 uLSheen > 0 的静物上生效（NPC 是 0，着色与以前完全一样）。
-  if (uLSheen > 0.001) {
-    vec3 nWs = normalize(uBasis * nModel);
-    vec3 Vv = normalize(p - uEye);
-    vec3 Rw = Vv - 2.0 * dot(Vv, nWs) * nWs;
-    float thS = acos(clamp(dot(Rw, uShUp), -1.0, 1.0));
-    float phS = atan(dot(Rw, uReflE2), dot(Rw, uReflE1));
-    vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
-    vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
-    float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
-    float shW = uLSheen * (0.55 + 0.45 * pow(1.0 - ndvS, 3.0));
-    // 逐点材质（bin 的 pad 两字节）：x = roughness, y = metalness。
-    // **0 表示"未设置"** —— 老 bin 全为 0，走上面这个沿用至今的风格化常量，
-    // 所以已烘的 40 个道具渲染逐字节不变；只有新资产（烘焙时 --rough-metal）才进来。
-    //   powder coat  rough≈0.78 → gloss≈0.10 → 0.66 倍反光（更哑，像喷塑）
-    //   chrome       rough≈0.34 → gloss≈0.54 → 1.36 倍反光（金属感）
-    // uLSheen 仍是每件的主开关（props.json 的 litSheen），这里只做相对调制。
-    if (aRM.x > 0.0) {
-      float gloss = pow(max(1.0 - aRM.x, 0.0), 1.5);
-      shW *= mix(0.55 + 1.10 * gloss, 0.50 + 1.60 * gloss, aRM.y);
-    }
-    c += envS * shW;
-  }
-#endif
-
   // 代理阴影：所有遮挡叠成一个 shOcc（0..1）。
   //   ① 接触暗斑（uShPool*）：**每个投射物一条记录** —— 中心、半径、以及它自己的落脚平面。
   //      近垂直的灯照出来，影子本来就缩在物件底下，平视时整块躲在物件后面等于没有；
@@ -419,7 +408,7 @@ void main(){
     // ② 静物投射体（OBB）：从点出发沿光方向走，看能不能穿过这个盒子 ——
     //    这就是"把物体的体积投到承接面上"，所以影子是物件自己的形状（外加高度带来的偏移），
     //    而不是围着它画的一个圆。纸巾盒和椅子自然就是两个不同大小的影子。
-    if (uShObbN > 0) {
+    if (uShObbOn > 0.5 && uShObbN > 0) {
       vec3 dl0 = uShDir;
       for (int k = 0; k < MAX_OBB; k++) {
         if (k >= uShObbN) break;
@@ -469,10 +458,74 @@ void main(){
         }
       }
     }
+    // ④ 点溅射阴影图（P3）：真剪影 —— 影子就是投射物件的点集沿光线投下来的形状。
+    //   每点 4 个 tap（半纹素偏移的 2×2），只有落在图里的点才付这个代价。
+    if (uShMapOn > 0.5) {
+      vec3 sp = p;
+#ifdef LIT
+      // 法线偏移：点云是薄壳，不抬一点会自己投自己（自阴影痤疮）。
+      // 4 mm 足够，比深度 bias（~13 mm）小一个量级，不会把影子推开。
+      sp += normalize(uBasis * nModel) * 0.004;
+#endif
+      vec4 lc = uShVP * vec4(sp, 1.0);
+      vec3 ndc = lc.xyz / max(abs(lc.w), 1e-6);
+      vec2 uv = ndc.xy * 0.5 + 0.5;
+      if (uv.x > 0.002 && uv.x < 0.998 && uv.y > 0.002 && uv.y < 0.998) {
+        float dz = ndc.z * 0.5 + 0.5;          // 承接面自己的光空间深度
+        float occ = 0.0;
+        for (int i = 0; i < 4; i++) {
+          vec2 o = vec2((i == 0 || i == 3) ? 1.0 : -1.0, (i < 2) ? 1.0 : -1.0);
+          float m = textureLod(uShMap, uv + o * uShMapTexel * 0.5 * uShMapSoft, 0.0).r;
+          // m < dz − bias → 这个方向上有人挡在更靠近光的地方
+          occ += step(m + uShMapBias, dz);
+        }
+        shOcc = max(shOcc, 0.25 * occ);
+      }
+    }
     // ⚠ 这里**只算遮挡率，不改 c**。压暗必须放到所有"加法项"之后再做：
     //   下面的地面光池是 c += 暖光，如果先乘阴影再相加，影子会被那层暖光重新填满 ——
     //   地面上一条影子都看不见（2026-11-18 踩过，表现为"参数怎么加都看不出来"）。
   }
+
+  // 颜色：两条轨走同一个出口。
+  //   LIT（新）：反照率 × 实时算出来的光照 —— 物件可以动、可以换姿势而光照跟得上。
+  //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
+  float fogK = exp(-uFog * max(0.0, z - 1.5));
+#ifdef LIT
+  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV, shOcc) * uExposure * fogK;
+#else
+  vec3 c = aPacked.rgb * uExposure * fogK;
+#endif
+  // 补点埋在身体里，光照不进去，按推进深度压暗一点（颜色仍是外层衣服的颜色）
+  if (uViewPush > 1e-4) c *= mix(1.0, 0.78, clamp(uViewPush / 0.05, 0.0, 1.0));
+
+#ifdef LIT
+  // 环境镜面（sheen）：桌面那层"靠招牌那侧亮、背光侧暗"就来自这里。
+  // 旧版是烘死的常量；现在用同一张地面 envmap 采反射方向，所以它跟着场景一起变。
+  // 只在 uLSheen > 0 的静物上生效（NPC 是 0，着色与以前完全一样）。
+  if (uLSheen > 0.001) {
+    vec3 nWs = normalize(uBasis * nModel);
+    vec3 Vv = normalize(p - uEye);
+    vec3 Rw = Vv - 2.0 * dot(Vv, nWs) * nWs;
+    float thS = acos(clamp(dot(Rw, uShUp), -1.0, 1.0));
+    float phS = atan(dot(Rw, uReflE2), dot(Rw, uReflE1));
+    vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
+    vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
+    float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
+    float shW = uLSheen * (0.55 + 0.45 * pow(1.0 - ndvS, 3.0));
+    // 逐点材质（bin 的 pad 两字节）：x = roughness, y = metalness。
+    // **0 表示"未设置"** —— 老 bin 全为 0，走上面这个沿用至今的风格化常量，
+    // 所以已烘的 40 个道具渲染逐字节不变；只有新资产（烘焙时 --rough-metal）才进来。
+    //   powder coat  rough≈0.78 → gloss≈0.10 → 0.66 倍反光（更哑，像喷塑）
+    //   chrome       rough≈0.34 → gloss≈0.54 → 1.36 倍反光（金属感）
+    // uLSheen 仍是每件的主开关（props.json 的 litSheen），这里只做相对调制。
+    if (aRM.x > 0.0) {
+      float gloss = pow(max(1.0 - aRM.x, 0.0), 1.5);
+      shW *= mix(0.55 + 1.10 * gloss, 0.50 + 1.60 * gloss, aRM.y);
+    }
+    c += envS * shW;
+  }
+#endif
 
   // L2 地面光池：把灶台的暖光补到场景点云上（资产已经按 rig 烘过 practical，
   // 场景点云没有 → 所以"灶台的暖"到不了地面，这片暖光就是补这个缺口）。
@@ -532,11 +585,16 @@ void main(){
   // 亮处（吃面时提亮变暖的场面）按 strength 压就够了，不再额外加黑；
   // 暗处（黑地面）按比例压完只剩几个色阶，就补到 uShMinDelta 为止。
   //   want = min( max(lum×strength, minDelta), lum )   // 但不能暗过全黑
+#ifndef LIT
+  // 场景点云（烘焙色）没有"直射 / 环境"之分，只能整体压暗 —— 保留原来的自适应对比度。
+  // 受光物件走另一条：阴影在 litShade() 里**只衰减直射项**，否则会出现
+  // "物件被自己的顶面挡住，下半截直接刷黑"（2026-11-19 实测米色凳就是这样）。
   if (shOcc > 0.001) {
     float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float want = min(max(lum * uShStrength, uShMinDelta), lum);
     c *= 1.0 - shOcc * want / max(lum, 1e-5);
   }
+#endif
 
   // 诊断视图（?pshadow=2）：把遮挡率叠成品红，底图压暗留一点上下文 —— 用来确认
   // "影子到底落在哪、覆盖了多大一片"，不受曝光/暖度/前后帧差异干扰。
@@ -684,7 +742,7 @@ void main(){
   // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），不提亮。
   // 受光版：用出生那一格的姿势算光照，所以残影和本体在"那一刻"是同一个颜色。
 #ifdef LIT
-  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV) * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV, 0.0) * uExposure * exp(-uFog * max(0.0, z - 1.5));
 #else
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
 #endif
@@ -796,6 +854,7 @@ export function makePointMaterial(opts = {}) {
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
       // 代理阴影：整组 uniform 对象在模块级共享（见 SHADOW_U），uShOn 是每材质自己的开关
       ...SHADOW_U,
+      ...SHADOW_MAP_U,
       uShOn: { value: 0 },
       // 地面湿反射：同上，整组共享（见 REFL_U），uReflOn 是每材质自己的开关
       ...REFL_U,

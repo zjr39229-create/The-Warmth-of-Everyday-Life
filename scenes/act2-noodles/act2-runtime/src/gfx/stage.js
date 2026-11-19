@@ -111,6 +111,8 @@ export class Stage {
     // 它照亮的是物件的**底面与内侧**（点从桌面往上看），少了这一项，
     // 摆在亮桌上的东西底部一律死平，看起来像"贴"上去的。强度每帧 × mood.bright。
     this.bounce = null;
+    // 点溅射阴影图（P3）：由 main.js 创建并挂上来；每帧在 applyUniforms 之前渲一次
+    this.shadowMap = null;
   }
 
   add(pts, role = 'prop') {
@@ -243,6 +245,8 @@ export class Stage {
   frame(view, channels, time) {
     // 相机模式：先摆好手机（镜像到眼前），再刷主视角 uniform
     if (this.cameraMode && this.cameraMode.active) this.cameraMode.update(performance.now(), view);
+    // 点溅射阴影图必须先渲：它写的是"本帧的"光空间深度，applyUniforms 之后才用得上。
+    if (this.shadowMap) this.shadowMap.update();
     this.applyUniforms(view, channels, time);
     // L1 暖光通道（整体暖光 / 吃面渐变 / 结尾推镜）
     if (this.post && this.post.setWarmth) {

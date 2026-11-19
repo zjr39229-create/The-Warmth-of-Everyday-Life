@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
-import { makeSteamMaterial } from './gfx/materials.js';
+import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
 import { Layout, basisFromYaw } from './scene/layout.js';
 import { ProxyShadow } from './scene/proxy-shadow.js';
 import { GroundReflection } from './gfx/reflection.js';
@@ -696,6 +696,29 @@ async function boot() {
   //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
   proxyShadow = new ProxyShadow(CONFIG.shadow);
   if (QS.get('pshadow') === '0') proxyShadow.setEnabled(false);
+  // 点溅射阴影图（P3）：静物用自己的点集沿光线投影 —— 影子是物件自己的形状。
+  // 没有 float RT 支持的机器静默回退到 OBB 盒子投影（那条还在，只是默认让位）。
+  //   ?smap=0 关掉回退盒子　?obb=1 强制盒子（A/B 用）
+  if (CONFIG.shadow.map && CONFIG.shadow.map.enabled !== false && QS.get('smap') !== '0') {
+    const { SplatShadowMap, splatShadowSupported } = await import('./gfx/shadowmap.js');
+    if (splatShadowSupported(stage.renderer)) {
+      const smap = new SplatShadowMap(stage.renderer, CONFIG.shadow.map);
+      const casterRecs = layout.items
+        .filter((r) => !r.isRig && r.pts && r.pr && r.pr.shadow !== 0
+                    && r.pts.userData && r.pts.userData.shadowReceive
+                    && r.pr.id !== 'scene' && r.pts.geometry
+                    && r.pr.role !== 'vehicle')      // 车在街对面，投进来只会把包围球撑大
+        .map((r) => ({ pts: r.pts, mat: r.mat, id: r.pr.id }));
+      smap.setCasters(casterRecs);
+      stage.shadowMap = smap;
+      SHADOW_U.uShObbOn.value = 0;         // 盒子投影退场（?obb=1 可以把它叫回来做 A/B）
+      console.log('[shadowmap] casters', casterRecs.length, casterRecs.map((c) => c.id).join(','),
+                  JSON.stringify(smap.stats()));
+    } else {
+      console.warn('[shadowmap] 这台机器没有 float 颜色附件，回退 OBB 盒子投影');
+    }
+  }
+  if (QS.get('obb') === '1') SHADOW_U.uShObbOn.value = 1;
   if (QS.get('pshadow') === '2') proxyShadow.setDebug(true);
   // P2 地面接触阴影（老版本：加载时把静物 OBB 投进 scene 点色）**已退役**。
   // 退役原因有两条：
