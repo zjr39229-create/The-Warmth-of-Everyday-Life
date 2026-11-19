@@ -122,14 +122,26 @@ export async function mountTuners(ctx) {
   // schema 在 dev/npc-place-tune.js；写入路径在 scene/npc-place.js（和静物摆位不是同一条，见那里注释）。
   // 动作那一组**按选中那具正在跑的动作渲染**（注册表在 dev/motion-tune.js）：
   // 换人时整块面板重建 —— 这是"面板永远只显示真实存在的旋钮"最省事的实现。
+  //
+  // ★「打开永远是阿姨那套」的老毛病（用户 2026-11-20 报第二次）：
+  //   默认选中以前**写死** npc_auntie，所以每次进 ?tune=npcplace 看到的都是阿姨的旋钮；
+  //   加上 `?tune=auntie` 这个旧书签，看上去就像"换成卫衣小伙没生效"。
+  //   现在选谁有三级兜底：?npc=<id>（URL） > 上次选的那位（localStorage） > 阿姨 > 第一个。
+  //   面板顶端还会把「当前：卫衣小伙 · 动作 loiter · schema 11-20 00:31」印出来，谁也别猜。
   if (QS.get('tune') === 'npcplace' || QS.get('tune') === 'auntie') {
     const [{ openTuner }, N, M] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./npc-place-tune.js'), importFresh('./motion-tune.js'),
     ]);
+    const SEL_KEY = 'act2.npcPlace.sel';
     const ids = npcPlace.list();
-    if (!CONFIG.npcPlace.sel || !ids.includes(CONFIG.npcPlace.sel)) {
-      CONFIG.npcPlace.sel = ids.includes('npc_auntie') ? 'npc_auntie' : (ids[0] || null);
-    }
+    const remembered = () => { try { return localStorage.getItem(SEL_KEY); } catch { return null; } };
+    const want = QS.get('npc') || QS.get('npcsel') || remembered();
+    CONFIG.npcPlace.sel = (want && ids.includes(want))
+      ? want
+      : (ids.includes('npc_auntie') ? 'npc_auntie' : (ids[0] || null));
+    const remember = () => {
+      try { localStorage.setItem(SEL_KEY, String(CONFIG.npcPlace.sel || '')); } catch { /* 无痕模式 */ }
+    };
     npcPlace.select(CONFIG.npcPlace.sel);
     const cur = () => npcPlace.byId(CONFIG.npcPlace.sel);
     const motionOf = () => {
@@ -155,24 +167,34 @@ export async function mountTuners(ctx) {
     if (!QS.has('yaw') && !QS.has('pitch')) npcPlace.aim(CONFIG.npcPlace.sel);
 
     let npcTuner = null;
+    let gen = 0;                  // 第几代面板：只有最新那一代的 status 才有资格触发重建
     const build = () => {
+      const myGen = ++gen;
+      const mo = motionOf();      // 这份面板是为哪个 motion 对象渲染的
       if (npcTuner) npcTuner.destroy();
-      npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list(), motionOf()), {
-        title: 'NPC 摆位 / 动作',
+      npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list(), mo), {
+        title: `NPC 摆位 / 动作 · ${N.npcLabel(CONFIG.npcPlace.sel)}`,
         status: N.makeNpcPlaceStatus(npcPlace, () => {
+          // 自检：选中的那具换了、面板却没重建 → 立刻重建一次。
+          // 正常路径是 onChange('npcPlace.sel')，这里只是兜底：任何一条漏掉的换人路径
+          //（脚本改 CONFIG.npcPlace.sel、别人调 npcPlace.select…）都不会留下
+          // "面板上是上一个人的旋钮、看起来完全正常"这种状态。gen 挡住旧面板的重复触发。
+          if (gen === myGen && motionOf() !== mo) build();
           const m = motionOf();
           return m && m.debugState ? m.debugState() : null;
         }),
         // 动作参数直接写进 motion.p（item.root 指过去），只有"轮播时长"那一组走 setSequence，
         // 由 motion-tune.js 里的适配器自己完成 —— 所以这里不需要再推一次。
         onChange: (path) => {
-          if (path === 'npcPlace.sel') {
+          const p = String(path || '');
+          if (p.endsWith('npcPlace.sel')) {
             npcPlace.select(CONFIG.npcPlace.sel);
+            remember();
             grabYaw();
             build();                       // 动作组整套换掉
             return;
           }
-          if (!path || path === '*' || path.startsWith('npcPlace')) applyPlace();
+          if (!p || p === '*' || p.startsWith('npcPlace')) applyPlace();
         },
         // 导出时把当前动作的参数一起带上：{ npcPlace:{...}, motion:{ name, ...旋钮 } }
         decorate: (out) => {

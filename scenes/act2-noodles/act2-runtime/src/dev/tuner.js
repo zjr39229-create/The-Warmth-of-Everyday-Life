@@ -19,7 +19,8 @@ const CSS = `
 #tuner.collapsed{max-height:none;overflow:visible}
 #tuner.collapsed .body{display:none}
 #tuner .head{display:flex;justify-content:space-between;align-items:center;
-  cursor:pointer;color:#dfe;letter-spacing:.06em;margin-bottom:2px}
+  cursor:pointer;color:#dfe;letter-spacing:.06em;margin-bottom:2px;
+  position:sticky;top:-8px;z-index:2;background:rgba(10,12,14,.96);padding:2px 0}
 #tuner .head small{color:#7f8c8a;font-size:10px;letter-spacing:0}
 #tuner h4{margin:9px 0 3px;font-size:11px;color:#7f8c8a;letter-spacing:.08em;font-weight:400;
   border-top:1px solid #232a30;padding-top:7px}
@@ -128,6 +129,18 @@ export function openTuner(root, schema, opts = {}) {
   // 放底部会被 20 多条滑块挤到折叠线以下。
   body.appendChild(stat);
 
+  /** 统一出口：调用方的 onChange。
+   *  为什么要包 try：以前这里是一个裸调用 —— 回调一抛异常，事件处理就那么断了，
+   *  面板停在"改了一半"的样子、控制台只在角落留一行（页面右下角 #err），
+   *  看起来就像"面板根本没更新"。现在异常会变成状态行上的红字，藏不住。 */
+  const fire = (path) => {
+    if (!opts.onChange) return;
+    try { opts.onChange(path); } catch (e) {
+      console.error('[tune] onChange(' + path + ') 出错：', e);
+      stat.dataset.msg = '调参回调出错：' + ((e && e.message) || e) + '　（明细看控制台）';
+    }
+  };
+
   /** 格式化显示值 */
   const fmt = (v, it) => {
     const d = it.fmt ?? 2;
@@ -147,7 +160,7 @@ export function openTuner(root, schema, opts = {}) {
     const v = it.scale ? ui * it.scale : ui;
     r.obj[r.key] = v;
     out.textContent = fmt(ui, it);
-    opts.onChange && opts.onChange(it.path);
+    fire(it.path);
   };
 
   const controls = [];        // [{ it, inp, out }]，sync() 用：外部改了值以后把滑块刷回去
@@ -198,7 +211,7 @@ export function openTuner(root, schema, opts = {}) {
         out.textContent = '';
         inp.addEventListener('change', () => {
           if (r) r.obj[r.key] = inp.value;
-          opts.onChange && opts.onChange(it.path);
+          fire(it.path);
           // 换了目标之后 u/v/yaw 会被重写成那件物件的现状 —— 把滑条刷回来
           sync();
         });
@@ -221,7 +234,7 @@ export function openTuner(root, schema, opts = {}) {
         inp.addEventListener('change', () => {
           if (r) r.obj[r.key] = inp.checked;
           out.textContent = inp.checked ? '开' : '关';
-          opts.onChange && opts.onChange(it.path);
+          fire(it.path);
         });
         row.append(inp, out);
         controls.push({ it, inp, out });
@@ -238,7 +251,7 @@ export function openTuner(root, schema, opts = {}) {
         if (r) inp.value = String(r.obj[r.key]);
         inp.addEventListener('change', () => {
           if (r) r.obj[r.key] = it.numeric ? +inp.value : inp.value;
-          opts.onChange && opts.onChange(it.path);
+          fire(it.path);
         });
         row.append(inp, out);
         controls.push({ it, inp, out });
@@ -310,7 +323,7 @@ export function openTuner(root, schema, opts = {}) {
       if (r) r.obj[r.key] = vals[i];
     });
     sync();
-    opts.onChange && opts.onChange('*');
+    fire('*');
   };
   const readStore = () => {
     try {
@@ -379,7 +392,7 @@ export function openTuner(root, schema, opts = {}) {
     undoVals = values();                      // ★ 先留一份，重置才可撤销
     for (const [obj, key, val] of baseSnap) obj[key] = val;
     sync();
-    opts.onChange && opts.onChange('*');
+    fire('*');
     undoBtn.style.display = '';
     stat.dataset.msg = '已重置到面板打开时的值（要还原就点 [撤销重置]，存过快照也可以 [恢复快照]）';
   });
@@ -424,8 +437,13 @@ export function openTuner(root, schema, opts = {}) {
   }
 
   // ---- 每帧状态（调 sway 时最有用：直接告诉你"现在相机挪了几个像素"）
+  // alive：destroy 之后必须让这个 rAF 循环停下来。以前只 remove() 了元素，
+  // 循环还在跑 —— 于是每重建一次面板（换 NPC 就重建一次）就多一条永远不死的 rAF，
+  // 而且它还在调 status()，status 里若做了自检就会把已经废弃的面板反复提醒。
+  let alive = true;
   let lastT = performance.now(), acc = 0, n = 0;
   function tick() {
+    if (!alive) return;
     const now = performance.now();
     acc += now - lastT; lastT = now; n++;
     if (n >= 10) {
@@ -440,5 +458,5 @@ export function openTuner(root, schema, opts = {}) {
   }
   requestAnimationFrame(tick);
 
-  return { el, exportText, sync, destroy: () => el.remove() };
+  return { el, exportText, sync, destroy: () => { alive = false; el.remove(); } };
 }

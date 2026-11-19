@@ -69,6 +69,15 @@
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
-<script type="module" src="./src/main.js"></script>
+<script type="module">
+  // 入口也带版本号：`src/main.js` 是静态文件、python -m http.server 又不发 Cache-Control，
+  // 浏览器会按"启发式新鲜度"直接用缓存 —— 改了 dev/ 下的文件，普通刷新仍可能跑旧代码，
+  // 表现就是"调参台换了一半 / 参数还是上一个人的"。每次给一个新 URL 最省心（本地几十 KB 而已）。
+  // 其余 dev 模块由 src/dev/fresh-import.js 按 Last-Modified 现拼 URL，见那里的头注释。
+  import('./src/main.js?v=' + Date.now()).catch((e) => {
+    const el = document.getElementById('err');
+    if (el) el.textContent = 'main.js 载入失败：' + ((e && e.message) || e);
+  });
+</script>
 </body>
 </html>

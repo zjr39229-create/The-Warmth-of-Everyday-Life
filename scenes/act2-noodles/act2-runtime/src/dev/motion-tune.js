@@ -19,13 +19,13 @@ export const MOTION_TUNE = {
   stand: {
     title: '动作：擦柜台 / 发呆 / 看客人',
     note: '擦柜台 → 站着发呆 → 转头看客人，循环。三行时长是每段秒数（0 = 跳过该段）。\n' +
-          '转头方向固定朝**她的右手边**（客人那一侧），这里是角度大小。',
+          '转头方向固定朝「她的右手边」（客人那一侧），这里是角度大小。',
     sequence: ['wipe', 'idle', 'look'],
     items: [
       { path: 'lookTurn', label: '转头角度', min: 0, max: 85, step: 1, fmt: 0, unit: '°',
         hint: '太大脖子会扭断，40–55 最自然' },
       { path: 'wipeZ', label: '抹布高度', min: 0.7, max: 1.3, step: 0.005, fmt: 3, unit: 'm',
-        hint: '手**离地**多高（不是相对胸口）。对齐柜台面小臂才是平的' },
+        hint: '手「离地」多高（不是相对胸口）。对齐柜台面小臂才是平的' },
       { path: 'wipeHalf', label: '抹布行程', min: 0, max: 0.35, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'wipeHz', label: '抹动速度', min: 0.05, max: 0.6, step: 0.01, fmt: 2, unit: 'Hz' },
       { path: 'idleOnCounter', label: '发呆时手搭柜台', type: 'check',
@@ -36,7 +36,7 @@ export const MOTION_TUNE = {
   // 卫衣小伙：双手插兜 / 左手掏手机低头
   loiter: {
     title: '动作：插兜 / 掏手机',
-    note: '目标点都是**相对胸腔**的偏移：前 / 下 / 外侧。\n' +
+    note: '目标点都是「相对胸腔」的偏移：前 / 下 / 外侧。\n' +
           '手"看不见"通常是：前得不够（还在衣服里面）、或者下得太低（埋进胯部）。\n' +
           '两个状态分开调 —— 右手可能得留在兜里，左手要举到胸前。',
     sequence: ['pocket', 'phone'],
@@ -46,7 +46,7 @@ export const MOTION_TUNE = {
       { path: 'pocketUp', label: '插兜·往下', min: -0.60, max: 0.05, step: 0.005, fmt: 3, unit: 'm',
         hint: '相对胸腔的高度（负 = 往下）。兜口大约在 −0.28 ~ −0.31' },
       { path: 'pocketSide', label: '插兜·左右', min: -0.10, max: 0.25, step: 0.005, fmt: 3, unit: 'm',
-        hint: '两只手各自离中线的距离。袋鼠兜是**一个**连通的大兜，两只手会靠得比较近' },
+        hint: '两只手各自离中线的距离。袋鼠兜是「一个」连通的大兜，两只手会靠得比较近' },
       { path: 'phoneFwd', label: '手机·往前', min: 0, max: 0.45, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'phoneUp', label: '手机·上下', min: -0.40, max: 0.20, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'phoneSide', label: '手机·左右', min: -0.10, max: 0.25, step: 0.005, fmt: 3, unit: 'm' },

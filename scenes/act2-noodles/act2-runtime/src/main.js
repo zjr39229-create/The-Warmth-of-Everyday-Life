@@ -25,7 +25,10 @@ import { makePlacementTools } from './scene/placement.js';
 import { makeNpcPlacement } from './scene/npc-place.js';
 import { makeChildRig } from './scene/child-rig.js';
 import { LookController } from './scene/look.js';
-import { mountTuners } from './dev/mount-tuners.js';
+// 调参台的挂载点**不再是静态 import**：它也走 importFresh，这样 dev/ 下的文件改完
+// 普通刷新就是新版（原因见 dev/fresh-import.js 的头注释；以前这里漏了它，
+// 于是出现"新 schema + 旧接线"这种最难查的半更新状态）。
+import { importFresh } from './dev/fresh-import.js';
 // 碗的接触阴影/AO 已移到离线烘焙（tools/bake_props_lit.py 从碗点云实测底心/半径/高度），
 // 运行时不再用 shadow.js 的解析圆柱（那套会因手填坐标/无接触环而"影子和碗分离"）。
 import { Director, installDefaultSteps } from './play/director.js';
@@ -1338,6 +1341,7 @@ async function boot() {
   // 这里只把"启动期已经造好的对象与闭包"作为依赖**注入**（不复制、不序列化任何状态），
   // 面板里改的还是同一个 CONFIG 对象 —— 所以"拖一下下一帧就变"的老行为逐字保留。
   // 以后加一块面板 = dev/ 里加一个 schema + 那边加一段，main.js 不用再长。
+  const { mountTuners } = await importFresh(new URL('./dev/mount-tuners.js', import.meta.url).href);
   await mountTuners({
     CONFIG, QS, layout, look, view, canvas, channels, stage,
     proxyShadow, reflection, vehicle,
@@ -1531,7 +1535,7 @@ async function boot() {
   emit(EVENTS.READY);
   // 蒙皮调参台：只在 ?rig=debug 时懒加载（正常播放零开销）
   if (QS.get('rig') === 'debug') {
-    import('./dev/panel.js')
+    importFresh(new URL('./dev/panel.js', import.meta.url).href)
       .then((m) => m.openRigPanel(layout, view))
       .catch((e) => console.warn('[rig] panel 加载失败', e));
   }

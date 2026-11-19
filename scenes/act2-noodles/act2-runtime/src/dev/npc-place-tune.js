@@ -1,4 +1,4 @@
-// 蒙皮 NPC 的**摆位台** schema（`?tune=npcplace`，别名 `?tune=auntie` 直接选中阿姨）。
+// 蒙皮 NPC 的**摆位台** schema（`?tune=npcplace`，别名 `?tune=auntie`）。
 //
 // 为什么单独开一块，而不是并进 ?tune=place：
 //   静物摆位只改两个 uniform 就够；蒙皮 NPC 的位姿每帧被 RigInstance 覆盖（见 scene/npc-place.js
@@ -9,18 +9,55 @@
 import { CONFIG } from '../core/config.js';
 import { makeMotionGroups, segLabel } from './motion-tune.js';
 
+/**
+ * id → 面板上的中文名。
+ * 为什么要有这张表：面板顶上的下拉框以前只显示 `npc_hoodie` 这种内部 id，
+ * "我现在调的到底是谁"全靠记 —— 于是出现「明明在调卫衣小伙，面板里还是阿姨那套」的误判。
+ * 没登记的新人退回显示 id，不会因为漏加一行就报错。
+ */
+export const NPC_LABEL = {
+  npc_auntie: '包子阿姨',
+  npc_hoodie: '卫衣小伙',
+  npc_boss: '搅锅老板',
+  npc_walk_01: '走路的女孩',
+  npc_phone_01: '玩手机的客人',
+  npc_sit_01: '坐着的客人',
+  child_01: '孩子',
+};
+export const npcLabel = (id) => NPC_LABEL[id] || id || '(none)';
+
+/**
+ * 这一份 schema 的"版本"，直接从 importFresh() 拼在 URL 上的 Last-Modified 取。
+ * 面板上把它打出来：一眼就能回答"浏览器跑的是不是盘上这一份"。
+ * 显示「无版本」= 这个模块是走普通 import 进来的（缓存里那份），不是 importFresh 抓的新文件。
+ */
+export const SCHEMA_REV = (() => {
+  try {
+    const v = new URL(import.meta.url).searchParams.get('v');
+    if (!v) return '无版本';
+    const d = new Date(v);
+    if (Number.isNaN(d.getTime())) return '无版本';
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  } catch { return '无版本'; }
+})();
+
 export function makeNpcPlaceSchema(idsFn, motion = null) {
+  // 面板「当前在调谁」摆第一行：换人整块重建，所以这段文字永远和下面的旋钮同源。
+  const sel = (CONFIG.npcPlace && CONFIG.npcPlace.sel) || null;
+  const mo = (motion && motion.name) || '（无动作）';
   return {
     groups: [
       {
         name: '选中 NPC',
         items: [
           { type: 'note',
-            text: '下拉框里是场景中所有**蒙皮 NPC**（有骨架、有点云）。\n' +
-                  '换一个之后 u/v 归零、朝向自动取它**当前**的角度 —— 不拖就不动。' },
-          { type: 'select', path: 'npcPlace.sel', label: 'NPC', options: () => idsFn() },
-          { type: 'note',
-            text: '⚠ 这里调完要把导出的 at / yaw 抄回 props.json 里那一具，重启才是这个位置。' },
+            text: `当前：${npcLabel(sel)}（${sel || '—'}）　动作 ${mo}\n` +
+                  `下面所有旋钮都只作用在这具 NPC 上 · schema ${SCHEMA_REV}` },
+          { type: 'select', path: 'npcPlace.sel', label: 'NPC',
+            options: () => idsFn().map((id) => ({ value: id, label: npcLabel(id) })),
+            hint: '换一个：u/v 归零、朝向取它当前的角度（不拖就不动），' +
+                  '动作那一组整套换成这个人自己的旋钮。' },
         ],
       },
       {
@@ -28,11 +65,11 @@ export function makeNpcPlaceSchema(idsFn, motion = null) {
         items: [
           { type: 'note',
             text: 'u = 沿店面前排方向，v = 往柜台/远离玩家的方向（正 = 更远）。\n' +
-                  '滑条是**相对基准**的增量：换人归零、不会把上一个人的位移带过来。' },
+                  '滑条是「相对基准」的增量：换人归零、不会把上一个人的位移带过来。' },
           { path: 'npcPlace.u', label: '沿店 u', min: -6, max: 6, step: 0.005, fmt: 3, unit: 'm' },
           { path: 'npcPlace.v', label: '进深 v', min: -6, max: 6, step: 0.005, fmt: 3, unit: 'm' },
           { path: 'npcPlace.z', label: '高度 Z', min: -0.6, max: 0.6, step: 0.005, fmt: 3, unit: 'm',
-            hint: '沿**世界上方向**抬/降（正 = 抬高）。状态行里的「脚底离地」要调到 0 附近才是站在地上' },
+            hint: '沿「世界上方向」抬/降（正 = 抬高）。状态行里的「脚底离地」要调到 0 附近才是站在地上' },
         ],
       },
       {

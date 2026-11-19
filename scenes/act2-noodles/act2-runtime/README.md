@@ -73,7 +73,7 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
 | `?tune=pink` / `?tune=place` | **任意静物摆位台**：下拉选中哪件就调哪件（u/v 沿桌面两轴 + **高度 z** + 绝对朝向），[复制 JSON] 里的 `at` 直接贴回 `props.json` |
 | `?tune=child` | 幼童调参台（朝向 / 坐姿 / 手 / 光影对比 / 影子倍率），**自动带上动作状态标识** |
-| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段 |
+| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段。选中谁记得住（`localStorage`），也可以用 `?npc=npc_hoodie` 直接指定；面板第一行印「当前：谁 / 哪个动作 / schema 版本」 |
 | `?mhud=child` | 只挂「他现在在演什么」的实时标识（发呆 / 吃手指 / 四处张望），不起面板 |
 | `?pick=1` | 只开准星拾取：按 P 把准星对着的场景点打出来（修场景点云用） |
 | `?tune=lit` / `?tune=refl` / `?tune=dof` / `?tune=vig` / `?tune=veh` | 静物受光 / 地面湿反射 / 景深 / 暗角 / 校车起点 的调参台 |
@@ -649,8 +649,10 @@ const child = makeChildRig({ layout, stoolPos, getLook: () => look });
 4. **影子槽位跟着抬了一档**：`MAX_SH_NPC` 7→**8**、`MAX_SHADOW` 70→**96**（stride 仍是 12）。
    他是第 7 具投影，原来的 7 已经**正好卡满**——多出来的那具会静默没有影子。
 
-摆位用 **`?tune=npcplace`**（下拉选 `npc_hoodie`）：拖 u/v、拖朝向、点[对准它]，
-导出后把 `at` / `yaw` 抄回 props.json。现在那份 `[7.0, 1.078, 0.75] / 160°` 只是**占位**。
+摆位用 **`?tune=npcplace`**（下拉选「卫衣小伙」，或者直接 `?tune=npcplace&npc=npc_hoodie`）：
+拖 u/v、拖朝向、点[对准它]，导出后把 `at` / `yaw` 抄回 props.json。现在那份 `[7.0, 1.078, 0.75] / 160°` 只是**占位**。
+选过谁会被记住（`localStorage: act2.npcPlace.sel`），下次打开就是他那套旋钮 ——
+以前默认**写死**阿姨，于是每次进来看到的都是"擦柜台 / 发呆 / 看客人"，很像"改成卫衣没生效"。
 
 ### 2026-11-19 新接入的静物
 
@@ -706,12 +708,27 @@ const child = makeChildRig({ layout, stoolPos, getLook: () => look });
 （`./npc-place-tune.js`、`./motion-tune.js` …），浏览器有时会继续用旧的 —— 于是出现"面板换了一半"：
 `mount-tuners.js` 是新的、`npc-place-tune.js` 还是旧的，面板上每个滑条都停在**最小值**
 （旧 schema 读的是已经不存在的字段，`resolve` 失败就当 0）。
-两个对策，都已经落进代码：
+`python -m http.server` **不发 `Cache-Control`**，Chrome 就按"启发式新鲜度"直接用缓存、不回头问服务器，
+所以"普通刷新拿到的还是旧代码"是常态。现在的对策：
 
-1. 所有 dev 模块改走 `dev/fresh-import.js` 的 `importFresh()`：先 `HEAD` 拿 `Last-Modified`，
-   把它拼进 `import` 的 query —— 文件一变 URL 就变，模块缓存自然失效（不用改版本号）；
-2. `tuner.js` 里路径解析不到的滑条会**标红加 ⚠ 并禁用**，提示"多半是页面还跑着旧模块，硬刷新一次"。
+1. **所有 dev 模块走 `dev/fresh-import.js` 的 `importFresh()`**：先 `HEAD` 拿 `Last-Modified`，
+   拼进 `import` 的 query —— 文件一变 URL 就变，模块缓存自然失效（不用改版本号）。
+   ⚠ 2026-11-20 才修掉的真 bug：它原来写的是 `fetch('./npc-place-tune.js')`，
+   而 **`fetch()` 的相对路径是按"页面"解析的，不是按本模块** —— 路径变成
+   `/scenes/act2-noodles/act2-runtime/npc-place-tune.js` → 404 → `r.ok === false` → 悄悄退回普通 import。
+   换句话说"强制取新"**一次都没生效过**，用户两次报"还是老面板"就是这么来的。
+   现在一律 `new URL(path, import.meta.url)` 拼绝对 URL。
+   **怎么确认自己看的是新版**：`?tune=npcplace` 面板第一行印着 `schema 11-20 00:18`
+   （= 那份 schema 文件的 `Last-Modified`）；印「无版本」= 这是缓存里的旧模块。
+2. **入口本身也带版本号**：`index.html` 用 `import('./src/main.js?v=' + Date.now())`，
+   `main.js` 里的 `mount-tuners.js` / `dev/panel.js` 也走 `importFresh`。
+   补这两处是因为只修 dev 模块会留下"新 schema + 旧接线"这种最难查的半更新。
+3. `tuner.js` 里路径解析不到的滑条会**标红加 ⚠ 并禁用**，提示"多半是页面还跑着旧模块，硬刷新一次"。
    以前它静默读成 0，看起来像"参数被清空了"，非常难查。
+4. `tuner.js` 的 `onChange` 统一包了 `try/catch`：回调抛异常会显示在面板状态行上，
+   不会再"静默停在改了一半的样子"（右下角那行小字根本没人看见）。
+   `destroy()` 现在会停掉自己的 `requestAnimationFrame` 循环 —— 以前每次重建面板都漏一条永不退出的 rAF。
+
 
 - 加一块新面板 = `dev/` 里加一个 schema，再在 `mount-tuners.js` 里加一段，**不碰启动流程**；
 - 所有回调直接读写**同一个 CONFIG 对象**（不复制、不序列化），所以"拖一下下一帧就变"逐字保留；
