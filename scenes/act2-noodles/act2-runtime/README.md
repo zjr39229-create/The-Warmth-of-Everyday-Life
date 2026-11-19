@@ -102,6 +102,7 @@ src/
 ├─ scene/proxy-shadow.js 每帧算投射体：NPC 胶囊 / 静物 OBB / 接触暗斑
 ├─ scene/placement.js 摆位工具：凳子 / 任意静物摆位 + 准星拾取（依赖注入，不认剧情）
 ├─ scene/child-rig.js 幼童的实时覆盖：朝向 / 坐高 / 手 / 光值 / 影子倍率（同上，依赖注入）
+├─ scene/interactions.js 交互注册表 + NPC 台词：碗/蒸汽/纸巾/料碟/充电/手机 + 台词与锚点跟随
 ├─ scene/vehicle.js   后街车辆（大运 / 校车）：路径、淡入淡出、车底影
 ├─ scene/noodles.js   BinNoodles：四态加载与交叉过渡
 ├─ scene/dialogue.js  NPC 台词（世界锚点，见"技术债"）
@@ -665,6 +666,27 @@ phoneUp −0.09 · phoneSide 0.06 · headDown 6 · phoneDown 30 · phoneTurn 5 �
 - 脚底离地 **−0.02 m**：他故意把人压了 2 cm 让脚踩实，所以摆位台会显示「⚠ 不在地面」，
   这是预期状态，不是摆歪了。
 - props.json 的内容变了 → 缓存版本跟着变，**第一次刷新会把 38 MB 点云重下一遍**（之后照常命中缓存）。
+
+### 交互注册表 + 台词（`scene/interactions.js`）
+
+「哪些东西能点、点了发生什么、NPC 说什么」全在这个模块里。它只管**注册**和**锚点跟着谁走**，
+不碰状态机 —— 能不能吃面、什么时候能凝视，由调用方传进去的回调（`startEat` / `startGaze`）决定。
+
+| 导出 | 负责 |
+|---|---|
+| `registerTableInteractions` | 碗 / 蒸汽 / 纸巾盒 / 料碟（返回 `paperBurst` / `saucerFx` 两个特效给 loop 驱动） |
+| `makeNpcTalk` | 读台词、给"有台词的蒙皮 NPC"注册交互、每帧把锚点拉到人身上、驱动气泡淡入淡出 |
+| `registerChargeInteractions` | 充电宝 / 手机（现在默认停用，`CONFIG.charge.enabled` / `.pickup` 打开即恢复） |
+| `runDialogueTest` | `?dlgTest=<id>`：给该 NPC 播三条示例台词 |
+
+**台词数据怎么填、优先级、以及"为什么不再按 `npc_` 前缀注册"** 见上面的
+「NPC 台词的接口（只留口，不写词）」，这里只补模块这一侧的三条：
+
+- **注册条件是 `rec.isRig`**（蒙皮 NPC），不看 id 前缀；
+- **锚点每帧都要重算，且必须在 `interact.update()` 之前。** `interact.register` 会把 anchor clone 一份冻住，
+  走路 NPC 走出 10 m 后焦点锥还留在出生点 —— 表现是"看着空地也亮白框、看着人反而不亮"；
+- 调试句柄 `window.__talk`：`__talk.label.say(['一句话'], 锚点)` 手动试台词、`__talk.followers` 看有几具在跟。
+
 
 ### 2026-11-19 新接入的静物
 

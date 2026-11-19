@@ -17,13 +17,13 @@ import { Interactables } from './scene/interact.js';
 import { ChargeTimeline, makeChargeSparkle } from './scene/charge.js';
 import { CameraMode } from './scene/camera.js';
 import { EntryIntro } from './scene/entry.js';
-import { PaperBurst } from './scene/tissue.js';
-import { SaucerFx } from './scene/dish.js';
 import { Vehicle } from './scene/vehicle.js';
-import { DialogueLabel } from './scene/dialogue.js';
 import { makePlacementTools } from './scene/placement.js';
 import { makeNpcPlacement } from './scene/npc-place.js';
 import { makeChildRig } from './scene/child-rig.js';
+import {
+  registerTableInteractions, makeNpcTalk, registerChargeInteractions, runDialogueTest,
+} from './scene/interactions.js';
 import { LookController } from './scene/look.js';
 // 调参台的挂载点**不再是静态 import**：它也走 importFresh，这样 dev/ 下的文件改完
 // 普通刷新就是新版（原因见 dev/fresh-import.js 的头注释；以前这里漏了它，
@@ -413,14 +413,10 @@ let intro = null;          // 入场状态机（§5.1）
 let paperBurst = null;     // 抽纸的纸屑反馈
 let saucerFx = null;       // 料碟撒料的飞行/落料
 let vehicle = null;        // 后街车辆
-let dialogueLabel = null;  // NPC 台词（世界锚点）
+// NPC 台词 + 锚点跟随便利对象（handle 见 scene/interactions.js 的 makeNpcTalk）
+let talk = null;
 let proxyShadow = null;    // 代理阴影：骨头胶囊 → 场景点压暗（见 scene/proxy-shadow.js）
 let reflection = null;     // 地面湿反射：运行时 envmap 查表（见 gfx/reflection.js）
-// 会动的 NPC：交互锚点每帧跟着 rig 实例的原点走。注册时给的 anchor 会被 interact.register
-// clone 一份冻住 —— 走路 NPC 走出 10 m 后焦点锥还留在出生点，于是"看着空地也亮白框、
-// 看着人反而不亮"。这里存 { rec, item, dy }，由 loop() 每帧重算。
-const NPC_FOLLOW = [];
-const _npcAnchor = new THREE.Vector3();
 
 // ---------------------------------------------------------------- 演出
 const director = new Director({
@@ -525,38 +521,7 @@ function applyWorld() {
   }
 }
 
-// ---------------------------------------------------------------- 数据归一化
-/** NPC 台词归一：string / string[] / {lines, gapMs, angle, anchorDy, once} 三种写法都认。
- *  返回 null 表示"这个 NPC 不说话"（不进 interact 注册表）。 */
-function normalizeNpcLine(v) {
-  if (!v) return null;
-  const D = { angle: 12, anchorDy: 1.25, gapMs: 0, once: false };
-  if (typeof v === 'string') return v ? { ...D, lines: [v] } : null;
-  if (Array.isArray(v)) {
-    const lines = v.filter(x => typeof x === 'string' && x);
-    return lines.length ? { ...D, lines } : null;
-  }
-  if (typeof v === 'object') {
-    const lines = Array.isArray(v.lines) ? v.lines.filter(x => typeof x === 'string' && x)
-      : (typeof v.line === 'string' && v.line ? [v.line] : []);
-    if (!lines.length) return null;
-    return {
-      lines,
-      angle: v.angle ?? D.angle,
-      anchorDy: v.anchorDy ?? D.anchorDy,
-      gapMs: v.gapMs ?? D.gapMs,
-      once: v.once ?? D.once,
-    };
-  }
-  return null;
-}
 
-/** NPC 交互锚点：会走的 NPC 用 rig 实例的**当前**原点，否则退回 props 里的 at。
- *  dy 是沿 UP 抬多高（1.25 ≈ 头部）。写进 out 以免每帧 new。 */
-function npcAnchor(rec, dy, out = new THREE.Vector3()) {
-  const o = (rec.instance && rec.instance.origin) || V3(rec.pr.at);
-  return out.copy(o).addScaledVector(UP, dy);
-}
 
 // ---------------------------------------------------------------- 输入
 // 视角：标准 FPS 逻辑——点一下画面锁定指针，之后鼠标动多少就转多少。
@@ -984,78 +949,17 @@ async function boot() {
     // addTable(new THREE.Vector3(0.8, -0.55, 4.4));
   }
 
-  // NPC 对话数据（短句，一句一个；外壳用 act2-focus 的 label 走宋体字幕）
-  let npcLines = {};
-  try {
-    npcLines = await (await fetch('./data/npc_dialogue.json')).json();
-  } catch (e) { console.warn('[npc] dialogue load failed', e); }
-  // ---------------------------------------------------------------- B：可交互物注册表
-  // 只登记「能聚焦/能触发」的东西；动作通过 onActivate 回调，注册表本身不碰状态机。
-  // 光球/外壳用 window.__interact.anchors() 取落点、highlight(id,on) 点亮。
-  interact = new Interactables();
-  interact.register({
-    id: 'bowl',
-    points: layout.get('B01'),                                  // 碗点云 → 画白 outline
-    anchor: BOWL_POS.clone().addScaledVector(UP, 0.09),         // 碗沿中心
-    angle: CONFIG.eat.promptAngle,
-    label: '吃 面',
-    onActivate: () => { if (state.bites < CONFIG.eat.bites && !state.busy) startEat(); },
-  });
-  interact.register({
-    id: 'steam',
-    points: [],                                                 // 蒸汽是特效，不进 outline
-    anchor: STEAM_POS.clone().addScaledVector(UP, 0.55),        // 灶口蒸汽柱中部
-    angle: CONFIG.gaze.steamAngle,
-    label: '凝 视',
-    enabled: false,
-    onActivate: () => { if (state.phase === 'steam' && !state.ending) startGaze(); },
-  });
-  // D：抽纸盒（点一下抽一张，最多 3 次；纸屑上抛 + 白 outline + 宋体提示）
-  const tisRec = layout.getRec('TISSUE');
-  if (tisRec) {
-    paperBurst = new PaperBurst();
-    stage.add(paperBurst.pts, 'prop');
-    let pulls = 0;
-    window.__tissuePulls = 0;
-    interact.register({
-      id: 'tissue',
-      points: tisRec.pts,
-      anchor: V3(tisRec.pr.at).addScaledVector(UP, 0.07),
-      angle: 8,
-      label: '抽 纸',
-      onActivate: () => {
-        if (pulls >= 3) return;
-        pulls++;
-        window.__tissuePulls = pulls;
-        paperBurst.pull(performance.now(), V3(tisRec.pr.at).addScaledVector(UP, 0.055));
-        if (pulls >= 3) interact.setEnabled('tissue', false);
-      },
-    });
-  }
 
-  // E：料碟（点一下，辣椒/葱花粒子飞进碗里，碗内料永久增加）
-  const sauRec = layout.getRec('SAUCER');
-  if (sauRec) {
-    saucerFx = new SaucerFx();
-    stage.add(saucerFx.fly, 'prop');
-    stage.add(saucerFx.persist, 'prop');
-    window.__saucerUses = 0;
-    let uses = 0;
-    interact.register({
-      id: 'saucer',
-      points: sauRec.pts,
-      anchor: V3(sauRec.pr.at).addScaledVector(UP, 0.03),
-      angle: 8,
-      label: '加 料',
-      onActivate: () => {
-        if (uses >= 5) return;
-        uses++;
-        window.__saucerUses = uses;
-        saucerFx.sprinkle(performance.now(),
-          V3(sauRec.pr.at).addScaledVector(UP, 0.020),
-          BOWL_POS.clone().addScaledVector(UP, 0.055));
-      },
+  // ---------------------------------------------------------------- B：可交互物注册表
+  // 碗 / 蒸汽 / 纸巾 / 料碟 的注册在 scene/interactions.js；
+  // 这里只把状态机和几个锚点注进去，返回的纸屑/撒料特效交给 loop 逐帧驱动。
+  interact = new Interactables();
+  {
+    const fx = registerTableInteractions({
+      interact, layout, stage, state, startEat, startGaze, BOWL_POS, STEAM_POS,
     });
+    paperBurst = fx.paperBurst;
+    saucerFx = fx.saucerFx;
   }
 
   // F：后街车辆（15–25s 一辆，偶尔驶过；头尾灯是夜景唯一强光点）
@@ -1104,47 +1008,14 @@ async function boot() {
   }
 
   // G：NPC 对话（每个 NPC 一句；焦点只亮最近一个，不长期满屏 outline）
-  //
-  // ★ 台词"接口"有三个入口，都是数据驱动，加 NPC 不用改这段代码：
-  //   ① data/npc_dialogue.json  —— 按 id 集中写（旧：字符串；新：{lines,gapMs,angle,anchorDy,once}）
-  //   ② props.json 里那一具的 `"dialogue": {…}`  —— 和资产一起走，复制一份 props 就带走台词
-  //   ③ 以上都没有 → 这个 NPC 只是**不说话**，但仍然可以被交互系统点亮（见下面的 silent 说明）
-  // 优先级：① > ②。想"只留接口、先不写词"，就两边都空着，什么都不用做。
-  //
-  // 注册条件：**蒙皮 NPC**（rec.isRig），不再要求 id 以 npc_ 开头 ——
-  //   child_01 / npc_auntie 这种命名不一致的也能接上；以前用前缀判断，孩子就一直注册不上。
-  dialogueLabel = new DialogueLabel();
-  {
-    const registered = new Set();
-    for (const rec of layout.items) {
-      const id = rec.pr && rec.pr.id;
-      if (!id || !rec.isRig || registered.has(id) || !rec.pts) continue;
-      registered.add(id);
-      const spec = normalizeNpcLine(npcLines[id] || (rec.pr && rec.pr.dialogue));
-      if (!spec) continue;
-      let spent = false;
-      // 锚点给一份初值就行，之后每帧由 loop() 按 rig 实例原点重算（见 npcAnchor）。
-      // 不能再把 V3(rec.pr.at) 当成"这个 NPC 在哪"——走路 NPC 的原点每帧都在动。
-      const anchorBase = npcAnchor(rec, spec.anchorDy);
-      const it = interact.register({
-        id,
-        points: rec.pts,
-        anchor: anchorBase,
-        angle: spec.angle,
-        label: '',   // U23：NPC 不要可交互提示大字（用户明确说多余）
-        silent: true, // ③ 不发 act2-focus，避免外壳把 id 当调试标签画出来（npc_walk_01）
-        onActivate: () => {
-          if (spec.once && spent) return;
-          spent = true;
-          // X2：世界锚点台词（淡入上飘 + 鼠标离开停留 1s 再淡出）
-          // 锚点在触发这一刻才算：台词要跟着人，不能飘在出生点
-          const sayAt = npcAnchor(rec, spec.anchorDy - 0.10);
-          if (dialogueLabel) dialogueLabel.say(spec.lines, sayAt, performance.now(), spec.gapMs);
-        },
-      });
-      NPC_FOLLOW.push({ rec, item: it, dy: spec.anchorDy });
-    }
-  }
+  // 台词读取、注册条件、锚点跟随全在 scene/interactions.js 的 makeNpcTalk 里
+  // （含"不再要求 id 以 npc_ 开头"的来龙去脉）。这里只建实例 + 交给 loop 驱动。
+  talk = makeNpcTalk({ interact, layout });
+  await talk.load();
+  talk.registerAll();
+  // 调试句柄：__talk.label.say(['一句话'], __act2.layout.getRec('child_01').instance.origin.clone())
+  // 手动试台词 / 查 talk.followers 有几个锚点在跟人走。
+  window.__talk = talk;
 
   window.__interact = interact;                                 // 外壳/光球读写入口
   if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);   // 出图调试
@@ -1178,39 +1049,18 @@ async function boot() {
       },
     });
     charge.bind({ power: pwrRec, phone: phnRec, sparkle });
-    interact.register({
-      id: 'powerbank',
-      points: pwrRec.pts,
-      anchor: charge.centers().power,
-      angle: 10,
-      label: '充 电',
-      onActivate: () => {
-        if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
-      },
-    });
+
     if (QS.has('chargeAuto')) {
       setTimeout(() => {
         if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
       }, 300);
     }
   }
-  // 手机：拿起 → 相机页。和充电是两件事，但现在**也一起停用**（CONFIG.charge.pickup=false）：
-  // 用户正在用 ?tune=place 摆这两件的位置，准星一靠近就弹「拿 起 手 机」+ 白 outline，挡着对落点。
-  // 恢复：CONFIG.charge.pickup 改回 true。
-  if (phnRec && CONFIG.charge && CONFIG.charge.pickup) {
-    interact.register({
-      id: 'phone',
-      points: phnRec.pts,
-      anchor: charge ? charge.centers().phone : V3(phnRec.pr.at).addScaledVector(UP, 0.012),
-      angle: 10,
-      label: '拿 起 手 机',
-      enabled: !chargeOn,
-      onActivate: () => {
-        window.dispatchEvent(new CustomEvent('act2-phone-pickup', { detail: { id: 'phone' } }));
-        if (camera) camera.enter(performance.now());
-      },
-    });
-  }
+  // C 的两个交互（充电宝 / 手机）也归交互模块统一注册 —— 见 scene/interactions.js。
+  // 手机那个 register 在充电块**外面**（两者开关独立），所以调用点放在这里。
+  registerChargeInteractions({
+    interact, charge, getCamera: () => camera, QS, pwrRec, phnRec, chargeOn,
+  });
 
   // 第三批：相机页转场（手机在 C 的 props 里；取景 RT/屏幕 quad 在 CameraMode 内）
   if (phnRec) {
@@ -1271,17 +1121,7 @@ async function boot() {
 
   // ?dlgTest=npc_stand_01 —— 调试：给该 NPC 播三条示例台词（验证多行机制）。
   // 只往 DOM 里塞 .dlgline，不读不改 npc_dialogue.json，所以不会污染内容。
-  if (QS.has('dlgTest') && dialogueLabel) {
-    const cid = QS.get('dlgTest') || 'npc_stand_01';
-    const rec = layout.getRec(cid);
-    if (rec) {
-      setTimeout(() => {
-        dialogueLabel.say(['测试台词一', '测试台词二', '测试台词三'],
-          V3(rec.pr.at).addScaledVector(UP, 1.15), performance.now(), 0);
-        console.log('[dlgTest] said 3 lines for', cid);
-      }, 800);
-    }
-  }
+  if (QS.has('dlgTest')) runDialogueTest({ talk, layout, QS });
 
   if (QS.has('gaze')) {
     setTimeout(() => {
@@ -1701,7 +1541,7 @@ function loop(now) {
     window.__pbrPhone.quaternion.setFromRotationMatrix(m4);
     window.__pbrPhone.visible = true;
   }
-  if (dialogueLabel) dialogueLabel.update(performance.now(), view);
+  if (talk) talk.update(performance.now(), view);
 
   // 入场状态机：黑场 / 模糊 / 色散（真实后处理，不是 CSS 蒙版）
   const introOn = !!(intro && intro.active);
@@ -1728,7 +1568,7 @@ function loop(now) {
       const ih = interact.get('phone'); if (ih) ih.anchor.copy(c.phone);
     }
     // 会动的 NPC：锚点跟着 rig 实例的原点走（和上面 charge 同步左右声道锚点是同一个道理）
-    for (const nf of NPC_FOLLOW) nf.item.anchor.copy(npcAnchor(nf.rec, nf.dy, _npcAnchor));
+    if (talk) talk.updateAnchors();
     interact.update(view, { w: innerWidth, h: innerHeight });
     const f = (state.busy || state.ending) ? null : interact.focus;
     if (!HIDE_PROMPT) {
