@@ -377,7 +377,10 @@ export const CONFIG = {
   // C 的"充电"交互：**当前停用** —— 用户还没让做这出交互。
   // 停用时手机 / 充电宝就是桌面上两件普通静物（都走运行时受光 + AO），位置用 ?tune=place 调。
   // 恢复只需把它改回 true：时间线（scene/charge.js）、粒子高光、充电交互原样都在 main.js 里。
-  charge: { enabled: false },
+  //   enabled = 充电时间线（点充电宝 → 手机接上 → 右移 → 充满）
+  //   pickup  = 「拿起手机 → 相机页」那条。调位置时也要一起关：准星一靠近就弹
+  //             「拿 起 手 机」还带白 outline，挡着对落点。
+  charge: { enabled: false, pickup: false },
   // 吃完之后的"凝视"阶段
   gaze: {    steamAngle: 7,        // 准星离灶口 7° 内出「E 凝视」（4.5 m 处约 55 cm）
     steamIdle: 0.55,      // 吃完后蒸汽的常驻强度（不是满的，满的留给结尾）

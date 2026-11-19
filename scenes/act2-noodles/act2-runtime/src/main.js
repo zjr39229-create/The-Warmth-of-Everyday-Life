@@ -1191,8 +1191,10 @@ async function boot() {
       }, 300);
     }
   }
-  // 手机：拿起 → 相机页。和充电是两件事，充电停着的时候它照样能点（手机一直摆在桌上）。
-  if (phnRec) {
+  // 手机：拿起 → 相机页。和充电是两件事，但现在**也一起停用**（CONFIG.charge.pickup=false）：
+  // 用户正在用 ?tune=place 摆这两件的位置，准星一靠近就弹「拿 起 手 机」+ 白 outline，挡着对落点。
+  // 恢复：CONFIG.charge.pickup 改回 true。
+  if (phnRec && CONFIG.charge && CONFIG.charge.pickup) {
     interact.register({
       id: 'phone',
       points: phnRec.pts,
