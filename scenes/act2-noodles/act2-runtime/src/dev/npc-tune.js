@@ -88,6 +88,23 @@ export const NPC_SCHEMA = {
           hint: '让粒子不要完全贴着体表，散开一点点' },
       ],
     },
+    {
+      name: '暗面提亮（观众坐在暗处看人）',
+      items: [
+        { type: 'note',
+          text: '夜景里背光面只剩 rig 的环境光（约为正面的 1/8），烘进 bin 的颜色几乎是黑的。\n'
+              + '这里在最终线性色上做一次**只在暗部生效的乘法**：乘法保色相，\n'
+              + '加法会把不同颜色的衣服洗成同一个灰。0 = 完全关（回到原色）。' },
+        { path: 'npc.ambLift.lift', label: '暗部提亮', min: 0, max: 4, step: 0.05, fmt: 2,
+          hint: '暗面最多乘多少。2.2 ≈ 暗面亮 3.2 倍。亮面（被招牌照到的半边）完全不动' },
+        { path: 'npc.ambLift.lo', label: '起效亮度', min: 0, max: 0.3, step: 0.005, fmt: 3,
+          hint: '线性亮度低于它 = 吃满提亮。夜景的暗面大约在 0.02–0.08 之间' },
+        { path: 'npc.ambLift.hi', label: '失效亮度', min: 0.02, max: 0.6, step: 0.005, fmt: 3,
+          hint: '高于它 = 完全不提亮。调到比起效亮度还低会自动夹住' },
+        { path: 'npc.ambLift.curve', label: '过渡曲率', min: 0.5, max: 4, step: 0.05, fmt: 2,
+          hint: '1 = 线性过渡；2 以上只压最暗的那一小块，中间调几乎不动（更保曝光）' },
+      ],
+    },
   ],
 };
 

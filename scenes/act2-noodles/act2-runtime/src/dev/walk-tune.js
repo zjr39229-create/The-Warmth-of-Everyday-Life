@@ -18,7 +18,6 @@ export const WALK_SCHEMA = {
           hint: '真人闲逛 0.9–1.2。步频 = 速度 / 步幅' },
         { path: 'params.duty', label: '支撑期占比', min: 0.5, max: 0.75, step: 0.01, fmt: 2,
           hint: '0.5 = 没有双脚支撑（竞走/跑），0.62 是最像普通人走路的' },
-        { path: 'params.stepH', label: '抬脚高度', min: 0.01, max: 0.12, step: 0.005, fmt: 3, unit: 'm' },
       ],
     },
     {
@@ -42,6 +41,29 @@ export const WALK_SCHEMA = {
       ],
     },
     {
+      name: '落地 / 离地（"跺脚"就在这两项）',
+      items: [
+        { type: 'note',
+          text: '摆动脚的竖直轨迹原本是 sin(πu)：触地那一刻还有 0.47 m/s 的向下速度，\n'
+              + '下一帧变 0 —— 那不是落地，是砸地。1.0 = sin²，两端速度都是 0（"放下脚"）。' },
+        { path: 'params.landSoft', label: '落地软化', min: 0, max: 1, step: 0.05, fmt: 2,
+          hint: '1 = 触地竖直速度 ≈ 0；0 = 旧版（会砸）。0.7~0.9 保留一点"踩下去"的重量感' },
+        { path: 'params.toeTrail', label: '离地/触地拖尾', min: 0, max: 1.5, step: 0.05, fmt: 2,
+          hint: '1 = 脚在离地和触地那一刻相对地面速度为 0（不"滑进去再粘住"）。0 = 旧版会滑一下' },
+        { path: 'params.swingDorsi', label: '摆动期脚尖上抬', min: 0, max: 25, step: 0.5, fmt: 1, unit: '°',
+          hint: '净空 + 落地前的"预备"。太大会变成踮脚走' },
+        { path: 'params.stepH', label: '抬脚高度', min: 0.01, max: 0.12, step: 0.005, fmt: 3, unit: 'm' },
+        { path: 'params.hipBlend', label: '骨盆平滑刚度', min: 80, max: 1200, step: 10, fmt: 0,
+          hint: '越大越贴合"腿够得着的上限"（谷底越尖）；小了会提前下沉。默认 350' },
+        { path: 'params.hipSmooth', label: '骨盆曲线低通', min: 0, max: 8, step: 0.25, fmt: 2,
+          hint: '整圈曲线被平滑的宽度（1/64 圈一个单位）。越大越丝滑，但触地那一段会沉得更深' },
+        { path: 'params.settle', label: '落地缓冲深度', min: 0, max: 0.02, step: 0.001, fmt: 3, unit: 'm',
+          hint: '真人触地**之后**才沉到最低（动画的 down 姿态）。靠近伸直时 5mm ≈ 膝弯 9°，别给大' },
+        { path: 'params.settleLag', label: '缓冲延迟', min: 0, max: 0.3, step: 0.01, fmt: 2,
+          hint: '峰值相对触地的相位延迟，真人 0.08~0.15' },
+      ],
+    },
+    {
       name: '上半身',
       items: [
         { path: 'params.pelvisSway', label: '骨盆左右摆', min: 0, max: 0.04, step: 0.002, fmt: 3, unit: 'm' },
@@ -59,7 +81,12 @@ export const WALK_SCHEMA = {
       items: [
         { type: 'note',
           text: '左手插兜（pocket），那只手臂完全不摆；右手撑伞，摆幅要小，\n手腕再用 steadyK 反向补一点，伞面才不会被甩得乱晃。' },
-        { path: 'params.armSwing', label: '摆臂幅度', min: 0, max: 20, step: 0.5, fmt: 1, unit: '°' },
+        { path: 'params.armSwing', label: '摆臂幅度', min: 0, max: 20, step: 0.5, fmt: 1, unit: '°',
+          hint: '真人闲逛 12–18°。太小会显得"端着"，就是旧版那个僵硬感' },
+        { path: 'params.elbowSwing', label: '自由手·肘随摆', min: 0, max: 30, step: 0.5, fmt: 1, unit: '°',
+          hint: '前摆时肘弯得多一点（真人的肘不是一根棍）。持物手不吃这个' },
+        { path: 'params.steadySwing', label: '持物手·摆幅系数', min: 0, max: 1, step: 0.05, fmt: 2,
+          hint: '撑伞那只手的摆幅 = 摆臂幅度 × 这个值。0.3 = 只轻轻跟着晃' },
         { path: 'params.armOut', label: '手臂外张', min: 0, max: 8, step: 0.25, fmt: 2, unit: '°' },
         { path: 'params.elbow', label: '肘部常弯', min: 0, max: 25, step: 0.5, fmt: 1, unit: '°' },
         { path: 'params.steadyK', label: '持物手补偿', min: 0, max: 1, step: 0.05, fmt: 2,
