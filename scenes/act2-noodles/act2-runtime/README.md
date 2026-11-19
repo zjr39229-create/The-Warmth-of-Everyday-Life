@@ -214,6 +214,15 @@ A1 拍板（2026-11-12）：**默认白桌**（`props.json` 的 T01 → `T01_tab
 
 ## C 充电宝 / 手机时间线
 
+> ⚠ **2026-11-19：这出交互暂时停用**（`CONFIG.charge.enabled = false`）。
+> 手机和充电宝现在就是桌面上两件**普通静态静物**，都走运行时受光 + AO：
+> - `data/C_powerbank_v2_ao.bin`（20,345 点 / 精修充电宝，见上一节）、
+> - `data/C_k100_phone_lit_ao.bin`（26,158 点 / 由 `make_props_c.py --out-phone-lit` 生成）。
+>
+> 停用后：手机**常显**（`props.json` 的 `PHN.visible` 改成 true）、没有充电时间线、没有粒子高光、
+> 充电宝不再是交互物；「拿起手机 → 相机页」保留，一开局就能点。
+> 恢复只需把 `CONFIG.charge.enabled` 改回 true，下面这套东西原样都在。
+
 - 资产：`tools/make_props_c.py` 生成两件**本地坐标**道具（x 宽 / y 进深 / z 桌面法向，原点=底面中心）：
   - `data/C_powerbank.bin`：占位充电宝，140×68×16 mm **中灰塑料**圆角方块 + USB-A/USB-C 银框口 + 顶面 LED 电量窗 + 电源键，16.5k 点；
   - `data/C_k100_phone.bin`：k100.glb 离线采样（**只读 act1**），**162.91 mm（1:1）**，48.2k 点；albedo 按第一幕

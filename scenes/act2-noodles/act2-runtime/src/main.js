@@ -1148,9 +1148,14 @@ async function boot() {
 
   // ---------------------------------------------------------------- C：充电宝 / 手机时间线
   // 独立状态机（不进 director）：点击 → 手机接上 → 右移 → 等真实 2 分钟 → 白色粒子高光。
+  // ---------------------------------------------------------------- C：充电宝 / 手机时间线
+  // ⚠ **当前停用**（CONFIG.charge.enabled = false）：用户还没让做"充电"这出交互。
+  //   停用时：手机和充电宝就是桌面上两件普通静物（都走运行时受光 + AO，位置用 ?tune=place 调）。
+  //   要恢复：把 CONFIG.charge.enabled 改回 true —— 下面的时间线、粒子高光、两个交互原样还在。
   const pwrRec = layout.getRec('PWR');
   const phnRec = layout.getRec('PHN');
-  if (pwrRec && phnRec) {
+  const chargeOn = !!(CONFIG.charge && CONFIG.charge.enabled);
+  if (pwrRec && phnRec && chargeOn) {
     const { r } = basisFromYaw(pwrRec.pr.yaw, UP);
     const slideDir = r.clone().multiplyScalar(-1);              // 屏幕右 ≈ 桌面 -r
     const chargeSec = QS.has('chargeSec') ? Math.max(0, +QS.get('chargeSec')) : 120;
@@ -1180,23 +1185,26 @@ async function boot() {
         if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
       },
     });
-    interact.register({
-      id: 'phone',
-      points: phnRec.pts,
-      anchor: charge.centers().phone,
-      angle: 10,
-      label: '拿 起 手 机',
-      enabled: false,
-      onActivate: () => {
-        window.dispatchEvent(new CustomEvent('act2-phone-pickup', { detail: { id: 'phone' } }));
-        if (camera) camera.enter(performance.now());
-      },
-    });
     if (QS.has('chargeAuto')) {
       setTimeout(() => {
         if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
       }, 300);
     }
+  }
+  // 手机：拿起 → 相机页。和充电是两件事，充电停着的时候它照样能点（手机一直摆在桌上）。
+  if (phnRec) {
+    interact.register({
+      id: 'phone',
+      points: phnRec.pts,
+      anchor: charge ? charge.centers().phone : V3(phnRec.pr.at).addScaledVector(UP, 0.012),
+      angle: 10,
+      label: '拿 起 手 机',
+      enabled: !chargeOn,
+      onActivate: () => {
+        window.dispatchEvent(new CustomEvent('act2-phone-pickup', { detail: { id: 'phone' } }));
+        if (camera) camera.enter(performance.now());
+      },
+    });
   }
 
   // 第三批：相机页转场（手机在 C 的 props 里；取景 RT/屏幕 quad 在 CameraMode 内）

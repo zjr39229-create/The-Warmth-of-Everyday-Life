@@ -442,7 +442,36 @@ def gen_phone(glb, spacing=0.0009, length=0.16291, origin=(3.2401, 0.7293, -0.47
     col, sil = env_bake(Ps, Ns, Cs_srgb, origin, yaw, tone=0.70, sil_bright=0.0)
     col = np.clip(col, 0, 1)
     print("phone points", len(Ps), "bbox", np.round(Ps.min(0), 4), np.round(Ps.max(0), 4))
-    return Ps, col, spacing, sil
+    # 额外把**反照率**和**法线**也带出去：运行时受光版（--phone-lit）要的是这两样，
+    # 而不是上面那份已经烘进光照的 col。col 仍然返回，保持旧路径逐字节不变。
+    return Ps, col, spacing, sil, Cs_srgb, Ns
+
+
+def write_bin_lit(path, P, C_albedo, size, N):
+    """20 字节/点的运行时受光 bin：xyz + 反照率 + size + 八面体法线 + (rough/metal 哨兵)。
+
+    编码与 tools/bake_local_lit.py 的 --lit 分支**逐字节同构**：
+    法线走同一个 oct 映射（着色器里 octDecode 解回来），pad 两字节写 1
+    （= "没设"的哨兵，运行时退回材质默认值），这样 bake_ao.py 才能按同一套约定覆盖它。
+    """
+    n = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+    p = n / np.maximum(np.abs(n).sum(1, keepdims=True), 1e-9)
+    neg = p[:, 2] < 0
+    ox = (1.0 - np.abs(p[:, 1])) * np.where(p[:, 0] >= 0, 1.0, -1.0)
+    oy = (1.0 - np.abs(p[:, 0])) * np.where(p[:, 1] >= 0, 1.0, -1.0)
+    ex = np.where(neg, ox, p[:, 0])
+    ey = np.where(neg, oy, p[:, 1])
+    enc = np.clip(np.rint((np.stack([ex, ey], 1) * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
+    t = (np.log(size) - bp.LN_LO) / (bp.LN_HI - bp.LN_LO)
+    rec = np.empty(len(P), dtype=np.dtype([
+        ("xyz", "<f4", 3), ("rgb", "u1", 3), ("s", "u1"), ("nrm", "u1", 2), ("pad", "u1", 2)]))
+    rec["xyz"] = P.astype(np.float32)
+    rec["rgb"] = np.clip(np.rint(np.clip(C_albedo, 0, 1) * 255.0), 0, 255).astype(np.uint8)
+    rec["s"] = np.clip(np.rint(t * 254) + 1, 1, 255).astype(np.uint8)
+    rec["nrm"] = enc
+    rec["pad"] = 1
+    open(path, "wb").write(rec.tobytes())
+    print("wrote", path, len(P), f"({rec.dtype.itemsize} B/pt)")
 
 
 def main():
@@ -450,6 +479,11 @@ def main():
     ap.add_argument("--phone-glb", default="../act1-phone/act1-scene/assets/k100.glb")
     ap.add_argument("--out-powerbank", default="data/C_powerbank.bin")
     ap.add_argument("--out-phone", default="data/C_k100_phone.bin")
+    ap.add_argument("--out-phone-lit", default=None,
+                    help="运行时受光版（20 B/点：反照率 + 八面体法线）。给了才生成，旧路径不受影响")
+    ap.add_argument("--phone-lit-albedo-mul", type=float, default=0.62,
+                    help="受光版反照率倍率。白色机身物理反照率 ~0.89，夜市灯光下会过曝成一块白砖；"
+                         "0.62 与充电宝一致（实测 p50 0.89 → 0.55）")
     ap.add_argument("--report", default="data/C_props.json")
     ap.add_argument("--pb-spacing", type=float, default=0.0012)
     ap.add_argument("--phone-spacing", type=float, default=0.0008)
@@ -461,10 +495,19 @@ def main():
     rep["powerbank"] = {"points": int(len(P)), "spacing_m": s, "bbox": np.round(P.min(0), 4).tolist() + np.round(P.max(0), 4).tolist()}
     print("wrote", a.out_powerbank, len(P))
 
-    P, C, s, sil = gen_phone(a.phone_glb, a.phone_spacing)
+    P, C, s, sil = gen_phone(a.phone_glb, a.phone_spacing)[:4]
     bp.write_bin(a.out_phone, P, C, s * (1.0 + 0.45 * sil))
     rep["phone"] = {"points": int(len(P)), "spacing_m": s, "bbox": np.round(P.min(0), 4).tolist() + np.round(P.max(0), 4).tolist()}
     print("wrote", a.out_phone, len(P))
+
+    # ---- 运行时受光版（桌面静物走 lit 轨）：反照率 + 八面体法线，20 B/点
+    if a.out_phone_lit:
+        Pl, Cl, sl, sill, A, N = gen_phone(a.phone_glb, a.phone_spacing)
+        A = np.clip(A * a.phone_lit_albedo_mul, 0, 1)
+        write_bin_lit(a.out_phone_lit, Pl, A, sl * (1.0 + 0.45 * sill), N)
+        rep["phone_lit"] = {"points": int(len(Pl)), "spacing_m": sl,
+                            "albedo_p50": float(np.median(A.mean(1)))}
+        print("phone lit: 反照率 p50 =", round(float(np.median(A.mean(1))), 3))
     json.dump(rep, open(a.report, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     print("→", a.report)
 

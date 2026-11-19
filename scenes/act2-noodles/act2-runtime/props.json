@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "assetVersion": "2026-11-17a",
   "_comment": "assetVersion 是缓存键的第二段（version = props 内容哈希 + assetVersion）。重烘了同名 bin（路径没变、内容变了）以后必须改它，否则 Cache API 会一直发旧文件。改这里等于「强制所有客户端重新下载」。",
-  "assetVersion": "2026-11-19-powerbank-v2",
+  "assetVersion": "2026-11-19-phone-lit",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
@@ -60,16 +60,18 @@
     },
     {
       "id": "PHN",
-      "bin": "./data/C_k100_phone.bin",
+      "bin": "./data/C_k100_phone_lit_ao.bin",
+      "lit": "runtime",
+      "ao": 1,
       "space": "local",
       "at": [
-        3.2401,
-        0.7254,
-        -0.4725
+        3.3505,
+        0.7544,
+        -0.5378
       ],
       "yaw": 134.5,
       "dotPx": 9,
-      "visible": false,
+      "visible": true,
       "note": "C 回合手机：k100.glb 离线采样（只读 act1），162.91 mm（1:1，与第一幕 GLB 一致）；屏幕朝下，点充电宝后接上并随充电宝右移",
       "dotRatio": 1.35,
       "role": "flat"

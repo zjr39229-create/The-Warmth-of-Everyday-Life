@@ -4,6 +4,8 @@
  "sizes": {
   "data/B01_bowl.bin": 128112,
   "data/C_k100_phone.bin": 771104,
+  "data/C_k100_phone_lit.bin": 523160,
+  "data/C_k100_phone_lit_ao.bin": 523160,
   "data/C_powerbank.bin": 264336,
   "data/C_powerbank_v2.bin": 406900,
   "data/C_powerbank_v2_ao.bin": 406900,
@@ -164,6 +166,8 @@
   "data/prop_vehicle.bin": 171008,
   "data/rig/child_01_lit.bin": 221700,
   "data/rig/child_01_lit.skin.bin": 88680,
+  "data/rig/npc_auntie_lit.bin": 706040,
+  "data/rig/npc_auntie_lit.skin.bin": 282416,
   "data/rig/npc_boss.bin": 49600,
   "data/rig/npc_boss.skin.bin": 24800,
   "data/rig/npc_boss_lit.bin": 62000,
