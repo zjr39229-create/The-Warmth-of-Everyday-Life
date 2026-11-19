@@ -99,6 +99,7 @@ src/
 ├─ gfx/reflection.js  地面湿反射：运行时 envmap 查表（跟着吃面提亮走）
 ├─ scene/layout.js    props.json → 场景对象；按 clarity 控制可见性
 ├─ scene/proxy-shadow.js 每帧算投射体：NPC 胶囊 / 静物 OBB / 接触暗斑
+├─ scene/placement.js 摆位工具：凳子 / 任意静物摆位 + 准星拾取（依赖注入，不认剧情）
 ├─ scene/vehicle.js   后街车辆（大运 / 校车）：路径、淡入淡出、车底影
 ├─ scene/noodles.js   BinNoodles：四态加载与交叉过渡
 ├─ scene/dialogue.js  NPC 台词（世界锚点，见"技术债"）
@@ -562,6 +563,29 @@ python tools/bake_rig.py --id child_01 --glb <交付>.glb \
 - 加一块新面板 = `dev/` 里加一个 schema，再在 `mount-tuners.js` 里加一段，**不碰启动流程**；
 - 所有回调直接读写**同一个 CONFIG 对象**（不复制、不序列化），所以"拖一下下一帧就变"逐字保留；
 - 面板标题、`window.__*Tuner` 调试句柄、URL 参数名全部沿用 —— 出图与验收脚本不用改。
+
+### 摆位工具（`scene/placement.js`）
+
+「凳子在哪 / 任意静物摆哪 / 准星打到了什么」这三件事共用一套数学，但和剧情毫无关系，
+所以拆成了独立模块。`main.js` 这边只剩一次构造：
+
+```js
+const place = makePlacementTools({
+  layout, view, canvas,
+  getLook: () => look,          // getter：look 是 const，且在更靠后的行才初始化（TDZ）
+  axes: () => ({ u: _shiftDirW, v: _shiftFwdW }),   // 桌面两条轴，boot 里才算出来
+});
+```
+
+两个必须知道的约定：
+
+1. **全仓库只有一套"桌面轴"定义**（`applyShift` 那段按桌子朝向算出的桌宽/桌深）。
+   摆位器不自己定义 —— 世界 X/Z 投到地面那条轴和桌宽差 45°，拖"左右"会斜着走（踩过）。
+2. `makePlacement` 的基准是物件的 **`uOrigin`**，不是 `pr.at`：世界坐标烘死的物件（桌、路）
+   `at` 是 `[0,0,0]`，只有 `uOrigin` 才是"这件东西现在在哪"。改完 uOrigin 必须同步 `pr.at`，
+   否则 PBR 手机 / 交互锚点 / 充电时间线会和外面对不上。
+
+`?tune=seat`（凳子）、`?tune=pink` / `?tune=place`（任意静物）、`?pick=1`（准星拾取）都走这里。
 
 ### 调参台的「暂时保存」
 每一块调参台（`?tune=1` / `?tune=npc` / `?tune=shadow` / `?mood=1`）底部都有四个按钮：
