@@ -1344,6 +1344,9 @@ async function boot() {
     pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
     applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick: () => place.lastPick,
     pinkPos, pinkInfo, applyPink, aimAtPink,
+    // 摆位台每次改完都要把交互锚点重新对一次：锚点是 register 时 clone 的一份，
+    // 只动 uOrigin/pr.at 的话，「料碟/纸巾」的 prompt 会停在老位置（点不到）。
+    refreshAnchors,
     editList: () => place.edit.list(), editPick: () => place.edit.pick(),
     childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
     vehPathFromConfig,

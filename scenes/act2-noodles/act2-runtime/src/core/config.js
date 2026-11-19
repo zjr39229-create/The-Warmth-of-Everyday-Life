@@ -380,7 +380,8 @@ export const CONFIG = {
   //   enabled = 充电时间线（点充电宝 → 手机接上 → 右移 → 充满）
   //   pickup  = 「拿起手机 → 相机页」那条。调位置时也要一起关：准星一靠近就弹
   //             「拿 起 手 机」还带白 outline，挡着对落点。
-  charge: { enabled: false, pickup: false },
+  // 2026-11-19 摆位定稿后：pickup 已经恢复（手机点得动了），充电仍然停用。
+  charge: { enabled: false, pickup: true },
   // 吃完之后的"凝视"阶段
   gaze: {    steamAngle: 7,        // 准星离灶口 7° 内出「E 凝视」（4.5 m 处约 55 cm）
     steamIdle: 0.55,      // 吃完后蒸汽的常驻强度（不是满的，满的留给结尾）

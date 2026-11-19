@@ -21,6 +21,7 @@ export async function mountTuners(ctx) {
     pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
     applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick,
     pinkPos, pinkInfo, applyPink, aimAtPink, editList, editPick,
+    refreshAnchors,
     childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
     vehPathFromConfig,
     npcPlace,
@@ -95,19 +96,24 @@ export async function mountTuners(ctx) {
     window.__pinkTuner = openTuner(CONFIG, P.makePlaceSchema(editList), {
       title: 'PLACE 物件摆位',
       status: P.makePlaceStatus(pinkInfo),
-      onChange: () => { applyPink(); },
+      onChange: () => {
+        applyPink();
+        // 锚点是 register 时 clone 的一份，拖滑条不会自己跟 —— 不刷这一下，
+        // 料碟/纸巾/手机的 prompt 会停在老位置（看着像"交互按键丢了"）。
+        if (refreshAnchors) refreshAnchors();
+      },
       // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
       decorate: (out) => {
         if (out.pink) out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
       },
       footerButtons: [
         { label: '对准选中', fn: () => aimAtPink() },
-        { label: '拾取准星 P', fn: () => { if (editPick()) applyPink(); } },
-        { label: '归零 u/v', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; applyPink(); } },
+        { label: '拾取准星 P', fn: () => { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } } },
+        { label: '归零 u/v/z', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; CONFIG.pink.z = 0; applyPink(); if (refreshAnchors) refreshAnchors(); } },
       ],
     });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'p' || e.key === 'P') { if (editPick()) applyPink(); }
+      if (e.key === 'p' || e.key === 'P') { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } }
     });
   }
   // ?tune=npcplace（别名 ?tune=auntie）：**蒙皮 NPC 的摆位台** + 站姿动作参数。
