@@ -61,6 +61,7 @@ export class ReplyBar {
 
   show() {
     this.active = true;
+    this.el.setAttribute('aria-hidden', 'false');
     this.el.classList.add('on');
     this.el.classList.remove('done');
     this.input.disabled = false;
@@ -74,6 +75,7 @@ export class ReplyBar {
 
   hide() {
     this.active = false;
+    this.el.setAttribute('aria-hidden', 'true');
     this.el.classList.remove('on');
     this.el.classList.add('done');
     try { this.input.blur(); } catch (e) { /* ignore */ }

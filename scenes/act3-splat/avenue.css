@@ -1,0 +1,43 @@
+body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-index:19;pointer-events:auto}
+#screen:not(.chat-on) .photo-main{display:block!important;object-fit:contain;background:#141415}
+#screen:not(.chat-on) :is(.screen-head,.screen-chat){visibility:hidden}
+#screen.chat-on .screen-chat{justify-content:flex-start;gap:8px;padding:16px 4px}
+#screen .chat-bubble:not(.on){display:none}
+#screen .chat-bubble.on{animation:arrive .32s ease-out;font-size:13px}
+@keyframes arrive{from{opacity:0;transform:translateY(5px)}}
+#screen .notice{position:absolute;inset:28px 9px auto;z-index:12;text-align:left;padding:10px 12px;border-radius:14px;border:1px solid #ffffffab;background:#faf9f3ed;color:#282826;backdrop-filter:blur(10px);pointer-events:auto;cursor:pointer;font:13px/1.45 system-ui}
+.notice small,.notice strong{display:block}.notice small{color:#696965;font-size:10px;letter-spacing:.1em}
+#replybar{left:50%;top:auto;bottom:max(12px,3vh);transform:translateX(-50%);visibility:hidden;text-align:center}
+#replybar.on{visibility:visible}
+@media(min-aspect-ratio:4/3){#replybar{left:calc(50% + min(28vw,37vh));bottom:7vh}#replybar::before{content:"REPLY　／　03";display:block;color:white;font-size:9px;letter-spacing:.2em;margin-bottom:6px}}
+@media(max-aspect-ratio:4/3){#replybar{bottom:1vh}.reply-hint{display:none}}
+#reply{border:1px solid white;border-radius:50px;background:#382f273b;box-shadow:none;color:white;backdrop-filter:blur(9px)}
+#reply::placeholder,.reply-hint{color:white;text-shadow:none}
+#coda{position:absolute;inset:0;color:#fff;pointer-events:none}
+#strings{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
+#strings path{fill:none;stroke:white;stroke-width:1;filter:drop-shadow(0 0 2px white)}
+#inscription{position:absolute;transform-origin:0 0;width:480px;height:160px;box-sizing:border-box;padding:5px 18px;color:white;opacity:var(--ink);font:600 11px/1.4 system-ui;letter-spacing:.18em}
+#inscription svg{width:100%;height:109px;display:block;overflow:visible}
+#inscription path{fill:none;stroke:white;stroke-linejoin:round;stroke-linecap:square;stroke-dasharray:1 1}
+#inscription footer{font-size:9px;border-top:1px solid #fff9;padding-top:6px;letter-spacing:.22em}
+.prism{position:absolute;z-index:-1;left:4%;bottom:8%;width:29%;height:35%;background:#ffffff12;border:1px solid #ffffff76;backdrop-filter:blur(4px)}
+.prism::before,.prism::after{content:"";position:absolute;background:#ffffff2c;border:1px solid #ffffff50}
+.prism::before{left:0;right:-1px;top:-9px;height:7px;transform:skewX(-42deg);transform-origin:left bottom}
+.prism::after{left:100%;top:0;width:7px;height:100%;transform:skewY(-48deg);transform-origin:left top}
+.folio,.colophon{position:absolute;right:5.3vw;text-align:right;font:550 clamp(10px,1.15vw,16px)/1.85 system-ui;letter-spacing:.19em}
+.folio{top:7vh;font-size:11px;opacity:var(--ink)}.folio i{display:inline-block;width:27px;border-top:1px solid;vertical-align:middle}
+.colophon{bottom:7vh;display:grid;justify-items:end;gap:.3em}.colophon>*{opacity:0}
+.colophon button{font:inherit;color:white;border-radius:24px;padding:.12em 1.25em;border:1px solid #fffc;background:#ffffff19;backdrop-filter:blur(5px);margin-top:.4em}
+#echo{position:absolute;top:0;left:0;z-index:3;pointer-events:none}
+#echo::before,#echo::after{content:"";position:absolute;transform:translate(-50%,-50%)}
+#echo::before{width:clamp(150px,22vw,285px);height:clamp(56px,8vw,95px);background:radial-gradient(ellipse at center,#fff 2%,#fffff9 9%,#fff9ebdf 18%,#fff2d085 30%,#fff4d732 48%,transparent 72%);filter:blur(1.6px);mix-blend-mode:screen}
+#echo::after{width:clamp(270px,36vw,600px);height:12px;background:radial-gradient(ellipse 50% 13%,white 1%,#fffbeae8 30%,#fff7d259 66%,transparent),radial-gradient(ellipse 40% 45%,#fff 1%,#fff6d899 18%,transparent 78%);filter:drop-shadow(0 0 2px #fff6e6)}
+:root{--song:"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;--roman:"Baskerville","Baskerville Old Face","Georgia",serif;--handset:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif}
+#inscription svg text{font:600 92px var(--song);fill:#fffdf5}
+#inscription,.folio,.colophon,#tapHint,.reply-hint,.pick-inner,#replybar::before{font-family:var(--roman),var(--song);font-weight:normal}
+#inscription small,#inscription footer{letter-spacing:.15em}
+.colophon span:first-child{font:600 clamp(13px,1.5vw,21px)/1.6 var(--song);letter-spacing:.16em}
+#screen,#screen .notice,#reply{font-family:var(--handset)}
+#localPick:not([hidden]){display:inline-flex;align-items:center;position:relative;overflow:hidden;border:1px solid #c6af93;border-radius:2em;padding:.4em 1em;cursor:pointer}
+#pointFile{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.pick-inner{flex-wrap:wrap;justify-content:center;padding:20px;text-align:center}

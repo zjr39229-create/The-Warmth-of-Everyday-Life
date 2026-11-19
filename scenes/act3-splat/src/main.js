@@ -11,10 +11,11 @@ import { Sky } from './gfx/sky.js';
 import { Post } from './gfx/post.js';
 import { PhoneScreen } from './gfx/screen.js';
 import { Phone, SCREEN } from './scene/phone.js';
-import { LightShafts } from './scene/lightshafts.js';
+import { AvenueLight, SUN } from './scene/avenue-light.js';
+import { loadAvenue } from './scene/load-avenue.js';
 import { Bubbles } from './ui/bubbles.js';
 import { ReplyBar } from './ui/input.js';
-import { Title } from './ui/title.js';
+import { Title } from './ui/avenue.js';
 import { Hud } from './ui/hud.js';
 import { TEXT, makeAnchors, bezier } from './play/act3.js';
 
@@ -64,38 +65,13 @@ const ch = {
 
 const tweens = new Tweens();
 let gl, caps, triVAO, post, sky, shafts, sceneCloud, phone, phoneScreen, bubbles, replybar, titleUi, hud;
-let camera;
+let camera, pendingPhoto, pendingActivation = false;
 let running = false;
 let rafId = 0;
 let lastNow = 0;
 let simTime = 0;
 
 // ---------------------------------------------------------------- 载入
-function loadPoints(url) {
-  return fetch(url, { cache: 'force-cache' }).then(async (res) => {
-    if (!res.ok) throw new Error('points.bin HTTP ' + res.status);
-    const total = Number(res.headers.get('content-length')) || 0;
-    if (!res.body || !res.body.getReader) {
-      const buf = await res.arrayBuffer();
-      msg.sendProgress(1);
-      return buf;
-    }
-    const reader = res.body.getReader();
-    const chunks = [];
-    let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      got += value.length;
-      if (total) msg.sendProgress(Math.min(0.99, (got / total) * 0.99));
-    }
-    const out = new Uint8Array(got);
-    let o = 0;
-    for (const c of chunks) { out.set(c, o); o += c.length; }
-    return out.buffer;
-  });
-}
 
 function resize(force = false) {
   const cw = Math.max(2, document.documentElement.clientWidth || window.innerWidth || 1280);
@@ -163,10 +139,24 @@ function startShow() {
   tweens.clear();
   tweens.add(ch, 'bright', 1.0, 0.5, EASE.outCubic);
   emit(AUDIO.ENTER, {});
-  schedule(TIME.enter, showBubble1);
-  schedule(TIME.msg2, showBubble2);
-  schedule(TIME.input, showReply);
+  schedule(0.85, () => document.body.classList.remove('white-hold'));
+  schedule(0.85 + TIME.enter, () => {
+    state.phase = 'notice';
+    phoneScreen.notice.hidden = false;
+    phone.shake = 0.65;
+    emit(AUDIO.BUZZ, {});
+    if (state.auto) schedule(state.t + 0.45, openChat);
+  });
   if (!running) startLoop();
+}
+
+function openChat() {
+  if (state.phase !== 'notice') return;
+  phoneScreen.notice.hidden = true;
+  phoneScreen.el.classList.add('chat-on');
+  showBubble1();
+  schedule(state.t + TIME.msg2 - TIME.enter, showBubble2);
+  schedule(state.t + TIME.input - TIME.enter, showReply);
 }
 
 function showBubble1() {
@@ -189,7 +179,7 @@ function showReply() {
 }
 
 function doSend(text) {
-  if (state.sentText !== null) return;
+  if (state.phase !== 'typing' || state.sentText !== null || !text.trim()) return;
   state.sentText = text;
   state.phase = 'sent';
   replybar.hide();
@@ -248,14 +238,11 @@ function putPhoneDown() {
   schedule(state.t + 0.6, () => { if (phoneScreen) phoneScreen.chatHideAll(); else if (bubbles) bubbles.hideAll(); });
   schedule(state.t + TIME.orbDelay, spawnOrb);
   schedule(state.t + TIME.titleDelay, showTitle);
-  schedule(state.t + TIME.titleDelay + 2.2 * TIME.orbHideAt, hideOrb);
-  schedule(state.t + TIME.endDelay, endShow);
+  schedule(state.t + TIME.orbDelay + TIME.orbDur, hideOrb);
 }
 
 function spawnOrb() {
   state.orb = { t0: state.t, ...anchors };
-  const p0 = camera.project(anchors.orbFrom, state.css[0], state.css[1]);
-  if (!p0.behind) msg.sendOrbSpawn(p0.x, p0.y);
   emit(AUDIO.ORB, {});
 }
 
@@ -265,33 +252,28 @@ function updateOrb() {
   const e = EASE.inOutSine(u);
   const p = bezier(state.orb.orbFrom, state.orb.orbCtrl, state.orb.orbTo, e);
   const pr = camera.project(p, state.css[0], state.css[1]);
-  if (!pr.behind) msg.sendOrbProject(pr.x, pr.y);
+  const echo = $('echo');
+  echo.hidden = pr.behind || pr.x < -130 || pr.x > state.css[0] + 130;
+  if (!echo.hidden) {
+    echo.style.transform = 'translate(' + pr.x + 'px,' + pr.y + 'px) scale(' + clamp(3.6 / pr.z, 0.68, 1.45) + ')';
+    echo.style.opacity = String(0.86 + 0.1 * Math.sin(state.t * 18) + 0.04 * Math.sin(state.t * 31));
+  }
 }
 
 function hideOrb() {
   if (state.orbHidden) return;
   state.orbHidden = true;
   // 兜底：先飞出画面（老外壳没有 orb:hide 时也不会留在画面上），再请求淡出
-  msg.sendOrbFlyTo(state.css[0] * 1.35, state.css[1] * 0.30, 700, { arc: 0.08 });
-  setTimeout(() => msg.sendOrbHide(), 160);
+  $('echo').hidden = true;
 }
 
 function showTitle() {
   if (state.phase === 'title') return;
   state.phase = 'title';
   // 世界先整体压暗（0.5s，与标题同步）：走 post exposure，而不是只降手机屏亮度
-  tweens.add(ch, 'exposure', LOOK.exposure * 1.045 * 0.72, 0.5, EASE.outCubic);
-  titleUi.show();
+  titleUi.show(state.t);
 }
 
-function endShow() {
-  if (state.ended) return;
-  state.ended = true;
-  state.phase = 'end';
-  // 标题段结束：场景亮度慢速恢复（1.1s，比出现慢）
-  tweens.add(ch, 'exposure', LOOK.exposure * 1.045, 1.1, EASE.outCubic);
-  msg.sendEnd();
-}
 
 // ---------------------------------------------------------------- 主循环
 function step(dt) {
@@ -300,14 +282,10 @@ function step(dt) {
   state.t += d;
   tweens.update(d);
   // 粒子散开期间把对焦拉回近处：否则 DOF 会把散开的点糊成一块半透明卡片
-  if (phone && phone.dissolve > 0.02 && phone.dissolve < 0.98) {
-    ch.focus = Math.max(0.32, Math.min(ch.focus, 0.55));
-    ch.dofStrength = Math.min(ch.dofStrength, 0.0015);   // 关掉近景 DOF，否则机身深度突变会糊成一块矩形
-  }
   runEvents();
+  updateCamera(d);
   phone.update(d, state.t);
   updateOrb();
-  updateCamera(d);
   // 自动演出（截图 / --autoplay）：替玩家打字与点击
   if (state.auto) {
     if (state.phase === 'typing' && state.sentText === null && state.t > state.typingAt + 1.0) {
@@ -321,7 +299,7 @@ function step(dt) {
 
 function updateCamera(dt) {
   // 视差：只在标题之后
-  if (state.phase === 'title' || state.phase === 'end') {
+  if (state.started) {
     const tx = (mouse.x / Math.max(1, state.css[0]) - 0.5) * 2;
     const ty = (mouse.y / Math.max(1, state.css[1]) - 0.5) * 2;
     ch.parYaw = damp(ch.parYaw, clamp(tx, -1, 1) * CAM.parallaxYaw, 3.2, dt);
@@ -336,6 +314,8 @@ function updateCamera(dt) {
   const swayPitch = phoneish ? Math.sin(state.t * 0.61 + 1.2) * 0.14 : 0;
   setCamera();
   camera.eyeTransition(META.pos[1], CAM.eyeH, state.t);   // 0.6s 拾起→站起（?eyeh=0 自动跳过）
+  const breathing = state.phase === 'title' ? Math.sin(state.t * 0.45) * 0.009 : 0;
+  camera.pos = [entryPos[0] - ch.parYaw * 0.024 + breathing, camera.pos[1], entryPos[2]];
   camera.yaw += swayYaw;
   camera.pitch += swayPitch;
 }
@@ -359,7 +339,7 @@ function updateDOM() {
     }
   }
   if (bubbles) bubbles.update(W, H, state.t, ch.bubbleOp);   // 已不使用（消息在手机屏内）
-  if (replybar) replybar.update(W, H);
+  if (state.phase === 'title') titleUi.update(camera, W, H, state.t);
 }
 
 function renderFrame() {
@@ -374,10 +354,6 @@ function renderFrame() {
   // 光柱先算（半分辨率，独立 RT）
   let raysTex = null;
   const postOn = GFX.postOn;
-  const raysAllowed = postOn && LOOK.raysOn && (state.phase === 'raise' || state.phase === 'title' || state.phase === 'end');
-  if (raysAllowed) {
-    raysTex = shafts.render(camera, W, H, time, LOOK.rayAmount);
-  }
 
   post.beginScene([0, 0, 0, 1]);
   // 天空（不写深度；?flatbg=1 时跳过天空，留洋红底给抠图检查）
@@ -398,6 +374,7 @@ function renderFrame() {
   // 手机点云
   if (GFX.phoneOn && phone.dissolve < 1) phone.draw(pass);
 
+  if (postOn && LOOK.raysOn && shafts) raysTex = shafts.render(camera,W,H,post.rt.depthTex,LOOK.rayAmount);
   // 后期合成到画布
   unbind(gl);
   gl.viewport(0, 0, W, H);
@@ -493,15 +470,15 @@ async function boot() {
   triVAO = fullscreenTriVAO(gl);
   post = new Post(gl, triVAO, caps);
   sky = new Sky(gl, triVAO);
-  shafts = new LightShafts(gl, triVAO, caps);
+  sky.sunDir = SUN;
   sky.setPalette(LOOK.grade === 'day' ? 'day' : LOOK.grade === 'dusk' ? 'dusk' : LOOK.grade === 'paledusk' ? 'paledusk' : 'pale');
 
   camera = new Camera();
   const fwdH = horizontalFwd(META.yaw);
   entryPos = [
-    META.pos[0] + fwdH[0] * CAM.forward,
+    META.pos[0] + fwdH[0] * CAM.forward - fwdH[2] * CAM.sidewalk,
     META.pos[1] + CAM.eyeH,   // eyeH default 0; ?eyeh=1.328 for A/B only
-    META.pos[2] + fwdH[2] * CAM.forward,
+    META.pos[2] + fwdH[2] * CAM.forward + fwdH[0] * CAM.sidewalk,
   ];
   baseYaw = META.yaw + CAM.yawOffset;
   setCamera();
@@ -510,7 +487,11 @@ async function boot() {
   msg.onMessage(handleMessage);
   msg.installDebug();
 
-  const buf = await loadPoints('./points.bin');
+  const buf = await loadAvenue(msg.sendProgress);
+  $('pickText').textContent = '点云就绪 · 正在准备街景';
+  $('pickPct').textContent = '';
+  await new Promise(resolve => setTimeout(resolve, 0));
+  shafts = new AvenueLight(gl,triVAO,caps,buf);
   const dec = decodePoints(buf);
   sceneCloud = new PointCloud(gl, { buffer: dec.buffer, count: dec.count });
   state.assetBytes = buf.byteLength;
@@ -518,7 +499,9 @@ async function boot() {
   phone = new Phone(gl, camera, { dist: PHONE.dist, low: PHONE.low, tilt: PHONE.tilt, style: PHONE.style, dim: PHONE.dim, density: PHONE.density, rimSize: PHONE.rimSize, rimGain: PHONE.rimGain });
   phoneScreen = new PhoneScreen(elUi, { w: SCREEN.w, h: SCREEN.h });
   phoneScreen.setGrade(PHOTO.grade);
-  phoneScreen.setPhoto('./media/photo-placeholder.jpg');
+  phoneScreen.notice = phoneScreen.el.querySelector('.notice');
+  phoneScreen.notice.onclick = openChat;
+  phoneScreen.setPhoto(pendingPhoto || './media/photo-placeholder.jpg');
   phoneScreen.setCaption('刚刚 · 夜市');
   // 屏内键盘点按 → 写回真输入框（与物理键盘共用 input 事件链）
   phoneScreen.onKey = (k) => {
@@ -556,7 +539,7 @@ async function boot() {
   $('replyHint').textContent = TEXT.hint;
   $('reply').placeholder = TEXT.replyPlaceholder;
 
-  titleUi = new Title($('title'));
+  titleUi = new Title($('coda'));
   hud = new Hud($('hud'));
   document.body.classList.toggle('hud', DEBUG.hud);
 
@@ -583,7 +566,7 @@ async function boot() {
     advanceTo(target);
     stopLoop();
     renderFrame();
-  } else if ((!shell && !DEBUG.preloadParam) || DEBUG.autoplay) {
+  } else if (pendingActivation || (!shell && !DEBUG.preloadParam) || DEBUG.autoplay) {
     setTimeout(() => startShow(), 120);
   } else {
     // iframe 预载：等外壳 activate；先把首帧画好（尺寸为 0 时跳过）
@@ -605,6 +588,7 @@ function handleMessage(type, payload) {
     case 'preload':
       break;
     case 'activate':
+      if (!state.ready) { pendingActivation = true; msg.sendInput(false); break; }
       resize(true);
       renderFrame();
       msg.sendInput(false); // 本幕不锁指针，外壳圆环自由跟随
@@ -628,7 +612,7 @@ function handleMessage(type, payload) {
       // 第二幕相机页拍的照片：{ dataURL } | { url } | { blobUrl } | { src }
       if (payload) {
         const photo = payload.dataURL || payload.url || payload.blobUrl || payload.src;
-        if (photo) phoneScreen.setPhoto(photo);
+        if (photo) { pendingPhoto = photo; phoneScreen?.setPhoto(photo); }
       }
       break;
     case 'mute':
@@ -643,16 +627,8 @@ function handleMessage(type, payload) {
 
 // 截图/调试时间点
 const SHOT_T = {
-  enter: 0.55,
-  msg1: 1.6,
-  msg2: 3.1,
-  typing: 3.9,
-  sent: 5.2,
-  reply: 5.9,
-  tap: 6.4,
-  raise: 7.4,
-  title: 11.2,
-  end: 12.0,
+  enter: 1.1, msg1: 1.95, msg2: 3.85, typing: 4.7, sent: 5.8,
+  reply: 7.1, tap: 7.5, raise: 9, title: 15.5, end: 24,
 };
 
 // 调试接口（截图 / e2e 用）

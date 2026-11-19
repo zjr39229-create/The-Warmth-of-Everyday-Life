@@ -47,8 +47,9 @@ uniform float uStrength;       // thin-lens aperture scale (dimensionless)
 uniform float uMaxCoc;         // max blur radius as a fraction of screen height
 uniform float uMotionBlur;     // 0..1
 uniform float uFrame;
+uniform float uSamples;    // R5-5：tier 降 taps（18/14/10），DOF 在 tier0 仍保留
 
-#define DOF_SAMPLES 12
+#define DOF_SAMPLES 18
 
 float hash12(vec2 p){
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -89,10 +90,14 @@ void main(){
     vec4 wp = uCameraWorld * vec4(P, 1.0);
     vec4 prevClip = uPrevViewProj * wp;
     vec2 prevUv = prevClip.xy / max(prevClip.w, 1e-5) * 0.5 + 0.5;
-    vel = clamp((prevUv - uv) * uMotionBlur, vec2(-0.06), vec2(0.06));
+    vel = clamp((prevUv - uv) * uMotionBlur, vec2(-0.11), vec2(0.11));
   }
 
   vec3 center = texture2D(tColor, uv).rgb;
+  if (radiusPx < 0.8 && length(vel * uSceneSize) < 0.8) {
+    gl_FragColor = vec4(center, 1.0);
+    return;
+  }
   vec3 sum = center;
   float wsum = 1.0;
 
@@ -100,11 +105,13 @@ void main(){
   vec2 texel = 1.0 / uSceneSize;
 
   for (int i = 0; i < DOF_SAMPLES; i++) {
+    if (float(i) >= uSamples) break;
     float fi = float(i);
-    float r = radiusPx * sqrt((fi + 0.5) / float(DOF_SAMPLES));
+    float fraction = sqrt((fi + 0.5) / uSamples);
+    float r = radiusPx * fraction;
     float a = rot + fi * 2.39996323;
     vec2 disc = vec2(cos(a), sin(a)) * r;
-    vec2 off = disc * texel + vel * sqrt((fi + 0.5) / float(DOF_SAMPLES));
+    vec2 off = disc * texel + vel * fraction;
     vec2 suv = clamp(uv + off, vec2(0.0), vec2(1.0));
 
     // D3D11/ANGLE：循环内不能用隐式求导的 texture2D（迭代次数随 varying 变化会触发
@@ -144,11 +151,35 @@ export class DofPass {
     this.renderer = renderer;
 
     // ---- tunables (Lead can tune these live) ---------------------------
-    this.focusDistance = 4.0;  // metres
-    this.strength = 0.013;     // thin-lens aperture scale (bigger = more blur)
-    this.maxCoc = 0.009;       // max blur radius as fraction of screen height
-    this.motionBlur = 0.12;    // 0 = off
+    this.focusDistance = 5.0;  // metres（渲染用的平滑值；外部直写=硬覆盖，见 render）
+    this.strength = 0.006;     // thin-lens aperture scale（平滑值）
+    this.maxCoc = 0.010;       // max blur radius as fraction of screen height（平滑值）
+    this.motionBlur = 0.7;     // 速度驱动系数（静止→0）
+    this.motionRefSpeed = 2.0; // m/s（含角速度折算）达到满速
+    this.motionBlurMax = 0.95; // uMotionBlur 上限
+    this.sampleCount = 18;     // R5-5：tier2/1/0 = 18/14/10 taps（DOF 永不因低档关闭）
     this.enabled = true;
+
+    // ---- R4-5：app 每帧写入的"对焦基线"（无外部直写时生效）----
+    this.baselineFocus = 5.0;      // metres；null = 按手机平面 phoneFocusMeters
+    this.baselineStrength = 0.006; // control pose 原始值约 0.005..0.021
+    this.baselinePhone = 0;        // 0=看路 1=看手机（由 strength 推导）
+    this.phoneFocusMeters = 0.20;
+    this.focusRate = 8.0;          // 1/s 平滑
+    this.strengthRate = 8.0;
+    this.targetFocus = 5.0;
+    this.targetStrength = 0.006;
+    this.targetMaxCoc = 0.010;
+    this._smoothFocus = 5.0;
+    this._smoothStrength = 0.006;
+    this._smoothMaxCoc = 0.010;
+    this._frameMB = 0;
+    this._speed = 0;
+    this._prevCamPos = new THREE.Vector3();
+    this._prevCamQuat = new THREE.Quaternion();
+    this._camPos = new THREE.Vector3();
+    this._camQuat = new THREE.Quaternion();
+    this._hasPrevCam = false;
 
     this.width = 0;
     this.height = 0;
@@ -182,11 +213,12 @@ export class DofPass {
         uPrevViewProj: { value: new THREE.Matrix4() },
         uNear: { value: 0.07 },
         uFar: { value: 320 },
-        uFocus: { value: 4.0 },
-        uStrength: { value: 0.013 },
-        uMaxCoc: { value: 0.009 },
-        uMotionBlur: { value: 0.12 },
+        uFocus: { value: 5.0 },
+        uStrength: { value: 0.006 },
+        uMaxCoc: { value: 0.010 },
+        uMotionBlur: { value: 0.0 },
         uFrame: { value: 0 },
+        uSamples: { value: 18 },
       },
     });
 
@@ -217,6 +249,22 @@ export class DofPass {
     this._makeTargets(width, height);
   }
 
+  /** R4-5：app 每帧把 control pose 的 dofFocus/dofStrength 写进来（平滑映射） */
+  setBaseline(focusMeters, strength01) {
+    const sb = Number.isFinite(strength01) ? strength01 : 0.006;
+    const phoneK = Math.max(0, Math.min(1, (sb - 0.005) / 0.016));
+    this.baselineStrength = sb;
+    this.baselinePhone = phoneK;
+    this.baselineFocus = Number.isFinite(focusMeters) && focusMeters > 0 ? focusMeters : null;
+    const focusPhone = this.baselineFocus ?? this.phoneFocusMeters;
+    const nearK = phoneK * phoneK;
+    this.targetFocus = 1 / ((1 - nearK) / 5.0 + nearK / focusPhone);
+    // 映射：看路 0.005→~0.005 轻模糊；看手机 0.021→~0.06 粗重模糊；maxCoc 同步放大
+    this.targetStrength = Math.max(0.004, Math.min(0.095, sb * 3.4 - 0.012));
+    this.targetMaxCoc = 0.010 + 0.016 * phoneK;
+    return { phoneK, focus: this.targetFocus, strength: this.targetStrength, maxCoc: this.targetMaxCoc };
+  }
+
   render(colorTexture, depthTexture, camera, dt) {
     if (!colorTexture || !depthTexture || !camera) return;
     const r = this.renderer;
@@ -230,6 +278,41 @@ export class DofPass {
       this.hasPrev = true;
     }
 
+    // ---- 外部直写检测（trip/cameraFX 写 focusDistance/strength/maxCoc 绝对值）：立即接管、不平滑 ----
+    if (Math.abs(this.focusDistance - this._smoothFocus) > 1e-6) { this._smoothFocus = this.focusDistance; this.targetFocus = this.focusDistance; }
+    if (Math.abs(this.strength - this._smoothStrength) > 1e-6) { this._smoothStrength = this.strength; this.targetStrength = this.strength; }
+    if (Math.abs(this.maxCoc - this._smoothMaxCoc) > 1e-6) { this._smoothMaxCoc = this.maxCoc; this.targetMaxCoc = this.maxCoc; }
+
+    const d = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+    const kF = d > 0 ? 1 - Math.exp(-this.focusRate * d) : 0;
+    this._smoothFocus += (this.targetFocus - this._smoothFocus) * kF;
+    this._smoothStrength += (this.targetStrength - this._smoothStrength) * kF;
+    this._smoothMaxCoc += (this.targetMaxCoc - this._smoothMaxCoc) * kF;
+    this.focusDistance = this._smoothFocus;
+    this.strength = this._smoothStrength;
+    this.maxCoc = this._smoothMaxCoc;
+
+    // ---- R4-11：相机速度驱动动态模糊（静止→0；移动/转身时明显增强）----
+    const camPos = this._camPos.setFromMatrixPosition(camera.matrixWorld);
+    const camQuat = this._camQuat.setFromRotationMatrix(camera.matrixWorld);
+    if (this._hasPrevCam && d > 0) {
+      const v = camPos.distanceTo(this._prevCamPos) / d;
+      const ang = 2 * Math.acos(Math.min(1, Math.abs(camQuat.dot(this._prevCamQuat)))) / d;
+      const sp = v + ang * 0.35;
+      this._speed += (sp - this._speed) * (1 - Math.exp(-9 * d));
+    } else if (!this._hasPrevCam) {
+      this._hasPrevCam = true;
+    }
+    if (d === 0) this._speed *= 0.9;
+    this._prevCamPos.copy(camPos);
+    this._prevCamQuat.copy(camQuat);
+    const spK = Math.max(0, Math.min(1.4, this._speed / Math.max(0.2, this.motionRefSpeed)));
+    this._frameMB = this.motionBlurMax * Math.pow(spK, 1.15);
+    if (this._smoothStrength <= 0.007 && this._frameMB <= 0.028) {
+      this.prevViewProj.copy(this.currViewProj);
+      return colorTexture;
+    }
+
     const u = this.material.uniforms;
     u.tColor.value = colorTexture;
     u.tDepth.value = depthTexture;
@@ -239,11 +322,12 @@ export class DofPass {
     u.uPrevViewProj.value.copy(this.prevViewProj);
     u.uNear.value = camera.near;
     u.uFar.value = camera.far;
-    u.uFocus.value = this.focusDistance;
-    u.uStrength.value = this.strength;
-    u.uMaxCoc.value = this.maxCoc;
-    u.uMotionBlur.value = this.motionBlur;
+    u.uFocus.value = this._smoothFocus;
+    u.uStrength.value = this._smoothStrength;
+    u.uMaxCoc.value = this._smoothMaxCoc;
+    u.uMotionBlur.value = this._frameMB;
     u.uFrame.value = this.frame % 1024;
+    u.uSamples.value = Math.max(4, Math.min(18, this.sampleCount | 0));
 
     this.quadMesh.material = this.material;
     r.setRenderTarget(this.rt);
@@ -254,6 +338,7 @@ export class DofPass {
 
     this.prevViewProj.copy(this.currViewProj);
     this.frame++;
+    return this.texture;
   }
 
   /** RGBA16F half-res, linearly upsampled by the Lead's final pass. */

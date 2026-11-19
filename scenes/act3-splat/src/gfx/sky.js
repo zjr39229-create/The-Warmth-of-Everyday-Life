@@ -39,7 +39,7 @@ void main(){
   // 天顶轻冷（很轻：越靠上越多，最多 28%）
   c = mix(c, uCool, smoothstep(0.30, 0.95, el) * 0.28);
   // 地平线以下：暖灰雾，不要黑
-  c = mix(c, uHorizon * 0.86, smoothstep(0.03, -0.20, el));
+  c = mix(c, vec3(105.,83.,71.) / 255., 1. - smoothstep(-.17,.018,el));
   // 低频云（极轻的明暗，避免"廉价纯渐变"）
   float n = fbm(d.xz * 2.6 + vec2(d.y * 1.7) + uTime * 0.004);
   c *= 0.965 + n * 0.07;

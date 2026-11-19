@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CFG } from '../config.js';
+import { leafBlade, turned, placeProfile } from './profiles.js';
 
 // ===========================================================================
 //  White-model material library. No color textures, no normal maps.
@@ -9,19 +10,19 @@ const std = (color, roughness, metalness = 0, extra = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 
 export const MAT = {
-  wall: std(0xf1efe9, 0.93),
-  wall2: std(0xe8e5de, 0.96),
-  floor: std(0xdcd9d3, 0.4, 0.0),
-  floor2: std(0xe1ded8, 0.66, 0.0),
-  ceiling: std(0xf3f1ec, 0.94),
-  wood: std(0xe7e0d3, 0.82),
-  metal: std(0xd9d8d5, 0.34, 0.0),
-  paint: std(0xf7f5f0, 0.88),
-  dark: std(0xb4b1ab, 0.72),
-  dark2: std(0x9d9a94, 0.8),
-  plant: std(0xd7d4c9, 0.9),
+  wall: std(0xfafafa, .93),
+  wall2: std(0xf5f5f5, .96),
+  floor: std(0xf7f7f7, .54),
+  floor2: std(0xf3f3f3, .64),
+  ceiling: std(0xfcfcfc, .94),
+  wood: std(0xf8f8f8, .8),
+  metal: std(0xf5f5f5, .38, .09),
+  paint: std(0xfbfbfb, .83),
+  dark: std(0xf0f0f0, .76),
+  dark2: std(0xeaeaea, .83),
+  plant: std(0xf5f5f5, .86),
   water: new THREE.MeshStandardMaterial({
-    color: 0xdfe6e6,
+    color: 0xf9fbfb,
     roughness: 0.07,
     metalness: 0.0,
     transparent: true,
@@ -43,7 +44,7 @@ export const MAT_WINDOW = emissiveBase();
 export const MAT_WINDOW_SOFT = emissiveBase(); // used for skylights / floating panes
 
 export const MAT_GLASS = new THREE.MeshStandardMaterial({
-  color: 0xf4f2ec,
+  color: 0xfafafa,
   roughness: 0.12,
   metalness: 0.0,
   transparent: true,
@@ -76,17 +77,11 @@ export const MATERIAL_DEFS = {
 // batches; the per-key albedo difference is baked into vertex colours instead.
 // ---------------------------------------------------------------------------
 export const MERGE = {
-  wall: ['matte', 0.995],
-  wall2: ['matte', 0.965],
-  ceiling: ['matte', 1.0],
-  wood: ['matte', 0.97],
-  paint: ['matte', 1.01],
-  dark: ['matte', 0.78],
-  dark2: ['matte', 0.66],
-  plant: ['matte', 0.86],
-  floor: ['floor', 1.0],
-  floor2: ['floor', 0.975],
-  metal: ['metal', 1.0],
+  ...Object.fromEntries(['wall','wall2','ceiling','wood','paint','dark','dark2','plant']
+    .map(key => [key, ['matte', MAT[key].color.r]])),
+  floor: ['floor', MAT.floor.color.r],
+  floor2: ['floor', MAT.floor2.color.r],
+  metal: ['metal', MAT.metal.color.r],
   window: ['window', null],
   windowSoft: ['windowSoft', null],
   glass: ['glass', null],
@@ -96,9 +91,69 @@ export const MERGE = {
 
 export const MAT_MERGED = {
   matte: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0, vertexColors: true }),
-  floor: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.26, metalness: 0.0, vertexColors: true }),
-  metal: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.0, vertexColors: true }),
+  floor: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .54, metalness: 0, vertexColors: true }),
+  metal: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .38, metalness: .09, vertexColors: true }),
 };
+
+function surfaceDetail(material, family) {
+  material.customProgramCacheKey = () => `school-pbr-${family}`;
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = 'varying vec3 vSchoolPosition;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nvSchoolPosition = (modelMatrix * vec4(position,1.0)).xyz;',
+    );
+    shader.fragmentShader = `
+      #define SCHOOL_FAMILY ${family}
+      varying vec3 vSchoolPosition;
+      float schoolHash(vec3 cell) {
+        cell = fract(cell * .1031);
+        cell += dot(cell, cell.zyx + 31.32);
+        return fract((cell.x + cell.y) * cell.z);
+      }
+      float schoolGrain(vec3 point) {
+        vec3 cell=floor(point), frac=fract(point);
+        frac=frac*frac*(3.-2.*frac);
+        float low=mix(mix(schoolHash(cell),schoolHash(cell+vec3(1,0,0)),frac.x),
+          mix(schoolHash(cell+vec3(0,0,1)),schoolHash(cell+vec3(1,0,1)),frac.x),frac.z);
+        float high=mix(mix(schoolHash(cell+vec3(0,1,0)),schoolHash(cell+vec3(1,1,0)),frac.x),
+          mix(schoolHash(cell+vec3(0,1,1)),schoolHash(cell+vec3(1,1,1)),frac.x),frac.z);
+        return mix(low,high,frac.y);
+      }
+    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec3 point = vSchoolPosition;
+      float worldPixel = max(length(dFdx(point)), length(dFdy(point)));
+      float detail = 1.0 - smoothstep(.015,.075,worldPixel);
+      float low = schoolGrain(point * 2.4) - .5;
+      float grain = (schoolGrain(point * vec3(31.,35.,29.)) - .5) * detail;
+      float grout = 0.;
+      #if SCHOOL_FAMILY == 1
+        vec2 tile = abs(fract(point.xz / 1.20 + .5) - .5) * 1.20;
+        float gap = min(tile.x,tile.y);
+        float pixel = max(.002, fwidth(gap));
+        grout = (1.0-smoothstep(.008-pixel*.5,.008+pixel*.5,gap)) * (1.-smoothstep(.012,.065,pixel));
+      #elif SCHOOL_FAMILY == 2
+        grain = (schoolGrain(point * vec3(64.,8.,64.)) - .5) * detail;
+      #endif
+      diffuseColor.rgb *= 1. + .019*low + .018*grain - .042*grout;
+    `).replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + .15*low + .18*grain + .24*grout,.19,.98);
+    `).replace('#include <normal_fragment_maps>', `
+      #include <normal_fragment_maps>
+      vec3 vx=dFdx(-vViewPosition), vy=dFdy(-vViewPosition);
+      vec3 rx=cross(vy,normal), ry=cross(normal,vx);
+      float det=dot(vx,rx);
+      float height = grain*.00045 + low*.0008 - grout*.00055;
+      if (abs(det)>1e-10) normal=normalize(abs(det)*normal-sign(det)*(dFdx(height)*rx+dFdy(height)*ry));
+    `);
+  };
+}
+
+surfaceDetail(MAT_MERGED.matte, 0);
+surfaceDetail(MAT_MERGED.floor, 1);
+surfaceDetail(MAT_MERGED.metal, 2);
+// Pigmented enamel keeps a broad dielectric highlight on the metalwork.
+for (const material of Object.values(MAT_MERGED)) material.shadowSide = THREE.FrontSide;
 
 MATERIAL_DEFS.matte = { mat: MAT_MERGED.matte, cast: true, receive: true };
 MATERIAL_DEFS.floor = { mat: MAT_MERGED.floor, cast: true, receive: true };
@@ -107,6 +162,10 @@ MATERIAL_DEFS.metal = { mat: MAT_MERGED.metal, cast: true, receive: true };
 // ---------------------------------------------------------------------------
 // cached unit geometries
 // ---------------------------------------------------------------------------
+// Keep the shadow's contact edge on fine profiles. Caster slope bias scales
+// with the projected texel at grazing angles (rails and broad roof decks).
+const schoolDepth = new THREE.MeshDepthMaterial({ depthPacking:THREE.RGBADepthPacking,
+  polygonOffset:true, polygonOffsetFactor:1.65, polygonOffsetUnits:1 });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const cylCache = new Map();
 function unitCyl(seg) {
@@ -141,6 +200,7 @@ export class ChunkBuilder {
     this.oy = f * CFG.floorH;
     this.batches = new Map();
     this.colliders = [];
+    this.lightGeometry = [];
     this.fixtures = [];
     this.windows = [];
     this.lampMaterial = null;
@@ -151,7 +211,7 @@ export class ChunkBuilder {
     const bkey = merge ? merge[0] : key;
     let b = this.batches.get(bkey);
     if (!b) {
-      b = { pos: [], nrm: [], uv: [], col: [], idx: [], n: 0 };
+      b = { parts: [], n: 0, indexCount: 0 };
       this.batches.set(bkey, b);
     }
     return b;
@@ -166,29 +226,48 @@ export class ChunkBuilder {
   }
 
   _append(b, geo, matrix, color) {
-    const pos = geo.attributes.position.array;
-    const nor = geo.attributes.normal.array;
-    const uv = geo.attributes.uv ? geo.attributes.uv.array : null;
-    const index = geo.index ? geo.index.array : null;
-    const vc = geo.attributes.position.count;
-    _n3.getNormalMatrix(matrix);
-    const start = b.n;
-    const c = color || [1, 1, 1];
-    for (let i = 0; i < vc; i++) {
-      _v3.fromArray(pos, i * 3).applyMatrix4(matrix);
-      b.pos.push(_v3.x, _v3.y, _v3.z);
-      _v3.fromArray(nor, i * 3).applyMatrix3(_n3).normalize();
-      b.nrm.push(_v3.x, _v3.y, _v3.z);
-      if (uv) b.uv.push(uv[i * 2], uv[i * 2 + 1]);
-      else b.uv.push(0, 0);
-      b.col.push(c[0], c[1], c[2]);
+    const count = geo.attributes.position.count;
+    b.parts.push({ geo, matrix: matrix.clone(), color: color ? [...color] : null });
+    b.n += count;
+    b.indexCount += geo.index?.count ?? count;
+  }
+
+  // Allocate each attribute once at its final size. In particular, crossing a floor
+  // during the fall no longer grows five large temporary JS arrays per material.
+  _buildGeometry(batch) {
+    const position = new Float32Array(batch.n*3);
+    const normal = new Float32Array(position.length);
+    const color = new Float32Array(position.length);
+    const uv = new Float32Array(batch.n*2);
+    const indices = batch.n > 65535 ? new Uint32Array(batch.indexCount) : new Uint16Array(batch.indexCount);
+    let vertex = 0, index = 0;
+    for (const part of batch.parts) {
+      const attributes = part.geo.attributes;
+      const count = attributes.position.count;
+      const tint = part.color;
+      _n3.getNormalMatrix(part.matrix);
+      for (let i=0; i<count; i++) {
+        const offset = (vertex+i)*3;
+        _v3.fromArray(attributes.position.array,i*3).applyMatrix4(part.matrix).toArray(position,offset);
+        _v3.fromArray(attributes.normal.array,i*3).applyMatrix3(_n3).normalize().toArray(normal,offset);
+        color[offset] = tint?.[0] ?? 1;
+        color[offset+1] = tint?.[1] ?? 1;
+        color[offset+2] = tint?.[2] ?? 1;
+      }
+      if (attributes.uv) uv.set(attributes.uv.array,vertex*2);
+      const source = part.geo.index;
+      const length = source?.count ?? count;
+      for (let i=0; i<length; i++) indices[index++] = vertex + (source ? source.array[i] : i);
+      vertex += count;
     }
-    if (index) {
-      for (let i = 0; i < index.length; i++) b.idx.push(start + index[i]);
-    } else {
-      for (let i = 0; i < vc; i++) b.idx.push(start + i);
-    }
-    b.n += vc;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.BufferAttribute(position,3));
+    geometry.setAttribute('normal',new THREE.BufferAttribute(normal,3));
+    geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+    geometry.setAttribute('color',new THREE.BufferAttribute(color,3));
+    geometry.setIndex(new THREE.BufferAttribute(indices,1));
+    geometry.computeBoundingSphere();
+    return geometry;
   }
 
   _matrix(x, y, z, sx, sy, sz, yaw = 0) {
@@ -203,6 +282,10 @@ export class ChunkBuilder {
     const b = this.batch(mat);
     const m = this._matrix(x, y, z, w, h, d, o.yaw || 0);
     this._append(b, unitBox, m, this._tint(mat, o.color));
+    if (mat !== 'glass' && mat !== 'water') {
+      const emission = mat === 'lamp' ? 1 : mat === 'window' || mat === 'windowSoft' ? 2 : 0;
+      this.lightGeometry.push([x, y, z, w / 2, h / 2, d / 2, o.yaw || 0, emission]);
+    }
     if (o.solid) this.collider(x, y, z, w, h, d, o.yaw || 0, true, false);
     if (o.walk) this.collider(x, y, z, w, h, d, o.yaw || 0, false, true);
     return this;
@@ -277,24 +360,59 @@ export class ChunkBuilder {
     return c;
   }
 
-  /** A ceiling/wall light fixture. Geometry is added by caller via lamp material. */
+  /** A ceiling/wall light fixture. Geometry is added by caller via lamp material.
+   *
+   * 顶点归属不再用"游标区间"（游标会被两次 fixture 之间新增的装饰发光污染，
+   * 历史 bug：楼梯/中庭的灯条亮度被算到别的 fixture 头上）。这里只记录"是否真有
+   * 发光几何"（metadata-only 的灯池 fixture 仍然要参与 PointLight 池），真正的
+   * 顶点归属在 finalize() 里按**空间最近 fixture**算成 rec.lampVertexOwner。 */
   fixture(f) {
     f.chunk = this.key;
-    // C（逐灯模式）：记录该 fixture 在 lamp batch 顶点里的区间，guide 逐帧写顶点色。
-    // 灯管/面板 helper 会在加几何前把 vStart 传进来；其它 builder 用游标兜底。
-    if (f.vStart === undefined) f.vStart = this._lampCursor || 0;
-    f.vEnd = this.lampVertexCount();
-    if (f.vEnd < f.vStart) { const t = f.vStart; f.vStart = f.vEnd; f.vEnd = t; }
-    this._lampCursor = f.vEnd;
+    const count = this.lampVertexCount();
+    // 自上次注册 fixture 以来没有新增发光几何 → 纯 metadata（灯池用，不占顶点）
+    f.ghost = count <= (this._lampMark || 0);
+    f.hasGeometry = !f.ghost;
+    this._lampMark = count;
     this.fixtures.push(f);
     return f;
   }
 
-  /** 当前 lamp batch 已有顶点数（用于记录 fixture 顶点区间） */
+  /** 当前 lamp batch 已有顶点数（fixture helper 加几何前取游标 / 判断 ghost 用） */
   lampVertexCount() {
     const merge = MERGE.lamp;
     const b = this.batches.get(merge ? merge[0] : 'lamp');
-    return b ? b.pos.length / 3 : 0;
+    return b ? b.n : 0;
+  }
+
+  /**
+   * 顶点归属（空间最近 fixture）：每个 lamp 顶点找最近的、真有几何的 fixture；
+   * 距离超过 `len/2 + 1.2` 就判为"装饰发光"（owner = -1，只听 chunk 级装饰亮度）。
+   * 这样灯管/面板/吊灯的顶点永远跟自己的灯走，不会因为注册顺序被邻居"偷走"。
+   */
+  _lampOwners(positions) {
+    const nV = positions.length / 3;
+    const owner = new Int16Array(nV).fill(-1);
+    const cand = [];
+    for (let i = 0; i < this.fixtures.length; i++) {
+      const fx = this.fixtures[i];
+      if (!fx.hasGeometry) continue;
+      const len = Number.isFinite(fx.len) && fx.len > 0 ? fx.len : 1;
+      const r = len / 2 + 1.2;
+      cand.push({ i, x: fx.x, y: fx.y, z: fx.z, r2: r * r });
+    }
+    if (!cand.length) return owner;
+    for (let v = 0; v < nV; v++) {
+      const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+      let best = -1, bestD = Infinity;
+      for (let c = 0; c < cand.length; c++) {
+        const cc = cand[c];
+        const dx = x - cc.x, dy = y - cc.y, dz = z - cc.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bestD && d2 <= cc.r2) { bestD = d2; best = cc.i; }
+      }
+      owner[v] = best;
+    }
+    return owner;
   }
 
   window(w) {
@@ -310,13 +428,7 @@ export class ChunkBuilder {
     let hasLamp = false;
     for (const [key, b] of this.batches) {
       if (b.n === 0) continue;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
-      geo.setIndex(b.n > 65535 ? new THREE.Uint32BufferAttribute(b.idx, 1) : new THREE.Uint16BufferAttribute(b.idx, 1));
-      geo.computeBoundingSphere();
+      const geo = this._buildGeometry(b);
       const def = MATERIAL_DEFS[key];
       let material = def.mat;
       if (def.perChunk) {
@@ -330,27 +442,40 @@ export class ChunkBuilder {
       }
       const mesh = new THREE.Mesh(geo, material);
       mesh.castShadow = !!def.cast;
+      if (mesh.castShadow) mesh.customDepthMaterial = schoolDepth;
       mesh.receiveShadow = !!def.receive;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
       if (def.order) mesh.renderOrder = def.order;
       mesh.userData.matKey = key;
       if (def.perChunk) {
-        // C 逐灯模式：保留顶点色基准，guide 每帧写 color = base * glow
+        // 逐灯模式：保留顶点色基准，lampRig 每帧写 color = base × glow。
+        // 归属用空间最近 fixture（见 _lampOwners），lampRig 只认这个映射。
         this.lampColorAttr = geo.getAttribute('color');
         this.lampColorBase = new Float32Array(this.lampColorAttr.array);
         this.lampVertexCountN = this.lampColorAttr.count;
+        this.lampVertexOwner = this._lampOwners(geo.attributes.position.array);
+        this.lampDecorCount = 0;
+        for (let i = 0; i < this.lampVertexOwner.length; i++) if (this.lampVertexOwner[i] < 0) this.lampDecorCount++;
+        // 每盏 fixture 实际拥有的顶点数（调试/门禁用；ghost fixture = 0）
+        for (const fx of this.fixtures) fx.ownedVerts = 0;
+        for (let i = 0; i < this.lampVertexOwner.length; i++) {
+          const o = this.lampVertexOwner[i];
+          if (o >= 0) this.fixtures[o].ownedVerts++;
+        }
       }
       group.add(mesh);
       meshes.push(mesh);
     }
     group.updateMatrixWorld(true);
     return {
-      group, meshes, colliders: this.colliders, fixtures: this.fixtures, windows: this.windows,
+      group, meshes, colliders: this.colliders, lightGeometry: this.lightGeometry, fixtures: this.fixtures, windows: this.windows,
       hasLamp, lampMaterial: this.lampMaterial,
       lampColorAttr: this.lampColorAttr || null,
       lampColorBase: this.lampColorBase || null,
       lampVertexCount: this.lampVertexCountN || 0,
+      lampVertexOwner: this.lampVertexOwner || null,
+      lampDecorCount: this.lampDecorCount || 0,
     };
   }
 }
@@ -458,7 +583,7 @@ export function windowBank(ctx, o) {
   };
   // outer frame
   const fd = depth;
-  bxr(frameMat, runLen, frameW, fd, (c0 + c0 + runLen) / 2 - runLen / 2 + runLen / 2, bottom + frameW / 2, 0);
+  bxr(frameMat, runLen, frameW, fd, c0 + runLen / 2, bottom + frameW / 2, 0);
   bxr(frameMat, runLen, frameW, fd, c0 + runLen / 2, top - frameW / 2, 0);
   bxr(frameMat, frameW, H, fd, c0 + frameW / 2, bottom + H / 2, 0);
   bxr(frameMat, frameW, H, fd, c0 + runLen - frameW / 2, bottom + H / 2, 0);
@@ -470,9 +595,14 @@ export function windowBank(ctx, o) {
   for (let r = 1; r < rows; r++) {
     bxr(frameMat, runLen - frameW * 2, 0.06, fd, c0 + runLen / 2, bottom + (H / rows) * r, 0);
   }
-  // sill ledge（A3：旧版向走廊挑出 0.5m/0.33m，玩家贴墙时穿腿；改成贴墙薄挑檐）
+  // One thumb catch per operable bank; leave the other panes quiet.
+  if (n > 1 && H > 1.1) {
+    const u = c0 + gapW, y = bottom + H*.40;
+    bxr('paint', .044,.104,.026, u,y,fd*.5+.012);
+    bxr('metal', .115,.024,.033, u+.044,y+.023,fd*.5+.039);
+  }
   if (sill) {
-    const p = pt(c0 + runLen / 2, bottom - 0.045, normal * 0.16);
+    const p = pt(c0 + runLen / 2, bottom - 0.045, 0.16);
     if (axis === 'x') ctx.bx('paint', runLen, 0.09, 0.2, p[0], p[1], p[2], { solid: false });
     else ctx.bx('paint', 0.2, 0.09, runLen, p[0], p[1], p[2], { solid: false });
   }
@@ -484,8 +614,8 @@ export function windowBank(ctx, o) {
       const u = c0 + gapW * (i + 0.5);
       const v = bottom + (H / rows) * (r + 0.5);
       const flick = 0.86 + 0.28 * fract(Math.sin(i * 12.9898 + r * 78.233 + ctx.cx * 3.1 + ctx.cz * 5.7) * 43758.5453);
-      const b = bright * flick * tint;
-      const p = pt(u, v, normal * (depth * 0.18));
+      const b = bright * (1 + (flick - 1) * .52) * tint;
+      const p = pt(u, v, -depth * .18);
       if (axis === 'x') {
         ctx.bx('window', paneW, paneH, 0.012, p[0], p[1], p[2], { color: [b, b, b] });
       } else {
@@ -501,11 +631,11 @@ export function windowBank(ctx, o) {
       if (blind > 0) {
         const cover = Math.min(1, blind);
         const bh = paneH * cover;
-        const p2 = pt(u, v + paneH / 2 - bh / 2, normal * (depth * 0.07));
+        // Blades sit room-side of the luminous pane on either facade.
         const slats = Math.max(2, Math.round(bh / 0.14));
         for (let s = 0; s < slats; s++) {
           const sy = v + paneH / 2 - bh + (s + 0.5) * (bh / slats);
-          const pp = pt(u, sy, normal * (depth * 0.12));
+          const pp = pt(u, sy, depth * .12);
           if (axis === 'x') ctx.bx('paint', paneW, bh / slats * 0.78, 0.03, pp[0], pp[1], pp[2]);
           else ctx.bx('paint', 0.03, bh / slats * 0.78, paneW, pp[0], pp[1], pp[2]);
         }
@@ -517,7 +647,7 @@ export function windowBank(ctx, o) {
   else ctx.collider(fixed, (bottom + top) / 2, c0 + runLen / 2, 0.16, H, runLen, 0, true, false);
   ctx.window({
     axis,
-    pos: new THREE.Vector3(...pt(c0 + runLen / 2, (bottom + top) / 2, normal * 0.3)),
+    pos: new THREE.Vector3(...pt(c0 + runLen / 2, (bottom + top) / 2, 0.3)),
     normal: axis === 'x' ? new THREE.Vector3(0, 0, normal) : new THREE.Vector3(normal, 0, 0),
     width: runLen,
     height: H,
@@ -555,14 +685,15 @@ export function tubeLight(ctx, o) {
   const cy = y - 0.02 - drop;
   // housing
   ctx.bx('metal', len + 0.14, 0.075, 0.2, x, cy - 0.02, z, { yaw, solid: false });
-  // tube (emissive)
-  const b = 1.0 * cool;
-  const vStart = ctx.lampVertexCount();
-  ctx.bx('lamp', len, 0.045, 0.075, x, cy - 0.065, z, { yaw, color: [b, b, b] });
-  // end caps
+  // Opal tube with close-fitting ceramic sockets.
   const c = Math.cos(yaw), s = Math.sin(yaw);
-  for (const t of [-1, 1]) {
-    ctx.bx('metal', 0.06, 0.08, 0.09, x + s * (len / 2) * t * 0 + c * (len / 2 + 0.04) * t, cy - 0.02, z - s * (len / 2 + 0.04) * t, { yaw, solid: false });
+  const tubeY = cy - .069;
+  const end = t => [x + t*c, tubeY, z - t*s];
+  ctx.cylBetween('lamp', .031, end(-len/2), end(len/2), { seg:12, color:[cool,cool,cool] });
+  // Preserve the linear emitter in the box-based bounce representation.
+  ctx.lightGeometry?.push([x,tubeY,z,len/2,.031,.031,yaw,1]);
+  for (const t of [-1,1]) {
+    ctx.cylBetween('paint', .039, end(t*(len/2-.008)), end(t*(len/2+.045)), { seg:12 });
   }
   if (drop > 0) {
     for (const t of [-1, 1]) {
@@ -571,7 +702,7 @@ export function tubeLight(ctx, o) {
       ctx.cyl('metal', 0.014, drop, hx, y - drop / 2, hz, { seg: 6 });
     }
   }
-  ctx.fixture({ x, y: cy - 0.1, z, len, kind: 'tube', yaw, vStart });
+  ctx.fixture({ x, y: cy - 0.1, z, len, kind: 'tube', yaw });
   return ctx;
 }
 
@@ -579,9 +710,8 @@ export function tubeLight(ctx, o) {
 export function ledPanel(ctx, o) {
   const { x, y, z, w = 1.15, d = 0.6, yaw = 0, b = 1.0 } = o;
   ctx.bx('metal', w + 0.08, 0.055, d + 0.08, x, y - 0.03, z, { yaw, solid: false });
-  const vStart = ctx.lampVertexCount();
   ctx.bx('lamp', w, 0.03, d, x, y - 0.062, z, { yaw, color: [b, b, b] });
-  ctx.fixture({ x, y: y - 0.12, z, len: w, kind: 'panel', yaw, vStart });
+  ctx.fixture({ x, y: y - 0.12, z, len: w, kind: 'panel', yaw });
   return ctx;
 }
 
@@ -760,33 +890,29 @@ export function plaque(ctx, o) {
   return ctx;
 }
 
-/** wall clock (analog, wall-mounted, no text) */
+/** Analog dial with a spun bezel and hands mounted on one spindle. */
+const bezel = turned([[.90,-.09],[1,-.08],[1.025,-.042],[1.025,.065],[1.006,.09],[.949,.09],[.935,.052]],40);
 export function clock(ctx, o) {
-  const { x, y, z, r = 0.32, axis = 'x', normal = 1 } = o;
-  const step = 0.028;
-  if (axis === 'x') {
-    ctx.cyl('paint', r, 0.07, x, y, z, { axis: 'z', seg: 24 });
-    ctx.cyl('metal', r + 0.02, 0.03, x, y, z + normal * 0.05, { axis: 'z', seg: 24 });
-    // hands (white model, dark material for contrast)
-    ctx.bx('dark', 0.02, r * 0.52, 0.012, x, y + r * 0.23, z + normal * 0.075, { yaw: 0.4 });
-    ctx.bx('dark', 0.018, r * 0.36, 0.012, x + 0.07, y + 0.012, z + normal * 0.075, { yaw: 1.9 });
-    ctx.bx('dark', 0.014, r * 0.9, 0.012, x, y, z + normal * 0.075, { yaw: 2.8 });
-    // ticks
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      ctx.bx('dark', 0.012, 0.035, 0.01, x + Math.sin(a) * r * 0.82, y + Math.cos(a) * r * 0.82, z + normal * 0.07, { yaw: -a });
-    }
-  } else {
-    ctx.cyl('paint', r, 0.07, x, y, z, { axis: 'x', seg: 24 });
-    ctx.cyl('metal', r + 0.02, 0.03, x + normal * 0.05, y, z, { axis: 'x', seg: 24 });
-    ctx.bx('dark', 0.012, r * 0.52, 0.02, x + normal * 0.075, y + r * 0.23, z, { yaw: 0.4 });
-    ctx.bx('dark', 0.012, r * 0.36, 0.018, x + normal * 0.075, y + 0.012, z + 0.07, { yaw: 1.9 });
-    ctx.bx('dark', 0.012, r * 0.9, 0.014, x + normal * 0.075, y, z, { yaw: 2.8 });
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      ctx.bx('dark', 0.01, 0.035, 0.012, x + normal * 0.07, y + Math.cos(a) * r * 0.82, z + Math.sin(a) * r * 0.82, { yaw: -a });
-    }
+  const { x,y,z,r=.32,axis='x',normal=1 } = o;
+  const alongX = axis === 'x';
+  const point = (u,v,d) => alongX ? [x+normal*u,y+v,z+normal*d] : [x+normal*d,y+v,z-normal*u];
+  const yaw = alongX ? (normal>0 ? 0 : Math.PI) : normal*Math.PI/2;
+  placeProfile(ctx,'metal',bezel,x,y,z,{yaw,pitch:Math.PI/2,sx:r,sy:r,sz:r});
+  const bar = (u,v,d,angle,length,width,mat) => {
+    const p = point(u,v,d);
+    placeProfile(ctx,mat,unitBox,...p,{yaw,roll:-angle,sx:width,sy:length,sz:.006});
+  };
+  const depth = r*.052;
+  ctx.cyl('paint',r*.95,.012,...point(0,0,depth-.006),{axis:alongX?'z':'x',seg:40});
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    const major = i % 3 === 0;
+    bar(Math.sin(a)*r*.81, Math.cos(a)*r*.81, depth+.004, a, r*(major ? .13 : .071), major ? .012 : .007, 'dark2');
   }
+  for (const [a,len,d] of [[-.92,.43,.011],[1.18,.67,.02]]) {
+    bar(Math.sin(a)*r*len/2,Math.cos(a)*r*len/2,depth+d,a,r*len,.014,'metal');
+  }
+  ctx.cyl('metal',.017,.013,...point(0,0,depth+.026),{axis:alongX?'z':'x',seg:14});
   return ctx;
 }
 
@@ -812,36 +938,47 @@ export function speaker(ctx, o) {
   return ctx;
 }
 
-/** fire extinguisher cabinet */
+const extinguisher = turned([[0,0],[.064,0],[.077,.021],[.077,.273],
+  [.071,.301],[.041,.322],[.02,.328],[.02,.351],[0,.351]],20);
+
 export function fireCabinet(ctx, o) {
-  const { x, y, z, axis = 'x', normal = 1 } = o;
-  const w = 0.34, h = 0.62;
-  if (axis === 'x') {
-    ctx.bx('paint', w, h, 0.16, x, y, z + normal * 0.08);
-    ctx.bx('glass', w - 0.05, h - 0.08, 0.01, x, y, z + normal * 0.17);
-    ctx.bx('dark', 0.1, 0.1, 0.02, x, y - 0.1, z + normal * 0.14);
-  } else {
-    ctx.bx('paint', 0.16, h, w, x + normal * 0.08, y, z);
-    ctx.bx('glass', 0.01, h - 0.08, w - 0.05, x + normal * 0.17, y, z);
-    ctx.bx('dark', 0.02, 0.1, 0.1, x + normal * 0.14, y - 0.1, z);
+  const { x,y,z,axis='x',normal=1 } = o;
+  const acrossX = axis === 'x';
+  const point = (u,v,d) => acrossX ? [x+normal*u,y+v,z+normal*d] : [x+normal*d,y+v,z-normal*u];
+  const box = (mat,w,h,d,u,v,off) => ctx.bx(mat,acrossX?w:d,h,acrossX?d:w,...point(u,v,off));
+  box('wall2',.34,.62,.018,0,0,.012);
+  for (const s of [-1,1]) {
+    box('paint',.023,.62,.15,s*.159,0,.088);
+    box('paint',.294,.024,.15,0,s*.298,.088);
   }
+  placeProfile(ctx,'paint',extinguisher,...point(-.026,-.251,.078));
+  box('metal',.086,.018,.023,-.004,.109,.078);
+  box('glass',.294,.568,.007,0,0,.152);
+  box('metal',.018,.075,.023,.127,-.043,.162);
   return ctx;
 }
 
-/** small floor bin */
+const binShell = turned([[0,0],[.80,0],[.86,.027],[.97,.90],
+  [1,.92],[1,.96],[.97,.976],[.90,.976],[.87,.94],[.77,.095],[0,.095]],24);
+
 export function bin(ctx, o) {
-  const { x, y, z, r = 0.19, h = 0.55, mat = 'paint', lid = 'dark' } = o;
-  ctx.cyl(mat, r, h, x, y + h / 2, z, { seg: 12 });
-  ctx.cyl(lid, r * 0.92, 0.04, x, y + h + 0.01, z, { seg: 12 });
+  const { x,y,z,r=.19,h=.55,mat='paint' } = o;
+  placeProfile(ctx,mat,binShell,x,y,z,{sx:r,sy:h,sz:r});
   return ctx;
 }
 
 /** ceiling axial vent */
 export function vent(ctx, o) {
   const { x, y, z, w = 0.6, d = 0.6 } = o;
-  ctx.bx('metal', w, 0.04, d, x, y - 0.02, z);
-  for (let i = 0; i < 5; i++) {
-    ctx.bx('dark', w * 0.8, 0.02, 0.045, x, y - 0.05, z - d * 0.3 + i * d * 0.15);
+  ctx.bx('metal',w,.035,d,x,y-.018,z);
+  // Three concentric diffuser vanes step down toward the centre.
+  for (const size of [.83,.59,.35]) {
+    const dy = y-.035-(1-size)*.043;
+    const lip = Math.min(w,d)*.068;
+    for (const sign of [-1,1]) {
+      ctx.bx('paint', w*size,.022,lip,x,dy,z+sign*(d*size-lip)/2);
+      ctx.bx('paint', lip,.022,d*size-2*lip,x+sign*(w*size-lip)/2,dy,z);
+    }
   }
   return ctx;
 }
@@ -873,23 +1010,26 @@ export function cable(ctx, o) {
   return ctx;
 }
 
-/** simple low-poly potted plant (white model, no color) */
+const potProfile = turned([[0,.02],[.165,.02],[.182,.042],[.23,.354],
+  [.247,.364],[.248,.397],[.241,.411],[.219,.411],[.217,.385],[.212,.347]], 24);
+
+export function foliage(ctx, x, y, z, scale, phase) {
+  const n = 7;
+  for (let i = 0; i < n; i++) {
+    const yaw = phase*6.28 + i*2.4;
+    const h = scale*(.53+.41*((i*.37+phase)%1));
+    placeProfile(ctx,'plant',leafBlade,x+.03*scale*Math.sin(yaw),y,z+.03*scale*Math.cos(yaw),
+      { yaw, sx:scale*.83, sy:h, sz:h, pitch:i%2 ? .16 : -.07 });
+  }
+}
+
 export function plant(ctx, o) {
   const { x, y, z, scale = 1, rng } = o;
-  const R = (rng ? rng() : Math.random());
-  ctx.cyl('paint', 0.26 * scale, 0.42 * scale, x, y + 0.21 * scale, z, { seg: 10 });
-  ctx.cyl('dark', 0.24 * scale, 0.03 * scale, x, y + 0.4 * scale, z, { seg: 10 });
-  // A3：盆栽没有碰撞盒 → 玩家会从花盆/叶子里穿过去。给盆体一个圆柱近似 AABB。
-  ctx.collider(x, y + 0.5 * scale, z, 0.56 * scale, 1.0 * scale, 0.56 * scale, 0, true, false);
-  const n = 5 + Math.floor(R * 4);
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + R * 2;
-    const h = (0.5 + 0.5 * ((i * 0.37 + R) % 1)) * scale;
-    const tipX = x + Math.cos(a) * 0.25 * scale;
-    const tipZ = z + Math.sin(a) * 0.25 * scale;
-    ctx.cylBetween('plant', 0.012 * scale, [x, y + 0.42 * scale, z], [tipX, y + 0.42 * scale + h * 0.7, tipZ], { seg: 4 });
-    ctx.sphere('plant', 0.13 * scale, tipX, y + 0.42 * scale + h * 0.75, tipZ, { seg: 7 });
-  }
+  const phase = rng ? rng() : hash2(x,z);
+  placeProfile(ctx,'paint',potProfile,x,y,z,{ sx:scale,sy:scale,sz:scale });
+  ctx.cyl('wall2',.213*scale,.02*scale,x,y+.359*scale,z,{ seg:20 });
+  foliage(ctx,x,y+.362*scale,z,scale,phase);
+  ctx.collider(x,y+.5*scale,z,.56*scale,scale,.56*scale,0,true,false);
   return ctx;
 }
 

@@ -23,9 +23,9 @@ export function makeAnchors(phone) {
     mine: add(add(add(c, x, -0.066), y, -0.026), n, 0.045),
     reply: add(add(add(c, x, 0.108), y, -0.038), n, 0.03),
     // 光球轨迹（点击时以世界坐标定下来）：从画面右下穿到左上
-    orbFrom: add(add(add(c, x, 1.05), y, -0.45), n, -3.2),
-    orbTo: add(add(add(c, x, -1.9), y, 0.95), n, -5.5),
-    orbCtrl: add(add(add(c, x, -0.3), y, 1.25), n, -7.5),
+    orbFrom: [c[0]-1.6, c[1]+0.15, c[2]+0.9],
+    orbCtrl: [c[0]-1.2, c[1]+1.15, c[2]-5.8],
+    orbTo: [c[0]+7.5, c[1]+0.66, c[2]-6.5],
   };
 }
 

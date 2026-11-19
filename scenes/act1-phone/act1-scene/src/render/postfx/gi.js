@@ -1,482 +1,353 @@
 import * as THREE from 'three';
+import { CFG } from '../../config.js';
+import { createShadowFallback } from '../shadowFallback.js';
 
-/**
- * GIPass — screen-space diffuse GI (one bounce) + gentle depth-based AO.
- *
- * Pipeline position (Lead integrates):
- *
- *   sceneRT (HalfFloat + DepthTexture, linear HDR, no tonemap, no fog)
- *        -> GIPass.render(sceneRT, camera, envState, frameIndex)
- *        -> half-res RGBA16F texture:  rgb = indirect (HDR, scene radiance units)
- *                                      a   = AO multiplier (1 = open, < 1 = occluded)
- *
- * The Lead's composite is expected to be roughly:
- *
- *   vec4 gi = texture2D(tGI, uv);
- *   col = col * gi.a + gi.rgb * giStrength;   // giStrength ~ 0.5 .. 1.5
- *
- * Everything stays linear; no tonemap / gamma / vignette in here.
- *
- * Internal chain (all at 1/2 the scene resolution, e.g. 450x270 for 900x540):
- *   1. colour prefilter   scene HDR -> 4-tap box (diffuse gathers want smooth
- *                         radiance; also kills window-edge shimmer)
- *   2. gather             16 cosine-weighted hemisphere samples / pixel,
- *                         hash-rotated per pixel+frame; the sample point is
- *                         projected and depth tested against the scene depth
- *                         buffer. If it lands behind the visible surface the ray
- *                         would have hit geometry -> gather that surface's HDR
- *                         colour (1-bounce GI) and count it for AO. A thickness
- *                         clamp kills light leaks through thin walls, a bias
- *                         kills coplanar self-occlusion.
- *   3./4. bilateral denoise  two isotropic 12-tap depth-aware passes.
- *                         Purely spatial: no reprojection, no history, so a
- *                         walking / strafing camera can never ghost. Remaining
- *                         half-res grain is in the spirit of the low-res look;
- *                         the Lead upsamples it bilinearly in the final pass.
- *
- * Output alpha already includes aoStrength and is safe to multiply into colour
- * (with the default 0.6 it never goes below 0.4).
- *
- * Measured cost on the lab scene (AMD Radeon 890M, 900x540 scene / 450x270 GI):
- *   ~0.5-0.7 ms for the whole chain (stress-loop slope).
- */
-const QUAD_VERT = /* glsl */`
+const ROW = 512;
+
+export function packLightGeometry(geometry) {
+  const primitives = geometry.map(([x, y, z, hx, hy, hz, yaw, emission]) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = Math.abs(c) * hx + Math.abs(s) * hz;
+    const wz = Math.abs(s) * hx + Math.abs(c) * hz;
+    return { center: [x, y, z], size: [hx, hy, hz], low: [x - wx, y - hy, z - wz],
+      high: [x + wx, y + hy, z + wz], c, s, emission };
+  });
+  const height = Math.max(1, Math.ceil(Math.max(0, 2 * primitives.length - 1) * 4 / ROW));
+  const data = new Float32Array(ROW * height * 4);
+  let count = 0;
+  const write = (items) => {
+    const node = count++;
+    const offset = node * 16;
+    const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+    const minCenter = [...low], maxCenter = [...high];
+    for (const item of items) {
+      for (let axis = 0; axis < 3; axis++) {
+        low[axis] = Math.min(low[axis], item.low[axis]);
+        high[axis] = Math.max(high[axis], item.high[axis]);
+        minCenter[axis] = Math.min(minCenter[axis], item.center[axis]);
+        maxCenter[axis] = Math.max(maxCenter[axis], item.center[axis]);
+      }
+    }
+    data.set(low, offset);
+    data.set(high, offset + 4);
+    if (items.length === 1) {
+      const { center, size, c, s, emission } = items[0];
+      // A negative leaf tag stores an axis-aligned box entirely in the first two texels.
+      const aligned = Math.abs(s) < 1e-8 || Math.abs(c) < 1e-8;
+      data[offset + 7] = (aligned ? -1 : 1) * (emission + 1);
+      data.set([...center, c, ...size, s], offset + 8);
+    } else {
+      const span = maxCenter.map((value, axis) => value - minCenter[axis]);
+      const axis = span.indexOf(Math.max(...span));
+      items.sort((first, second) => first.center[axis] - second.center[axis]);
+      const mid = items.length >> 1;
+      write(items.slice(0, mid));
+      write(items.slice(mid));
+    }
+    data[offset + 3] = count;
+  };
+  if (primitives.length) write(primitives);
+  return { data, height, count };
+}
+
+const VERT = /* glsl */`
 varying vec2 vUv;
-void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+void main(){vUv = uv; gl_Position = vec4(position.xy,0.,1.);}
 `;
 
-// ---------------------------------------------------------------------------
-// 1) cheap radiance prefilter: scene HDR -> GI res (2x2 box)
-// ---------------------------------------------------------------------------
-const PRE_FRAG = /* glsl */`
+const FRAG = /* glsl */`
 precision highp float;
 varying vec2 vUv;
-uniform sampler2D tScene;
-uniform vec2 uSceneSize;
-uniform vec2 uSize;      // GI resolution
+uniform sampler2D tDepth, tBoxes;
+uniform highp sampler2DShadow tShadow;
+uniform mat4 uInvViewProj, uShadow;
+uniform vec3 uEye, uSun, uSunColor, uSky;
+uniform vec2 uPixel;
+uniform int uNodes, uSamples;
+uniform float uRadius, uIntensity, uAO, uHasShadow, uNight;
+
+vec4 nodeData(int node, int slot) {
+  int index = node * 4 + slot;
+  return texelFetch(tBoxes, ivec2(index % 512, index / 512), 0);
+}
+vec3 safeInv(vec3 dir) {
+  return mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), dir)) / max(abs(dir), vec3(1e-7));
+}
+vec2 interval(vec3 p, vec3 inv, vec3 low, vec3 high) {
+  vec3 a = (low - p) * inv, b = (high - p) * inv;
+  vec3 front = min(a, b), back = max(a, b);
+  return vec2(max(front.x, max(front.y, front.z)), min(back.x, min(back.y, back.z)));
+}
+vec3 localDir(vec3 dir, float c, float s) {
+  return vec3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z);
+}
+bool trace(vec3 pos, vec3 dir, bool anyHit, out float best, out vec3 normal, out float emitter) {
+  best = uRadius;
+  normal = vec3(0.0);
+  emitter = 0.0;
+  vec3 inv = safeInv(dir);
+  int node = 0;
+  for (int iteration = 0; iteration < 384; iteration++) {
+    if (node >= uNodes) break;
+    vec4 low = nodeData(node, 0), high = nodeData(node, 1);
+    float padding = high.w < 0. ? 0. : .0001;
+    vec2 span = interval(pos, inv, low.xyz-padding, high.xyz+padding);
+    if (span.y < max(0.0, span.x) || span.x >= best) {
+      node = int(low.w);
+      continue;
+    }
+    if (high.w < 0.) {
+      best = max(0.,span.x);
+      if (anyHit || span.x <= 0.) return span.x > 0.;
+      vec3 surface = pos + dir * best;
+      vec3 edge = min(abs(surface-low.xyz),abs(surface-high.xyz));
+      normal = edge.x <= min(edge.y,edge.z) ? vec3(-sign(dir.x),0.,0.)
+        : edge.y <= edge.z ? vec3(0.,-sign(dir.y),0.) : vec3(0.,0.,-sign(dir.z));
+      emitter = -high.w-1.;
+    } else if (high.w > 0.) {
+      vec4 center = nodeData(node,2), extent = nodeData(node,3);
+      vec3 o = localDir(pos - center.xyz, center.w, extent.w);
+      vec3 d = localDir(dir, center.w, extent.w);
+      vec2 hit = interval(o, safeInv(d), -extent.xyz, extent.xyz);
+      if (hit.y >= max(0., hit.x) && hit.x < best) {
+        if (hit.x <= 0.0) {
+          best = 0.0;
+          return false;
+        }
+        best = hit.x;
+        if (anyHit) return true;
+        vec3 surface = o + d * best;
+        vec3 edge = abs(abs(surface) - extent.xyz);
+        vec3 n = edge.x <= min(edge.y, edge.z) ? vec3(sign(surface.x),0.,0.)
+          : edge.y <= edge.z ? vec3(0.,sign(surface.y),0.) : vec3(0.,0.,sign(surface.z));
+        normal = localDir(n, center.w, -extent.w);
+        emitter = high.w - 1.0;
+      }
+    }
+    node++;
+  }
+  if (node < uNodes) {
+    best = 0.0;
+    return false;
+  }
+  return best < uRadius;
+}
+vec3 worldPoint(vec2 uv, float depth) {
+  vec4 world = uInvViewProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+  return world.xyz / world.w;
+}
+vec3 pointAt(vec2 uv) { return worldPoint(uv, texture2D(tDepth,uv).r); }
+float sampleRotation(vec2 pixel) {
+  return 6.2831853 * fract(52.9829189 * fract(dot(pixel,vec2(.06711056,.00583715))));
+}
+float visibility(vec3 point) {
+  if (uHasShadow < 0.5) return 0.0;
+  vec3 uvz = (uShadow * vec4(point, 1.0)).xyz;
+  if (any(lessThan(uvz, vec3(0.0))) || any(greaterThan(uvz,vec3(1.0)))) return 0.0;
+  return texture(tShadow, uvz);
+}
 void main(){
-  // 9-tap box over a 2x2 scene-texel footprint (+ one GI texel reach). Diffuse
-  // gathers want smooth radiance: this kills window-edge shimmer and lets the
-  // sample pattern stay cheap.
-  vec2 p = 1.0 / uSize;
-  vec2 o = 0.5 / uSceneSize;
-  vec3 c = vec3(0.0);
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      c += texture2D(tScene, vUv + vec2(float(x), float(y)) * p + vec2(-o.x, -o.y)).rgb;
-      c += texture2D(tScene, vUv + vec2(float(x), float(y)) * p + vec2( o.x, -o.y)).rgb;
-      c += texture2D(tScene, vUv + vec2(float(x), float(y)) * p + vec2(-o.x,  o.y)).rgb;
-      c += texture2D(tScene, vUv + vec2(float(x), float(y)) * p + vec2( o.x,  o.y)).rgb;
+  float depth = texture2D(tDepth, vUv).r;
+  if (depth >= 0.999999 || uNodes == 0) {gl_FragColor=vec4(0.,0.,0.,1.);return;}
+  vec3 P = worldPoint(vUv,depth);
+  float coverage = 1.0 - smoothstep(16.0,23.0,length(uEye-P));
+  if (coverage <= 0.0) {gl_FragColor=vec4(0.,0.,0.,1.);return;}
+  vec3 right = pointAt(vUv + vec2(uPixel.x,0.)) - P, left = P - pointAt(vUv - vec2(uPixel.x,0.));
+  vec3 top = pointAt(vUv + vec2(0.,uPixel.y)) - P, bottom = P - pointAt(vUv - vec2(0.,uPixel.y));
+  vec3 n = cross(dot(right,right) < dot(left,left) ? right : left, dot(top,top) < dot(bottom,bottom) ? top : bottom);
+  float nn = length(n);
+  if (nn < 1e-10) {gl_FragColor=vec4(0.,0.,0.,1.);return;}
+  n /= nn;
+  n *= dot(n,uEye-P) < 0.0 ? -1.0 : 1.0;
+  vec3 tangent = normalize(cross(abs(n.y) < .96 ? vec3(0.,1.,0.) : vec3(1.,0.,0.),n));
+  vec3 bitangent = cross(n,tangent);
+  vec3 result = vec3(0.0);
+  float ambientOcclusion = 0.0;
+  for (int sampleIndex = 0; sampleIndex < 16; sampleIndex++) {
+    if (sampleIndex >= uSamples) break;
+    float r = (float(sampleIndex) + .5) / float(uSamples);
+    float angle = float(sampleIndex) * 2.39996323 + sampleRotation(gl_FragCoord.xy);
+    vec3 ray = sqrt(r) * (tangent * cos(angle) + bitangent * sin(angle)) + n * sqrt(1.0-r);
+    float distanceToHit, emitter;
+    vec3 hitNormal;
+    vec3 origin = P + .003 * n;
+    if (trace(origin, ray, false, distanceToHit, hitNormal, emitter)) {
+      vec3 hit = origin + ray * distanceToHit + hitNormal * .01;
+      float lit = max(dot(hitNormal,uSun),0.0);
+      vec3 energy = uSky * .012;
+      if (lit > .001) {
+        float vis = visibility(hit);
+        if (vis > 0.0) {
+          float shadowDistance, shadowEmitter;
+          vec3 shadowNormal;
+          trace(hit, uSun, true, shadowDistance, shadowNormal, shadowEmitter);
+          if (shadowDistance >= uRadius) energy += uSunColor * (lit * vis * .14);
+        }
+      }
+      if (emitter > 1.5) energy += mix(uSunColor * .56 + uSky * .36, uSky * .15,uNight);
+      else if (emitter > .5) energy += vec3(.26,.24,.20);
+      result += energy * (1.0 - smoothstep(uRadius * .23, uRadius, distanceToHit));
+      ambientOcclusion += 1.0 - smoothstep(.06,1.22,distanceToHit);
     }
   }
-  gl_FragColor = vec4(c / 36.0, 1.0);
+  gl_FragColor = vec4(result * (coverage * uIntensity / float(uSamples)), 1.0 - coverage * ambientOcclusion * uAO / float(uSamples));
 }
 `;
 
-// ---------------------------------------------------------------------------
-// 2) GI + AO gather
-// ---------------------------------------------------------------------------
-const GI_FRAG = /* glsl */`
+const RESOLVE = /* glsl */`
 precision highp float;
 varying vec2 vUv;
-
-uniform sampler2D tColor;   // prefiltered scene HDR (GI res)
-uniform sampler2D tDepth;   // scene depth (full res)
-uniform mat4 uProj;
-uniform mat4 uInvProj;
-uniform vec2 uSize;         // GI resolution
-uniform float uNear;
-uniform float uFar;
-uniform float uRadius;
-uniform float uAORadius;
-uniform float uThickness;
-uniform float uBias;
-uniform float uClamp;
-uniform float uIntensity;
-uniform float uAOStrength;
-uniform float uAOGain;
-uniform float uFrame;
-
-#define GI_SAMPLES 16
-
-float hash12(vec2 p){
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
+uniform sampler2D tDepth,tRaw;
+uniform mat4 uInvViewProj;
+uniform vec2 uPixel;
+uniform float uStride;
+vec3 pointAt(vec2 uv) {
+  float d = texture2D(tDepth,uv).r;
+  vec4 world=uInvViewProj*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
+  return world.xyz/world.w;
 }
-
-// WebGL depth [0,1] -> negative view-space z (same convention as fog.js)
-float viewZOf(float d){
-  return (uNear * uFar) / ((uFar - uNear) * d - uFar);
-}
-
-vec3 viewPosOf(vec2 uv, float d){
-  vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-  vec4 v = uInvProj * ndc;
-  return v.xyz / v.w;
-}
-
-// Normal from the depth field: take the smaller of the two one-sided differences
-// on each axis so silhouette / depth-discontinuity texels don't produce garbage.
-vec3 normalFromDepth(vec2 uv, float d, vec3 P){
-  vec2 t = 1.0 / uSize;
-  vec2 uvL = uv - vec2(t.x, 0.0);
-  vec2 uvR = uv + vec2(t.x, 0.0);
-  vec2 uvD = uv - vec2(0.0, t.y);
-  vec2 uvU = uv + vec2(0.0, t.y);
-  float dL = texture2D(tDepth, uvL).x;
-  float dR = texture2D(tDepth, uvR).x;
-  float dD = texture2D(tDepth, uvD).x;
-  float dU = texture2D(tDepth, uvU).x;
-  vec3 pL = viewPosOf(uvL, dL);
-  vec3 pR = viewPosOf(uvR, dR);
-  vec3 pD = viewPosOf(uvD, dD);
-  vec3 pU = viewPosOf(uvU, dU);
-  vec3 dx = (abs(dR - d) < abs(d - dL)) ? (pR - P) : (P - pL);
-  vec3 dy = (abs(dU - d) < abs(d - dD)) ? (pU - P) : (P - pD);
-  vec3 n = cross(dx, dy);
-  float l = length(n);
-  if (l < 1e-8) return vec3(0.0, 0.0, 1.0);
-  n /= l;
-  if (dot(n, -P) < 0.0) n = -n;   // face the camera (view origin)
-  return n;
-}
-
-void main(){
-  vec2 uv = vUv;
-  float d = texture2D(tDepth, uv).x;
-  if (d >= 0.9999995) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-
-  vec3 P = viewPosOf(uv, d);
-  vec3 N = normalFromDepth(uv, d, P);
-
-  vec3 up = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-  vec3 T = normalize(cross(up, N));
-  vec3 B = cross(N, T);
-
-  float rot = hash12(gl_FragCoord.xy + uFrame * 5.588238) * 6.2831853;
-
-  vec3 indirect = vec3(0.0);
-  float aoOcc = 0.0;
-  float sumNdl = 0.0;
-
-  for (int i = 0; i < GI_SAMPLES; i++) {
-    float fi = float(i);
-    // cosine-weighted hemisphere direction (u1 stratifies cosTheta)
-    float u1 = (fi + 0.5) / float(GI_SAMPLES);
-    float ct = sqrt(1.0 - u1);
-    float st = sqrt(u1);
-    // two interleaved golden-angle spirals: good coverage, no clumping
-    float phi = rot + mod(fi, 2.0) * 3.14159265 + floor(fi * 0.5) * 2.39996323;
-    vec3 D = normalize(T * (cos(phi) * st) + B * (sin(phi) * st) + N * ct);
-    float ndl = ct;
-    sumNdl += ndl;
-
-    float rad = uRadius * mix(0.2, 1.0, (fi + 0.5) / float(GI_SAMPLES));
-    vec3 S = P + D * rad;
-
-    vec4 clip = uProj * vec4(S, 1.0);
-    if (clip.w <= 1e-5) continue;
-    vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
-    if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
-
-    float sd = texture2D(tDepth, suv).x;
-    if (sd >= 0.9999995) continue;              // sky: ray escapes
-    float delta = (-S.z) - (-viewZOf(sd));      // > 0 : sample point is behind a surface
-    if (delta <= uBias) continue;               // in front / coplanar -> no hit
-    // 接缝防漏（A1）：墙厚 0.28m，深度差必须明显小于墙厚，否则"墙后的亮面"会被
-    // 当成半球命中，加到墙脚地板上（表现就是墙/地接缝一圈亮带/渗光）。
-    if (delta > max(uThickness * 1.6, 0.35)) continue;  // 离谱深度差 → 去遮挡噪声
-
-    // --- AO: any surface in front of the sample point occludes the hemisphere ---
-    float occW = 1.0 - smoothstep(uAORadius * 0.1, uAORadius, rad);
-    aoOcc += ndl * occW;
-
-    // --- GI: gather the radiance of the surface the ray would have hit ---
-    if (delta <= uThickness) {
-      vec3 hc = min(texture2D(tColor, suv).rgb, vec3(uClamp));
-      float fall = 1.0 - 0.72 * smoothstep(uRadius * 0.15, uRadius, rad);
-      indirect += hc * ndl * fall;
+void main() {
+  vec3 point = pointAt(vUv);
+  vec3 left=point-pointAt(vUv-vec2(uPixel.x,0.)),right=pointAt(vUv+vec2(uPixel.x,0.))-point;
+  vec3 down=point-pointAt(vUv-vec2(0.,uPixel.y)),up=pointAt(vUv+vec2(0.,uPixel.y))-point;
+  vec3 n=cross(dot(left,left)<dot(right,right)?left:right,dot(down,down)<dot(up,up)?down:up);
+  float magnitude=length(n);
+  vec4 sum=texture2D(tRaw,vUv);
+  float weight=1.;
+  if (magnitude > 1e-8) {
+    n /= magnitude;
+    for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+      if (x==0 && y==0) continue;
+      vec2 tap=vec2(float(x),float(y));
+      vec2 uv=vUv+tap*uPixel*uStride;
+      vec3 offset=pointAt(uv)-point;
+      float sq=dot(offset,offset);
+      float plane=abs(dot(offset,n));
+      float w=(1.-smoothstep(.012,.035,plane))*(1.-smoothstep(.008,.035,sq)) * exp(-dot(tap,tap)*.16);
+      sum += texture2D(tRaw,uv)*w;
+      weight += w;
     }
   }
-
-  float inv = 1.0 / max(sumNdl, 1e-3);
-  vec3 ind = indirect * inv * uIntensity;
-  float occ = clamp(aoOcc * inv * uAOGain, 0.0, 1.0);
-  float ao = 1.0 - occ * uAOStrength;
-  gl_FragColor = vec4(max(ind, vec3(0.0)), clamp(ao, 0.0, 1.0));
+  gl_FragColor=sum/weight;
 }
 `;
-
-// ---------------------------------------------------------------------------
-// 3) bilateral denoise (isotropic 12 taps + centre)
-// ---------------------------------------------------------------------------
-const DENOISE_FRAG = /* glsl */`
-precision highp float;
-varying vec2 vUv;
-
-uniform sampler2D tGI;
-uniform sampler2D tDepth;
-uniform vec2 uSize;      // GI resolution
-uniform float uNear;
-uniform float uFar;
-uniform float uStep;     // tap spacing in GI texels
-uniform float uDepthBoost; // extra blur radius for far pixels (they cover more world)
-
-float viewZOf(float d){
-  return (uNear * uFar) / ((uFar - uNear) * d - uFar);
-}
-
-void main(){
-  vec2 uv = vUv;
-  float dc = viewZOf(texture2D(tDepth, uv).x);
-  vec4 c = texture2D(tGI, uv);
-
-  vec3 acc = c.rgb;
-  float ao = c.a;
-  float wsum = 1.0;
-
-  // far pixels: a half-res texel covers a lot more world, and the gather has
-  // fewer valid screen-space hits -> blur them harder. Near pixels keep detail.
-  float boost = 1.0 + uDepthBoost * smoothstep(5.0, 22.0, -dc);
-  vec2 texel = (uStep * boost) / uSize;
-  // fixed isotropic ring: 6 taps at r=1.0, 6 taps at r=2.0 (30 deg offset)
-  for (int i = 0; i < 12; i++) {
-    float ring = i < 6 ? 1.0 : 2.0;
-    float ang = (float(i) * 0.5235988) + (i < 6 ? 0.0 : 0.5235988);
-    vec2 o = vec2(cos(ang), sin(ang)) * ring;
-    vec2 uvT = uv + o * texel;
-    vec4 g = texture2D(tGI, uvT);
-    float dt = viewZOf(texture2D(tDepth, uvT).x);
-    // 绝对深度阈值（A1）：旧版用相对 7%（5m 处 35cm > 墙厚）会把墙另一侧的 GI 抹过来；
-    // 8cm 高斯权重大于墙厚时直接断开，接缝两侧不再互相串色。
-    float ad = abs(dt - dc);
-    float w = (1.0 / (1.0 + (ad * ad) / (0.08 * 0.08))) / (ring * ring);
-    acc += g.rgb * w;
-    ao += g.a * w;
-    wsum += w;
-  }
-
-  gl_FragColor = vec4(acc / wsum, ao / wsum);
-}
-`;
-
-function makeQuad() {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
-  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
-  mesh.frustumCulled = false;
-  const scene = new THREE.Scene();
-  scene.add(mesh);
-  return { scene, mesh, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
-}
 
 export class GIPass {
   constructor(renderer) {
     this.renderer = renderer;
-
-    // ---- tunables (Lead may adjust these live) -------------------------
-    this.intensity = 1.0;    // indirect (rgb) multiplier
-    this.aoStrength = 0.65;  // 0 = no AO, 1 = full occlusion
-    this.aoGain = 2.4;       // occlusion contrast (raw ssao-ish hit rates are small)
-    this.radius = 2.2;       // GI gather radius (world metres)
-    this.aoRadius = 1.1;     // AO falloff radius (world metres)
-    // A1 判据（canonical build 实测，墙脚亮带/gi-off 比值，目标 <=1.3）：
-    //   0.24 → 1.35x（略超标）、0.18 → 1.23x（达标且无硬边）。取 0.18。
-    this.thickness = 0.18;   // max depth gap for a GI hit (anti light-leak)
-    this.bias = 0.06;        // coplanar / self-hit rejection (metres)
-    this.clampColor = 2.5;   // clamp gathered HDR radiance (firefly guard)
-    this.denoise = 1.0;      // 1 = run bilateral blur, 0 = raw (debug)
-    this.denoiseStep = 1.15; // first blur tap spacing (GI texels)
-    this.denoiseStep2 = 3.2; // second blur tap spacing (GI texels)
-    this.denoisePasses = 2;  // 1 or 2 spatial bilateral passes
-    this.farDenoiseBoost = 1.8; // extra blur multiplier for distant pixels
-
-    this.sceneWidth = 0;
-    this.sceneHeight = 0;
-    this.width = 0;
-    this.height = 0;
-    this.frame = 0;
-
-    this.colorRT = null;
-    this.rawRT = null;
-    this.tmpRT = null;
-    this.outRT = null;
-
-    const q = makeQuad();
-    this.quadScene = q.scene;
-    this.quadMesh = q.mesh;
-    this.quadCamera = q.camera;
-
-    this.preMat = new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT,
-      fragmentShader: PRE_FRAG,
-      depthTest: false,
-      depthWrite: false,
+    this.intensity = 1;
+    this.radius = 4.5;
+    this.aoStrength = 0.55;
+    this.samples = 16;
+    this.chunks = [];
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0,2,0,0,2],2));
+    this.fallback = createShadowFallback(renderer);
+    this.emptyShadow = this.fallback.depthTexture;
+    const uniform = (value) => ({ value });
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false,
       uniforms: {
-        tScene: { value: null },
-        uSceneSize: { value: new THREE.Vector2(2, 2) },
-        uSize: { value: new THREE.Vector2(2, 2) },
+        tDepth: uniform(null), tBoxes: uniform(null), tShadow: uniform(this.emptyShadow),
+        uInvViewProj: uniform(new THREE.Matrix4()), uShadow: uniform(new THREE.Matrix4()),
+        uEye: uniform(new THREE.Vector3()), uSun: uniform(new THREE.Vector3()), uSunColor: uniform(new THREE.Color()),
+        uSky: uniform(new THREE.Color()), uPixel: uniform(new THREE.Vector2()), uNodes: uniform(0),
+        uSamples: uniform(16), uRadius: uniform(4.5), uIntensity: uniform(1), uAO: uniform(.55),
+        uHasShadow: uniform(0), uNight: uniform(0),
       },
     });
-
-    this.rawMat = new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT,
-      fragmentShader: GI_FRAG,
-      depthTest: false,
-      depthWrite: false,
+    this.mesh = new THREE.Mesh(geo, this.material);
+    this.filter = new THREE.ShaderMaterial({
+      vertexShader: VERT, fragmentShader: RESOLVE, depthTest: false, depthWrite: false,
       uniforms: {
-        tColor: { value: null },
-        tDepth: { value: null },
-        uProj: { value: new THREE.Matrix4() },
-        uInvProj: { value: new THREE.Matrix4() },
-        uSize: { value: new THREE.Vector2(2, 2) },
-        uNear: { value: 0.07 },
-        uFar: { value: 320 },
-        uRadius: { value: 2.2 },
-        uAORadius: { value: 1.1 },
-        uThickness: { value: 0.18 },
-        uBias: { value: 0.06 },
-        uClamp: { value: 2.5 },
-        uIntensity: { value: 1.0 },
-        uAOStrength: { value: 0.65 },
-        uAOGain: { value: 2.4 },
-        uFrame: { value: 0 },
+        tRaw: uniform(null), tDepth: this.material.uniforms.tDepth,
+        uInvViewProj: this.material.uniforms.uInvViewProj, uPixel: this.material.uniforms.uPixel, uStride: uniform(1),
       },
     });
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
+    this.resize(2,2);
+  }
 
-    this.denoiseMat = new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT,
-      fragmentShader: DENOISE_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: {
-        tGI: { value: null },
-        tDepth: { value: null },
-        uSize: { value: new THREE.Vector2(2, 2) },
-        uNear: { value: 0.07 },
-        uFar: { value: 320 },
-        uStep: { value: 1.15 },
-        uDepthBoost: { value: 0.0 },
-      },
+  resize(width,height) {
+    this.rt?.dispose();
+    this.raw?.dispose();
+    this.spatial?.dispose();
+    const target = () => new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
     });
-
-    this._makeTargets(900, 540);
+    this.raw = target();
+    this.spatial = target();
+    this.rt = target();
+    this.material.uniforms.uPixel.value.set(1 / width, 1 / height);
   }
 
-  _makeTargets(sw, sh) {
-    const w = Math.max(2, Math.floor(sw / 2));
-    const h = Math.max(2, Math.floor(sh / 2));
-    this.sceneWidth = sw;
-    this.sceneHeight = sh;
-    this.width = w;
-    this.height = h;
-    for (const k of ['colorRT', 'rawRT', 'tmpRT', 'outRT']) {
-      if (this[k]) this[k].dispose();
-    }
-    const opts = {
-      type: THREE.HalfFloatType,
-      format: THREE.RGBAFormat,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: false,
-      stencilBuffer: false,
-    };
-    this.colorRT = new THREE.WebGLRenderTarget(w, h, opts);
-    this.rawRT = new THREE.WebGLRenderTarget(w, h, opts);
-    this.tmpRT = new THREE.WebGLRenderTarget(w, h, opts);
-    this.outRT = new THREE.WebGLRenderTarget(w, h, opts);
-    for (const k of ['colorRT', 'rawRT', 'tmpRT', 'outRT']) this[k].texture.generateMipmaps = false;
-    this.preMat.uniforms.uSceneSize.value.set(sw, sh);
-    this.preMat.uniforms.uSize.value.set(w, h);
-    this.rawMat.uniforms.uSize.value.set(w, h);
-    this.denoiseMat.uniforms.uSize.value.set(w, h);
-  }
-
-  /** width/height = the internal *scene* resolution (we run at half of it). */
-  resize(width, height) {
-    this._makeTargets(width, height);
-  }
-
-  render(sceneRT, camera, envState, frameIndex) {
-    if (!sceneRT || !camera) return;
-    if (sceneRT.width !== this.sceneWidth || sceneRT.height !== this.sceneHeight) {
-      this._makeTargets(sceneRT.width, sceneRT.height);
-    }
-
-    const r = this.renderer;
-    const prevTarget = r.getRenderTarget();
-    const prevAutoClear = r.autoClear;
-
-    // ---- 0) prefilter scene HDR radiance to GI res ---------------------
-    this.preMat.uniforms.tScene.value = sceneRT.texture;
-    this.quadMesh.material = this.preMat;
-    r.setRenderTarget(this.colorRT);
-    r.render(this.quadScene, this.quadCamera);
-
-    // ---- 1) gather -----------------------------------------------------
-    const u = this.rawMat.uniforms;
-    u.tColor.value = this.colorRT.texture;
-    u.tDepth.value = sceneRT.depthTexture;
-    u.uProj.value.copy(camera.projectionMatrix);
-    u.uInvProj.value.copy(camera.projectionMatrixInverse);
-    u.uNear.value = camera.near;
-    u.uFar.value = camera.far;
-    u.uRadius.value = this.radius;
-    u.uAORadius.value = this.aoRadius;
-    u.uThickness.value = this.thickness;
-    u.uBias.value = this.bias;
-    u.uClamp.value = this.clampColor;
-    u.uIntensity.value = this.intensity;
-    u.uAOStrength.value = this.aoStrength;
-    u.uAOGain.value = this.aoGain;
-    u.uFrame.value = (frameIndex | 0) % 1024;
-
-    this.quadMesh.material = this.rawMat;
-    r.setRenderTarget(this.rawRT);
-    r.render(this.quadScene, this.quadCamera);
-
-    // ---- 2) bilateral denoise -----------------------------------------
-    if (this.denoise > 0.5) {
-      const du = this.denoiseMat.uniforms;
-      du.tDepth.value = sceneRT.depthTexture;
-      du.uNear.value = camera.near;
-      du.uFar.value = camera.far;
-
-      du.tGI.value = this.rawRT.texture;
-      du.uStep.value = this.denoiseStep;
-      du.uDepthBoost.value = 0.0;
-      this.quadMesh.material = this.denoiseMat;
-      r.setRenderTarget(this.tmpRT);
-      r.render(this.quadScene, this.quadCamera);
-
-      if (this.denoisePasses > 1) {
-        du.tGI.value = this.tmpRT.texture;
-        du.uStep.value = this.denoiseStep2;
-        du.uDepthBoost.value = this.farDenoiseBoost;
-        r.setRenderTarget(this.outRT);
-        r.render(this.quadScene, this.quadCamera);
+  updateGeometry(eye) {
+    const column = Math.floor(eye.x / CFG.chunk);
+    const floor = Math.floor(eye.y / CFG.floorH);
+    const chunks = [];
+    for (let x = column - 1; x <= column + 1; x++) {
+      for (let y = floor - 2; y <= floor + 2; y++) {
+        const record = this.world?.chunks.get(this.world.key(x, 0, y));
+        if (record?.lightGeometry?.length) chunks.push(record);
       }
     }
-
-    r.setRenderTarget(prevTarget);
-    r.autoClear = prevAutoClear;
-    this.frame++;
+    if (this.dataTexture && chunks.length === this.chunks.length && chunks.every((chunk, index) => chunk === this.chunks[index])) return;
+    const { data, height, count } = packLightGeometry(chunks.flatMap((record) => record.lightGeometry));
+    this.dataTexture?.dispose();
+    this.dataTexture = new THREE.DataTexture(data, ROW, height, THREE.RGBAFormat, THREE.FloatType);
+    this.dataTexture.needsUpdate = true;
+    this.material.uniforms.tBoxes.value = this.dataTexture;
+    this.material.uniforms.uNodes.value = count;
+    this.chunks = chunks;
   }
 
-  /** RGBA16F half-res: rgb = indirect (HDR), a = AO multiplier. */
-  get texture() {
-    if (this.denoise < 0.5) return this.rawRT.texture;
-    return this.denoisePasses > 1 ? this.outRT.texture : this.tmpRT.texture;
+  render(sceneRT, camera, state, engine) {
+    const u = this.material.uniforms;
+    u.uEye.value.setFromMatrixPosition(camera.matrixWorld);
+    this.updateGeometry(u.uEye.value);
+    u.tDepth.value = sceneRT.depthTexture;
+    u.uInvViewProj.value.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
+    const light = engine && (engine.sun.castShadow ? engine.sun : engine.moon);
+    const shadow = light?.shadow.map?.depthTexture;
+    u.tShadow.value = shadow || this.emptyShadow;
+    if (shadow) u.uShadow.value.copy(light.shadow.matrix);
+    u.uHasShadow.value = Number(!!shadow);
+    u.uSun.value.copy(state.dir.dir);
+    u.uSunColor.value.copy(state.dir.color).multiplyScalar(state.dir.directionalIntensity);
+    u.uSky.value.copy(state.fogGlow);
+    u.uNight.value = state.night;
+    u.uRadius.value = this.radius;
+    u.uSamples.value = this.samples;
+    u.uIntensity.value = this.intensity;
+    u.uAO.value = this.aoStrength;
+    this.mesh.material = this.material;
+    this.renderer.setRenderTarget(this.raw);
+    this.renderer.render(this.scene,this.camera);
+    this.mesh.material = this.filter;
+    this.filter.uniforms.tRaw.value = this.raw.texture;
+    this.filter.uniforms.uStride.value = 1;
+    this.renderer.setRenderTarget(this.spatial);
+    this.renderer.render(this.scene,this.camera);
+    this.filter.uniforms.tRaw.value = this.spatial.texture;
+    this.filter.uniforms.uStride.value = 3;
+    this.renderer.setRenderTarget(this.rt);
+    this.renderer.render(this.scene,this.camera);
   }
+
+  get texture() { return this.rt.texture; }
 
   dispose() {
-    for (const k of ['colorRT', 'rawRT', 'tmpRT', 'outRT']) {
-      if (this[k]) this[k].dispose();
-    }
-    this.preMat.dispose();
-    this.rawMat.dispose();
-    this.denoiseMat.dispose();
+    this.rt.dispose();
+    this.raw.dispose();
+    this.spatial.dispose();
+    this.filter.dispose();
+    this.material.dispose();
+    this.mesh.geometry.dispose();
+    this.dataTexture?.dispose();
+    this.fallback.dispose();
   }
 }

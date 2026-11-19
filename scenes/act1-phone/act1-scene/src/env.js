@@ -112,11 +112,21 @@ const KEYS = [
   },
 ];
 
-// pre-convert palette colors to THREE.Color, linear space
+// Low sun and transmitted window light carry the amber. The diffuse sky fill
+// has a wider spectrum, so plaster in shade still reads as white.
+const interiorChroma = { sun: 1, moon: .32, ambSky: .56, ambGround: .44,
+  win: .86, lampColor: .48, fog: .72, fogGlow: .70 };
+// Precompute once so every light, its emissive mesh and its GI agree.
 const CK = KEYS.map((k) => {
   const o = { ...k };
   for (const f of ['sun', 'moon', 'skyTop', 'skyMid', 'skyHorizon', 'cloudLit', 'cloudDark', 'fog', 'fogGlow', 'ambSky', 'ambGround', 'win', 'lampColor']) {
-    o[f] = new THREE.Color(k[f]);
+    const c = new THREE.Color(k[f]);
+    if (f in interiorChroma) {
+      const y = .2126*c.r + .7152*c.g + .0722*c.b;
+      const chroma = interiorChroma[f];
+      c.setRGB(y+(c.r-y)*chroma,y+(c.g-y)*chroma,y+(c.b-y)*chroma);
+    }
+    o[f] = c;
   }
   return o;
 });
@@ -215,11 +225,11 @@ export class Env {
       fogFalloff: s.fogFall,
       ambSky: s.ambSky,
       ambGround: s.ambGround,
-      ambI: s.ambI,
+      ambI: s.ambI * (1 + 5.4 * THREE.MathUtils.smoothstep(elev,-2,8)),
       windowColor: winColor,
       lampColor,
       lampPower: s.lampPower,
-      exposure: s.exposure,
+      exposure: s.exposure * (1 + .78 * THREE.MathUtils.smoothstep(elev,-2,8)),
       bloom: s.bloom,
       star: s.star,
       haze: s.haze,

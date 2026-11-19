@@ -1,8 +1,15 @@
 // 灯池 / 灯引导的纯逻辑（不依赖 THREE / WebGL / DOM）。
-// engine.js 与 guide.js 只做"读场景状态 → 调这里 → 写 THREE 对象"，
-// 这样 test/lamp-logic.mjs 可以纯 node 跑，不启动浏览器就能守住 A2 的三条回归：
+//
+// 分工（2026-11-17 重构后，单一写入口）：
+//   · stream.updateSensors      → 只维护 rec.sensor 数值（不让任何模块写灯色）；
+//   · guidance.js               → 只把目标亮度写进 rec.lampState.targets（数据）；
+//   · lampRig.js                → 唯一把亮度写进顶点色/材质色的地方（颜色 SLA + 平滑都在这）；
+//   · engine.updateLampPool     → 只读 sensor/kind 算 PointLight 强度（属于自己的通道）。
+// 本文件保留灯池需要的纯函数，供 engine 与 node 门禁共用（test/lamp-logic.mjs）。
+//
+// A2 的三条回归（值不能改）：
 //   ① 可见灯位不瞬移（换绑只允许发生在强度 < DIM 的熄灭过渡里）
-//   ② 灯材质颜色无硬跳（单帧变化上限 = COLOR_SLEW * dt）
+//   ② 灯颜色无硬跳（单帧变化上限 = COLOR_SLEW * dt）
 //   ③ 新 chunk 初始亮度 = 0.06 × 环境灯色（不是纯白）
 
 export const LAMP_DIM = 0.45;      // 低于此强度视为"看不见"，允许换绑
@@ -22,7 +29,16 @@ export function sensorBrightness(sensor) {
   return SENSOR_BASE + (1 - SENSOR_BASE) * clamp01(sensor || 0);
 }
 
-/** 某盏灯（fixture）在槽位里的目标强度 */
+/**
+ * 反方向/身后的回落亮度：sensor 基线但**封顶** cap（默认 0.1，见 guidance GUIDE.OFF_CAP）。
+ * 第二轮 7-a 用户要求"反方向不亮"：不跟随 sensor 亮到 1.0。
+ */
+export function sensorBaseline(sensor, cap = 0.1) {
+  const b = sensorBrightness(sensor);
+  return b < cap ? b : cap;
+}
+
+/** 某盏灯（fixture）在槽位里的目标强度（engine 的 PointLight 通道，只读 sensor/kind） */
 export function lampTargetIntensity(c, lampPower, lampScale) {
   const fade = Math.max(0, Math.min(1, 1 - (c.d - 16) / 18));
   const base = (c.fx.kind === 'panel' ? 95.0 : 26.0);
@@ -68,26 +84,6 @@ export function assignLampSlots(slots, cand, opts = {}) {
     changed.push(idx);
   }
   return { changed };
-}
-
-/**
- * 引导：某个 24m 区块的目标亮度倍率（旧 applyLampGuide 的观感，保持兼容）。
- * @param {{cx:number, playerX:number, dir:number, half:number, gain?:number}} o
- */
-export function guideChunkTarget({ cx, playerX, dir, half, gain = 2.5 }) {
-  const dNear = (cx - half - playerX) * dir;
-  const dFar = (cx + half - playerX) * dir;
-  if (dFar < 0) return Math.max(0, 1 + dFar / 12);          // 整块在身后：12m 内渐灭
-  if (dNear <= 0) return 1;                                  // 玩家正在这块：正常亮度
-  return 1 + (gain - 1) * Math.min(1, dNear / 30);           // 前方渐亮
-}
-
-/**
- * 引导是否生效：SEARCH(0) / FINAL(2)；C 阶段起**跨层也生效**（路径会经楼梯下楼），
- * 不再要求玩家与目标同层。TRIP(3)/CUTSCENE(1) 自动不生效。
- */
-export function guideIsActive(state, beatFloor) {
-  return (state === 0 || state === 2) && beatFloor !== null && beatFloor !== undefined;
 }
 
 /** 颜色单帧允许变化量（给测试/断言用） */

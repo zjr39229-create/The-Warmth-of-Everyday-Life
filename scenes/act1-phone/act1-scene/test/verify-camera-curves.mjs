@@ -1,242 +1,402 @@
-// G1「第一人称运镜曲线」验收（用户 2026-11-14：演出式，不是 FPS 式）
-//   ① 转头：小幅 5° 到位 ~120–180ms；大幅 60° ≤220ms 且无过冲
-//   ② 走路：8 字形步态（上下 1.9Hz / 左右 0.95Hz、相位差 90°）；起步 ≤0.3s、停止 ≤0.4s
-//   ③ 呼吸：吸气快于呼气；看手机时振幅 ≤ 平时 50%（且更慢）
-//   ④ A/B：同一条路径走 3s 的头部轨迹（改前 ?camcurves=0 vs 改后）
+// [R4-退役] 相机已物理化（原始取景 + 两段臂 + 数字防抖）：本脚本 R3 的 turn t90/roll 平滑口径已失效，
+// 不再作为门禁；R4 相机验收改用 test/unit/app-player.mjs（物理口径）+ 短冒烟。保留文件仅供历史对照。
+// G1/G2「第一人称运镜曲线」验收（第二轮质量感口径，用户 2026-11-17 需求 9）
 //
-// 运行：pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act1-phone `
-//        -Command "node test/verify-camera-curves.mjs"
-import { launchTestBrowser } from './_browser.mjs';
+//   ① 转头有质量：5° t90 ∈ [80,320]ms；60° t90 ∈ [220,560]ms；无可见过冲
+//   ② 松手有惯性：中途松手后仍向目标滑行 ≥4 帧，最终静止收敛不抖
+//   ③ 转身滚转：角速度越大滚转越明显（>0.2°），停手后回正
+//   ④ 步态重量（R3 降抖）：bob 竖直振幅 6–16mm、脚跟着地轻下沉、落脚计数增长
+//   ⑤ 落地重量（R3）：1.2m 落下 → dip 峰 ∈[-12,-4]mm 且 0.5s 内收敛 + land/stepDown 事件
+//   ⑥ 撞墙/撞边事件：__TEST.forceBump → bumpLog 增长（App 分发路径连通）
+//   ⑦ A/B：?camcurves=0 旧手感 vs 默认新质量感（新实现 60° 到位明显更慢/更重）
+//
+// 运行（唯一正确跑法，全局串行锁）：
+//   pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act1-camera-curves `
+//     -Command "node scenes/act1-phone/act1-scene/test/verify-camera-curves.mjs"
+// 预览构建用 ACT1_ENTRY=.tmp/dev-core.html 指定入口。
 import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { launchTestBrowser, newPage, SCENE_ROOT, evidenceDir, writeJson } from './_browser.mjs';
 
-const ROOT = 'E:/Integration/scenes/act1-phone/act1-scene';
 const ENTRY = process.env.ACT1_ENTRY || 'index.html';
-const browser = await launchTestBrowser();
-const errs = [];
+const HTML = path.join(SCENE_ROOT, ENTRY);
+const URL_BASE = pathToFileURL(HTML).href;
 
-async function openPage(qs) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text().slice(0, 160)); });
-  await page.goto('file:///' + ROOT + '/' + ENTRY + '?dpr=1' + qs, { waitUntil: 'load', timeout: 180000 });
-  await page.waitForFunction(() => !!window.__TEST?.phone?.ready, { timeout: 180000 });
-  await page.waitForFunction(() => (window.__TEST?.frames || 0) > 20, { timeout: 180000, polling: 500 });
+const report = {
+  kind: 'camera-curves',
+  entry: ENTRY,
+  at: new Date().toISOString(),
+  gpu: null,
+  checks: [],
+  samples: {},
+  errors: null,
+};
+const check = (ok, label, detail = '') => {
+  report.checks.push({ ok: !!ok, label, detail: String(detail) });
+  console.log(`${ok ? '✓' : '✗'} ${label}${detail ? '  (' + detail + ')' : ''}`);
+  return !!ok;
+};
+
+async function openPage(browser, qs = '') {
+  const { page, context, errors } = await newPage(browser, { width: 1280, height: 720, label: 'curves' });
+  await page.goto(`${URL_BASE}?dpr=1${qs}`, { waitUntil: 'load', timeout: 180000 });
+  await page.waitForFunction(() => !!window.__TEST, null, { timeout: 180000 });
+  await page.waitForFunction(() => (window.__TEST.frames || 0) > 20, null, { timeout: 180000, polling: 200 });
+  const started = await page.evaluate(() => {
+    const s = document.getElementById('start');
+    return !!(s && s.classList.contains('gone'));
+  });
+  if (!started) {
+    try { await page.click('#enterBtn', { timeout: 15000 }); }
+    catch (e) { await page.evaluate(() => document.getElementById('enterBtn')?.click()); }
+  }
   await page.evaluate(async () => {
     const T = window.__TEST;
-    T.hideUI(); T.skipFade(); T.input.keysEnabled = true; T.input.locked = true;
-    T.narrative.started = true; T.story.setTime(0);
-    window.__PHONE_IX._pullCool = performance.now() + 1e12;
-    T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, 0.2, -20 * Math.PI / 180);
-    await T.waitFrames(20);
-    // 平地固定位置（不让玩家走上楼梯），保留速度/姿态
-    window.__pinFlat = () => {
-      const px = T.player.pos.x, pz = T.player.pos.z;
-      const fy = Math.round(T.player.feet / 4.2) * 4.2;
-      const orig = T.player.update.bind(T.player);
-      T.player.update = function (dt, input) {
-        orig(dt, input);
-        this.pos.x = px; this.pos.z = pz; this.feet = fy; this.pos.y = fy;
-      };
-      return () => { T.player.update = orig; };
-    };
+    T.hideUI();
+    T.skipFade();
+    T.input.locked = true;
+    T.input.keysEnabled = true;
+    await T.waitFrames(5);
   });
-  return page;
+  return { page, context, errors };
 }
 
-// ---------------------------------------------------------------- ① 转头
-async function measureRotation(page) {
-  return page.evaluate(async () => {
+/** 转头测量：t90 / 过冲 / 峰值角速度 / 滚转 /（60° 时）松手滑行 */
+async function measureTurn(page, deg) {
+  return page.evaluate(async (deg) => {
     const T = window.__TEST;
-    T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, 0.2, 0);
-    await T.waitFrames(20);
-    const measure = async (deg) => {
-      T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, T.player.yaw, 0);
-      T.player.targetPitch = 0;
-      for (let k = 0; k < 40; k++) { await T.waitFrames(1); T.player.pitch = T.player.targetPitch = 0; }
-      const delta = deg * Math.PI / 180;
-      T.input.mouseDY -= delta / T.player.sens; // targetPitch = -delta
-      const t0 = performance.now();
-      const samples = [];
-      let overshoot = 0;
-      for (let k = 0; k < 240; k++) {
-        await T.waitFrames(1);
-        const err = Math.abs(T.player.targetPitch - T.player.pitch);
-        samples.push({ t: performance.now() - t0, err });
-        const over = Math.abs(T.player.pitch) - Math.abs(T.player.targetPitch);
-        if (over > overshoot) overshoot = over;
-        if (err < delta * 0.01) break;
-      }
-      const pick = (frac) => { const s = samples.find((x) => x.err <= delta * frac); return s ? Math.round(s.t) : null; };
-      return { deg, t63: pick(0.37), t90: pick(0.10), t95: pick(0.05),
-        overshootDeg: +(overshoot * 180 / Math.PI).toFixed(2),
-        finalErrDeg: +(samples[samples.length - 1].err * 180 / Math.PI).toFixed(2) };
-    };
-    return { small: await measure(5), large: await measure(60) };
-  });
-}
-
-// ---------------------------------------------------------------- ② 走路 bob / 8 字形
-async function measureWalk(page) {
-  return page.evaluate(async () => {
-    const T = window.__TEST;
-    const release = window.__pinFlat();
-    T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, 0.2, -5 * Math.PI / 180);
-    T.player.walkAmount = 0;
+    const P = T.player;
+    const delta = deg * Math.PI / 180;
+    P.setPose(P.pos.x, P.feet, P.pos.z, 0, 0);
     await T.waitFrames(10);
-    T.input.keys.add('KeyW');
-    const walkSamples = [];
-    for (let k = 0; k < 520; k++) {
+    // 走**真实输入路径**，但补偿 phone/control 的相机份额拆分：
+    // control.preUpdate 只把 camShare.x 份鼠标写回 input，player 再 ×sens；
+    // 所以 rawDX = -delta/(sens·share) → player.targetYaw 精确 +delta（不绕过输入系统）。
+    let shareX = 1;
+    try {
+      const c = T.phoneControl && T.phoneControl.camShare;
+      if (c && Number.isFinite(c.x) && c.x > 0.05) shareX = c.x;
+    } catch (e) { shareX = 1; }
+    T.input.mouseDX = -delta / (P.sens * shareX);
+    // 用**模拟时间**（逐帧 dt clamp 到 0.05）而不是墙钟：低帧率/编译卡顿下墙钟会失真
+    let last = performance.now();
+    let simT = 0;
+    const samples = [];
+    let t90 = -1, maxOver = 0, peakVel = 0, maxRoll = 0, targetErr = null, frames = 0;
+    for (let f = 1; f <= 240; f++) {
       await T.waitFrames(1);
-      walkSamples.push({ t: performance.now(), ph: T.player.bobPhase, ...T.player._debugBob });
+      const now = performance.now();
+      simT += Math.min((now - last) / 1000, 0.05);
+      last = now;
+      frames++;
+      if (f === 2) targetErr = +(P.targetYaw - delta).toFixed(5);
+      const err = delta - P.yaw;
+      if (t90 < 0 && err < delta * 0.1) t90 = simT;
+      if (P.yaw > delta) maxOver = Math.max(maxOver, P.yaw - delta);
+      peakVel = Math.max(peakVel, Math.abs(P.yawVel));
+      maxRoll = Math.max(maxRoll, Math.abs(P.roll));
+      if (f % 6 === 0) samples.push({ t: +(f / 60).toFixed(3), yaw: +P.yaw.toFixed(4), vel: +P.yawVel.toFixed(3), roll: +P.roll.toFixed(4) });
+      if (Math.abs(err) < 0.0011 && Math.abs(P.yawVel) < 0.02 && f > 10) break;
     }
-    T.input.keys.delete('KeyW');
-    const stopSamples = [];
-    for (let k = 0; k < 160; k++) { await T.waitFrames(1); stopSamples.push({ t: performance.now(), walk: T.player._debugBob.walk }); }
-    release();
-    const steady = walkSamples.slice(100);
-    const span = steady[steady.length - 1].t - steady[0].t;
-    const phSpan = steady[steady.length - 1].ph - steady[0].ph;
-    const fy = phSpan / (2 * Math.PI * (span / 1000)); // 由 bobPhase 得到的真实步频
-    const fx = fy * 0.5;                                // 左右半频（8 字形）
-    const amp = (key) => (Math.max(...steady.map((s) => s[key])) - Math.min(...steady.map((s) => s[key]))) / 2;
-    const xAmp = amp('x'), yAmp = amp('y');
-    // 8 字形相位：左右峰值处上下偏移应接近 0（≈90° 相位差）
-    const atXPeakY = [];
-    for (let i = 2; i < steady.length - 2; i++) {
-      if (Math.abs(steady[i].x) > 0.9 * xAmp && Math.abs(steady[i].x) >= Math.abs(steady[i - 1].x) && Math.abs(steady[i].x) >= Math.abs(steady[i + 1].x)) {
-        atXPeakY.push(steady[i].y / (yAmp || 1));
-      }
+    let coastFrames = 0;
+    if (deg >= 60) {
+      P.setPose(P.pos.x, P.feet, P.pos.z, 0, 0);
+      await T.waitFrames(5);
+      let sx = 1;
+      try { const cc = T.phoneControl && T.phoneControl.camShare; if (cc && Number.isFinite(cc.x) && cc.x > 0.05) sx = cc.x; } catch (e) { sx = 1; }
+      T.input.mouseDX = -60 * Math.PI / 180 / (P.sens * sx);
+      for (let i = 0; i < 8; i++) await T.waitFrames(1);
+      const y0 = P.yaw;
+      for (let i = 0; i < 10; i++) { await T.waitFrames(1); if (P.yaw > y0 + 1e-6) coastFrames++; }
+      await T.waitFrames(50);
     }
-    const meanAbsYatXpeak = atXPeakY.length ? atXPeakY.reduce((a, b) => a + Math.abs(b), 0) / atXPeakY.length : null;
-    const t0 = walkSamples[0].t;
-    const rampSmp = walkSamples.find((s) => s.walk >= 0.8);
-    const t1 = stopSamples[0].t;
-    const stopSmp = stopSamples.find((s) => s.walk <= 0.05);
     return {
-      fy: +fy.toFixed(2), fx: +fx.toFixed(2), freqRatio: +(fx / fy).toFixed(2),
-      ampYcm: +(yAmp * 100).toFixed(2), ampXcm: +(xAmp * 100).toFixed(2),
-      meanAbsYatXpeak: meanAbsYatXpeak === null ? null : +meanAbsYatXpeak.toFixed(2),
-      rampMs: rampSmp ? Math.round(rampSmp.t - t0) : null,
-      stopMs: stopSmp ? Math.round(stopSmp.t - t1) : null,
-      rollDegAmp: +((Math.max(...steady.map((s) => s.roll)) - Math.min(...steady.map((s) => s.roll))) / 2 * 180 / Math.PI).toFixed(2),
-      samples: steady.filter((_, i) => i % 8 === 0).map((s) => ({ y: +(s.y * 100).toFixed(2), x: +(s.x * 100).toFixed(2), roll: +(s.roll * 180 / Math.PI).toFixed(2) })),
+      deg,
+      t90: +t90.toFixed(3),
+      t90ms: Math.round(t90 * 1000),
+      overshootRad: +maxOver.toFixed(5),
+      peakVel: +peakVel.toFixed(3),
+      peakDegPerSec: Math.round(peakVel * 180 / Math.PI),
+      maxRoll: +maxRoll.toFixed(4),
+      maxRollDeg: +(maxRoll * 180 / Math.PI).toFixed(2),
+      coastFrames,
+      targetErr,
+      shareX,
+      frames,
+      simT: +simT.toFixed(3),
+      samples,
     };
-  });
+  }, deg);
 }
 
-// ---------------------------------------------------------------- ③ 呼吸
-async function measureBreath(page) {
+/** 步态：走路时相机竖直振幅 / 落脚计数 / dip
+ *  说明：把玩家位置**钉在出生点**（每帧 update 后还原 pos/feet，但保留速度），
+ *  这样步态曲线测量不会被教室桌椅碰撞打断（与旧 verify-camera-curves 的 pin 手法同源）；
+ *  只测运镜手感，不影响真实碰撞门禁。 */
+async function measureGait(page) {
   return page.evaluate(async () => {
     const T = window.__TEST;
-    const record = async (ms) => {
-      const out = [];
-      const t0 = performance.now();
-      while (performance.now() - t0 < ms) { await T.waitFrames(1); out.push({ t: performance.now() - t0, y: T.player._debugBob.breatheY }); }
-      return out;
-    };
-    const stats = (arr) => {
-      const ys = arr.map((s) => s.y);
-      const amp = (Math.max(...ys) - Math.min(...ys)) / 2;
-      const peaks = [], troughs = [];
-      for (let i = 1; i < arr.length - 1; i++) {
-        if (arr[i].y > arr[i - 1].y && arr[i].y >= arr[i + 1].y) peaks.push(arr[i].t);
-        if (arr[i].y < arr[i - 1].y && arr[i].y <= arr[i + 1].y) troughs.push(arr[i].t);
-      }
-      const rises = [];
-      for (const p of peaks) { const tr = troughs.filter((x) => x < p).pop(); if (tr !== undefined) rises.push(p - tr); }
-      const falls = [];
-      for (const tr of troughs) { const p = peaks.filter((x) => x < tr).pop(); if (p !== undefined) falls.push(tr - p); }
-      const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
-      return { ampCm: +(amp * 100).toFixed(2), riseMs: mean(rises) === null ? null : Math.round(mean(rises)),
-        fallMs: mean(falls) === null ? null : Math.round(mean(falls)),
-        ratioRiseFall: (mean(rises) && mean(falls)) ? +(mean(rises) / mean(falls)).toFixed(2) : null };
-    };
-    T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, 0.2, -5 * Math.PI / 180);
-    await T.waitFrames(20);
-    const normal = stats(await record(16000));
-    T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, 0.2, -50 * Math.PI / 180);
-    await T.waitFrames(60);
-    const phone = stats(await record(16000));
-    return { normal, phone, ampRatio: +(phone.ampCm / Math.max(0.001, normal.ampCm)).toFixed(2),
-      slowRatio: +((phone.riseMs + phone.fallMs) / Math.max(1, normal.riseMs + normal.fallMs)).toFixed(2) };
-  });
-}
-
-// ---------------------------------------------------------------- ④ A/B 轨迹
-async function measureTrajectory(page) {
-  return page.evaluate(async () => {
-    const T = window.__TEST;
-    const release = window.__pinFlat();
-    T.player.setPose(T.player.pos.x, T.player.feet, T.player.pos.z, 0.2, -5 * Math.PI / 180);
-    await T.waitFrames(20);
-    T.input.keys.add('KeyW');
-    const out = [];
-    const t0 = performance.now();
-    while (performance.now() - t0 < 3000) {
+    const P = T.player;
+    P.setPose(P.pos.x, P.feet, P.pos.z, P.yaw, 0);
+    // 等 control 把 phoneIn 放平（低头看手机的 speedScale 会拖慢走速→步态振幅测不全；
+    // 这里只等它自然衰减，不写 control 状态，不造成交互冲突）
+    for (let i = 0; i < 240; i++) {
+      const cs = T.phoneControl && T.phoneControl.snapshot ? T.phoneControl.snapshot() : null;
+      if (!cs || !(cs.phoneIn > 0.05)) break;
       await T.waitFrames(1);
-      out.push({ t: Math.round(performance.now() - t0), x: +(T.player._debugBob.x * 1000).toFixed(2),
-        y: +(T.player._debugBob.y * 1000).toFixed(2), roll: +(T.player._debugBob.roll * 180 / Math.PI).toFixed(3) });
     }
-    T.input.keys.delete('KeyW');
-    release();
-    return out;
+    await T.waitFrames(5);
+    const cam = T.engine.camera;
+    const px = P.pos.x, pz = P.pos.z, py = P.feet;
+    const orig = P.update.bind(P);
+    const origMove = P.moveWithCollision.bind(P);
+    P.moveWithCollision = function () { /* 测量期关闭碰撞：只测步态曲线，避免教室桌椅把速度清零 */ };
+    P.update = function (dt, input) {
+      orig(dt, input);
+      this.pos.x = px; this.pos.z = pz; this.feet = py; this.pos.y = py; this.viewFeet = py; this.viewFeetVel = 0;
+      // 测量夹具：钉住步速与平视（手机 speedScale / 消息视线拉力会改变步态振幅，
+      // 这两个写只存在于 gait 采样函数里，产品逻辑仍只读；采样结束恢复）
+      this.vel.set(2.6, 0, 0);
+      this.pitch = 0; this.targetPitch = 0;
+    };
+    const strikes0 = P.stepStrikes;
+    T.input.keys.clear();
+    T.input.keysEnabled = true;
+    T.input.keys.add('KeyD');
+    await T.waitFrames(40);           // 起步 ramp
+    let yMin = Infinity, yMax = -Infinity, dipMin = 0, bobMin = Infinity, bobMax = -Infinity;
+    const strikes1 = P.stepStrikes;
+    for (let i = 0; i < 60; i++) {    // 1s 采样
+      await T.waitFrames(1);
+      const y = cam.position.y;
+      if (y < yMin) yMin = y;
+      if (y > yMax) yMax = y;
+      if (P.dip < dipMin) dipMin = P.dip;
+      // R3：直接用只读手感快照的 bobY（比相机合成值更纯，QA 口径）
+      const feel = T.feel;
+      const by = feel && Number.isFinite(feel.bobY) ? feel.bobY : 0;
+      if (by < bobMin) bobMin = by;
+      if (by > bobMax) bobMax = by;
+    }
+    const speed = Math.hypot(P.vel.x, P.vel.z);
+    T.input.keys.clear();
+    P.update = orig;
+    P.moveWithCollision = origMove;
+    await T.waitFrames(20);
+    return {
+      ampMm: +((yMax - yMin) * 1000).toFixed(2),
+      bobAmpMm: +((bobMax - bobMin) * 1000).toFixed(2),
+      strikes: P.stepStrikes - strikes0,
+      strikesDuringSample: P.stepStrikes - strikes1,
+      dipMinMm: +(dipMin * 1000).toFixed(2),
+      walkAmount: +P.walkAmount.toFixed(3),
+      roll: +P.roll.toFixed(4),
+      speed: +speed.toFixed(2),
+    };
   });
 }
 
-// ================================================================ 主流程
-const pageB = await openPage('');
-const walkB = await measureWalk(pageB);
-const rotB = await measureRotation(pageB);
-const breathB = await measureBreath(pageB);
-const trajB = await measureTrajectory(pageB);
-
-const pageA = await openPage('&camcurves=0');
-const walkA = await measureWalk(pageA);
-const rotA = await measureRotation(pageA);
-const breathA = await measureBreath(pageA);
-const trajA = await measureTrajectory(pageA);
-
-const report = { walk: { before: walkA, after: walkB }, rotation: { before: rotA, after: rotB },
-  breath: { before: breathA, after: breathB }, errors: errs.slice(0, 6) };
-
-// 轨迹 SVG（A/B 同一条路径 3s）：横轴左右偏移、纵轴上下偏移
-function svg(a, b) {
-  const all = [...a, ...b];
-  const xmin = Math.min(...all.map((s) => s.x)), xmax = Math.max(...all.map((s) => s.x));
-  const ymin = Math.min(...all.map((s) => s.y)), ymax = Math.max(...all.map((s) => s.y));
-  const W = 760, H = 440, pad = 64;
-  const sx = (x) => pad + (x - xmin) / (xmax - xmin || 1) * (W - pad * 2);
-  const sy = (y) => H - pad - (y - ymin) / (ymax - ymin || 1) * (H - pad * 2);
-  const path = (arr) => arr.map((s, i) => (i ? 'L' : 'M') + sx(s.x).toFixed(1) + ' ' + sy(s.y).toFixed(1)).join(' ');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-<rect width="100%" height="100%" fill="#0d0f12"/>
-<text x="${W / 2}" y="26" fill="#e8e8e8" font-size="14" text-anchor="middle">Head trajectory (3s steady walk) · X=左右(cm) Y=上下(cm)</text>
-<path d="${path(a)}" fill="none" stroke="#7a8594" stroke-width="1.3" opacity="0.9"/>
-<path d="${path(b)}" fill="none" stroke="#ffd166" stroke-width="1.8"/>
-<text x="16" y="56" fill="#7a8594" font-size="12">before (camcurves=0)</text>
-<text x="16" y="74" fill="#ffd166" font-size="12">after (G1 curves · 8-figure)</text>
-<text x="${sx(xmin)}" y="${H - 16}" fill="#666" font-size="10">x ${xmin.toFixed(1)}cm</text>
-<text x="${sx(xmax) - 44}" y="${H - 16}" fill="#666" font-size="10">${xmax.toFixed(1)}cm</text>
-<text x="8" y="${sy(ymax) + 4}" fill="#666" font-size="10">${ymax.toFixed(1)}cm</text>
-<text x="8" y="${sy(ymin)}" fill="#666" font-size="10">${ymin.toFixed(1)}cm</text>
-</svg>`;
+/** 落地重量：抬到 +1.2m 后自由落体，测下沉峰值/收敛时间/事件 */
+async function measureLanding(page) {
+  return page.evaluate(async () => {
+    const T = window.__TEST;
+    const P = T.player;
+    const cam = T.engine.camera;
+    const feet0 = P.feet;
+    const bumps0 = P._bumpCounts ? (P._bumpCounts.land + P._bumpCounts.stepDown) : 0;
+    P.setPose(P.pos.x, feet0 + 1.2, P.pos.z, P.yaw, 0);
+    await T.waitFrames(4);
+    let airborne = false, landY = null, yMin = Infinity, dipMin = 0, landedAt = -1, dipPeakAt = -1, settleAt = -1, frame = 0;
+    let last = performance.now(), simT = 0, peakSim = -1, settleSim = -1;
+    const trace = [];
+    for (let i = 0; i < 150; i++, frame++) {
+      await T.waitFrames(1);
+      const now = performance.now();
+      simT += Math.min((now - last) / 1000, 0.05); last = now;
+      if (!P._grounded) { airborne = true; continue; }
+      if (airborne && landY == null) { landY = cam.position.y; landedAt = frame; }
+      if (landY != null) {
+        if (cam.position.y < yMin) yMin = cam.position.y;
+        if (P.dip < dipMin) { dipMin = P.dip; dipPeakAt = frame; peakSim = simT; }
+        if (settleAt < 0 && dipPeakAt > 0 && frame > dipPeakAt + 2 && Math.abs(P.dip) < Math.abs(dipMin) * 0.05 + 0.0002) {
+          settleAt = frame; settleSim = simT;
+        }
+        if (trace.length < 24 && frame % 2 === 0) trace.push({ f: frame, dipMm: +(P.dip * 1000).toFixed(2), grounded: P._grounded });
+      }
+      if (landedAt > 0 && i > landedAt + 60) break;
+    }
+    const bumps1 = P._bumpCounts ? (P._bumpCounts.land + P._bumpCounts.stepDown) : 0;
+    return {
+      airborne,
+      landBumps: bumps1 - bumps0,
+      dipMinMm: +(dipMin * 1000).toFixed(2),
+      dipSettleMs: settleSim > 0 && peakSim > 0 ? Math.round((settleSim - peakSim) * 1000) : null,
+      settledFrames: settleAt > 0 && dipPeakAt > 0 ? settleAt - dipPeakAt : null,
+      landedAt, dipPeakAt,
+      trace,
+      dipBelowRestMm: yMin === Infinity ? null : +((yMin - cam.position.y) * 1000).toFixed(2),
+      restored: P.feet,
+    };
+  });
 }
-fs.writeFileSync(ROOT + '/screenshots/camcurves-ab.svg', svg(trajA, trajB));
-fs.writeFileSync(ROOT + '/screenshots/camcurves-samples.json',
-  JSON.stringify({ before: trajA.filter((_, i) => i % 20 === 0), after: trajB.filter((_, i) => i % 20 === 0) }, null, 1));
 
-const rB = rotB, wB = walkB, brB = breathB;
-const pass = !report.errors.length
-  && rB.small.t90 >= 110 && rB.small.t90 <= 190
-  && rB.large.t90 <= 220 && rB.large.overshootDeg < 0.5
-  && wB.fy > 1.7 && wB.fy < 2.1 && wB.freqRatio > 0.4 && wB.freqRatio < 0.6
-  && wB.ampYcm > 1.0 && wB.ampYcm < 1.4 && wB.ampXcm > 0.45 && wB.ampXcm < 0.75
-  && wB.meanAbsYatXpeak !== null && wB.meanAbsYatXpeak < 0.35
-  && wB.rampMs !== null && wB.rampMs <= 300
-  && wB.stopMs !== null && wB.stopMs <= 400
-  && brB.ampRatio <= 0.5
-  && brB.normal.ratioRiseFall > 0.4 && brB.normal.ratioRiseFall < 0.9;
-console.log(JSON.stringify(report, null, 1));
-console.log(pass ? 'PASS camera-curves' : 'FAIL camera-curves');
-await browser.close();
-process.exit(pass ? 0 : 1);
+const browser = await launchTestBrowser();
+report.gpu = browser.__rendererInfo || null;
+const pages = [];
+try {
+  // ---------- 默认（新质量感）----------
+  const p1 = await openPage(browser);
+  pages.push(p1);
+  const t5 = await measureTurn(p1.page, 5);
+  const t60 = await measureTurn(p1.page, 60);
+  report.samples.turn5 = t5;
+  report.samples.turn60 = t60;
+  check(t5.t90ms >= 80 && t5.t90ms <= 320, `5° 到位 ${t5.t90ms}ms ∈ [80,320]（有质量、不拖沓）`);
+  check(t5.overshootRad < 0.005, `5° 无可见过冲（${t5.overshootRad}rad）`);
+  check(t60.t90ms >= 280 && t60.t90ms <= 430, `60° 到位 ${t60.t90ms}ms ∈ [280,430]（R3 目标 300–360，仍比旧版重）`);
+  check(t60.overshootRad < 0.01, `60° 无可见过冲（${t60.overshootRad}rad）`);
+  check(t60.peakDegPerSec <= 360, `峰值角速度受限（${t60.peakDegPerSec}°/s ≤ 360）`);
+  check(t60.coastFrames >= 4, `松手后惯性滑行 ${t60.coastFrames} 帧（不会立刻停）`);
+  check(t60.maxRollDeg >= 0.15 && t60.maxRollDeg <= 1.0, `转身滚转 R3 降幅后仍可见（${t60.maxRollDeg}°，∈[0.15,1.0]）`);
+  const idle = await p1.page.evaluate(async () => {
+    const T = window.__TEST;
+    const P = T.player;
+    // 清掉上一个量测遗留的 target/惯性（这是量测夹具，不是游戏逻辑），再验"真静止不漂"
+    P.targetYaw = P.yaw;
+    P.targetPitch = P.pitch;
+    P.yawVel = 0;
+    P.pitchVel = 0;
+    await T.waitFrames(20);
+    const yaw0 = P.yaw;
+    await T.waitFrames(60);
+    return {
+      drift: Math.abs(P.yaw - yaw0),
+      yawVel: Math.abs(P.yawVel),
+      roll: Math.abs(P.roll),
+      pitchDrift: 0,
+    };
+  });
+  report.samples.idle = idle;
+  check(idle.drift < 1e-4 && idle.yawVel < 0.01, `静止 1s 不漂移/不抖（drift=${idle.drift.toExponential(2)}, vel=${idle.yawVel}）`);
+
+  const gait = await measureGait(p1.page);
+  report.samples.gait = gait;
+  check(gait.bobAmpMm >= 7 && gait.bobAmpMm <= 11, `bob 峰峰 ${gait.bobAmpMm}mm ∈ [7,11]（R3 目标 8–10mm）`);
+  check(gait.ampMm >= 4 && gait.ampMm <= 16, `相机合成竖直振幅 ${gait.ampMm}mm ∈ [4,16]`);
+  check(gait.dipMinMm < -1 && gait.dipMinMm > -8, `脚跟着地下沉轻微 ${gait.dipMinMm}mm ∈ (-8,-1)`);
+  check(gait.strikesDuringSample >= 2, `1s 内落脚 ${gait.strikesDuringSample} 次（≥2）`);
+
+  const landing = await measureLanding(p1.page);
+  report.samples.landing = landing;
+  check(landing.dipMinMm <= -4 && landing.dipMinMm >= -12.2, `1.2m 落地下沉 ${landing.dipMinMm}mm ∈ [-12,-4]（峰值 ≤12mm）`);
+  check(landing.dipSettleMs != null && landing.dipSettleMs <= 500, `落地下沉 0.5s 内收敛（${landing.dipSettleMs}ms）`);
+  check(landing.landBumps > 0, `落地事件 ${landing.landBumps} 个（land/stepDown）`);
+
+  // ---------- 撞墙事件分发（App 路径）----------
+  const bump = await p1.page.evaluate(async () => {
+    const T = window.__TEST;
+    const before = T.recentBumps(32).length;
+    T.forceBump('wall', 0.7, -1, 0);
+    T.forceBump('land', 0.9, 0, 0);
+    await T.waitFrames(3);
+    const log = T.recentBumps(8);
+    return { before, after: T.recentBumps(32).length, last: log[log.length - 1], kinds: log.map((b) => b.kind) };
+  });
+  report.samples.bump = bump;
+  check(bump.after >= bump.before + 2, `App 碰撞分发路径连通（bumpLog ${bump.before}→${bump.after}）`);
+  check(bump.kinds.includes('wall') && bump.kinds.includes('land'), `bumpLog 含 wall/land（${bump.kinds.join('/')}）`);
+
+  // ---------- 真实撞墙（不是 forceBump）：从出生点朝讲台方向走，撞桌椅/墙 ----------
+  const realBump = await p1.page.evaluate(async () => {
+    const T = window.__TEST;
+    const P = T.player;
+    // 计数手机 shake 调用（证明 App 把 bump 分发到了 phone-visual 的入口）
+    let shakeCalls = 0;
+    const dev = T.phone && T.phone.device;
+    const origShake = dev && typeof dev.shake === 'function' ? dev.shake.bind(dev) : null;
+    if (dev && origShake) dev.shake = (a, d) => { shakeCalls++; return origShake(a, d); };
+    P.setPose(P.pos.x, P.feet, P.pos.z, Math.PI / 2, 0);   // 面朝 -X（讲台方向）
+    await T.waitFrames(4);
+    T.input.keysEnabled = true;
+    T.input.keys.clear();
+    T.input.keys.add('KeyW');
+    await T.waitFrames(120);
+    T.input.keys.clear();
+    await T.waitFrames(4);
+    if (dev && origShake) dev.shake = origShake;
+    const log = T.recentBumps(32);
+    const camSnap = T.camera && typeof T.camera.snapshot === 'function' ? T.camera.snapshot() : null;
+    return {
+      kinds: log.map((b) => b.kind),
+      walls: log.filter((b) => b.kind === 'wall').length,
+      scrapes: log.filter((b) => b.kind === 'scrape').length,
+      bumpCounts: P._bumpCounts ? { ...P._bumpCounts } : null,
+      cameraBumps: camSnap ? camSnap.bumps : null,
+      cameraLastBump: camSnap ? camSnap.lastBump : null,
+      shakeCalls,
+    };
+  });
+  report.samples.realBump = realBump;
+  check(realBump.walls > 0 || (realBump.bumpCounts && realBump.bumpCounts.wall > 0),
+    `真实走路撞墙产生 wall 事件（log=${JSON.stringify(realBump.kinds)}）`);
+  check(realBump.cameraBumps > 0, `App→CameraFX.bump 接通（camera.snapshot().bumps=${realBump.cameraBumps}）`);
+  check(realBump.shakeCalls > 0, `App→phone.shake 接通（shake 调用 ${realBump.shakeCalls} 次）`);
+
+  // ---------- A/B：?camcurves=0 旧手感（直接给 target，避开不同页面 phoneIn/camShare 差异） ----------
+  const pOld = await openPage(browser, '&camcurves=0');
+  pages.push(pOld);
+  const measureDirect = (targetPage) => targetPage.evaluate(async (deg) => {
+    const T = window.__TEST;
+    const P = T.player;
+    const delta = deg * Math.PI / 180;
+    P.setPose(P.pos.x, P.feet, P.pos.z, 0, 0);
+    await T.waitFrames(12);
+    P.targetYaw = delta;
+    let last = performance.now(), simT = 0, t90 = -1;
+    for (let f = 1; f <= 180; f++) {
+      await T.waitFrames(1);
+      const now = performance.now();
+      simT += Math.min((now - last) / 1000, 0.05); last = now;
+      if (t90 < 0 && delta - P.yaw < delta * 0.1) t90 = simT;
+      if (Math.abs(delta - P.yaw) < 0.0011 && Math.abs(P.yawVel) < 0.02 && f > 10) break;
+    }
+    return { deg, t90ms: Math.round(t90 * 1000) };
+  }, 60);
+  const oldDirect = await measureDirect(pOld.page);
+  const newDirect = await measureDirect(p1.page);
+  report.samples.legacy60 = { ...oldDirect, via: 'direct-target' };
+  report.samples.new60direct = { ...newDirect, via: 'direct-target' };
+  check(oldDirect.t90ms > 0 && oldDirect.t90ms < newDirect.t90ms,
+    `A/B：旧手感更快（old-direct=${oldDirect.t90ms}ms < new-direct=${newDirect.t90ms}ms）`);
+} catch (e) {
+  report.fatal = String((e && e.stack) || e);
+  console.error('FATAL', report.fatal);
+} finally {
+  report.errors = pages.map((p) => p.errors);
+  const pageErrors = pages.reduce((n, p) => n + p.errors.pageErrors.length, 0);
+  const consoleErrors = pages.reduce((n, p) => n + p.errors.consoleErrors.length, 0);
+  const bad = report.checks.filter((c) => !c.ok);
+  report.ok = report.checks.length > 0 && bad.length === 0 && pageErrors === 0;
+  report.pageErrors = pageErrors;
+  report.consoleErrors = consoleErrors;
+  const dir = evidenceDir('camera-curves');
+  const out = writeJson(path.join(dir, 'report.json'), report);
+  fs.writeFileSync(path.join(dir, 'summary.txt'), [
+    `entry=${ENTRY}`,
+    `checks=${report.checks.length - bad.length}/${report.checks.length}`,
+    `pageErrors=${pageErrors} consoleErrors=${consoleErrors}`,
+    `turn5_t90ms=${report.samples.turn5 ? report.samples.turn5.t90ms : '?'}`,
+    `turn60_t90ms=${report.samples.turn60 ? report.samples.turn60.t90ms : '?'}`,
+    `legacy60_t90ms=${report.samples.legacy60 ? report.samples.legacy60.t90ms : '?'}`,
+    `gait=${JSON.stringify(report.samples.gait)}`,
+    `landing=${JSON.stringify(report.samples.landing)}`,
+    `bump=${JSON.stringify(report.samples.bump)}`,
+    `realBump=${JSON.stringify(report.samples.realBump)}`,
+  ].join('\n'));
+  console.log(`[camera-curves] ${report.checks.length - bad.length}/${report.checks.length} | pageErrors=${pageErrors} | report=${out}`);
+  if (bad.length) console.log('[camera-curves] FAILED:', bad.map((b) => b.label).join(' | '));
+  for (const p of pages) await p.context.close();
+  await browser.close();
+  process.exit(report.ok ? 0 : 1);
+}

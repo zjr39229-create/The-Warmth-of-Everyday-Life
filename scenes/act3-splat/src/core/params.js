@@ -22,18 +22,19 @@ export const META = {
 export const CAM = {
   // A 机位：沿 fwd 前移 2.0 m，yaw +4°（见 PLAN §2.2 / §8）
   forward: qf('cam', qf('forward', 2.0)),
-  eyeH: qf('eyeh', 1.328),
-  yawOffset: qf('dyaw', 4.0),
+  sidewalk: qf('sidewalk', 0.32),
+  eyeH: qf('eyeh', 0),
+  yawOffset: qf('dyaw', 14.0),
   pitch: qf('pitch', 0.9),
   entryPitch: qf('entryPitch', -15.0),
-  fov: qf('fov', 45.0),
+  fov: qf('fov', 37.0),
   parallaxYaw: qf('parYaw', 1.4),
   parallaxPitch: qf('parPitch', 1.0),
 };
 
 // 手机在手里的姿态（屏占比/俯角可 URL 调，方便 A/B）
 export const PHONE = {
-  dist: qf('phoneDist', 0.265), // 眼睛到手机中心（m）
+  dist: qf('phoneDist', 0.30),
   low: qf('phoneLow', -0.020), // 相对视线向下偏移（m）
   tilt: qf('phoneTilt', 0.14), // 屏幕法线朝上的倾斜量（越大手机越躺）
   style: qs('phoneStyle', 'shaded'), // shaded（v3 法线着色）| structured | noise（对照）
@@ -53,15 +54,15 @@ export const PHOTO = {
 // 分级（lead 拍板 C1：淡暖梦幻 + 近景对比回收 10–15% + 天顶轻冷色）
 export const LOOK = {
   grade: qs('grade', 'pale'), // pale | paledusk | dusk | day（对照）
-  exposure: qf('exposure', 1.52),
-  lift: qf('lift', 0.022),
+  exposure: qf('exposure', 1.09),
+  lift: qf('lift', 0.009),
   warmWhite: [0.950, 0.925, 0.900],
   contrast: qf('contrast', 1.0),
   wb: qb('wb', true),
-  green: qb('green', true),
-  wbGain: [0.80, 1.0, 1.51],
+  green: qb('green', false),
+  wbGain: [1.02, 1.0, 0.97],
   shoulder: qf('shoulder', 0.86), // 高光 shoulder 膝点（>0 才启用）
-  saturation: qf('sat', 0.90),
+  saturation: qf('sat', 0.92),
   warmTint: [0.022, 0.008, -0.006],
   curve: qf('curve', 0.18),
   grain: qf('grain', 0.020),
@@ -71,12 +72,12 @@ export const LOOK = {
   nearSat: qf('nearSat', 0.10),
   // 大气散射：远 → 变淡/变亮/偏冷（别把树洗掉，特征距离放远）
   fogOn: qb('fog', true),
-  fogDist: qf('fogDist', 118.0),
-  fogMax: qf('fogMax', 0.26),
-  fogColor: [0.828, 0.836, 0.864], // 略亮、略偏冷
+  fogDist: qf('fogDist', 32.0),
+  fogMax: qf('fogMax', 0.38),
+  fogColor: [0.68, 0.635, 0.558],
   // 丁达尔光柱
   raysOn: qb('rays', true),
-  rayAmount: qf('rayAmt', 1.6),
+  rayAmount: qf('rayAmt', 0.87),
 };
 
 // 渲染
@@ -85,16 +86,16 @@ export const GFX = {
   dprMax: Math.min(window.devicePixelRatio || 1, qf('dprMax', 1.5)),
   dofOn: qb('dof', true),
   dofStrength: qf('dofStrength', 0.020), // 入场：只把背景拉虚，手机本体保持对焦（否则机身点被 DOF 糊成灰团）
-  dofMaxCoc: qf('dofMaxCoc', 0.0145),
+  dofMaxCoc: qf('dofMaxCoc', 0.029),
   postOn: qb('post', true),
   sceneOn: qb('scene', true), // ?scene=0 只画手机（调机身边框用）
   phoneOn: qb('phone', true), // ?phone=0 不画手机（抠图/轮廓检查用）
   screenOn: qb('screen', true), // ?screen=0 不画 DOM 屏幕（只留机身粒子，抠图检查用）
   bloomOn: qb('bloom', true),
-  bloomStrength: qf('bloomStrength', 0.15),
-  bloomThreshold: qf('bloomThr', 0.97),
+  bloomStrength: qf('bloomStrength', 0.24),
+  bloomThreshold: qf('bloomThr', 0.84),
   // 景深对焦距离（m）：入场对手机，抬头对街景
-  focusEntry: qf('focusEntry', 0.265),
+  focusEntry: qf('focusEntry', PHONE.dist),
   focusStreet: qf('focusStreet', 8.5),
 };
 

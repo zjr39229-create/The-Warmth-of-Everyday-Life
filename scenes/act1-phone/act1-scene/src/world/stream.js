@@ -3,8 +3,6 @@ import { CFG } from '../config.js';
 import { buildChunk, chunkKey } from './generator.js';
 import { ROOF, isStairColumn, forceColumnKind, chunkType } from './layout.js';
 import { setWallOverlap } from './kit.js';
-import { guideState } from './guideState.js';
-import { env } from '../env.js';
 
 /**
  * Streams the single endless building row (cz = 0) along X.
@@ -15,16 +13,25 @@ import { env } from '../env.js';
  */
 const FLOOR_ABOVE = 4;
 const FLOOR_BELOW = 2;
+// R4 8.5：坠落井道预载每帧最多生成 1 个 chunk（单 chunk 生成成本可能 > genBudgetMs，
+// 与普通流式一致：预算只在"开始下一个 chunk 前"检查；cap=1 避免单帧多块造成卡顿）。
+const FALL_PRELOAD_PER_FRAME = 1;
 
 export class World {
   constructor(scene) {
     this.scene = scene;
     this.chunks = new Map();
+    this.geometryRevision = 0;
     this.queue = [];
     this.queued = new Set();
     this.stats = { built: 0, genMs: 0, lastBuilt: 0, totalGenMs: 0 };
     this.pcx = 1e9; this.pcz = 1e9; this.pf = 1e9;
     this.dirtyDesired = true;
+    // R4 8.5：坠落点（fallColumn）+ 长井道分帧预载状态（trip/director 只读）
+    this.fall = null;
+    this.stats.fallBuilt = 0;
+    this.stats.fallLastBuilt = 0;
+    this.stats.fallLastMs = 0;
   }
 
 
@@ -86,6 +93,13 @@ export class World {
       built++;
     }
     this.stats.lastBuilt = built;
+    // R4 8.5：坠落井道分帧预载（独立小预算；非阻塞，不占普通 desired 队列）
+    if (this.fall && this.fall.pending && this.fall.pending.length) {
+      this.preloadStep(this.fall.budgetMs);
+    } else if (this.fall) {
+      this.stats.fallLastBuilt = 0;
+      this.stats.fallLastMs = 0;
+    }
     if ((this._frame = (this._frame || 0) + 1) % 6 === 0) this.updateSensors();
   }
 
@@ -98,15 +112,12 @@ export class World {
     data.wx = (cx + 0.5) * CFG.chunk;
     data.wz = (cz + 0.5) * CFG.chunk;
     data.wy = (f + 0.5) * CFG.floorH;
-    // 新 chunk 的灯材质默认是纯白（kit.js 新建 MeshBasicMaterial），不初始化就会在
-    // 远处闪一整块白灯。这里先按"传感器关闭"的 6% 基础亮度落色；引导/传感器随后接管。
-    data.lampGlow = 0.06;
-    data.guide = undefined;
+    // 灯色不在这里初始化：颜色只有 lampRig 一个写入口（首个 update 会对新 chunk 直接 snap
+    // 到目标亮度，不会整块白灯闪一帧）。这里只保证亮度状态是全新的。
+    data.lampState = null;
     data.sensorClock = 0;
-    if (data.lampMaterial) {
-      data.lampMaterial.color.copy(env.state.lampColor).multiplyScalar(0.06);
-    }
     this.chunks.set(key, data);
+    this.geometryRevision++;
     this.stats.built++;
     this.stats.genMs = data.genMs;
     this.stats.totalGenMs += data.genMs;
@@ -119,11 +130,24 @@ export class World {
     const keepHigh = Math.min(ROOF, this.pf + FLOOR_ABOVE + 1);
     for (const [key, rec] of this.chunks) {
       const [cx, cz, f] = key.split(',').map(Number);
+      // R4 8.5：坠落井道保护 —— fall 激活期间该列 [topFloor-floors, topFloor] 不卸载
+      // （玩家坠落会改变 pf/floor 窗口，若不保护，井道会在下落到一半时被卸掉）
+      if (this._isFallKey(key)) continue;
       if (Math.abs(cx - this.pcx) > R || f < keepLow || f > keepHigh) {
         this.dispose(rec);
         this.chunks.delete(key);
+        this.geometryRevision++;
       }
     }
+  }
+
+  /** fall 激活期间，该 key 是否属于受保护的坠落井道（列 + topFloor 向下 floors 层）。 */
+  _isFallKey(key) {
+    const F = this.fall;
+    if (!F || !Number.isFinite(F.column) || !(F.floors > 0)) return false;
+    const parts = key.split(',');
+    const cx = Number(parts[0]), f = Number(parts[2]);
+    return cx === F.column && f <= F.floor && f >= F.floor - F.floors;
   }
 
   /**
@@ -162,6 +186,159 @@ export class World {
     return { ok: targets.length > 0, forced, column: col, targets };
   }
 
+  // =========================================================================
+  // R4 8.5：电量清零 → 必生成可下楼梯 + 坠落点长井道预加载
+  // =========================================================================
+
+  /** 初始化/覆盖 fall 状态（内部；ensureFallStair / preloadShaft 共用）。 */
+  _initFall(column, floor, target, forced = false) {
+    const CH = CFG.chunk;
+    this.fall = {
+      column,
+      floor,
+      floors: 0,
+      target: target || { x: (column + 0.5) * CH, y: floor * CFG.floorH, z: CH / 2 + 2.68 },
+      keys: null,
+      ready: new Set(),
+      pending: [],
+      budgetMs: 4,
+      done: false,
+      forced: !!forced,
+    };
+    return this.fall;
+  }
+
+  /**
+   * R4 8.5：确保玩家前方 1~2 chunk 内有可下楼梯，并标记为**坠落点 fallColumn**。
+   * 复用 ensureStairAhead 的布局规律（stair 列每 3 列），必要时 forceColumnKind+rebuildColumn
+   * （forced=true，正常不应发生）；玩家已在楼梯列则直接用当前列。任意列/任意朝向都成立。
+   * @returns {{ok:boolean,column:number,cx:number,floor:number,target:{x:number,y:number,z:number},forced:boolean}}
+   */
+  ensureFallStair({ x = 0, z = 0, feet = 0, dirX = 1, dirZ = 0, maxCols = 2 } = {}) {
+    const FH = CFG.floorH;
+    const base = this.ensureStairAhead({ x, z, feet, dirX, dirZ, maxCols });
+    const column = base.column;
+    const floor = Math.floor((feet + 0.4) / FH);
+    const prev = this.fall;
+    if (!prev || prev.column !== column || prev.floor !== floor) {
+      this._initFall(column, floor, null, base.forced);
+    } else {
+      prev.forced = !!base.forced;
+    }
+    const F = this.fall;
+    return { ok: true, column, cx: column, floor, target: F.target, forced: !!base.forced };
+  }
+
+  /**
+   * R4 8.5：沿坠落列向下预生成 chunks（topFloor-1 .. topFloor-floors），**非阻塞**：
+   * 只登记/继续队列，真正构建在每帧 update() 末尾按 budgetMsPerFrame 分帧推进。
+   * 幂等：重复调用不重复建层，只继续未完成部分；已存在 chunk 直接计 ready。
+   * @returns {{ok:boolean,column:number|null,topFloor:number|null,floors:number,ready:number,pending:number,done:boolean}}
+   */
+  preloadShaft({ cx, floors = 24, budgetMsPerFrame = 4 } = {}) {
+    const FH = CFG.floorH;
+    const F0 = this.fall;
+    const column = Number.isInteger(cx) ? cx : (F0 ? F0.column : null);
+    if (!Number.isInteger(column)) {
+      return { ok: false, column: null, topFloor: null, floors: 0, ready: 0, pending: 0, done: false };
+    }
+    if (!F0 && !Number.isFinite(this.pf)) {
+      // 尚未 update 过：没有玩家楼层可推断，需先 ensureFallStair 或 update
+      return { ok: false, column, topFloor: null, floors: 0, ready: 0, pending: 0, done: false };
+    }
+    const floor = F0 && F0.column === column ? F0.floor : Math.floor((this.py + 0.4) / FH);
+    const n = Math.max(1, Math.min(64, Math.floor(Number(floors) || 24)));
+    const budget = Math.max(0.5, Math.min(12, Number(budgetMsPerFrame) || 4));
+    let F = (F0 && F0.column === column && Number.isFinite(F0.floor)) ? F0 : this._initFall(column, floor, null, true);
+    F.floor = floor;
+    F.floors = n;
+    F.budgetMs = budget;
+    // 该列必须是楼梯列（正常 ensureFallStair 已保证；直调 cx 时兜底）
+    if (!isStairColumn(column)) { forceColumnKind(column, 'stair'); this.rebuildColumn(column); }
+    F.keys = [];
+    F.ready = new Set();
+    F.pending = [];
+    for (let k = 1; k <= n; k++) {
+      const key = this.key(column, 0, floor - k);
+      F.keys.push(key);
+      if (this.chunks.has(key)) F.ready.add(key);
+      else F.pending.push(key);
+    }
+    // 楼梯口所在层也必须在（正常情况下正常流式已加载；缺失则优先补，别让 trip 踩空进未生成层）
+    const topKey = this.key(column, 0, floor);
+    if (!this.chunks.has(topKey)) F.pending.unshift(topKey);
+    F.done = F.pending.length === 0;
+    return { ok: true, column, topFloor: floor, floors: n, ready: F.ready.size, pending: F.pending.length, done: F.done };
+  }
+
+  /** R4 8.5：手动花一次构建预算推进井道预载（update() 每帧自动调用；trip 期间可手动补）。 */
+  preloadStep(budgetMs) {
+    const F = this.fall;
+    if (!F || !F.keys || !F.pending) return { built: 0, readyFloors: 0, done: true };
+    const budget = Math.max(0.5, Number(budgetMs) || F.budgetMs || 4);
+    const t0 = performance.now();
+    let built = 0;
+    while (F.pending.length && built < FALL_PRELOAD_PER_FRAME && performance.now() - t0 < budget) {
+      const key = F.pending.shift();
+      if (this.chunks.has(key)) { F.ready.add(key); continue; }
+      this.load(key);
+      F.ready.add(key);
+      built++;
+    }
+    F.done = F.pending.length === 0;
+    this.stats.fallBuilt += built;
+    this.stats.fallLastBuilt = built;
+    this.stats.fallLastMs = performance.now() - t0;
+    return { built, readyFloors: this.shaftReady(), done: F.done };
+  }
+
+  /** 从 topFloor-1 向下**连续**就绪的楼层数（0..floors）。 */
+  shaftReady({ cx, floors } = {}) {
+    const F = this.fall;
+    if (!F || !F.keys) return 0;
+    const column = Number.isInteger(cx) ? cx : F.column;
+    if (column !== F.column) return 0;
+    const n = Number.isInteger(floors) ? floors : F.floors;
+    let c = 0;
+    for (let k = 1; k <= n; k++) {
+      if (this.chunks.has(this.key(F.column, 0, F.floor - k))) c++;
+      else break;
+    }
+    return c;
+  }
+
+  /**
+   * R4 8.5：trip/director 只读快照。
+   * readyFloors=number（向下连续就绪层数）；readyTo=floor-readyFloors（已就绪到的最低层）。
+   * @returns {{active:boolean,column:number|null,floor:number|null,floors:number,readyFloors:number,readyTo:number|null,target:object|null,done:boolean,forced:boolean}}
+   */
+  fallInfo() {
+    const F = this.fall;
+    if (!F) {
+      return { active: false, column: null, floor: null, floors: 0, readyFloors: 0, readyTo: null, target: null, done: true, forced: false };
+    }
+    const ready = this.shaftReady();
+    return {
+      active: true,
+      column: F.column,
+      floor: F.floor,
+      floors: F.floors,
+      readyFloors: ready,
+      readyTo: F.floor - ready,
+      target: F.target,
+      done: !!(F.done && ready >= F.floors),
+      forced: !!F.forced,
+    };
+  }
+
+  /** R4 8.5：清空 fallColumn/预载状态（seek 到早于预热时间/重开时调用，保证确定性）。 */
+  clearFallState() {
+    this.fall = null;
+    this.stats.fallLastBuilt = 0;
+    this.stats.fallLastMs = 0;
+    return true;
+  }
+
   /** 按当前列覆盖类型同步重建一列已生成的 chunk（仅 ensureStairAhead 兜底用） */
   rebuildColumn(cx) {
     const keys = [];
@@ -174,6 +351,7 @@ export class World {
       if (!rec) continue;
       this.dispose(rec);
       this.chunks.delete(key);
+      this.geometryRevision++;
       this.queued.delete(key);
       n++;
     }
@@ -208,9 +386,11 @@ export class World {
     return n;
   }
 
+  /**
+   * 只维护"人靠近灯亮"的 sensor 数值（26/40m 迟滞）。**不写任何颜色**：
+   * 灯色由 lampRig 依据 guidance 的目标亮度统一写入（单一写入口，S-14 的三写者问题已删）。
+   */
   updateSensors() {
-    // 只维护 sensor 状态，不再写 lampMaterial.color —— 颜色统一由 world/guide.js
-    // 每帧平滑写入（两套写色互相覆盖是"灯闪"的另一半原因）。
     const px = this.px, py = this.py, pz = this.pz;
     const now = performance.now();
     for (const rec of this.chunks.values()) {
@@ -235,10 +415,12 @@ export class World {
   }
 
   /**
-   * 即时查询：该位置是否属于楼梯段（act1-phone 的"楼梯上"交互动画判定用）。
-   * 判据 = 所在 chunk 类型为 stair：落地平台 / flight A/B / 井道都在 stair chunk 内，
-   * chunk 类型是"脚下地形是不是梯段"的可靠判据；不依赖 floor 变化历史。
-   * chunk 还没加载时用纯函数 layout.chunkType 兜底，仍然即时回答。
+   * 即时查询：该位置是否真的站在楼梯上（director 的 trip 判定 / 手机楼梯上下文唯一判据）。
+   *
+   * **唯一判据 = 真实楼梯几何 bbox**（generator.stairBoxOf 从踏步 collider 反推）：
+   *   x/z/feet 必须同时落在 rec.stairBox 内。chunk 类型只用来快速排除非楼梯 chunk，
+   *   **不是**判据本身（早期"整格 24m 都算楼梯"导致走廊里手机沉底/误触发摔倒，见 U37/S11）。
+   * chunk 尚未加载时用 layout 的楼梯井入口近似兜底（同一空间范围），仍不按整格算。
    */
   isOnStairs(x, z, feet) {
     const cx = Math.floor(x / CFG.chunk);
@@ -274,15 +456,6 @@ export class World {
           if (c.maxY < py - 2.4 || c.minY > py + 1.2) continue;
           list.push(c);
         }
-      }
-    }
-    // C：引导系统的空气墙（guide.js 每帧写共享状态；只作为兜底，封非路线方向）
-    if (guideState.active && guideState.airWalls.length) {
-      for (const w of guideState.airWalls) {
-        if (w.maxX < px - 1.2 || w.minX > px + 1.2) continue;
-        if (w.maxZ < pz - 1.2 || w.minZ > pz + 1.2) continue;
-        if (w.maxY < py - 2.4 || w.minY > py + 1.2) continue;
-        list.push({ ...w, solid: true, walk: false });
       }
     }
     return list;

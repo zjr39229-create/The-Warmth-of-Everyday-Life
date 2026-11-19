@@ -6,8 +6,9 @@
 <title>第三幕 · 市井烟火</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./avenue.css">
 </head>
-<body>
+<body class="white-hold">
 <canvas id="c"></canvas>
 
 <!-- 场景内 DOM 覆盖层：气泡 / 输入 / 标题（都在外壳 wash 之下、canvas 之上） -->
@@ -21,14 +22,19 @@
     <div class="reply-hint" id="replyHint">回车发送</div>
   </div>
   <div id="tapHint">点击放下手机</div>
-  <div id="title">
-    <div class="t">市井烟火</div>
-    <div class="line"><i></i></div>
+  <div id="echo" hidden></div>
+  <div id="coda" hidden>
+    <svg id="strings" aria-hidden="true"></svg>
+    <div id="inscription" aria-label="市井烟火"><div class="prism"></div><small>第三幕　／　梧桐道</small><svg viewBox="0 0 428 100" aria-hidden="true"></svg><footer>市 井 采 样　　　FIELD NOTES　 ·　 03</footer></div>
+    <aside class="folio">Ⅲ　 /　 Ⅲ <i></i><br>AVENUE STUDY</aside>
+    <aside class="colophon"><span>市井烟火　／　百味人间</span><span>梧桐道　·　2026.11.19</span><button disabled>↻　重播</button></aside>
   </div>
 </div>
 
 <!-- 就绪探针：外壳 shell.js 以 #pick display:none 判就绪；加载完先渲染首帧再隐藏 -->
-<div id="pick"><div class="pick-inner"><span id="pickText">载入点云…</span><span id="pickPct"></span></div></div>
+<div id="pick"><div class="pick-inner"><span id="pickText" role="status">载入点云…</span><span id="pickPct"></span>
+  <label id="localPick" hidden>选择 points.bin<input id="pointFile" type="file" accept=".bin"></label>
+</div></div>
 <div id="err"></div>
 <div id="hud"></div>
 
@@ -43,6 +49,15 @@
     if (el) el.textContent = 'promise: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason);
   });
 </script>
-<script type="module" src="./src/main.js"></script>
+<script>
+  const runtime = document.createElement('script');
+  const offline = location.protocol === 'file:';
+  if (!offline) runtime.type = 'module';
+  runtime.src = offline ? './viewer-local.js' : './src/main.js';
+  runtime.onerror = () => {
+    document.getElementById('pickText').textContent = '演出程序未能加载，请从完整的 act3-splat 目录打开 viewer.html。';
+  };
+  document.body.append(runtime);
+</script>
 </body>
 </html>

@@ -1,41 +1,43 @@
-// 屏幕玻璃反射层（A2）—— 连续跟随版（2026-11-12 用户实机反馈"一卡一卡"之后重做）
+// 屏幕玻璃反射层 —— 连续跟随版（第一幕；由 screen.js 挂在 .so-glass z=8）
 //
 // 为什么不做在 3D 手机的玻璃上：
-//   层序是  #phone canvas(z5) → .screen-overlay(z6，内含不透明的 .qq-screen)
-//   GLB 的前玻璃全在 DOM 之下，被 .qq-screen 盖住 → 反光只能做成 DOM 层，
-//   盖在显示层外面（物理正确的顺序：玻璃在屏幕前面）—— 和 .so-dust 同理。
+//   层序是 #phone canvas(z5) → .screen-overlay(z6，内含不透明的 .qq-screen)
+//   GLB 的前玻璃全在 DOM 之下，被 .qq-screen 盖住 → 反光只能做成 DOM 层，盖在显示层外面
+//   （物理正确的顺序：玻璃在屏幕前面）—— 和 .so-dust 同理。
 //
-// 反射图仍然是"真实 PBR 预渲染"：用手机自己的 renderer + PMREM 环境图，
-// 把一块和屏幕同尺寸/同姿态的镜面平板用主相机渲到 RT，回读像素画到 2D canvas。
+// 反射图是"真实 PBR 预渲染"：用手机自己的 renderer + PMREM 环境图，把一块和屏幕同尺寸/
+// 同姿态的镜面平板用主相机渲到 RT，回读像素画到 2D canvas。
 //
 // ★ 连续性方案（用户：不要 8° 分档 + 160ms 交叉淡入，要"滑动"）：
-//   · 反射图用**低分辨率**烘（默认 640 宽，屏幕区域只有 ~150×320px）；
-//   · **每帧**重烘 + 异步回读（WebGL2 PBO）：视角变化逐帧烘进反射图，
-//     纹理迟到 1 帧，但没有任何分档/阈值/跳变；
-//   · 不做视差补偿、不做双画布交叉淡化 —— 逐帧烘焙本身就连续；
-//   · 低分辨率带来的柔化正好匹配玻璃反光（它本来就不该是锐利的 UI）。
-//   · 回读用 readRenderTargetPixelsAsync，避免每帧同步等 GPU（同步回读实测 ~8ms）。
+//   · 反射图用低分辨率 RT 烘（默认 640 宽；屏幕区域只有 ~150×320px）；
+//   · **每帧**重烘 + 异步回读（WebGL2 PBO）：纹理迟到 1 帧，但没有任何分档/阈值/跳变；
+//   · 低分辨率带来的柔化正好匹配玻璃反光（它本来就不该是锐利的 UI）；
+//   · 回读用 readRenderTargetPixelsAsync（同步回读实测 ~8ms，会毁 60fps）。
 //
 // 参数：
 //   ?glass=0       关掉
 //   ?glass=static  30Hz 节流（低端机兜底；仍无 8° 分档，只是频率低）
 //   ?glass=<n>     强度倍率（0.25 / 0.5 / 1 / 2）
+//
+// 2026-11-17 修复（recon 03 §3.11 / 用户"一卡一卡"后续）：
+//   ① resize 时 _reads 变负数 → 回读流水线永久卡死。现在用**代际号 _gen**：resize 重建 RT
+//      时旧代际的回读完成回调直接丢弃（不碰新代际的 _reads），并延迟 dispose 旧 RT；
+//   ② 每帧 `getClearColor(new Color())` / `createImageData` / LUT 全像素两次遍历 → 改为
+//      成员复用（_prevColor / _img / _dst），回读 ROI 的翻行 + sRGB 编码一次完成；
+//   ③ 异步回读失败只降级一次，不再反复重建 promise 链。
 import * as THREE from 'three';
 
-const SCREEN_W = 0.07273; // m（与 ScreenOverlay 的 SCREEN_W/H 一致）
+const SCREEN_W = 0.07273; // m（与 screen.js 的 SCREEN_W/H 一致）
 const SCREEN_H = 0.15749;
-const LOGIC_W = 412; // 屏幕逻辑像素（所有 DOM 排版都按这个）
-const LOGIC_H = 892;
-
 const BAKE_W = 640; // 反射烘焙宽度（低分辨率 = 可以每帧烘）
 const STATIC_HZ = 30; // ?glass=static 的节流频率
 
-const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export class GlassGlare {
-  constructor(phoneLayer) {
-    this.phone = phoneLayer;
-    const q = new URLSearchParams(location.search);
+  constructor(phone) {
+    this.phone = phone;
+    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
     this.mode = q.get('glass') || 'continuous';
     this.enabled = this.mode !== '0';
     this.throttled = this.mode === 'static';
@@ -46,14 +48,8 @@ export class GlassGlare {
     this.el = document.createElement('div');
     this.el.className = 'so-glass';
     this.canvas = document.createElement('canvas');
-    this.canvas.width = LOGIC_W;
-    this.canvas.height = LOGIC_H;
     this.el.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d');
-
-    // 回读用的中间画布（屏幕在烘焙 RT 里的实际像素矩形）
-    this.raw = document.createElement('canvas');
-    this.rawCtx = this.raw.getContext('2d');
 
     // --- 离屏场景：只有一块镜面平板 ---
     this.scene = new THREE.Scene();
@@ -75,6 +71,7 @@ export class GlassGlare {
     this.scene.add(this.group);
 
     this.rt = null;
+    this._gen = 0;         // RT 代际（resize 重建时 +1，旧代际的回读回调直接丢弃）
     this._makeRT();
 
     this._ready = false;
@@ -83,6 +80,10 @@ export class GlassGlare {
     this._lastEnvRev = -1;
     this._buf = null;
     this._fwd = new THREE.Vector3();
+    this._prevColor = new THREE.Color();
+    this._img = null;      // 复用的 ImageData（回读 ROI 尺寸变化时才重建）
+    this._imgW = 0;
+    this._imgH = 0;
     this._opacity = 0.2;
     this._mean = 0;
 
@@ -94,9 +95,10 @@ export class GlassGlare {
     this._readyBuf = null;
     this._asyncOK = true;
 
-    window.addEventListener('resize', () => this._makeRT());
+    this._onResize = () => this._makeRT();
+    window.addEventListener('resize', this._onResize);
     window.__GLASS = this; // 调试/自测出口（和 __TEST / __QQ 同一套约定）
-    console.log('[glass] mode =', this.mode, 'strength =', this.strength, 'bakeW =', BAKE_W);
+    console.log('[glass] mode =', this.mode, 'strength =', this.strength, 'bakeW = BAKE_W');
   }
 
   _makeRT() {
@@ -104,7 +106,8 @@ export class GlassGlare {
     const aspect = (window.innerHeight || 720) / (window.innerWidth || 1280);
     const w = BAKE_W;
     const h = Math.max(2, Math.round(w * aspect));
-    if (this.rt) this.rt.dispose();
+    const old = this.rt;
+    this._gen++;                 // 旧代际的在飞回读全部作废
     this.rt = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.UnsignedByteType,
       format: THREE.RGBAFormat,
@@ -117,9 +120,11 @@ export class GlassGlare {
     });
     this._rtW = w;
     this._rtH = h;
-    this._reads = 0;
+    this._reads = 0;             // 新代际从 0 开始（旧 promise 不再 -1）
     this._paintedSeq = -1;
     this._readyBuf = null;
+    // 旧 RT 延迟 dispose：此刻可能有 PBO 回读在飞，立刻 dispose 会让 driver 报错
+    if (old) setTimeout(() => { try { old.dispose(); } catch (e) { /* 忽略 */ } }, 400);
   }
 
   /** 相机世界朝向（yaw/pitch），诊断用 */
@@ -144,15 +149,19 @@ export class GlassGlare {
     return lut;
   }
 
-  /** 把回读的 RGBA 缓冲翻行 + sRGB 编码 + 画到显示画布 */
+  /** 把回读的 RGBA 缓冲翻行 + sRGB 编码 + 画到显示画布（复用 ImageData，无每帧分配） */
   _paint(buf, w, h) {
-    if (this.raw.width !== w || this.raw.height !== h) {
-      this.raw.width = w;
-      this.raw.height = h;
+    if (this._imgW !== w || this._imgH !== h || !this._img) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this._img = this.ctx.createImageData(w, h);
+      this._dst = this._img.data;
+      this._imgW = w;
+      this._imgH = h;
     }
     const lut = GlassGlare._srgbLut();
-    const img = this.rawCtx.createImageData(w, h);
-    const dst = img.data;
+    const dst = this._dst;
+    let sum = 0;
     for (let row = 0; row < h; row++) {
       const s = (h - 1 - row) * w * 4;
       const d = row * w * 4;
@@ -161,18 +170,11 @@ export class GlassGlare {
         dst[d + i + 1] = lut[buf[s + i + 1]];
         dst[d + i + 2] = lut[buf[s + i + 2]];
         dst[d + i + 3] = buf[s + i + 3];
+        sum += dst[d+i] + dst[d+i+1] + dst[d+i+2];
       }
     }
-    this.rawCtx.putImageData(img, 0, 0);
-
-    // 直接画满整块屏幕画布（低分辨率 → 平滑放大）
-    this.ctx.imageSmoothingEnabled = true;
-    this.ctx.clearRect(0, 0, LOGIC_W, LOGIC_H);
-    this.ctx.drawImage(this.raw, 0, 0, w, h, 0, 0, LOGIC_W, LOGIC_H);
-
-    // 反射强度 → 层透明度（逐帧平滑，避免 mean 抖动导致闪）
-    let sum = 0;
-    for (let i = 0; i < dst.length; i += 4) sum += dst[i] + dst[i + 1] + dst[i + 2];
+    this.ctx.putImageData(this._img, 0, 0);
+    // CSS scales the reflection directly to the screen quad.
     const mean = sum / (dst.length / 4) / 3 / 255;
     this._mean = mean;
     const target = clamp((0.04 + mean * 0.55) * this.strength, 0.02, 0.45);
@@ -189,6 +191,7 @@ export class GlassGlare {
     const t0 = performance.now();
     const r = ph.renderer;
     const cam = ph.camera;
+    const gen = this._gen;
 
     // 平板摆到屏幕的世界位姿：pivot 世界矩阵 = 相机（rig 跟随相机）× 手机姿态
     ph.pivot.updateWorldMatrix(true, false);
@@ -200,8 +203,7 @@ export class GlassGlare {
     this.scene.environmentIntensity = (ph.scene.environmentIntensity || 1) * 1.35;
 
     const prevRT = r.getRenderTarget();
-    const prevColor = new THREE.Color();
-    r.getClearColor(prevColor);
+    r.getClearColor(this._prevColor);
     const prevAlpha = r.getClearAlpha();
 
     r.setRenderTarget(this.rt);
@@ -209,7 +211,7 @@ export class GlassGlare {
     r.clear();
     r.render(this.scene, cam);
     r.setRenderTarget(prevRT);
-    r.setClearColor(prevColor, prevAlpha);
+    r.setClearColor(this._prevColor, prevAlpha);
 
     // 屏幕矩形：CSS 像素 → RT 像素（宽高比一致，直接用两个比例）
     const sx = this._rtW / (window.innerWidth || 1280);
@@ -230,12 +232,15 @@ export class GlassGlare {
           const seq = ++this._seq;
           this._reads++;
           p.then(() => {
-            this._reads--;
+            // ★ resize 代际检查：旧 RT 的回读结果直接丢弃，绝不改动新代际的 _reads
+            if (gen !== this._gen) return;
+            this._reads = Math.max(0, this._reads - 1);
             // 只保留比已上色更新的那一张（GPU 慢时丢弃旧帧，避免倒退）
             if (seq > this._paintedSeq) this._readyBuf = { buf, w, h, seq };
           }).catch(() => {
-            this._reads--;
-            this._asyncOK = false; // 回退到同步回读
+            if (gen !== this._gen) return;
+            this._reads = Math.max(0, this._reads - 1);
+            this._asyncOK = false; // 回退到同步回读（只降级一次）
           });
           async = true;
         }
@@ -260,7 +265,7 @@ export class GlassGlare {
   }
 
   /**
-   * 每帧调用（ScreenOverlay 在算完单应矩阵后调）。
+   * 每帧调用（screen.js 在算完单应矩阵后调）。
    * rect = 屏幕在页面里的 CSS 像素矩形。
    */
   update(rect) {
@@ -276,7 +281,7 @@ export class GlassGlare {
       }
     }
 
-    // 第一次：等手机姿态稳定几帧再烘（否则会烘到 LOWER 姿态的反射）
+    // 第一次：等手机姿态稳定几帧再烘（否则会烘到初始 FLAT 姿态的反射）
     if (!this._ready) {
       this._delay = (this._delay || 0) + 1;
       if (this._delay < 4) return;
@@ -292,6 +297,15 @@ export class GlassGlare {
     this.render(rect);
   }
 
+  /** 释放（App.dispose 用；页面级常驻其实可省略） */
+  dispose() {
+    window.removeEventListener('resize', this._onResize);
+    if (this.rt) { try { this.rt.dispose(); } catch (e) { /* 忽略 */ } }
+    this.rt = null;
+    if (this.mat) this.mat.dispose();
+    if (this.mesh) this.mesh.geometry.dispose();
+  }
+
   get stats() {
     return {
       mode: this.mode,
@@ -300,6 +314,8 @@ export class GlassGlare {
       renders: this._renders,
       lastCostMs: this._lastCostMs ?? null,
       async: this._asyncOK,
+      reads: this._reads,
+      gen: this._gen,
       mean: this._mean != null ? +this._mean.toFixed(3) : null,
       opacity: this._ready ? +this.el.style.opacity : 0,
       bake: [this._rtW, this._rtH],

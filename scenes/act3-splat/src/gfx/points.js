@@ -29,9 +29,12 @@ void main(){
   float ph = fract(sin(dot(aPos, vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 6.2831;
   // 全局微漂移（点云呼吸）
   p += uDrift * 0.010 * vec3(sin(uTime * 0.7 + ph), sin(uTime * 0.9 + ph * 1.7) * 0.6, sin(uTime * 1.1 + ph * 2.3));
-  if (foliage) {
-    float wave = sin(dot(p.xz, vec2(0.55, 0.83)) * 1.1 - uTime * 1.6 + ph * 0.35);
-    float gust = 0.6 + 0.4 * sin(uTime * 0.31 + ph);
+  float ochre = smoothstep(.015,.095,col.g-col.b) * smoothstep(.53,.78,col.g/max(col.r,.01));
+  float leaf = smoothstep(.92,2.05,p.y) * max(.8*float(foliage),ochre) * (1.-smoothstep(.060,.115,scale));
+  if (leaf*uWind > .001) {
+    float front = dot(p.xz,vec2(.86,.50));
+    float wave = sin(front*1.35-uTime*1.72+ph*.09);
+    float gust = leaf * (.10 + .90*pow(.5+.5*sin(front*.55-uTime*.78),4.));
     p.xz += uWind * 0.045 * wave * gust * vec2(0.55, 0.83);
     p.y  += uWind * 0.022 * wave * gust;
   }

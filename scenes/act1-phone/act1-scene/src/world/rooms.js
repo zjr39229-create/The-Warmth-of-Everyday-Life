@@ -69,17 +69,32 @@ function doorLeaf(ctx, o) {
   const L = Math.hypot(dx, dz) || 1;
   const ux = dx / L, uz = dz / L;
   const yaw = Math.atan2(-uz, ux);
-  const cx = hx + ux * (len / 2), cz = hz + uz * (len / 2);
-  const hh = h - 0.05;
-  ctx.bx('paint', len, hh, thick, cx, y + hh / 2, cz, { yaw });
-  ctx.bx('glass', len * 0.34, h * 0.28, thick + 0.014, cx, y + h * 0.60, cz, { yaw });
-
-  const ex = hx + ux * (len - 0.13), ez = hz + uz * (len - 0.13);
   const nx = -uz, nz = ux;
-  ctx.bx('metal', 0.05, 0.13, 0.05, ex, y + 1.02, ez, { yaw });
-  ctx.cyl('metal', 0.021, 0.15, ex + nx * 0.09, y + 1.02, ez + nz * 0.09, { axis: Math.abs(ux) > 0.5 ? 'x' : 'z', seg: 6 });
-  const w = Math.abs(ux) * len + Math.abs(uz) * thick + 0.01;
-  const d = Math.abs(uz) * len + Math.abs(ux) * thick + 0.01;
+  const point = (u, v, offset) => [hx+ux*u+nx*offset, y+v, hz+uz*u+nz*offset];
+  const slab = (mat, w, height, d, u, v, off = 0) =>
+    ctx.bx(mat,w,height,d,...point(u,v,off),{ yaw });
+  const top = h-.05, side = len*.29, pane = len-2*side;
+  const sill = h*.53, head = h*.85, mid = (sill+head)/2;
+
+  // The borrowed light is a real aperture in the leaf. The glazing bead is
+  // slightly proud of both faces, with enough depth to catch grazing light.
+  slab('paint',len,sill,thick,len/2,sill/2);
+  slab('paint',len,top-head,thick,len/2,(top+head)/2);
+  for (const u of [side/2,len-side/2]) slab('paint',side,head-sill,thick,u,mid);
+  slab('glass',pane,head-sill,.007,len/2,mid);
+  for (const u of [side,len-side]) slab('metal',.022,head-sill,.069,u,mid);
+  for (const v of [sill,head]) slab('metal',pane+.022,.022,.069,len/2,v);
+  for (const sign of [-1,1]) {
+    const hand = len-.11;
+    const socket = point(hand,1.02,sign*(thick/2+.009));
+    const bend = point(hand,1.02,sign*.084);
+    ctx.cylBetween('metal',.040,point(hand,1.02,sign*.027),socket,{seg:16});
+    ctx.cylBetween('metal',.014,socket,bend,{seg:12});
+    ctx.cylBetween('metal',.016,bend,point(hand-.124,1.02,sign*.084),{seg:12});
+  }
+  for (const v of [.24,top-.27]) {
+    ctx.cyl('metal',.017,.11,...point(.013,v,thick/2),{seg:12});
+  }
 }
 
 /** free-standing white AC cabinet with a dark grille */
@@ -247,7 +262,7 @@ export function classroom(ctx, rng) {
 
   // ---- curtains along the north glass wall ------------------------------
   for (const xe of [-11.35, -3.98, 3.98, 11.35]) {
-    P.curtainFold(ctx, { x: ox + xe, y: oy, z: Z1 - 0.74, h: 2.55, w: 1.35, axis: 'x', normal: -1, folds: 4, seed: xe * 0.37 });
+    P.curtainFold(ctx, { x: ox + xe, y: oy, z: Z1, h: 3.12, w: 1.35, axis: 'x', normal: -1, folds: 4, seed: xe * 0.37 });
   }
 
   // ---- ceiling kit ------------------------------------------------------

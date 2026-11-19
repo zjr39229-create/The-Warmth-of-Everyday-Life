@@ -12,6 +12,7 @@ import {
   chance, range,
 } from './kit.js';
 import * as P from './props.js';
+import { placeProfile, softPanel } from './profiles.js';
 
 const HALF = 1.55;
 const H = 3.35;
@@ -20,11 +21,14 @@ const H = 3.35;
 // small primitive dressings (world coords, no colliders — all against walls)
 // ---------------------------------------------------------------------------
 
-/** one low-poly shoe at world (x, y floor, z) facing +yaw */
+const shoeSole = softPanel(.106,.024,.25,.044,.006);
+const shoeUpper = softPanel(.096,.065,.188,.044,.027);
+const heelCollar = softPanel(.063,.008,.065,.028,.003);
 function shoe(ctx, x, y, z, yaw, sole = 'dark2', upper = 'paint') {
-  ctx.bx(sole, 0.105, 0.032, 0.255, x, y + 0.016, z, { yaw });
-  ctx.bx(upper, 0.095, 0.065, 0.19, x, y + 0.064, z - 0.018, { yaw });
-  ctx.bx(upper, 0.09, 0.045, 0.075, x, y + 0.038, z + 0.085, { yaw });
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  placeProfile(ctx,sole,shoeSole,x,y+.012,z,{yaw});
+  placeProfile(ctx,upper,shoeUpper,x-s*.012,y+.048,z-c*.012,{yaw,pitch:-.11});
+  placeProfile(ctx,'wall2',heelCollar,x+s*.038,y+.083,z+c*.038,{yaw,pitch:-.11});
 }
 
 /** 2–3 pairs of shoes / slippers left outside a door (non-blocking, hugging the wall) */

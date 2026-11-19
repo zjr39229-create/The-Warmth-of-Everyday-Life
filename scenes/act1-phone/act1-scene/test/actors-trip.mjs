@@ -1,177 +1,283 @@
-// 绊倒 → 楼梯间直坠 → 快切黑 验证（与 narrative.triggerTrip 对接）
+// 第二轮 · 终局转场浏览器取证（新 app · 1280×720 · dGPU）
 //
-// 断言：
-//   1) narrative.triggerTrip() 被 act1-actors 接管（state=TRIP、trip.active、mode=stair）
-//   2) 键鼠被封、narrative 自己的占位版不再跑（player.fallOffset 保持 0）
-//   3) 相机竖直落差 >6m、终点 pitch 朝地面、roll 大角度（坠落翻滚）
-//   4) cut 时 outro 以 fast 启动、post.fadeLock 生效、post.fade 在 ~0.1s 内切到 0
-//   5) 切黑后相机冻结不动（等第二幕接管）
-//   6) v2 预设可通过 ?trip=v2 切换（cut 时刻 ≈2.0s）
+// 通过 wrapper 串行跑：
+//   pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name round2-show `
+//     -Command "node scenes/act1-phone/act1-scene/test/actors-trip.mjs"
+// 开发产物：node build.mjs --out=.tmp/dev-show.html
+// 也可用 ACT1_URL 指向任意构建（http 或 file:// 绝对路径）。
 //
-//   pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act1-actors -Command "node test/actors-trip.mjs"
+// 取证/断言（用户优化 8）：
+//   1) 新时间轴：total∈[3.2,4.0]、硬切时刻≈3.28s、整个坠落 >2s
+//   2) dolly zoom：FOV 单调 58→≈100（相机 fov 通道）
+//   3) 手机**全程不淡出**：坠落中 screenFade≡0 / selfEmission≡1（trip 与 device 双通道采样）
+//   4) 冲击帧：trip.phase==='black' + finaleBlack===1 + post.finaleSnapshot().black===1
+//   5) 硬切帧像素级全黑：截图解码 maxLuma ≤ 0.02（两张：cut+几帧 / +300ms）
+//   6) 手机硬切隐形：device.snapshot().hardHidden===true，屏幕浮层不可见
+//   7) 黑场保持：cut 后持续 black=1；outro 最终 done（standalone → act1-ended）
+//   8) 帧序列截图：stagger / mid-fall / near-cut / hard-cut ×2 → _work/act1-rework/verify/round2/ws-f/
 import { chromium } from 'playwright-core';
+import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));   // .../act1-scene
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const browser = await chromium.launch({
-  executablePath: CHROME,
-  args: ['--use-angle=d3d11', '--enable-gpu', '--disable-gpu-sandbox', '--allow-file-access-from-files'],
-});
-const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
-const errors = [];
-page.on('pageerror', (e) => errors.push(e.message));
-let pass = 0, fail = 0;
-const ok = (name, cond, detail = '') => { if (cond) pass++; else fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
-const wait = (n) => page.evaluate((k) => window.__TEST.waitFrames(k), n);
-const fileUrl = 'file:///' + path.join(ROOT, 'index.html').replace(/\\/g, '/');
+const DEV = path.join(ROOT, '.tmp', 'dev-show.html');
+const PAGE = (() => {
+  const env = process.env.ACT1_URL;
+  if (env) return /^https?:/i.test(env) ? env : 'file:///' + path.resolve(env).replace(/\\/g, '/');
+  return 'file:///' + DEV.replace(/\\/g, '/');
+})();
+const EVID = path.resolve(ROOT, '..', '..', '..', '_work', 'act1-rework', 'verify', 'round2', 'ws-f');
+fs.mkdirSync(EVID, { recursive: true });
 
-// 跑到 trip 结束，返回逐帧相机轨迹
-// inStair=true：模拟"玩家已经走进楼梯间、正踩在第二跑梯段上"时被触发（任意时刻接管）
-async function driveTrip(preset, inStair = false) {
-  await page.goto(fileUrl + `?dpr=1&phone=0&screen=0&sun=manual&trip=${preset}`, { waitUntil: 'load', timeout: 120000 });
-  await page.waitForFunction(() => !!window.__TEST && !!window.__ACTORS, { timeout: 30000 });
-
-  // 站到楼梯平台（stair 列：cx%6∈{1,4} 且不是 atrium 列；cx=7 是 stair）
-  const setup = await page.evaluate(async (inBay) => {
-    const T = window.__TEST;
-    T.hideUI(); T.skipFade();
-    const cx = 7, f = 2;
-    const x = (cx + 0.5) * 24, z = 14.68, y = f * 4.2;
-    if (inBay) T.setPose(x + 1.18, y + 1.55, 16.8, Math.PI, -0.35);   // 正踩在梯段中段
-    else T.setPose(x, y, z, Math.PI, -0.20);                          // 站在楼梯口
-    await T.waitChunks(30);
-    await T.waitFrames(8);
-    const info = T.chunkInfo(cx, 0, f);
-    return { info, x, y, z, f };
-  }, inStair);
-  const lampOk = setup.info && setup.info.type === 'stair';
-  await page.evaluate(({ x, z, f }) => {
-    const T = window.__TEST;
-    T.narrative.stairInfo = { ok: true, forced: false, column: 7, targets: [{ x, z, f, kind: 'stair' }] };
-  }, { x: setup.x, z: setup.z, f: setup.f });
-
-  // 触发绊倒，逐帧记录
-  await page.evaluate(() => window.__TEST.narrative.triggerTrip('test'));
-  // 帧数按"预设总时长"换算（真 GPU 帧率很高，固定 260 帧可能覆盖不到 2.4s 的 v2）
-  const total = await page.evaluate(() => window.__ACTORS.trip.preset.total);
-  const capFrames = Math.ceil((total + 1.5) * 240);
-  const trace = [];
-  let held = false;
-  for (let i = 0; i < capFrames && !held; i++) {
-    await wait(1);
-    const s = await page.evaluate(() => {
-      const A = window.__ACTORS;
-      const cam = window.__TEST.engine.camera;
-      const st = A.trip.getStats();
-      return {
-        t: st.t, state: st.state, mode: st.mode, preset: st.preset,
-        y: cam.position.y, pitch: cam.rotation.x, roll: cam.rotation.z,
-        fade: window.__TEST.post.fade, fadeLock: window.__TEST.post.fadeLock,
-        outroStarted: st.outroStarted, cutT: st.cutT,
-        fallOffset: window.__TEST.player.fallOffset,
-        keys: window.__TEST.input.keysEnabled,
-        narrativeState: window.__TEST.narrative.state,
-        subs: A.subtitles.count,
-      };
-    });
-    trace.push(s);
-    held = s.state === 'hold';
+// ---------------- 极简 8-bit PNG 解码（只看亮度，够用；无依赖）
+function decodePNG(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not png');
+  let off = 8, w = 0, h = 0, bitDepth = 0, colorType = 0;
+  const idat = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); bitDepth = data[8]; colorType = data[9]; }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    off += 12 + len;
   }
-  // hold 后采样：相机冻结 + fade 收黑
-  const postCut = [];
-  const frozenSamples = [];
-  for (let i = 0; i < 24; i++) {
-    await wait(1);
-    const s = await page.evaluate(() => {
-      const c = window.__TEST.engine.camera;
-      const st = window.__ACTORS.trip.getStats();
-      return { t: st.t, fade: window.__TEST.post.fade, x: c.position.x, y: c.position.y, z: c.position.z, r: c.rotation.z };
-    });
-    postCut.push(s);
-    if (i >= 20) frozenSamples.push(s);
+  if (bitDepth !== 8) throw new Error('bitDepth ' + bitDepth);
+  const ch = colorType === 6 ? 4 : colorType === 2 ? 3 : 1;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = w * ch;
+  const out = Buffer.alloc(h * stride);
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < h; y++) {
+    const ft = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const cur = out.subarray(y * stride, (y + 1) * stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= ch ? cur[x - ch] : 0, b = prev[x], c = x >= ch ? prev[x - ch] : 0;
+      let v = line[x];
+      if (ft === 1) v = (v + a) & 255;
+      else if (ft === 2) v = (v + b) & 255;
+      else if (ft === 3) v = (v + ((a + b) >> 1)) & 255;
+      else if (ft === 4) {
+        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      cur[x] = v;
+    }
+    prev = cur;
   }
-  // outro fast 用真实时间跑 0.9s：等它真正交接完（帧率越高 waitFrames 越"快"，不能按帧数猜）
-  await page.waitForFunction(
-    () => !!(window.__ACTORS.trip.outro && window.__ACTORS.trip.outro.done),
-    { timeout: 10000 }
-  ).catch(() => { });
-  await wait(4);
-  const endState = await page.evaluate(() => ({
-    fade: window.__TEST.post.fade,
-    ended: document.body.classList.contains('act1-ended'),
-    trip: window.__ACTORS.trip.getStats(),
-    outroDone: !!window.__ACTORS.trip.outro && !!window.__ACTORS.trip.outro.done,
-  }));
-  return { setup, lampOk, trace, postCut, frozenSamples, endState };
+  return { w, h, ch, data: out };
+}
+function maxLuma(pngBuf) {
+  const img = decodePNG(pngBuf);
+  let max = 0;
+  for (let i = 0; i < img.w * img.h; i++) {
+    const o = i * img.ch;
+    const l = 0.2126 * img.data[o] + 0.7152 * img.data[o + 1] + 0.0722 * img.data[o + 2];
+    if (l > max) max = l;
+  }
+  return { maxLuma: max / 255, w: img.w, h: img.h };
 }
 
+const report = { kind: 'round2-trip-finale', page: PAGE, view: '1280x720@1', checks: [], shots: [], trace: [], fatal: null };
+let pass = 0, fail = 0;
+const check = (cond, name, detail = '') => {
+  report.checks.push({ name, ok: !!cond, detail });
+  if (cond) { pass++; console.log(`PASS  ${name}${detail ? '  — ' + detail : ''}`); }
+  else { fail++; console.log(`FAIL  ${name}${detail ? '  — ' + detail : ''}`); }
+};
+async function shot(page, name) {
+  const p = path.join(EVID, name);
+  const buf = await page.screenshot({ path: p });
+  report.shots.push(p);
+  console.log(`  📷 ${name}`);
+  return buf;
+}
+
+const browser = await chromium.launch({
+  executablePath: CHROME, headless: true,
+  args: ['--use-angle=d3d11', '--enable-gpu', '--disable-gpu-sandbox', '--enable-gpu-rasterization', '--ignore-gpu-blocklist', '--no-sandbox'],
+});
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+const page = await ctx.newPage();
+page.setDefaultTimeout(120000);
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e && e.message || e).slice(0, 300)));
+page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200)); });
+const snap = () => page.evaluate(() => {
+  const T = window.__TEST;
+  const tr = T.trip;
+  const s = tr && typeof tr.snapshot === 'function' ? tr.snapshot() : null;
+  const dev = T.phone && T.phone.device;
+  const dsnap = dev && typeof dev.snapshot === 'function' ? dev.snapshot() : null;
+  const post = T.post;
+  return {
+    s,
+    tripScreenFade: s ? s.screenFade : null,
+    tripSelfEmission: s ? s.selfEmission : null,
+    deviceScreenFade: dsnap ? dsnap.screenFade : null,
+    deviceSelfEmission: dsnap ? dsnap.selfEmission : null,
+    deviceHardHidden: dsnap ? dsnap.hardHidden : null,
+    phoneCanvasVisibility: (() => { const el = document.getElementById('phone'); return el ? getComputedStyle(el).visibility : null; })(),
+    overlay: (() => {
+      const el = document.querySelector('.screen-overlay');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return { visibility: cs.visibility, display: cs.display, opacity: cs.opacity };
+    })(),
+    finale: post && typeof post.finaleSnapshot === 'function' ? post.finaleSnapshot() : null,
+    camFov: T.engine && T.engine.camera ? +T.engine.camera.fov.toFixed(2) : null,
+    camRoll: T.engine && T.engine.camera ? +T.engine.camera.rotation.z.toFixed(4) : null,
+    camY: T.engine && T.engine.camera ? +T.engine.camera.position.y.toFixed(2) : null,
+    outroDone: !!(T.trip && T.trip.outro && T.trip.outro.done),
+    ended: document.body.classList.contains('act1-ended'),
+    pageErrors: T.pageErrors ? T.pageErrors.length : null,
+    frames: T.frames,
+  };
+});
+
 try {
-  // ---------------- v1（默认）
-  const r1 = await driveTrip('v1');
-  ok('楼梯区块已加载（供坠落路径）', r1.lampOk, JSON.stringify(r1.setup.info));
-  const first = r1.trace[0];
-  ok('v1：triggerTrip 被接管', first.narrativeState === 3 && first.preset === 'v1', `state=${first.narrativeState} preset=${first.preset}`);
-  ok('v1：识别为楼梯模式', first.mode === 'stair', first.mode);
-  ok('v1：键鼠被封', first.keys === false);
-  ok('v1：narrative 占位版不再跑（fallOffset=0）', r1.trace.every((s) => (s.fallOffset || 0) === 0));
-  ok('v1：绊倒期间不出字幕', r1.trace.every((s) => s.subs === 0));
+  await page.goto(PAGE + '?autoplay=1&dpr=1&sun=manual', { waitUntil: 'domcontentloaded', timeout: 180000 });
+  await page.waitForFunction(() => !!(window.__TEST && window.__TEST.trip && window.__TEST.engine && window.__TEST.frames > 5), null, { timeout: 180000 });
+  await page.waitForFunction(() => window.__TEST.clock && window.__TEST.clock.t > 0.2, null, { timeout: 30000 }).catch(() => {});
+  await page.evaluate(async () => {
+    const T = window.__TEST;
+    T.hideUI(); T.skipFade();
+    // 站到楼梯平台（stair 列 cx=7, f=2, z=14.68）→ trip 可解析 stair/shaft 路径
+    T.setPose((7 + 0.5) * 24, 2 * 4.2, 14.68, Math.PI, -0.2);
+    await T.waitChunks(120);
+    await T.waitFrames(8);
+  });
+  const base = await page.evaluate(() => {
+    const T = window.__TEST;
+    const gl = document.getElementById('view').getContext('webgl2') || document.getElementById('view').getContext('webgl');
+    const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      gpu: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : (gl ? gl.getParameter(gl.RENDERER) : null),
+      trip: T.trip.snapshot(),
+      hasFinale: typeof T.post.setFinale === 'function',
+      hasFinaleSnapshot: typeof T.post.finaleSnapshot === 'function',
+      hasHardCut: !!(T.phone && T.phone.device && typeof T.phone.device.setHardHidden === 'function'),
+      hasBump: typeof T.camera.bump === 'function',
+    };
+  });
+  report.base = base;
+  check(/NVIDIA|RTX|GeForce/i.test(base.gpu || ''), 'dGPU（NVIDIA D3D11）', base.gpu);
+  check(base.hasFinale && base.hasFinaleSnapshot, 'post.setFinale/finaleSnapshot 已接线');
+  check(base.hasHardCut, 'device.setHardHidden 已接线');
+  check(!!base.trip && base.trip.preset === 'v1', 'trip 预设 v1', JSON.stringify(base.trip && { preset: base.trip.preset, total: base.trip.total }));
 
-  const cutIdx = r1.trace.findIndex((s) => s.state === 'hold');
-  ok('v1：切黑进入 hold', cutIdx > 0, `cutIdx=${cutIdx}`);
-  const cut = r1.trace[cutIdx];
-  const y0 = r1.trace[0].y;
-  ok('v1：相机坠落 >6m', y0 - cut.y > 6, `${y0.toFixed(2)} → ${cut.y.toFixed(2)}（${(y0 - cut.y).toFixed(2)}m）`);
-  ok('v1：终点 pitch 朝地面（<-1.2rad）', cut.pitch < -1.2, `${cut.pitch.toFixed(2)}`);
-  ok('v1：终点 roll 大角度（>1.2rad）', Math.abs(cut.roll) > 1.2, `${cut.roll.toFixed(2)}`);
-  ok('v1：cut 时刻 ≈1.68s（含 0.38s 摇晃前置）', Math.abs(cut.t - 1.68) < 0.18, `${cut.t}s`);
-  // U16 前置：踏空前要有摇晃（roll 非零 + 眼高下沉），再进坠落
-  {
-    const pre = r1.trace.filter((s) => s.t < 0.38);
-    const preRoll = Math.max(...pre.map((s) => Math.abs(s.roll)), 0);
-    const preDrop = r1.trace[0].y - Math.min(...pre.map((s) => s.y), r1.trace[0].y);
-    ok('v1：踏空前 0.38s 有摇晃/失衡（roll>1.5°、眼高下沉>2cm）',
-      preRoll > 0.026 && preDrop > 0.02, `roll=${(preRoll * 180 / Math.PI).toFixed(1)}° drop=${(preDrop * 100).toFixed(1)}cm`);
-    ok('v1：前置之后才开始坠落（前 0.38s 位移 <1m）',
-      r1.trace.filter((s) => s.t < 0.38).every((s) => r1.trace[0].y - s.y < 1.0));
+  // ---- 触发（真实 director 路径的兜底入口：__TEST.narrative.triggerTrip）
+  await page.evaluate(() => window.__TEST.narrative.triggerTrip('browser-evidence'));
+  const startSnap = await snap();
+  check(!!startSnap.s && startSnap.s.active === true, 'trip 已接管（active）');
+  check(startSnap.s && startSnap.s.mode !== 'flat', '路径模式 = stair/shaft（不是 flat 兜底）', startSnap.s && startSnap.s.mode);
+
+  // ---- 逐帧跟踪 + 关键时刻截图
+  const seen = { stagger: false, mid: false, nearCut: false, cut: false };
+  let blackShot = null;
+  let last = null;
+  const trace = report.trace;
+  for (let i = 0; i < 4000; i++) {
+    await page.evaluate(() => window.__TEST.waitFrames(1));
+    const r = await snap();
+    if (!r.s) break;
+    last = r;
+    const t = r.s.t;
+    trace.push({
+      t, phase: r.s.phase, fov: r.camFov, roll: r.camRoll, y: r.camY,
+      sf: r.tripScreenFade, se: r.tripSelfEmission,
+      dSf: r.deviceScreenFade, dSe: r.deviceSelfEmission,
+      black: r.s.finaleBlack, phoneCut: r.s.phoneCut, hidden: r.deviceHardHidden,
+      postBlack: r.finale ? r.finale.black : null,
+    });
+    if (!seen.stagger && r.s.phase === 'fall' && t > 0.5) {
+      seen.stagger = true;
+      await shot(page, 'trip-01-stagger.png');
+    } else if (!seen.mid && r.s.phase === 'fall' && t > 1.7) {
+      seen.mid = true;
+      await shot(page, 'trip-02-mid-fall-dollyzoom.png');
+    } else if (!seen.nearCut && r.s.phase === 'fall' && t > 2.95) {
+      seen.nearCut = true;
+      await shot(page, 'trip-03-near-cut.png');
+    }
+    if (!seen.cut && r.s.phase === 'black') {
+      seen.cut = true;
+      blackShot = await shot(page, 'trip-04-hard-cut.png');
+      break;
+    }
   }
-  ok('v1：outro 以 fast 启动', cut.outroStarted === true);
-  ok('v1：fadeLock 生效', cut.fadeLock === true);
+  fs.writeFileSync(path.join(EVID, 'trace.json'), JSON.stringify(trace));
 
-  const afterCut = r1.postCut;
-  const fadeMin = Math.min(...afterCut.map((s) => s.fade));
-  ok('v1：cut 后 fade 在 ~0.1s 内到 0', fadeMin < 0.001, `min=${fadeMin.toFixed(3)}`);
-  const allBlack = afterCut.findIndex((s) => s.fade < 0.001);
-  ok('v1：切黑速度（0.1s 量级）', allBlack >= 0 && afterCut[allBlack].t - cut.t < 0.2,
-    `${allBlack >= 0 ? (afterCut[allBlack].t - cut.t).toFixed(2) : '—'}s 内全黑`);
+  // ---- 时间轴 / dolly zoom / 不淡出
+  const fallFrames = trace.filter((f) => f.phase === 'fall');
+  const cutFrame = trace.find((f) => f.phase === 'black') || last;
+  check(seen.stagger && seen.mid && seen.nearCut && seen.cut, '关键帧截图齐全（stagger/mid/near-cut/hard-cut）');
+  check(!!cutFrame && cutFrame.t >= 3.1 && cutFrame.t <= 3.9, `硬切时刻 ${cutFrame && cutFrame.t}s ≈3.28s（含帧粒度）`);
+  check(Number.isFinite(last.s.fallDuration) ? last.s.fallDuration > 2.0 : false, `坠落段 ${last.s.fallDuration}s > 2.0s`);
+  const fovs = fallFrames.map((f) => f.fov).filter(Number.isFinite);
+  const monoFov = fovs.every((v, i) => i === 0 || v >= fovs[i - 1] - 1e-6);
+  check(monoFov, 'FOV 单调拉大（dolly zoom）', `${fovs[0]} → ${fovs.at(-1)}`);
+  check(fovs.length > 20 && fovs.at(-1) > 92, `切黑前 FOV ${fovs.at(-1)}°（>92°）`);
+  // FOV 曲线：前段慢、后段加速（fovAdd*uF^1.35）；用后段采样点断言（中段采样点受抽帧位置影响）
+  const lateFov = fallFrames.filter((f) => f.t > 2.4).map((f) => f.fov);
+  check(lateFov.length > 0 && Math.max(...lateFov) > 90, `坠落后段 FOV 明显变广（${lateFov.length ? Math.max(...lateFov).toFixed(1) : '—'}°）`);
+  const earlyFov = fallFrames.filter((f) => f.t > 1.0 && f.t < 1.2).map((f) => f.fov);
+  check(earlyFov.length === 0 || Math.min(...earlyFov) < 80, 'FOV 曲线前段较缓（广角冲击留在后段）');
+  const idle15to65 = fallFrames.filter((f) => f.t > 0.52 && f.t < 2.25);
+  check(idle15to65.length > 20, `15–65% 区间采样 ${idle15to65.length} 帧`);
+  check(idle15to65.every((f) => f.sf === 0 && f.se === 1), 'QA 判据：坠落中 screenFade≡0 且 selfEmission≡1（不淡出）',
+    `maxSf=${Math.max(...idle15to65.map((f) => f.sf || 0))} minSe=${Math.min(...idle15to65.map((f) => f.se == null ? 1 : f.se))}`);
+  check(idle15to65.every((f) => f.dSf === 0 && f.dSe === 1), 'device 通道同样不淡出');
+  check(idle15to65.every((f) => f.hidden === false), '硬切前手机未被硬隐藏');
 
-  const fs = r1.frozenSamples;
-  const frozen = fs.every((s) => Math.abs(s.y - fs[0].y) < 1e-6 && Math.abs(s.r - fs[0].r) < 1e-6 && Math.abs(s.x - fs[0].x) < 1e-6);
-  ok('v1：切黑后相机冻结（等第二幕接管）', frozen, `y=${fs[0].y.toFixed(3)}`);
-  ok('v1：最后 post.fade=0', r1.endState.fade === 0, `fade=${r1.endState.fade}`);
-  ok('v1：outro 交接（act1-ended 或跳转）', r1.endState.ended === true || r1.endState.trip.end === true);
+  // ---- 冲击帧：黑 + 手机硬切
+  const blackFrame = trace.find((f) => f.phase === 'black');
+  check(!!blackFrame && blackFrame.black === 1, '冲击帧 finaleBlack===1');
+  check(!!blackFrame && blackFrame.postBlack === 1, '冲击帧 post.finaleSnapshot().black===1');
+  check(!!blackFrame && blackFrame.phoneCut === true, '冲击帧 phoneCut===true');
+  check(!!blackFrame && blackFrame.hidden === true, '冲击帧 device.hardHidden===true');
+  const px = maxLuma(blackShot);
+  report.hardCut = { pixel: px, at: blackFrame && blackFrame.t };
+  check(px.maxLuma <= 0.02, `硬切帧像素级全黑（maxLuma=${px.maxLuma.toFixed(4)} ≤0.02）`, `${px.w}x${px.h}`);
 
-  // ---------------- v2（参数切换）
-  const r2 = await driveTrip('v2');
-  const cut2 = r2.trace.find((s) => s.state === 'hold');
-  ok('v2：预设名生效', r2.trace[0].preset === 'v2', r2.trace[0].preset);
-  ok('v2：cut 时刻 ≈2.42s（含 0.42s 摇晃前置，比 v1 晚）', !!cut2 && Math.abs(cut2.t - 2.42) < 0.18, cut2 ? `${cut2.t}s` : 'no cut');
-  ok('v2：roll 更大（>2.0rad）', !!cut2 && Math.abs(cut2.roll) > 2.0, cut2 ? `${cut2.roll.toFixed(2)}` : '-');
-
-  // ---------------- 任意时刻调用：玩家已在楼梯间内（act1-world 在楼梯口触发时的新路径）
-  const r3 = await driveTrip('v1', true);
-  ok('梯段内触发：识别为 shaft 模式', r3.trace[0].mode === 'shaft', r3.trace[0].mode);
-  const cut3 = r3.trace.find((s) => s.state === 'hold');
-  ok('梯段内触发：仍然坠落 >6m + 切黑', !!cut3 && r3.trace[0].y - cut3.y > 6 && cut3.fadeLock === true,
-    cut3 ? `drop=${(r3.trace[0].y - cut3.y).toFixed(2)}m cut=${cut3.t}s` : 'no cut');
-  ok('梯段内触发：outro fast 启动', !!cut3 && cut3.outroStarted === true);
+  // ---- 黑场保持 + 手机浮层不可见 + outro
+  await page.waitForTimeout(300);
+  const after = await snap();
+  await shot(page, 'trip-05-black-hold.png');
+  const holdPng = fs.readFileSync(path.join(EVID, 'trip-05-black-hold.png'));
+  const pxHold = maxLuma(holdPng);
+  report.hold = { pixel: pxHold, snap: after };
+  check(pxHold.maxLuma <= 0.03, `黑场保持（+300ms 截图 maxLuma=${pxHold.maxLuma.toFixed(4)}）`);
+  check(after.overlay == null || (after.overlay.visibility === 'hidden' || after.overlay.display === 'none' || parseFloat(after.overlay.opacity) < 0.02),
+    '手机 DOM 浮层不可见（硬切后无残留帧）', JSON.stringify(after.overlay));
+  check(after.tripScreenFade === 1 && after.tripSelfEmission === 0, '硬切后 snapshot：屏幕黑 / 自发光 0');
+  await page.waitForFunction(() => {
+    const T = window.__TEST;
+    const o = T.parts && T.parts.outro;
+    return !!(o && o.done);
+  }, null, { timeout: 20000 }).catch(() => {});
+  const end = await snap();
+  report.end = end;
+  check(end.outroDone || end.ended, 'outro 交接完成（standalone → act1-ended / embedded → transition）', `done=${end.outroDone} ended=${end.ended}`);
+  check(errors.length === 0, '无 pageerror / console error', errors.slice(0, 3).join(' | '));
+  report.errors = errors;
+  report.gpu = base.gpu;
+  report.frames = end.frames;
 } catch (e) {
-  console.log('ERROR', e && e.message ? e.message : e);
-  fail++;
+  report.fatal = String(e && e.stack || e).slice(0, 1200);
+  console.error('FATAL', report.fatal);
+  try { await page.screenshot({ path: path.join(EVID, '_fatal.png') }); } catch (e2) { /* noop */ }
 } finally {
-  if (errors.length) console.log('page errors:', errors.slice(0, 6).join(' | '));
+  fs.writeFileSync(path.join(EVID, 'report.json'), JSON.stringify(report, null, 2));
+  const failed = report.checks.filter((c) => !c.ok);
+  console.log(`\n[actors-trip] checks ${report.checks.length - failed.length}/${report.checks.length} passed | pageErrors=${errors.length} | fatal=${!!report.fatal}`);
+  for (const f of failed) console.log('  FAIL:', f.name, f.detail || '');
+  for (const e of errors.slice(0, 4)) console.log('  ERR:', e);
   await browser.close();
-  console.log(`\n${pass} pass / ${fail} fail`);
-  process.exit(fail ? 1 : 0);
+  process.exit(failed.length || report.fatal ? 1 : 0);
 }
