@@ -131,6 +131,7 @@ export async function mountTuners(ctx) {
       id: CONFIG.npcPlace.sel,
       u: CONFIG.npcPlace.u || 0,
       v: CONFIG.npcPlace.v || 0,
+      z: CONFIG.npcPlace.z || 0,
       yaw: CONFIG.npcPlace.yaw,
     });
     /** 动作参数推进正在跑的那个 motion（不重建实例，只改参数表 + 轮播表） */
@@ -140,6 +141,7 @@ export async function mountTuners(ctx) {
       if (!m || !m.setSequence) return;
       const s = CONFIG.stand || {};
       m.p.lookTurn = s.lookTurn;
+      m.p.wipeZ = s.wipeZ;
       m.p.wipeHalf = s.wipeHalf;
       m.p.wipeHz = s.wipeHz;
       m.setSequence([['wipe', s.seqWipe], ['idle', s.seqIdle], ['look', s.seqLook]]);

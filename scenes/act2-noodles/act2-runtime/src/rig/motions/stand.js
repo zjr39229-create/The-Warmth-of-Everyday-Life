@@ -43,11 +43,13 @@ export const STAND_DEFAULTS = {
   wipeHeadTurn: 8,    // 擦柜台时头跟着手小幅摆
 
   // ── 右手（抹布）：在柜台面上来回抹
+  // 高度用**离地米数**而不是"相对胸口偏移"：柜台面是个固定高度，写 1.05 就是 1.05 m，
+  // 前倾/呼吸都不会把它带跑；相对胸口的话每次调姿势都得重算一遍。
   // 注意 side 的符号：RIGHT 本身已经是 (−1,0,0)（她的右边在 −x），所以
   // side 用**正数**才是往她的右边偏；填负数会让右手横到身体另一侧去。
   wipeFwd: 0.26,      // 手在胸前多远（米，沿正面）
   wipeSide: 0.15,     // 抹布弧心在她右边多远（米，正 = 她的右手边）
-  wipeUp: -0.20,      // 手比 Chest 低多少（米）—— 柜台面大约在这个高度
+  wipeZ: 1.05,        // **手离地多高**（米）—— 柜台面高度，抹的时候小臂才是平的
   wipeHalf: 0.14,     // 左右抹的半个行程（米）
   wipeHz: 0.16,       // 每秒几个来回
   handBend: 0,        // 透传给 solveArm 的额外肘弯
@@ -56,7 +58,7 @@ export const STAND_DEFAULTS = {
   leftOnCounter: 1,
   leftFwd: 0.30,
   leftSide: -0.16,    // 负 = 往她的左边（身体中线另一侧）
-  leftUp: -0.19,
+  leftZ: 1.02,        // 左手离地多高（米）
 
   // ── 两只手"闲着"时放哪（发呆 / 看客人都用这组）
   restFwd: 0.08,
@@ -228,11 +230,11 @@ export class StandMotion {
       const s = Math.sin(a);
       wantR.copy(chest)
         .addScaledVector(FWD, p.wipeFwd)
-        .addScaledVector(RIGHT, p.wipeSide + p.wipeHalf * s)
-        .addScaledVector(UP, p.wipeUp + 0.010 * Math.cos(a));   // 抹的时候有一点点起伏
+        .addScaledVector(RIGHT, p.wipeSide + p.wipeHalf * s);
+      wantR.z = p.wipeZ + 0.008 * Math.cos(a);            // 抹的时候有一点点起伏
       if (p.leftOnCounter) {
-        wantL.copy(chest).addScaledVector(FWD, p.leftFwd)
-          .addScaledVector(RIGHT, p.leftSide).addScaledVector(UP, p.leftUp);
+        wantL.copy(chest).addScaledVector(FWD, p.leftFwd).addScaledVector(RIGHT, p.leftSide);
+        wantL.z = p.leftZ;
       } else {
         wantL.copy(chest).addScaledVector(FWD, p.restFwd)
           .addScaledVector(RIGHT, -p.restSide).addScaledVector(UP, p.restUp);

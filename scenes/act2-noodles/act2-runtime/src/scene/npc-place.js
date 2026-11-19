@@ -64,8 +64,9 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
   }
 
   /**
-   * @param {{u?:number, v?:number, yaw?:number, id?:string}} o
-   *   u/v 沿场景自己的两条轴（米，见 main.js 的 _shiftDirW/_shiftFwdW），yaw 是**绝对**朝向角
+   * @param {{u?:number, v?:number, z?:number, yaw?:number, id?:string, sel?:string}} o
+   *   u/v 沿场景自己的两条轴（米，见 main.js 的 _shiftDirW/_shiftFwdW），
+   *   z 沿**世界上方向**（米，正 = 抬高；用来把脚踩到地面上），yaw 是**绝对**朝向角
    */
   function apply(o = {}) {
     const id = o.id || (o.sel) || null;
@@ -77,6 +78,7 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
       if (o.u) at.addScaledVector(A.u, o.u);
       if (o.v) at.addScaledVector(A.v, o.v);
     }
+    if (o.z) at.addScaledVector(UP, o.z);
     const r = place(id, at, Number.isFinite(o.yaw) ? o.yaw : b.yaw);
     return r;
   }

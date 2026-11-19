@@ -30,6 +30,8 @@ export function makeNpcPlaceSchema(idsFn) {
                   '滑条是**相对基准**的增量：换人归零、不会把上一个人的位移带过来。' },
           { path: 'npcPlace.u', label: '沿店 u', min: -6, max: 6, step: 0.005, fmt: 3, unit: 'm' },
           { path: 'npcPlace.v', label: '进深 v', min: -6, max: 6, step: 0.005, fmt: 3, unit: 'm' },
+          { path: 'npcPlace.z', label: '高度 Z', min: -0.6, max: 0.6, step: 0.005, fmt: 3, unit: 'm',
+            hint: '沿**世界上方向**抬/降（正 = 抬高）。状态行里的「脚底离地」要调到 0 附近才是站在地上' },
         ],
       },
       {
@@ -50,6 +52,8 @@ export function makeNpcPlaceSchema(idsFn) {
           { path: 'stand.seqLook', label: '看客人 时长', min: 0, max: 30, step: 0.5, fmt: 1, unit: 's' },
           { path: 'stand.lookTurn', label: '转头角度', min: 0, max: 85, step: 1, fmt: 0, unit: '°',
             hint: '向右转多少度。太大脖子会扭断，40–55 最自然' },
+          { path: 'stand.wipeZ', label: '抹布高度', min: 0.7, max: 1.3, step: 0.005, fmt: 3, unit: 'm',
+            hint: '手**离地**多高（不是相对胸口）。对齐柜台面，小臂才是平的；太低会像在擦大腿' },
           { path: 'stand.wipeHalf', label: '抹布行程', min: 0, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
             hint: '手在柜台面上左右抹的半程' },
           { path: 'stand.wipeHz', label: '抹动速度', min: 0.05, max: 0.6, step: 0.01, fmt: 2, unit: 'Hz' },
