@@ -100,6 +100,7 @@ src/
 ├─ scene/layout.js    props.json → 场景对象；按 clarity 控制可见性
 ├─ scene/proxy-shadow.js 每帧算投射体：NPC 胶囊 / 静物 OBB / 接触暗斑
 ├─ scene/placement.js 摆位工具：凳子 / 任意静物摆位 + 准星拾取（依赖注入，不认剧情）
+├─ scene/child-rig.js 幼童的实时覆盖：朝向 / 坐高 / 手 / 光值 / 影子倍率（同上，依赖注入）
 ├─ scene/vehicle.js   后街车辆（大运 / 校车）：路径、淡入淡出、车底影
 ├─ scene/noodles.js   BinNoodles：四态加载与交叉过渡
 ├─ scene/dialogue.js  NPC 台词（世界锚点，见"技术债"）
@@ -533,6 +534,29 @@ python tools/bake_rig.py --id child_01 --glb <交付>.glb \
   `SHADOW_STRIDE` 仍是 10（每具 10 根骨头）。只抬一个会变成"有 slot 没胶囊"或反过来。
 - `MAX_VERTEX_UNIFORM_VECTORS` 实测 4095（`stage` 启动时会低于 512 就 warn 一次）：
   70 胶囊 + 24 OBB 大约吃 320 组，仍在预算内，但这是**桌面**的数字，别指望低端集显。
+
+### 幼童的实时覆盖（`scene/child-rig.js`）
+
+朝向 / 坐高 / 手 / 光值 / 影子倍率的实现都在这个模块里，`main.js` 只做一次注入：
+
+```js
+const child = makeChildRig({ layout, stoolPos, getLook: () => look });
+```
+
+仍是 getter 的原因和摆位器一样（`look` 是 const 且在更靠后的行才初始化）。
+
+这两条**必须守住**（模块头也写了一遍）：
+
+1. **锚点是屁股，不是脚。** 骨架里骨盆在模型空间 `(0, hipBack, seatH)`、模型原点在脚底，
+   所以"改朝向"如果只动 `uBasis`，转的是脚那个点、屁股会绕圈跑。做法是反的：先把骨盆钉在
+   座面正上方，再由它反推模型原点写回 `at/origin` ⇒ 转朝向绕屁股转、改脚时脚动屁股不动。
+2. **受光 uniform 写一次就生效。** NPC 的 `shadowReceive=false`，`stage` 每帧不会覆盖
+   `uLitGain / uLDir / uLEnv / uLSheen`；静物那条路是每帧按 `litProp` 覆盖的，两者互不影响。
+
+面板读数怎么用：`?tune=child` 里的「屁股↔凳心」水平距离应恒为 0（真的坐在上面）、
+高度应等于座面 + 厚度（0.36 = 0.30 + 0.06）；「肘角」180° 是完全伸直 —— 手放大腿时 IK
+会把手臂解成一条直线，用 `elbowBend` 才折得回来。
+
 
 ### 2026-11-19 新接入的静物
 
