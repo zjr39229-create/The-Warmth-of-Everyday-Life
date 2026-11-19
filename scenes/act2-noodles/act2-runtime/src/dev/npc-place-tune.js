@@ -57,6 +57,9 @@ export function makeNpcPlaceSchema(idsFn) {
           { path: 'stand.wipeHalf', label: '抹布行程', min: 0, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
             hint: '手在柜台面上左右抹的半程' },
           { path: 'stand.wipeHz', label: '抹动速度', min: 0.05, max: 0.6, step: 0.01, fmt: 2, unit: 'Hz' },
+          { path: 'stand.idleOnCounter', label: '发呆时手搭柜台', type: 'check',
+            hint: '关掉 = 两只手垂在身侧。开着的话抹布搭在台面上；关掉它会吊在膝盖高度，' +
+                  '10 mm 采样下容易读成"凭空一撮点"' },
         ],
       },
     ],

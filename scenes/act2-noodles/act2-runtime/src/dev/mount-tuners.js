@@ -144,6 +144,7 @@ export async function mountTuners(ctx) {
       m.p.wipeZ = s.wipeZ;
       m.p.wipeHalf = s.wipeHalf;
       m.p.wipeHz = s.wipeHz;
+      m.p.idleOnCounter = s.idleOnCounter === false ? 0 : 1;
       m.setSequence([['wipe', s.seqWipe], ['idle', s.seqIdle], ['look', s.seqLook]]);
     };
     grabYaw();

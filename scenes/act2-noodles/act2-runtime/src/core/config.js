@@ -115,6 +115,7 @@ export const CONFIG = {
     wipeZ: 1.05,       // 抹布手**离地多高**（米）—— 对齐柜台面，抹的时候小臂才是平的
     wipeHalf: 0.14,    // 抹布左右行程（米，半程）
     wipeHz: 0.16,      // 每秒几个来回
+    idleOnCounter: 1,  // 发呆/看客人时手搭柜台（关掉则垂在身侧，抹布会吊到膝盖）
     seqWipe: 9,
     seqIdle: 5,
     seqLook: 5,

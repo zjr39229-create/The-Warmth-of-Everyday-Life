@@ -61,6 +61,11 @@ export const STAND_DEFAULTS = {
   leftZ: 1.02,        // 左手离地多高（米）
 
   // ── 两只手"闲着"时放哪（发呆 / 看客人都用这组）
+  // 默认**搭在柜台沿**而不是垂下来：抹布 100% 绑在 Hand.R 上，手一垂它就吊在膝盖高度，
+  // 10 mm 采样下只有 ~790 个点，远看就是"凭空多出一小撮蓝灰色的点"。
+  // 手放在柜台上，布就搭在台面上 —— 位置、遮挡都有了，不会读成 bug。
+  // 想要原来那种垂手站立，把 idleOnCounter 关掉即可（面板上有开关）。
+  idleOnCounter: 1,
   restFwd: 0.08,
   restSide: 0.10,     // 各自再往外一点，垂在身侧
   restUp: -0.42,
@@ -239,8 +244,14 @@ export class StandMotion {
         wantL.copy(chest).addScaledVector(FWD, p.restFwd)
           .addScaledVector(RIGHT, -p.restSide).addScaledVector(UP, p.restUp);
       }
+    } else if (p.idleOnCounter) {
+      // idle / look：手搭在柜台沿（比抹的时候低 1 cm，像随手按着）
+      wantR.copy(chest).addScaledVector(FWD, p.wipeFwd).addScaledVector(RIGHT, p.wipeSide);
+      wantR.z = p.wipeZ - 0.01;
+      wantL.copy(chest).addScaledVector(FWD, p.leftFwd).addScaledVector(RIGHT, p.leftSide);
+      wantL.z = p.leftZ;
     } else {
-      // idle / look：两只手都垂在身侧
+      // 原来那种：两只手都垂在身侧
       wantR.copy(chest).addScaledVector(FWD, p.restFwd)
         .addScaledVector(RIGHT, p.restSide).addScaledVector(UP, p.restUp);
       wantL.copy(chest).addScaledVector(FWD, p.restFwd)
