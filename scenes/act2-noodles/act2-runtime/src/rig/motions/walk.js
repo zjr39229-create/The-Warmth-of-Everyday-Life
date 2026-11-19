@@ -43,7 +43,7 @@ export const WALK_DEFAULTS = {
   chestBob: 1.2,       // 胸腔随步频的小起伏（度）
   headBob: 1.0,        // 头部反向小起伏（度）
   headStab: 0.6,       // 头部稳定系数（0=跟着躯干晃，1=完全稳定）
-  reach: 0.985,        // 腿长使用比例（防直腿锁死）
+  reach: 0.995,        // 腿长使用比例（0.995 = 几乎伸直，只留 0.5% 防 IK 锁死）
   // 插兜：'L' / 'R' / null。插兜的那只手臂不参与摆动
   pocket: null,
   pocketIn: 14,        // 上臂内收（度，绕 Y 轴）
@@ -59,6 +59,7 @@ const smooth = (u) => u * u * (3 - 2 * u);
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
+const _hipP = new THREE.Vector3();
 const RAD = Math.PI / 180;
 
 export class WalkMotion {
@@ -86,26 +87,19 @@ export class WalkMotion {
       R: r >= 0 ? sk.pos(r).x : -0.105,
     };
     sk.update();
-    const hi = sk.bone('UpperLeg.L'), ki = sk.bone('LowerLeg.L'), fi = sk.bone('Foot.L');
-    if (hi >= 0 && ki >= 0 && fi >= 0) {
-      const L1 = sk.pos(hi, new THREE.Vector3()).distanceTo(sk.pos(ki, new THREE.Vector3()));
-      const L2 = sk.pos(ki, new THREE.Vector3()).distanceTo(sk.pos(fi, new THREE.Vector3()));
-      this._legLen = (L1 + L2) * this.p.reach;
-    } else {
-      this._legLen = 0.77;
+    // 两条腿的长度取**短的**那条：左右腿不等长时（AI 模型常见），
+    // 用长的那条反解会让另一条永远差一点点够不着。
+    let legLen = Infinity;
+    for (const side of ['L', 'R']) {
+      const hb = sk.bone(`UpperLeg.${side}`), kb = sk.bone(`LowerLeg.${side}`), fb = sk.bone(`Foot.${side}`);
+      if (hb < 0 || kb < 0 || fb < 0) continue;
+      const L1 = sk.pos(hb, new THREE.Vector3()).distanceTo(sk.pos(kb, new THREE.Vector3()));
+      const L2 = sk.pos(kb, new THREE.Vector3()).distanceTo(sk.pos(fb, new THREE.Vector3()));
+      legLen = Math.min(legLen, (L1 + L2) * this.p.reach);
     }
+    this._legLen = Number.isFinite(legLen) ? legLen : 0.77;
     this._hipRest = sk.bone('Hips') >= 0 ? sk.restP[sk.bone('Hips')].z : 0.88;
     this._hipZ = NaN;                     // 第一帧直接落到几何允许的高度，别从站立高度慢慢沉下去
-    // 髋（UpperLeg）在模型空间的左右位置：算"够不够得着"时要减掉它，否则会高估水平偏移
-    const hl = sk.bone('UpperLeg.L'), hr = sk.bone('UpperLeg.R');
-    this._hipX = {
-      L: hl >= 0 ? sk.pos(hl).x : 0.09,
-      R: hr >= 0 ? sk.pos(hr).x : -0.09,
-    };
-    // 安全余量：骨盆的左右摆 + 扭转会把髋关节挪出"正中央"的假设，
-    // 不留这一截的话，最前/最后那一帧腿会差一两厘米够不着（脚跟离地）。
-    this._hipSlack = (this.p.pelvisSway ?? 0)
-      + Math.abs(this._hipX.L) * Math.sin((this.p.pelvisYaw ?? 0) * RAD) + 0.004;
   }
 
   /** 支撑期第 u 段（0..1）：返回踝目标 y/z 与脚掌角（度）。
@@ -177,30 +171,35 @@ export class WalkMotion {
       }
     }
 
-    // ③ 骨盆高度：由"两条腿都够得着"反解，再让髋惰性跟随。
-    //    几何上髋最高只能到 `踝 + sqrt(腿长² − 水平偏移²)`；真人靠膝盖屈曲把这条弧线压平，
-    //    所以不直接用几何值（那是"直腿走"的 7 cm 大起伏），而是让它按一阶惯性跟上去，
-    //    并且**永远不允许高过几何上限**（高了腿就够不着，脚会离地）。
-    let hzGeo = this._hipRest;
-    for (const side of ['L', 'R']) {
-      const t = aim[side];
-      const dx = this._footX[side] - (this._hipX[side] ?? 0);
-      const reach = Math.sqrt(Math.max(0.01, this._legLen * this._legLen - t.y * t.y - dx * dx));
-      hzGeo = Math.min(hzGeo, t.z + reach - this._hipSlack);
-    }
-    if (!Number.isFinite(this._hipZ)) this._hipZ = hzGeo;                       // 第一帧直接就位
-    else if (dt > 0) this._hipZ += (hzGeo - this._hipZ) * Math.min(1, dt * 10);
-    if (this._hipZ > hzGeo) this._hipZ = hzGeo;
-
+    // ③ 骨盆高度：先把骨盆按"站立高度"摆好、量出**真实的髋关节位置**（含骨盆摆/扭），
+    //    再反解"够得着"的上限。这样不需要任何安全余量 ——
+    //    留余量会把膝盖一直压弯，走路就变成半蹲（第一版就是这么废掉的）。
+    //
+    //    走路循环的三帧（contact / down / passing，见 README 引的参考）：
+    //      passing 时脚在身体正下方 ⇒ 髋回到站立高度、支撑腿**伸直**；
+    //      contact / down 时腿是斜的 ⇒ 髋自然降低几厘米。
+    //    高度不是拍脑袋的正弦，而是"腿够得着"的几何结果。
     const hips = sk.bone('Hips');
-    if (hips >= 0) {
-      sk.p[hips].set(p.pelvisSway * Math.sin(2 * Math.PI * ph), 0, this._hipZ);
-    }
-    //  pelvis 扭转 / 侧倾，脊柱反向，脖子再抵消一部分 —— 全部用模型空间轴
+    if (hips >= 0) sk.p[hips].set(p.pelvisSway * Math.sin(2 * Math.PI * ph), 0, this._hipRest);
     const w = 2 * Math.PI * ph;
     sk.rotateWorld('Hips', Z, p.pelvisYaw * Math.sin(w));
     sk.rotateWorld('Hips', Y, p.pelvisRoll * Math.cos(w));
     sk.update();
+
+    let hzGeo = this._hipRest;
+    for (const side of ['L', 'R']) {
+      const t = aim[side];
+      const hb = sk.bone(`UpperLeg.${side}`);
+      const hp = hb >= 0 ? sk.pos(hb, _hipP) : _hipP.set(this._footX[side], 0, this._hipRest);
+      const dy = t.y - hp.y, dx = this._footX[side] - hp.x;
+      const reach = Math.sqrt(Math.max(0.01, this._legLen * this._legLen - dy * dy - dx * dx));
+      hzGeo = Math.min(hzGeo, t.z + reach);
+    }
+    if (!Number.isFinite(this._hipZ)) this._hipZ = hzGeo;            // 第一帧直接就位
+    else if (dt > 0) this._hipZ += (hzGeo - this._hipZ) * Math.min(1, dt * 30);
+    if (this._hipZ > hzGeo) this._hipZ = hzGeo;
+    if (hips >= 0) { sk.p[hips].z = this._hipZ; sk.update(); }       // 只改高度，x/y 不动
+    //     脊柱反向、脖子再抵消一部分 —— 全部用模型空间轴
     sk.rotateWorld('Spine', Z, -p.pelvisYaw * p.shoulderCounter * Math.sin(w));
     sk.rotateWorld('Spine', X, p.lean);
     sk.rotateWorld('Chest', X, p.lean * 0.4 + p.chestBob * Math.cos(2 * w));
