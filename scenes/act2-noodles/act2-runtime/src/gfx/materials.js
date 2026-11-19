@@ -78,9 +78,11 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
 // 布局：胶囊在 uniform 数组里**按 NPC 分段**，每具固定 SHADOW_STRIDE 个槽。
 // 这样着色器可以先拿这具自己的包围球做早退（`continue`），只对真正靠近的点进内层循环 ——
 // 于是"每个 NPC 都给影子"不需要付出"每点测 40 个胶囊"的代价。
-export const MAX_SH_NPC = 7;                      // 同时投影的 NPC 上限（安全阀，不是挑选）
-export const MAX_SHADOW = 70;                     // 胶囊总数上限（= MAX_SH_NPC × SHADOW_STRIDE）
-export const SHADOW_STRIDE = MAX_SHADOW / MAX_SH_NPC;   // 每具占几个槽（=10，>= bones.length）
+export const MAX_SH_NPC = 6;                      // 同时投影的 NPC 上限（安全阀，不是挑选）
+export const MAX_SHADOW = 72;                     // 胶囊总数上限（= MAX_SH_NPC × SHADOW_STRIDE）
+// 每具 12 个槽：10 根骨头 + 1 个"手里那件东西"的代理（撑伞的伞面）+ 1 个余量。
+// 撑伞那具的伞面是一个绑在 Hand.R 上的圆盘（球），见 props.shadowDisc。
+export const SHADOW_STRIDE = MAX_SHADOW / MAX_SH_NPC;   // 每具占几个槽（=12）
 // 接触暗斑的投射物上限（人 + 所有落地/桌面物件）。一个物件 = 一条池记录（中心+半径+落脚平面），
 // 所以这个数可以给得比胶囊那边宽裕：新加一件静物只占 1 条，不用改代码。
 export const MAX_SH_POOL = 24;

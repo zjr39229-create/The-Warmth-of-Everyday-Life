@@ -128,7 +128,7 @@ export class ProxyShadow {
     };
   }
 
-  _index(skel) {
+  _index(skel, pr) {
     let list = this._bones.get(skel);
     if (list) return list;
     list = [];
@@ -138,8 +138,17 @@ export class ProxyShadow {
       const ib = c.child ? skel.bone(c.child) : ia;
       list.push({ ia, ib: ib < 0 ? ia : ib, r: c.r ?? 0.08 });
     }
+    // 手里那件大东西（撑伞的伞面）：绑一根骨 + 一个模型空间偏移，做成"球"（A==B）。
+    // 不加这个的话，1 m 宽的伞面在地上一片暗都没有 —— 只有人的窄影。
+    const disc = pr && pr.shadowDisc;
+    if (disc && disc.bone) {
+      const bi = skel.bone(disc.bone);
+      if (bi >= 0) {
+        list.push({ ia: bi, ib: bi, r: disc.r ?? 0.5, off: disc.at || null });
+      }
+    }
     if (list.length > SHADOW_STRIDE) {
-      this._warnOnce('bones', `CONFIG.shadow.bones 有 ${list.length} 根，超过每具 ${SHADOW_STRIDE} 个槽，多的会被丢掉`);
+      this._warnOnce('bones', `CONFIG.shadow.bones 有 ${list.length} 项，超过每具 ${SHADOW_STRIDE} 个槽，多的会被丢掉`);
     }
     this._bones.set(skel, list);
     return list;
@@ -313,7 +322,7 @@ export class ProxyShadow {
 
     for (const rec of cand) {
       if (nNpc >= capNpc) break;
-      const list = this._index(rec.rig);
+      const list = this._index(rec.rig, rec.pr);
       if (!list.length) continue;
       const k = this._scale(rec);
       const u = rec.mat.uniforms;
@@ -327,6 +336,11 @@ export class ProxyShadow {
       for (const c of list) {
         if (cnt >= SHADOW_STRIDE) break;
         rec.rig.pos(c.ia, _a); rec.rig.pos(c.ib, _b);
+        // 手里物件的偏移（伞面的球心 = 手的位置 + 模型空间偏移）
+        if (c.off) {
+          _a.x += c.off[0]; _a.y += c.off[1]; _a.z += c.off[2];
+          _b.x += c.off[0]; _b.y += c.off[1]; _b.z += c.off[2];
+        }
         _wa.copy(_a).applyMatrix3(basis).add(origin);
         _wb.copy(_b).applyMatrix3(basis).add(origin);
         const r = c.r * k;                 // 体型缩放只作用在半径上；k=1 时 r ≡ c.r（乘 1 精确）
