@@ -106,9 +106,9 @@
         "params": {
           "stride": 0.96,
           "speed": 0.74,
-          "duty": 0.55,
+          "duty": 0.6,
           "stepWidth": 0.15,
-          "stepH": 0.03,
+          "stepH": 0.06,
           "ankleZ": 0.1074,
           "reach": 1,
           "heelStrike": -10,
@@ -130,6 +130,8 @@
           "alignHips": 0.83,
           "pelvisYaw": 4,
           "pelvisRoll": 1.75,
+          "pelvisTilt": 2,
+          "bodyLag": 0.045,
           "shoulderCounter": 0.95,
           "lean": 1.6,
           "chestBob": 0.9,
@@ -654,6 +656,54 @@
         }
       },
       "note": "包子阿姨（1.72 m / 20 骨 / 受光轨 / 10 mm = 35,302 点）。站柜台后擦抹布，按 stand 的 sequence 轮播「擦柜台 9s → 发呆 5s → 转头看客人 5s」。at 是**占位**，用 ?tune=npcplace 摆好再把 at/yaw 抄回来。资产来源 GPT_work/npc_auntie_rig_work/delivery/npc_auntie/npc_auntie.glb，烘焙必须用随附的 neutral_auntie.json（空表；用成人那份会把手臂再转 74°）。台词接口：props 里加 \"dialogue\" 或 data/npc_dialogue.json 加一条即可，现在故意留空。"
+    },
+    {
+      "id": "npc_hoodie",
+      "space": "local",
+      "at": [
+        7.0,
+        1.078,
+        0.75
+      ],
+      "yaw": 160,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_hoodie_lit.rig.json",
+      "bin": "./data/rig/npc_hoodie_lit.bin",
+      "skin": "./data/rig/npc_hoodie_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.01,
+          0.05
+        ],
+        "euler": [
+          35,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "loiter",
+        "params": {
+          "sequence": [
+            [
+              "pocket",
+              12
+            ],
+            [
+              "phone",
+              14
+            ]
+          ]
+        }
+      },
+      "note": "卫衣小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 15,182 点）。站在阿姨擦抹布的摊位旁边，背对街、面朝摊位发呆；按 loiter 的 sequence 轮播「双手插兜 12s → 左手掏手机低头 14s」。at 是**占位**，用 ?tune=npcplace 摆好再把 at/yaw 抄回来。资产来源 hoodie_character_work/delivery/act2_hoodie/hoodie_act2_color0_v002.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表；他自己的绑定姿势就是低 A-pose，用成人那份会把手再压下去）。"
     }
   ],
   "pending": [

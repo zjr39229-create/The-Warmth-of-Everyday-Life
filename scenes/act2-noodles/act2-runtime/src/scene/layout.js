@@ -11,6 +11,7 @@ import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial, makeLitP
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
 import { GhostTrail } from '../rig/ghost.js';
+import { makeHandProp } from './handprop.js';
 import { createMotion } from '../rig/motions/index.js';
 import {
   loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine, loadAssetSizes,
@@ -426,6 +427,12 @@ export class Layout {
     const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
     this.stage.add(trail.object, 'npc');
     const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail, fills };
+    // 手里的小挂件（手机等）：props.json 的 "handProp" 一开就建一个独立 Points，
+    // 每帧跟着指定的那根骨走（见 scene/handprop.js 的头注释）。
+    if (pr.handProp) {
+      rec.handProp = makeHandProp({ ...pr.handProp, id: pr.id });
+      this.stage.add(rec.handProp.points, 'prop');
+    }
     this.items.push(rec);
     return rec;
   }
@@ -514,6 +521,15 @@ export class Layout {
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
         it.pts.userData.fade = it.instance.fade;
+
+        // 手里的小挂件：位置/朝向直接从"这一帧的手骨"取，权重由 motion 给
+        // （loiter 掏手机时 phoneW 从 0 淡到 1；别的 motion 没有这个字段，就恒为 1）。
+        if (it.handProp) {
+          const mo = it.instance.motion;
+          const w = mo && typeof mo.phoneW === 'number' ? mo.phoneW : 1;
+          it.handProp.update(it.rig, it.mat.uniforms.uBasis.value,
+                             it.mat.uniforms.uOrigin.value, w * (it.instance.fade ?? 1));
+        }
 
         // 运动散射 + 残影：都由"这个人走得多快"驱动。
         // 速度来自 motion（走路 1.2 m/s，坐/搅锅是 0），再乘本体淡入淡出：
