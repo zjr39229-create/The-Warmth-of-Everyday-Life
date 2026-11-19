@@ -1,10 +1,14 @@
 // 静物受光调参台（?tune=lit）—— 纯数据 schema，面板本体是 dev/tuner.js。
 //
-// 三个旋钮是**全局倍率**，乘在每件物件自己的底数上（props.json 的 litAmb/litDir/litGain）：
+// 这些旋钮都是**全局倍率**，乘在每件物件自己的底数上（props.json 的 litAmb/litDir/litGain）：
 //   gain  整体亮度
 //   env   环境光（局部环境 SH 的等效项）—— 静物贴地、旁边是亮店面，这一项通常是大头
 //   dir   方向项（rig 的 key/sign）。⚠ 点云没有背面剔除，圆柱的前后两层点叠在同一像素上，
-//         这一项调大就会出现椒盐噪点；0.4~0.6 是安全区。
+//         这一项调大就会出现椒盐噪点；0.4~0.6 是安全区（但 2026-11-19 起它才决定"明暗区分"，
+//         所以默认抬到了 0.85，配 hemi 一起用）。
+//   hemi  把"一整块常量环境光"拆成"朝上/朝下两种环境色"，按法线插值 —— 这一项才管暗面的深浅。
+//   ao    逐点 AO（tools/bake_ao.py 烘的第 21 字节），只乘环境项。
+//   bounce 桌面反弹光（真光源，位置/亮度跟桌面和 mood 走）。
 //
 // 调完 [复制 JSON] 贴回来，我把它写进 CONFIG.litProp（要逐件微调就写进 props.json）。
 import { CONFIG } from '../core/config.js';
@@ -18,11 +22,44 @@ export const LIT_SCHEMA = {
           text: '只作用于"受光 + 接收阴影"的物件（桌、凳、以后的小件）。\n每件自己的底数在 props.json 的 litAmb / litDir / litGain。' },
         { path: 'litProp.gain', label: '整体亮度', min: 0, max: 3, step: 0.02, fmt: 2 },
         { path: 'litProp.env', label: '环境光', min: 0, max: 4, step: 0.02, fmt: 2,
-          hint: '静物的主光源其实是"周围一片的反弹光"。偏暗先拉这个' },
+          hint: '静物的主光源其实是"周围一片的反弹光"。偏暗先拉这个；但调太大会把暗面抬平' },
         { path: 'litProp.dir', label: '方向项', min: 0, max: 2, step: 0.02, fmt: 2,
-          hint: '管"顶部亮/侧面暗"的对比。调大出椒盐噪点，0.4~0.6 是安全区' },
+          hint: '"顶部亮/侧面暗"的对比主要靠它。调太大前后面点会打架出椒盐噪点' },
         { path: 'litProp.sheen', label: '环境镜面', min: 0, max: 3, step: 0.02, fmt: 2,
           hint: '桌面那层"靠招牌一侧亮"来自这里（envmap 反射）。0 = 完全平色' },
+      ],
+    },
+    {
+      name: '暗面深浅（半球环境）',
+      items: [
+        { type: 'note',
+          text: '以前环境光是一整块常量：朝天面和朝下的一样亮，所以暗面没有深浅。\n现在按法线和世界 up 的夹角在"朝上色/朝下色"之间插值。\nmix=0 就完全回到旧观感（用于 A/B）。' },
+        { path: 'litProp.hemi.on', label: '启用', type: 'check' },
+        { path: 'litProp.hemi.mix', label: '混合权重', min: 0, max: 1, step: 0.02, fmt: 2,
+          hint: '0 = 常量环境（旧行为），1 = 纯半球' },
+        { path: 'litProp.hemi.up', label: '朝上 · 倍率', min: 0.4, max: 2.2, step: 0.02, fmt: 2,
+          hint: '朝天的面吃这么多环境光（天光/招牌光）' },
+        { path: 'litProp.hemi.down', label: '朝下 · 倍率', min: 0.05, max: 1.2, step: 0.02, fmt: 2,
+          hint: '朝下的面吃这么多（地面反弹，暗面就靠它压深）。up/down 的平均≈1 才不会整体变亮/变暗' },
+      ],
+    },
+    {
+      name: '接触暗部（逐点 AO）',
+      items: [
+        { type: 'note',
+          text: 'AO 是离线烘进 bin 第 21 字节的（tools/bake_ao.py），只乘环境项、不动直射光。\n烘的时候有 0.45 的下限，凹槽不会死黑。' },
+        { path: 'litProp.ao', label: 'AO 强度', min: 0, max: 1, step: 0.02, fmt: 2,
+          hint: '0 = 完全不吃 AO（回到 2026-11-19 之前）' },
+      ],
+    },
+    {
+      name: '桌面反弹（真光源）',
+      items: [
+        { type: 'note',
+          text: '位置 = T01 桌面中心，颜色 = 桌面反照率，强度每帧 × mood.bright ——\n所以吃面提亮时反弹光跟着变强，不是写死的常数。' },
+        { path: 'litProp.bounce.on', label: '启用', type: 'check' },
+        { path: 'litProp.bounce.gain', label: '强度', min: 0, max: 2, step: 0.02, fmt: 2 },
+        { path: 'litProp.bounce.falloff', label: '衰减半径', min: 0.3, max: 4, step: 0.05, fmt: 2, unit: 'm' },
       ],
     },
   ],
@@ -31,14 +68,20 @@ export const LIT_SCHEMA = {
 /** 每帧状态：现在有几件静物在跑运行时受光、倍率是多少 */
 export function makeLitStatus(layout) {
   return () => {
-    let n = 0;
+    let n = 0, ao = 0;
     for (const r of (layout && layout.items) || []) {
-      if (r.pts && r.pts.userData && r.pts.userData.litEnv0) n++;
+      if (r.pts && r.pts.userData && r.pts.userData.litEnv0) {
+        n++;
+        if (r.pr && r.pr.ao) ao++;
+      }
     }
     const L = CONFIG.litProp || {};
+    const H = L.hemi || {};
     return [
-      `受光静物 <b>${n}</b> 件`,
+      `受光静物 <b>${n}</b> 件（其中 ${ao} 件带 AO）`,
       `gain ${(L.gain ?? 1).toFixed(2)}　env ${(L.env ?? 1).toFixed(2)}　dir ${(L.dir ?? 1).toFixed(2)}　sheen ${(L.sheen ?? 1).toFixed(2)}`,
+      `hemi ${H.on === false ? '关' : '开'} ${(H.mix ?? 0).toFixed(2)}　up ${(H.up ?? 1).toFixed(2)} / down ${(H.down ?? 1).toFixed(2)}　AO ${(L.ao ?? 1).toFixed(2)}`,
+      `反弹 ${(L.bounce && L.bounce.on === false) ? '关' : '开'}　gain ${((L.bounce && L.bounce.gain) ?? 0).toFixed(2)}`,
     ].join('\n');
   };
 }

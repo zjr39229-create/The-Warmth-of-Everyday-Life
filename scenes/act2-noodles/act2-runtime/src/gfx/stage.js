@@ -107,6 +107,10 @@ export class Stage {
       c: 1.1194034432406412,
       gain: 0,
     };
+    // 桌面反弹光（真光源）：位置 = 桌面中心（main.js 按 T01 的世界包围盒填）。
+    // 它照亮的是物件的**底面与内侧**（点从桌面往上看），少了这一项，
+    // 摆在亮桌上的东西底部一律死平，看起来像"贴"上去的。强度每帧 × mood.bright。
+    this.bounce = null;
   }
 
   add(pts, role = 'prop') {
@@ -163,6 +167,15 @@ export class Stage {
           if (u.uGrain) u.uGrain.value = npc.grain;
           if (u.uScatter) u.uScatter.value = pts.userData.scatter ?? 0;
           if (u.uRound) u.uRound.value = npc.round ? 1 : 0;
+          // 暗面提亮：全局默认在 CONFIG.npc.ambLift，逐件可用 props.json 的 "ambLift" 覆盖
+          // （layout 会把它放进 userData；不写就是全局默认）。0 = 完全关。
+          if (u.uNpcLift) {
+            const A = pts.userData.ambLift || npc.ambLift || null;
+            u.uNpcLift.value = A ? (A.lift ?? 0) : 0;
+            u.uNpcLiftLo.value = A ? (A.lo ?? 0.03) : 0.03;
+            u.uNpcLiftHi.value = A ? (A.hi ?? 0.22) : 0.22;
+            u.uNpcLiftCurve.value = A ? (A.curve ?? 2) : 2;
+          }
         }
         if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
         // 逐点漂浮：uDrift 是"这件东西的开关"（0 完全静止），uDriftAmp 是全局幅度（米）。
@@ -183,6 +196,26 @@ export class Stage {
         u.uLDir.value = (pts.userData.litDir0 ?? 1) * (LP.dir ?? 1);
         if (u.uLSheen) u.uLSheen.value = (pts.userData.litSheen0 ?? 0) * (LP.sheen ?? 1);
         if (pts.userData.litEnv0) u.uLEnv.value.copy(pts.userData.litEnv0).multiplyScalar(LP.env ?? 1);
+        // 半球环境（2026-11-19）：把"一整块常量环境光"拆成"朝上/朝下两种环境色"。
+        // 上下两个颜色 = 这件物件自己的 uLEnv × 全局倍率，所以每件的底色不被抹平。
+        if (u.uLHem) {
+          const H = LP.hemi || {};
+          const env = u.uLEnv.value;
+          const up = H.up ?? 1.15, dn = H.down ?? 0.55;
+          u.uLEnvUp.value.copy(env).multiplyScalar(up);
+          u.uLEnvDown.value.copy(env).multiplyScalar(dn);
+          u.uLHem.value = H.on === false ? 0 : (H.mix ?? 1);
+        }
+        if (u.uLAO) u.uLAO.value = LP.ao ?? 1;
+        // 桌面反弹光：位置/颜色/强度全在外面算好，这里只搬 uniform。
+        // 强度里已经含 mood 亮度，所以吃面提亮时反弹也跟着变强 —— 是真的光源，不是常数。
+        if (u.uLBncI && this.bounce) {
+          const B = this.bounce;
+          u.uLBncP.value.set(B.pos[0], B.pos[1], B.pos[2]);
+          u.uLBncC.value.set(B.colour[0], B.colour[1], B.colour[2]);
+          u.uLBncI.value = (B.gain || 0) * mood.bright;
+          u.uLBncF.value = B.falloff || 1.5;
+        }
       }
       // 地面湿反射：只有 scene 接（贴地判定在着色器里，按离地高度）
       if (u.uReflOn) u.uReflOn.value = (pts.material.userData && pts.material.userData.isScene) ? 1 : 0;

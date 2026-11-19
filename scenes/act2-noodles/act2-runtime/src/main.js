@@ -677,6 +677,21 @@ async function boot() {
       console.warn(`[child] props.json 里没有 ${CONFIG.child.id}`);
     }
   }
+  // 桌面反弹光（"真光源"）：位置 = T01 的世界包围盒中心（桌子是世界坐标烘死的，没有 uBasis）。
+  // 强度不在这里定死 —— stage.applyUniforms 每帧乘 mood.bright，吃面提亮时反弹一起变强。
+  const t01pts = layout.get('T01');       // layout.get 返回的是 Points 本身，不是 rec
+  if (t01pts && t01pts.geometry) {
+    const bb = new THREE.Box3().setFromBufferAttribute(t01pts.geometry.getAttribute('position'));
+    const bc = bb.getCenter(new THREE.Vector3());
+    const B = CONFIG.litProp.bounce || {};
+    stage.bounce = {
+      pos: [bc.x, bc.y, bc.z],
+      colour: B.colour || [1.0, 0.97, 0.90],
+      gain: B.on === false ? 0 : (B.gain ?? 0.55),
+      falloff: B.falloff ?? 1.6,
+    };
+    console.log('[bounce] table', bc.toArray().map((v) => +v.toFixed(2)), 'gain', stage.bounce.gain);
+  }
   // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
   //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
   proxyShadow = new ProxyShadow(CONFIG.shadow);

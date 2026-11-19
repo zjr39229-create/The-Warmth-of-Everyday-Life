@@ -2,13 +2,14 @@
   "schemaVersion": 2,
   "assetVersion": "2026-11-17a",
   "_comment": "assetVersion 是缓存键的第二段（version = props 内容哈希 + assetVersion）。重烘了同名 bin（路径没变、内容变了）以后必须改它，否则 Cache API 会一直发旧文件。改这里等于「强制所有客户端重新下载」。",
-  "assetVersion": "2026-11-18f",
+  "assetVersion": "2026-11-19a",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
     {
       "id": "T01",
-      "bin": "./data/T01_table_rt.bin",
+      "ao": 1,
+      "bin": "./data/T01_table_rt_ao.bin",
       "lit": "runtime",
       "litAmb": [0.78, 0.78, 0.78],
       "litDir": 0.55,
@@ -255,7 +256,8 @@
     },
     {
       "id": "S02_A",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -310,7 +312,8 @@
     },
     {
       "id": "S02_B",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -367,7 +370,8 @@
     },
     {
       "id": "S02_C",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -387,7 +391,8 @@
     },
     {
       "id": "S02_D",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -407,7 +412,8 @@
     },
     {
       "id": "pink_stool",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -427,7 +433,8 @@
     },
     {
       "id": "pink_stool_2",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -447,7 +454,8 @@
     },
     {
       "id": "pink_stool_3",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -467,7 +475,8 @@
     },
     {
       "id": "dumpling_plate",
-      "bin": "./data/dumpling_plate_lit.bin",
+      "ao": 1,
+      "bin": "./data/dumpling_plate_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -488,7 +497,8 @@
     },
     {
       "id": "pink_stool_4",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,
@@ -508,7 +518,8 @@
     },
     {
       "id": "bin_green",
-      "bin": "./data/bin_green_lit.bin",
+      "ao": 1,
+      "bin": "./data/bin_green_lit_ao.bin",
       "lit": "runtime",
       "litAmb": [1.15, 0.95, 0.88],
       "litDir": 0.55,

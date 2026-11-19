@@ -33,6 +33,9 @@ const LIT_GLSL = /* glsl */`
 #ifdef LIT
 in vec2 aNrm;                 // 八面体压缩的法线（u8×2，归一化到 0..1）
 in vec2 aRM;                  // 逐点 roughness / metalness（u8×2）。0 = 未设置
+#ifdef LIT_AO
+in float aAO;                 // 逐点环境光遮蔽（u8，255 = 完全开阔）。tools/bake_ao.py 烘的
+#endif
 uniform vec3 uLAmb, uLKeyC, uLKeyD, uLSgnC, uLSgnD;
 uniform float uLKeyI, uLSgnI;
 uniform vec3 uLPracP, uLPracC;
@@ -47,22 +50,46 @@ uniform float uLitGain;
 uniform vec3 uLEnv;
 uniform float uLDir;
 uniform float uLSheen;
+// ---- 环境：从"一整块常量"升级成"上下半球 + AO"（2026-11-19）----
+// 常量环境光的毛病：暗面 = 常数，朝天的面和朝下的面一样亮，所以"暗面没有深浅变化"。
+// 这里按法线与世界 up 的夹角在 uLEnvDown / uLEnvUp 之间插值，再用逐点 AO 压凹陷。
+// uLHem = 0 时完全等价于旧的 uLEnv（逐像素可回退，便于 A/B）。
+uniform vec3 uLEnvUp, uLEnvDown;
+uniform float uLHem, uLAO;
+uniform vec3 uLUp;            // 世界 up（不能用顶点里的 uUp：那是相机 up，会跟着俯仰歪）
+// ---- 桌面反弹：真的当点光源算，每一帧由 stage 按桌面亮度和 mood 写进来 ----
+// 桌面是场景里最亮的一块平面，物件坐在上面、底面吃到的是桌面打回来的光。
+// 少了这一项，物件底部一律死平，看上去像"贴"在桌上而不是"放"在桌上。
+uniform vec3 uLBncP, uLBncC;
+uniform float uLBncI, uLBncF;
 vec3 octDecode(vec2 e) {
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
   return normalize(n);
 }
-/** 世界位置 p、世界法线 nW、反照率 alb → 受光后的颜色（0..1，未乘 exposure/fog） */
-vec3 litShade(vec3 p, vec3 nW, vec3 alb) {
+/** 世界位置 p、世界法线 nW、反照率 alb、逐点 AO（0..1）→ 受光后的颜色（未乘 exposure/fog） */
+vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao) {
   float lam = max(dot(nW, -uLKeyD), 0.0);
   float top = max(dot(nW, -uLSgnD), 0.0);
   vec3 vw = normalize(uEye - p);
   float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
-  vec3 lit = uLEnv + uLDir * (uLAmb + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim));
+  // 半球环境：hemi = 0 朝下、1 朝天
+  float hemi = clamp(0.5 + 0.5 * dot(nW, uLUp), 0.0, 1.0);
+  float aoK = mix(1.0, ao, uLAO);
+  vec3 env = mix(uLEnv, mix(uLEnvDown, uLEnvUp, hemi), uLHem) * aoK;
+  // AO 只乘"环境"，不乘直射光（否则受光面也会被压暗，等于把灯关小）
+  vec3 lit = env + uLDir * (uLAmb * aoK + uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim));
   vec3 lv = uLPracP - p;
   float pd = max(length(lv), 1e-6);
   float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
   lit += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att);
+  // 桌面反弹（uLBncI = 0 时整段跳过，不影响任何老资产）
+  if (uLBncI > 0.0005) {
+    vec3 bl = uLBncP - p;
+    float bd = max(length(bl), 1e-4);
+    float batt = (uLBncF * uLBncF) / (uLBncF * uLBncF + bd * bd);
+    lit += uLBncC * (uLBncI * batt * max(dot(nW, bl / bd), 0.0));
+  }
   return alb * lit * uLitGain;
 }
 #endif
@@ -232,6 +259,11 @@ void main(){
   // 法线先解码在**模型空间**。蒙皮物件要跟着骨骼转，否则人一换姿势，
   // 高光和明暗还停在绑定姿势上（比位置不同步更刺眼）。
   vec3 nModel = octDecode(aNrm * 2.0 - 1.0);
+#ifdef LIT_AO
+  float aoV = aAO;                 // 逐点 AO（1 = 开阔）
+#else
+  float aoV = 1.0;
+#endif
 #endif
 #ifdef SKIN
   {
@@ -309,7 +341,7 @@ void main(){
   //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
   float fogK = exp(-uFog * max(0.0, z - 1.5));
 #ifdef LIT
-  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb) * uExposure * fogK;
+  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV) * uExposure * fogK;
 #else
   vec3 c = aPacked.rgb * uExposure * fogK;
 #endif
@@ -611,6 +643,11 @@ void main(){
   // 用**同一格**的骨骼转法线：拖尾的光照必须停在出生那一刻，
   // 否则本体一抬手，已经在空中的残影会跟着"重新被照亮"。
   vec3 nModel = mat3(S) * octDecode(aNrm * 2.0 - 1.0);
+#ifdef LIT_AO
+  float aoV = aAO;
+#else
+  float aoV = 1.0;
+#endif
 #endif
 
   // 出生位置 = 出生姿势的点 + 那一格记录的出生原点 → 之后完全定死
@@ -647,7 +684,7 @@ void main(){
   // 颜色 = 和本体完全一致（同一个 bin + 同一套 exposure/fog/暖化），不提亮。
   // 受光版：用出生那一格的姿势算光照，所以残影和本体在"那一刻"是同一个颜色。
 #ifdef LIT
-  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb) * uExposure * exp(-uFog * max(0.0, z - 1.5));
+  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV) * uExposure * exp(-uFog * max(0.0, z - 1.5));
 #else
   vec3 c = aPacked.rgb * uExposure * exp(-uFog * max(0.0, z - 1.5));
 #endif
@@ -675,6 +712,9 @@ uniform float uGrain, uScatter;
 uniform float uRound;
 // 残影层：整层的亮度倍率（1 = 原色）。加法混合靠它把淡影压暗，不引入半透明排序问题。
 uniform float uGhost;
+// 暗面提亮（只有 NPC 打开，见 CONFIG.npc.ambLift）：lift = 暗部最多乘多少，
+// lo/hi = 亮度门控的两端，curve = 过渡曲率。四个默认值都是"关"，静态道具完全不受影响。
+uniform float uNpcLift, uNpcLiftLo, uNpcLiftHi, uNpcLiftCurve;
 out vec4 o;
 
 float hash21(vec2 p){
@@ -698,6 +738,20 @@ void main(){
   // 颗粒亮度噪声：以 1.0 为中心抖动 ±5%（uGrain=0 时严格为 1，不影响静态道具）
   float g = hash21(gl_FragCoord.xy * 0.5 + vSeed * 91.0);
   vec3 c = vCol.rgb * (1.0 + (g - 0.5) * 0.10 * uGrain);
+
+  // 暗面提亮：观众坐在**暗处**看人，而夜景里背光面只剩 rig 的环境光（约为正面的 1/8），
+  // 烘进 bin 的颜色几乎是黑的 —— 隔着 6–8 m 读不出"她穿的是什么颜色的衣服"。
+  // 这里在**最终线性色**上做一次只在暗部生效的乘法：
+  //   · 乘法保色相（加一个暖灰会把不同颜色洗成同一个灰，色相全丢）；
+  //   · 按亮度门控（亮面本来已经到位，再乘就过曝）；
+  //   · 放在颗粒噪声之后、雾之前 —— 和 exposure 一样是纯标量乘，顺序不影响结果，
+  //     但必须在后处理曲线之前，否则暗部的色阶已经被压死了，再乘也没有颜色可乘。
+  if (uNpcLift > 0.0001) {
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float w = 1.0 - smoothstep(uNpcLiftLo, max(uNpcLiftHi, uNpcLiftLo + 1e-4), lum);
+    w = pow(max(w, 0.0), max(uNpcLiftCurve, 0.001));
+    c *= 1.0 + uNpcLift * w;
+  }
 
   o = vec4(c * uGhost, 1.0);
 }`;
@@ -733,6 +787,11 @@ export function makePointMaterial(opts = {}) {
       uDriftNear: { value: new THREE.Vector3(d.nearKeep, d.nearRange[0], d.nearRange[1]) },
       // 颗粒质感 / 残影：默认"关"，由 stage.applyUniforms 按物件角色写（见 CONFIG.npc）
       uGrain: { value: 0 }, uScatter: { value: 0 }, uGhost: { value: 1 }, uRound: { value: 0 },
+      // 暗面提亮：默认全 0（= 完全关），由 stage.applyUniforms 只对 isNpc 的点云写入。
+      // 放在这里而不是"只在 NPC 材质里加"，是因为补点层 / 克隆材质都靠浅拷贝共享同一组
+      // uniform 对象 —— 声明在基座里，它们自动同步，不用逐层接线。
+      uNpcLift: { value: 0 }, uNpcLiftLo: { value: 0.02 },
+      uNpcLiftHi: { value: 0.2 }, uNpcLiftCurve: { value: 2 },
       uViewPush: { value: 0 }, uFillJitter: { value: 0 }, uFillSeed: { value: 0 },
       uExposure: { value: 1 }, uFade: { value: 1 }, uFar: { value: 60 },
       // 代理阴影：整组 uniform 对象在模块级共享（见 SHADOW_U），uShOn 是每材质自己的开关
@@ -764,8 +823,11 @@ export function makeTrailMaterial(ringTex, bones, liveMat = null) {
   // 本体换了光照参数，空中的残影要立刻跟着换，否则会出现"本体暖、影子冷"。
   if (liveMat && liveMat.defines && 'LIT' in liveMat.defines) {
     m.defines.LIT = '';
+    if ('LIT_AO' in liveMat.defines) m.defines.LIT_AO = '';
     for (const k of ['uLAmb', 'uLKeyC', 'uLKeyD', 'uLKeyI', 'uLSgnC', 'uLSgnD', 'uLSgnI',
-                     'uLPracP', 'uLPracC', 'uLPracI', 'uLPracF', 'uLitGain', 'uLEnv', 'uLDir']) {
+                     'uLPracP', 'uLPracC', 'uLPracI', 'uLPracF', 'uLitGain', 'uLEnv', 'uLDir',
+                     'uLEnvUp', 'uLEnvDown', 'uLHem', 'uLAO', 'uLUp',
+                     'uLBncP', 'uLBncC', 'uLBncI', 'uLBncF']) {
       if (liveMat.uniforms[k]) m.uniforms[k] = liveMat.uniforms[k];
     }
   }
@@ -819,6 +881,22 @@ export function makeLitPointMaterial(opts = {}) {
   m.uniforms.uLPracI = { value: RIG.practical.intensity };
   m.uniforms.uLPracF = { value: RIG.practical.falloffM };
   m.uniforms.uLitGain = { value: opts.gain ?? 1 };
+  // 半球环境 + AO + 桌面反弹（2026-11-19）。默认 uLHem = 0、uLAO = 1、uLBncI = 0：
+  //   · uLHem=0 → 环境项还是那一块常量 uLEnv，老资产的观感逐像素不变；
+  //   · uLAO=1  → 有 aAO 的物件吃 AO，没有的（LIT_AO 未定义）恒等于 1，也不变；
+  //   · uLBncI=0 → 反弹光整段跳过。
+  // 三个开关都由 stage.applyUniforms 每帧从 CONFIG.litProp 写，调参台能实时拖。
+  const env = m.uniforms.uLEnv.value;
+  m.uniforms.uLEnvUp = { value: env.clone().multiplyScalar(1.15) };
+  m.uniforms.uLEnvDown = { value: env.clone().multiplyScalar(0.55) };
+  m.uniforms.uLHem = { value: 0 };
+  m.uniforms.uLAO = { value: 1 };
+  m.uniforms.uLUp = { value: new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]) };
+  m.uniforms.uLBncP = { value: new THREE.Vector3() };
+  m.uniforms.uLBncC = { value: new THREE.Vector3(1.0, 0.98, 0.92) };
+  m.uniforms.uLBncI = { value: 0 };
+  m.uniforms.uLBncF = { value: 1.5 };
+  if (opts.ao) m.defines.LIT_AO = '';
   m.userData.isLit = true;
   return m;
 }

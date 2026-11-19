@@ -21,23 +21,29 @@ export const SCHEMA_VERSION = 2;
 const MAX_FILL = 8;
 
 /** bin → BufferGeometry。
- *  两种记录长度：
- *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 现有全部资产（烘焙色）
- *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ 2 字节对齐   ← lit:'runtime' 的资产（反照率）
+ *  三种记录长度：
+ *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 烘焙色资产
+ *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ rough u8 + metal u8   ← lit:'runtime'
+ *    21 字节  上面 20 字节 + ao u8（255 = 完全开阔）         ← 受光 + 烘了 AO 的资产
  *  第 17/18 字节是八面体压缩的法线；着色器里展开成单位向量。8 bit 的八面体精度约 0.5°，
  *  对漫反射足够，换来的是比 float×3 省 10 字节/点。
- *  两种长度**可以共存**：同一个场景里既有烘焙道具也有实时光物件，各走各的材质。 */
+ *  **三种长度可以共存**：同一场景里既有烘焙道具、也有实时光物件，各走各的材质。
+ *
+ *  第 21 字节（AO）由 tools/bake_ao.py 离线烘：受光轨的 bin 存的是反照率，
+ *  AO 不能烘进反照率（会被所有光再乘一遍），只能单独一个通道、在着色器里只乘到环境项。 */
 export function geometryFromBin(buf, opts = {}) {
   const lit = !!opts.lit;
-  const stride = lit ? 20 : 16;
+  const ao = lit && !!opts.ao;
+  const stride = lit ? (ao ? 21 : 20) : 16;
   const n = Math.floor(buf.byteLength / stride);
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
   const pos = new Float32Array(n * 3);
   const pack = new Uint8Array(n * 4);
   const nrm = lit ? new Uint8Array(n * 2) : null;
-  // pad 两字节不是废料：x = roughness, y = metalness（0 = 未设置）。
+  // 两个 pad 字节不是废料：x = roughness, y = metalness（0 = 未设置）。
   // 老 bin 是 0，着色器见到 0 就走原来的常量路径，所以历史资产不受影响。
   const rm = lit ? new Uint8Array(n * 2) : null;
+  const aoBuf = ao ? new Uint8Array(n) : null;
   for (let i = 0; i < n; i++) {
     const o = i * stride;
     pos[i*3  ] = dv.getFloat32(o, true);
@@ -48,6 +54,7 @@ export function geometryFromBin(buf, opts = {}) {
     if (lit) {
       nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17];
       rm[i*2] = u8[o+18]; rm[i*2+1] = u8[o+19];
+      if (ao) aoBuf[i] = u8[o+20];
     }
   }
   const g = new THREE.BufferGeometry();
@@ -56,6 +63,7 @@ export function geometryFromBin(buf, opts = {}) {
   if (lit) {
     g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
     g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2, true));
+    if (ao) g.setAttribute('aAO', new THREE.BufferAttribute(aoBuf, 1, true));
   }
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
   return g;
@@ -332,7 +340,7 @@ export class Layout {
     const rigJson = rigRes.data;
 
     const lit = pr.lit === 'runtime';
-    const g = geometryFromBin(buf, { lit });
+    const g = geometryFromBin(buf, { lit, ao: pr.ao });
     const n = g.getAttribute('position').count;
     const src = new Uint8Array(skinBuf);
     const joints = new Uint8Array(n * 4);
@@ -351,7 +359,7 @@ export class Layout {
 
     const skel = new Skeleton(rigJson);
     const mat = lit
-      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen })
+      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })
       : makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
     // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）
@@ -373,6 +381,9 @@ export class Layout {
       // 只有蒙皮 NPC 吃 CONFIG.npc 那组"颗粒质感"参数（点径 / 颗粒噪声 / 运动散射）；
       // 静态道具的刚硬是对的美学，不能跟着变软。
       isNpc: true,
+      // 暗面提亮的**逐件覆盖**（props.json 里那条写 "ambLift": {...}）。
+      // 不写 = undefined = 用 CONFIG.npc.ambLift 的全局默认（见 stage.applyUniforms）。
+      ambLift: pr.ambLift,
       scatter: 0,
       role: pr.role || 'npc',
       shadowReceive: false,          // NPC 不吃投影（自阴影是另一件事，先不做）
@@ -422,10 +433,10 @@ export class Layout {
         const buf = pr.buffer
           || (bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url));
         const lit = pr.lit === 'runtime';
-        const g = geometryFromBin(buf, { lit });
+        const g = geometryFromBin(buf, { lit, ao: pr.ao });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
-          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen })
+          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })
           : makePointMaterial({ drift: CONFIG.drift });
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
