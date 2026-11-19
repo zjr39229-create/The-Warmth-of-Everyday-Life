@@ -209,6 +209,7 @@ export class Stage {
           u.uLHem.value = H.on === false ? 0 : (H.mix ?? 1);
         }
         if (u.uLAO) u.uLAO.value = LP.ao ?? 1;
+        if (u.uLEnvAzK) u.uLEnvAzK.value = (LP.hemi && LP.hemi.azK) ?? 0;
         if (u.uLitDbg) u.uLitDbg.value = LP.dbg || 0;   // 分解视图（0 = 正常）
         if (u.uLWrap) u.uLWrap.value = LP.wrap ?? 0;
         if (u.uLSpecK) { u.uLSpecK.value = LP.specK ?? 0; u.uLSpecP.value = LP.specP ?? 28; }

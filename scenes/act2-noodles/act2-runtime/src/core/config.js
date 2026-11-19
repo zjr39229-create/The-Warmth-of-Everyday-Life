@@ -144,12 +144,12 @@ export const CONFIG = {
     gain: 1.0, env: 0.40, dir: 1.05, sheen: 0.36,
     // hemi：把"一整块常量环境光"拆成上/下两种环境色，按法线插值。
     //       mix=0 完全回到旧观感（逐像素可 A/B）；up/down 是相对物件自己 uLEnv 的倍率。
-    hemi: { on: true, mix: 1.0, up: 1.25, down: 0.42 },
+    hemi: { on: true, mix: 1.0, up: 1.30, down: 0.49, azK: 0.35 },
     // ao：逐点 AO 的强度（1 = 全吃）。AO 只乘环境项，不动直射光。
-    ao: 1.0,
+    ao: 0.64,
     // bounce：桌面反弹光（真光源）。位置取 T01 的世界包围盒中心，亮度每帧 × mood.bright，
     //         所以吃面提亮时它也跟着变强；falloff 是衰减半径（米）。
-    bounce: { on: true, gain: 0.8, falloff: 1.6, colour: [1.0, 0.97, 0.90] },
+    bounce: { on: true, gain: 1.0, falloff: 1.6, colour: [1.0, 0.97, 0.90] },
     // 分解视图：0 正常 / 1 环境 / 2 直射 / 3 AO / 4 阴影可见度 / 5 半球因子 / 6 桌面反弹。
     // ?litdbg=N 直接进；?tune=lit 面板上也有。
     dbg: 0,

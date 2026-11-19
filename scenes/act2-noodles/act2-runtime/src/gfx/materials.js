@@ -56,6 +56,12 @@ uniform float uLSheen;
 // uLHem = 0 时完全等价于旧的 uLEnv（逐像素可回退，便于 A/B）。
 uniform vec3 uLEnvUp, uLEnvDown;
 uniform float uLHem, uLAO;
+// 环境的**水平方向性**（SH 的 L1 项）：真实环境不是各向同性的 —— 物件朝店面那侧
+// 吃到的反弹光比朝暗街那侧多。只做上下半球的话，竖直面（圆柱侧面、盒子侧面）
+// 的 N·up 全是 0，于是**整个暗面一个亮度**，看着像刷了层漆（用户 2026-11-19 的原话）。
+// uLEnvAzK = 0 时完全关掉（回到旧行为）。
+uniform vec3 uLEnvAz;
+uniform float uLEnvAzK;
 uniform vec3 uLUp;            // 世界 up（不能用顶点里的 uUp：那是相机 up，会跟着俯仰歪）
 // ---- 桌面反弹：真的当点光源算，每一帧由 stage 按桌面亮度和 mood 写进来 ----
 // 桌面是场景里最亮的一块平面，物件坐在上面、底面吃到的是桌面打回来的光。
@@ -87,6 +93,8 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   float hemi = clamp(0.5 + 0.5 * dot(nW, uLUp), 0.0, 1.0);
   float aoK = mix(1.0, ao, uLAO);
   vec3 envC = mix(uLEnv, mix(uLEnvDown, uLEnvUp, hemi), uLHem) * aoK;
+  // 水平方向性：朝"环境亮侧"的面更亮、背过去的更暗 —— 竖直面的暗部靠这一项才有深浅
+  envC *= 1.0 + uLEnvAzK * clamp(dot(nW, uLEnvAz), -1.0, 1.0);
   // AO 只乘"环境"，不乘直射光（否则受光面也会被压暗，等于把灯关小）
   // 阴影只衰减**直射光**，环境项不动：这样物件被自己挡住的地方变成"暗"而不是"死黑一片"。
   // 留 15% 的直射残余，是为了让影子里的形体仍然读得出来（纯 0 会变成剪影）。
@@ -995,6 +1003,11 @@ export function makeLitPointMaterial(opts = {}) {
   m.uniforms.uLEnvUp = { value: env.clone().multiplyScalar(1.15) };
   m.uniforms.uLEnvDown = { value: env.clone().multiplyScalar(0.55) };
   m.uniforms.uLHem = { value: 0 };
+  // 环境亮侧 = 主光水平方向（店面那侧）；K 由 stage 每帧从 CONFIG 写
+  const az = new THREE.Vector3().fromArray(RIG.key.direction).multiplyScalar(-1);
+  az.y = 0; if (az.lengthSq() < 1e-6) az.set(0, 0, 1); az.normalize();
+  m.uniforms.uLEnvAz = { value: az };
+  m.uniforms.uLEnvAzK = { value: 0 };
   m.uniforms.uLAO = { value: 1 };
   m.uniforms.uLUp = { value: new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]) };
   m.uniforms.uLBncP = { value: new THREE.Vector3() };
