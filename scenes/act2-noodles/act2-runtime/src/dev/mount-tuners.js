@@ -348,13 +348,23 @@ export async function mountTuners(ctx) {
         onChange: (path) => W.applyWalk(rec, path),
         footerButtons: [
           { label: '对准这只 NPC', fn: () => aimAtWalk() },
-          // 暂停：姿势/走位/转头全停，方便一帧一帧看形态（再按一次继续）。
-          // 用的是 instance.paused（见 rig/instance.js），不动 walk motion 的任何状态，
-          // 所以解除暂停后相位、路径、看摊位的权重都从原地接着走，不会跳。
-          { label: '暂停 / 继续', fn: () => { rec.instance.paused = !rec.instance.paused; } },
-          { label: '重走一趟', fn: () => { rec.instance.resetPath(); rec.instance.fade = 1; } },
+          // 暂停放在面板最上面的勾选框（截图时也看得见）；这里只放步进。
+          // 每次 ±1/64 圈 = 相位表一格；travel 保持不变，所以是原地换姿势（跑步机）。
+          { label: '◀ 单帧', fn: () => { W.stepWalkPhase(rec, -1); window.__walkTuner?.sync(); } },
+          { label: '单帧 ▶', fn: () => { W.stepWalkPhase(rec, +1); window.__walkTuner?.sync(); } },
+          { label: '重走一趟', fn: () => { W.setWalkPaused(rec, false); rec.instance.resetPath(); rec.instance.fade = 1; window.__walkTuner?.sync(); } },
           { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
         ],
+      });
+      // P 键 = 暂停/继续。调步态时手都在滑条上，再回面板顶端点勾选框太远。
+      // 输入框里打字母时不抢（滑条本身是 range，不受影响）。
+      window.addEventListener('keydown', (e) => {
+        if (e.key !== 'p' && e.key !== 'P') return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+        W.setWalkPaused(rec, !rec.instance.paused);
+        window.__walkTuner?.sync();
       });
     }
   }

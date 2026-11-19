@@ -7,6 +7,12 @@
 
 import { WALK_DEFAULTS } from '../rig/motions/walk.js';
 
+/** 面板专用的运行时状态（**不写回 props.json** —— tuner 的 collect()/snapshot() 会跳过
+ *  带 root 的条目，所以这里的值永远只活在这次会话里）。 */
+export const WALK_RT = {
+  paused: false,
+};
+
 /** 面板打开前把 params 补齐到默认值。
  *  props.json 里没写的项（例如事后新加的 hipDip）如果留 undefined，
  *  滑条会从 0 起跳 —— 看上去像"这项已经被关掉了"，实际代码用的是默认值，很误导。 */
@@ -16,10 +22,22 @@ export function prepareWalk(rec) {
   for (const k of Object.keys(WALK_DEFAULTS)) {
     if (m.params[k] === undefined) m.params[k] = WALK_DEFAULTS[k];
   }
+  // 面板勾选框的初始状态跟着实例走（比如上一轮已经按过暂停）
+  WALK_RT.paused = !!(rec.instance && rec.instance.paused);
 }
 
 export const WALK_SCHEMA = {
   groups: [
+    {
+      name: '视图 / 调试',
+      items: [
+        { type: 'note',
+          text: '暂停 = 冻结走位、相位、转头，但**姿势每帧照常重摆**（instance.update 里 apply(dt=0)），\n'
+              + '所以暂停之后拖任何滑条都能在同一帧立刻看到变化 —— 调步态最快的用法。\n'
+              + '步进按钮（面板底部）每次挪 1/64 个周期，可以一格一格看完整个步态循环。' },
+        { type: 'check', root: WALK_RT, path: 'paused', label: '暂停 NPC（P 键）' },
+      ],
+    },
     {
       name: '步幅 / 步频',
       items: [
@@ -95,6 +113,10 @@ export const WALK_SCHEMA = {
         { path: 'params.lean', label: '躯干前倾', min: -4, max: 12, step: 0.25, fmt: 2, unit: '°' },
         { path: 'params.headStab', label: '头部稳定', min: 0, max: 1, step: 0.05, fmt: 2,
           hint: '1 = 头完全不动、0 = 跟着肩膀晃' },
+        { path: 'params.chestBob', label: '胸腔起伏', min: 0, max: 3, step: 0.05, fmt: 2, unit: '°',
+          hint: '随步频（一圈 2 次）的胸腔俯仰。上半身"活着"的一半来自这里' },
+        { path: 'params.headBob', label: '头部反向起伏', min: 0, max: 3, step: 0.05, fmt: 2, unit: '°',
+          hint: '头相对胸腔反向补一点 —— 真人走路时会稳定视线，头比胸口稳' },
       ],
     },
     {
@@ -130,6 +152,31 @@ export const WALK_SCHEMA = {
   ],
 };
 
+/** 暂停 / 继续。两处入口（面板勾选框、P 键）都走这里，保证只有一份真相。
+ *  暂停的含义见 instance.update：dt 归零 ⇒ 相位、走位、转头全停，
+ *  但 motion.apply(dt=0) 仍然每帧跑 ⇒ 改参数立刻反映在同一帧的姿势上。 */
+export function setWalkPaused(rec, on) {
+  const inst = rec && rec.instance;
+  if (!inst) return;
+  inst.paused = !!on;
+  WALK_RT.paused = !!on;
+}
+
+/** 单帧步进：暂停状态下把相位挪 1/64 圈（一格），用来一格一格看完整个步态。
+ *  travel 保持不变（同步反推 laps）⇒ 人是**原地**在换姿势，像跑步机，
+ *  这样同一帧的姿势可以反复对比，不会越走越远。 */
+export function stepWalkPhase(rec, dir) {
+  const inst = rec && rec.instance;
+  if (!inst || !inst.motion) return;
+  setWalkPaused(rec, true);
+  const stride = inst.motion.p.stride || 1;
+  const travel = (inst.laps + inst.phase) * stride;
+  let ph = inst.phase + dir / 64;
+  ph -= Math.floor(ph);
+  inst.phase = ph;
+  inst.laps = travel / stride - ph;
+}
+
 /** 任何一条改动后调用：把值写回正在跑的实例。
  *  · params 与 motion.p 是同一个对象引用 → 直接生效；
  *  · path 被 RigInstance 缓存在 this.path → 需要同步；
@@ -137,6 +184,8 @@ export const WALK_SCHEMA = {
 export function applyWalk(rec, changedPath) {
   if (!rec || !rec.instance) return;
   const inst = rec.instance;
+  // 暂停开关不写回 props.json（它挂在 WALK_RT 上），走到这里只是把状态同步给实例
+  if (changedPath === 'paused') { inst.paused = !!WALK_RT.paused; return; }
   const m = inst.motion;
   if (!m) return;
   const before = { reach: m.p.reach, ankleZ: m.p.ankleZ };
