@@ -340,6 +340,7 @@ export async function mountTuners(ctx) {
       const [{ openTuner }, W] = await Promise.all([
         import('./tuner.js'), import('./walk-tune.js'),
       ]);
+      W.prepareWalk(rec);
       window.__walkTuner = openTuner(rec.pr.motion, W.WALK_SCHEMA, {
         title: 'WALK 步态',
         key: 'walk',

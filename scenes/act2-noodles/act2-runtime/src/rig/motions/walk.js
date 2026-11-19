@@ -57,6 +57,15 @@ export const WALK_DEFAULTS = {
   swingDorsi: 10,      // 摆动期脚尖上抬（度）：净空 + 落地前"预备"
   hipBlend: 350,       // 骨盆高度的软最小值刚度（1/m）：越大越接近硬约束
   hipSmooth: 3.5,      // 骨盆曲线的低通宽度（表上一圈 64 个采样点）：0 = 不滤
+  // ---- 骨盆曲线的"权威"（2026-11-19 第三版）----
+  // 几何上限这条曲线在双支撑处是一个**尖**（两条腿的可达距离在下包络上相交），
+  // 而它是"必须 ≤"的硬边界。贴着它走 ⇒ 骨盆谷底必然是 V 形，二阶导 30+ m/s²，
+  // 每秒被砸两下 = "跺脚"。真人的做法是让骨盆**主动沉到上限以下**，靠屈膝把这段吃掉。
+  // 所以：先用高斯把上限抹成一条平滑基底（这一步会把谷底抬高 ~15 mm），
+  // 再用一个**更宽**的核把"越限量"抹开、整体下压回去。
+  // 旧版用的是 σ=1.2 的窄核迭代，下压形状完全跟着越限量走 ⇒ 尖角原样保留。
+  hipDip: 6,           // 回压核宽度（表采样点数，64 点 = 一圈）：越大越柔，0 = 回退旧算法
+  hipClear: 0.002,     // 额外留白（米）：保证处处落在上限之下，钳制永不触发
   // ---- 落地缓冲（weight acceptance / 动画里的 "down" 姿态）----
   // 纯几何解的最低点正好在**触地那一帧**，而且那一刻腿是伸直的 —— 读起来像"踩高跷"。
   // 真人是在触地**之后**才把骨盆压到最低、用屈膝把冲击吃掉（contact → down → passing）。
@@ -297,25 +306,79 @@ export class WalkMotion {
     return [p.stride, p.duty, p.ankleZ, p.heelBack, p.ballFwd, p.heelStrike, p.toeOff,
       p.flatIn, p.flatOut, p.stepH, p.landSoft, p.toeTrail, p.swingDorsi,
       p.pelvisSway, p.pelvisYaw, p.pelvisRoll, p.settle, p.settleLag,
-      p.hipBlend, p.hipSmooth, p.reach].join(',');
+      p.hipBlend, p.hipSmooth, p.hipDip, p.hipClear, p.reach].join(',');
   }
 
-  /** 骨盆高度的相位表：整圈量几何上限 → 环形低通 → **只在"越过上限"的地方**往下压。
+  /** 骨盆高度的相位表入口：整圈量几何上限，再按 hipDip 选择建表算法。
    *
    *  为什么要预计算：相位是确定量，所以可以**非因果**滤波（零相位延迟）。
-   *  因果滤波（一阶滞后）会落后 1/3 帧，再配硬截断就是锯齿 —— 上一版正是这么回事。
-   *
-   *  为什么不能"整体下压"：低通会把窄谷底估高（这个谷只有 0.1 个周期宽），要压回去就得
-   *  全圈一起降 —— 实测降 2 cm，过中位时膝弯 15°，正是用户上次否掉的"全程微屈"。
-   *  所以只压**局部**：算出滤波曲线越过上限的余量，平滑一下再减回去，迭代到位。
-   *  结果：峰（过中位、站立最高点）原样保留，谷底附近反而更低 ——
-   *  那一段正是触地，膝屈一点是真人本来就有的（weight acceptance），不是"全程半蹲"。 */
+   *  因果滤波（一阶滞后）会落后 1/3 帧，再配硬截断就是锯齿 —— 第二版正是这么回事。 */
   _ensureHipTable(sk) {
     const sig = this._hipSigOf();
     if (this._hipTab && sig === this._hipSig) return;
     const N = HIP_TABLE_N;
     const raw = new Float64Array(N);
     for (let i = 0; i < N; i++) raw[i] = this._hipLimitAt(sk, i / N);
+    this._hipTab = this.p.hipDip > 0.5 ? this._hipTableDip(raw) : this._hipTableLegacy(raw);
+    this._hipSig = sig;
+    this._hipStat = this._measureTab();
+    if (sk.reset) sk.reset();          // 建表把姿势摆花了，交还给 apply 的正常流程
+  }
+
+  /** 建表后顺手量一下这条曲线的"品质"：峰峰值、峰速度、**峰加速度**。
+   *  峰加速度是"跺脚"的量化定义 —— 真人约 4 m/s²，旧的 V 形谷底是 36。
+   *  只在重建时算一次（64 点表 → 128 点采样），拖滑条时能实时看到数字。 */
+  _measureTab() {
+    const M = 128;
+    const dt = (this.p.stride / Math.max(1e-4, this.p.speed)) / M;
+    const hs = new Float64Array(M);
+    for (let i = 0; i < M; i++) hs[i] = this._hipAt(i / M);
+    let vmax = 0, amax = 0, hi = -Infinity, lo = Infinity;
+    for (let i = 0; i < M; i++) {
+      const im = (i - 1 + M) % M, ip = (i + 1) % M;
+      const v = (hs[ip] - hs[im]) / (2 * dt);
+      const a = (hs[ip] - 2 * hs[i] + hs[im]) / (dt * dt);
+      if (Math.abs(v) > vmax) vmax = Math.abs(v);
+      if (Math.abs(a) > amax) amax = Math.abs(a);
+      hi = Math.max(hi, hs[i]); lo = Math.min(lo, hs[i]);
+    }
+    return { bob: hi - lo, vmax, amax };
+  }
+
+  /** ★ 现行算法：平滑基底 + **宽核**下压。
+   *
+   *  第一步 base = gauss(raw, hipSmooth)：把下包络的那个 V 尖抹成一条 C∞ 曲线。
+   *  但高斯的性质决定了它在尖角处**抬高**（≈ σ·m·0.8，本 rig 约 15 mm），
+   *  所以 base 会局部越过 raw —— 必须压回去，否则腿够不着。
+   *
+   *  第二步是关键：把越限量 over 用**更宽的核**（hipDip，默认 6/64 圈 ≈ 0.09 周期）
+   *  抹开，再整体减去。因为下压项现在是宽的，它自己的二阶导很小；
+   *  而旧版用 σ=1.2 的窄核迭代，下压形状完全复制越限量 ⇒ 尖角原样保留
+   *  （实测 a_max 36.6 → 6.4 m/s²，bob 与膝角几乎不变）。
+   *
+   *  第三步 need 系数：高斯会把窄脉冲的**峰值摊薄**，所以抹开后的 dip 峰值低于 over，
+   *  直接减还不够。取 max(over/dip) 把所有采样点一起放大，保证处处真的压到下面。 */
+  _hipTableDip(raw) {
+    const N = raw.length;
+    const base = gaussCyclic(raw, Math.max(0, this.p.hipSmooth));
+    const over = new Float64Array(N);
+    for (let i = 0; i < N; i++) over[i] = Math.max(0, base[i] - raw[i]);
+    const dip = gaussCyclic(over, Math.max(0.6, this.p.hipDip));
+    let need = 0;
+    for (let i = 0; i < N; i++) {
+      if (over[i] > 1e-9) need = Math.max(need, over[i] / Math.max(dip[i], 1e-9));
+    }
+    const k = need * 1.02;                       // 2% 富余：Catmull-Rom 在采样点间会过冲
+    const eps = Math.max(0, this.p.hipClear);
+    const hz = new Float64Array(N);
+    for (let i = 0; i < N; i++) hz[i] = base[i] - dip[i] * k - eps;
+    return hz;
+  }
+
+  /** 旧算法（hipDip = 0 时回退）：高斯 + σ=1.2 窄核迭代回压。
+   *  留在这里是为了 A/B —— 它把尖角磨圆了但没磨平，谷底二阶导仍是 30+ m/s²。 */
+  _hipTableLegacy(raw) {
+    const N = raw.length;
     let hz = raw;
     const sigma = Math.max(0, this.p.hipSmooth);
     if (sigma > 0.05) {
@@ -337,9 +400,7 @@ export class WalkMotion {
       // 咬一口就把低通白做了（实测会把峰值速度从 0.35 顶回 0.70 m/s）。
       for (let i = 0; i < N; i++) hz[i] -= 0.001;
     }
-    this._hipTab = hz;
-    this._hipSig = sig;
-    if (sk.reset) sk.reset();          // 建表把姿势摆花了，交还给 apply 的正常流程
+    return hz;
   }
 
   /** 查表（Catmull-Rom）：处处 C1，帧与帧之间不会有台阶。 */
@@ -442,6 +503,7 @@ export class WalkMotion {
     }
     inst.reachOver = over;
     inst.hipZ = this._hipZ;
+    inst.hipStat = this._hipStat;   // { bob, vmax, amax }：调参台的状态行要用
   }
 
   _legPhase(ph, side) {
