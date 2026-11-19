@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MEDIUM } from './fog.js';
 
 /**
  * Dust — airborne dust motes + a few flies for the liminal corridors.
@@ -25,6 +26,7 @@ import * as THREE from 'three';
  */
 const DUST_VERT = /* glsl */`
 precision highp float;
+${MEDIUM}
 uniform float uTime;
 uniform vec3 uCamPos;
 uniform vec3 uBoxSize;
@@ -81,7 +83,7 @@ void main(){
   float lit = 0.22 + 0.28 * length(uLight) + 1.5 * mie;
 
   vTint = uLight * uIntensity * (0.25 + 1.55 * prox) * (0.45 + 0.55 * tw) * nearFade * lit;
-  vSoft = 1.0;
+  vSoft = pathTransmission(cameraPosition,world);
 }
 `;
 
@@ -89,7 +91,9 @@ const DUST_FRAG = /* glsl */`
 precision highp float;
 varying vec3 vTint;
 varying float vSoft;
+uniform sampler2D tSceneDepth;
 void main(){
+  if (gl_FragCoord.z > texelFetch(tSceneDepth,ivec2(gl_FragCoord.xy),0).r) discard;
   vec2 q = gl_PointCoord - 0.5;
   float r2 = dot(q, q);
   if (r2 > 0.25) discard;
@@ -101,6 +105,7 @@ void main(){
 
 const FLY_VERT = /* glsl */`
 precision highp float;
+${MEDIUM}
 uniform float uTime;
 uniform float uPixelScale;
 uniform float uSizePx;
@@ -131,7 +136,7 @@ void main(){
 
   float fade = smoothstep(0.7, 2.0, dist) * (1.0 - smoothstep(6.5, 9.5, dist));
   float flick = 0.55 + 0.45 * sin(t * 2.1 + ph * 3.0);
-  vAlpha = clamp(uIntensity * fade * flick * (0.35 + 0.65 * aRand.y), 0.0, 1.0);
+  vAlpha = pathTransmission(cameraPosition,world) * clamp(uIntensity * fade * flick * (0.35 + 0.65 * aRand.y), 0.0, 1.0);
   gl_PointSize = clamp(uSizePx * (1.9 / max(dist, 0.6)), 1.0, 3.4) * uPixelScale;
 }
 `;
@@ -139,7 +144,9 @@ void main(){
 const FLY_FRAG = /* glsl */`
 precision highp float;
 varying float vAlpha;
+uniform sampler2D tSceneDepth;
 void main(){
+  if (gl_FragCoord.z > texelFetch(tSceneDepth,ivec2(gl_FragCoord.xy),0).r) discard;
   vec2 q = gl_PointCoord - 0.5;
   float r2 = dot(q, q);
   if (r2 > 0.25) discard;
@@ -185,20 +192,8 @@ export class Dust {
     this._noop = false;
 
     // ---- dust ---------------------------------------------------------
-    const dGeo = new THREE.BufferGeometry();
-    const dPos = new Float32Array(this.dustCount * 3);
-    const dRand = new Float32Array(this.dustCount * 4);
-    for (let i = 0; i < this.dustCount; i++) {
-      dPos[i * 3 + 0] = rand(i * 7919 + 13) * this.boxSize.x;
-      dPos[i * 3 + 1] = rand(i * 104729 + 3) * this.boxSize.y;
-      dPos[i * 3 + 2] = rand(i * 15485863 + 71) * this.boxSize.z;
-      dRand[i * 4 + 0] = rand(i * 31 + 7);
-      dRand[i * 4 + 1] = rand(i * 131 + 17);
-      dRand[i * 4 + 2] = rand(i * 8191 + 29);
-      dRand[i * 4 + 3] = rand(i * 313 + 11);
-    }
-    dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
-    dGeo.setAttribute('aRand', new THREE.BufferAttribute(dRand, 4));
+    const dGeo = this._buildDustGeometry(this.dustCount);
+    this._dustGeo = dGeo;
 
     this.dustMat = new THREE.ShaderMaterial({
       vertexShader: DUST_VERT,
@@ -208,6 +203,7 @@ export class Dust {
       depthTest: true,
       depthWrite: false,
       uniforms: {
+        uMedium: { value: new THREE.Vector3() }, tSceneDepth: { value: null },
         uTime: { value: 0 },
         uCamPos: { value: new THREE.Vector3() },
         uBoxSize: { value: this.boxSize.clone() },
@@ -249,6 +245,7 @@ export class Dust {
       depthTest: true,
       depthWrite: false,
       uniforms: {
+        uMedium: { value: new THREE.Vector3() }, tSceneDepth: { value: null },
         uTime: { value: 0 },
         uPixelScale: { value: 1.0 },
         uSizePx: { value: this.flySizePx },
@@ -300,6 +297,52 @@ export class Dust {
 
     // renderer size -> sprite pixel scale (so 1-3 px is 1080p-relative)
     this.setViewportHeight(1080);
+  }
+
+  /** 构建一份确定性尘埃几何（位置 + 每粒子随机属性）。画质换档时重建成不同数量。 */
+  _buildDustGeometry(count) {
+    const n = Math.max(1, count | 0);
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 3);
+    const rnd = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      pos[i * 3 + 0] = rand(i * 7919 + 13) * this.boxSize.x;
+      pos[i * 3 + 1] = rand(i * 104729 + 3) * this.boxSize.y;
+      pos[i * 3 + 2] = rand(i * 15485863 + 71) * this.boxSize.z;
+      rnd[i * 4 + 0] = rand(i * 31 + 7);
+      rnd[i * 4 + 1] = rand(i * 131 + 17);
+      rnd[i * 4 + 2] = rand(i * 8191 + 29);
+      rnd[i * 4 + 3] = rand(i * 313 + 11);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aRand', new THREE.BufferAttribute(rnd, 4));
+    this._dustRand = rnd;
+    return geo;
+  }
+
+  /** 粒子数（画质档）：重建一次几何，其余运行参数不变。 */
+  setParticleCount(count) {
+    if (this._noop || !this.dustPoints) return;
+    const n = Math.max(80, Math.min(2400, count | 0));
+    if (n === this.dustCount) return;
+    this.dustCount = n;
+    const old = this._dustGeo;
+    this._dustGeo = this._buildDustGeometry(n);
+    this.dustPoints.geometry = this._dustGeo;
+    if (old) old.dispose();
+  }
+
+  /**
+   * 画质档（quality.js 裁决后调用）：粒子数 1100 / 700 / 380，低档隐藏飞虫、减弱前向散射。
+   * 与 post.setQualityTier 同档位（0=低 / 1=中 / 2=高）。
+   */
+  setQuality(tier) {
+    if (this._noop) return;
+    const t = tier >= 2 ? 2 : tier <= 0 ? 0 : 1;
+    this.qualityTier = t;
+    this.setParticleCount(t === 2 ? 1100 : t === 1 ? 700 : 380);
+    this.setFliesEnabled(t >= 1);
+    this.sunPower = t >= 2 ? 1.0 : 0.8;
   }
 
   /** Call when the internal render height changes: keep sprite sizes in pixels. */

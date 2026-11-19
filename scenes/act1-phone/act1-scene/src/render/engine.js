@@ -4,6 +4,7 @@ import { CFG } from '../config.js';
 import { env } from '../env.js';
 import { MAT_WINDOW, MAT_WINDOW_SOFT } from '../world/kit.js';
 import { assignLampSlots, lampTargetIntensity, smoothTo } from '../world/lampLogic.js';
+import { guideState } from '../world/guideState.js';
 
 export class Engine {
   constructor(canvas) {
@@ -38,9 +39,10 @@ export class Engine {
     // ---- celestial light -------------------------------------------------
     this.sun = new THREE.DirectionalLight(0xffffff, 4);
     this.sun.castShadow = true;
+    this.sun.shadow.autoUpdate = false;
     this.sun.shadow.mapSize.set(4096, 4096);
-    this.sun.shadow.bias = -0.0005;
-    this.sun.shadow.normalBias = 0.045;
+    this.sun.shadow.bias = -0.000025;
+    this.sun.shadow.normalBias = 0.006;
     const sc = this.sun.shadow.camera;
     sc.left = -52; sc.right = 52; sc.top = 52; sc.bottom = -52;
     sc.near = 1; sc.far = 190;
@@ -51,9 +53,10 @@ export class Engine {
 
     this.moon = new THREE.DirectionalLight(0x9db8ff, 1);
     this.moon.castShadow = false;
+    this.moon.shadow.autoUpdate = false;
     this.moon.shadow.mapSize.set(2048, 2048);
-    this.moon.shadow.bias = -0.0005;
-    this.moon.shadow.normalBias = 0.045;
+    this.moon.shadow.bias = -0.000025;
+    this.moon.shadow.normalBias = 0.006;
     const mc = this.moon.shadow.camera;
     mc.left = -52; mc.right = 52; mc.top = 52; mc.bottom = -52;
     mc.near = 1; mc.far = 190;
@@ -88,17 +91,6 @@ export class Engine {
       this.lampLights.push(l);
     }
 
-    // ---- interior "bounce" fill (invisible, room-side only) --------------
-    // Two soft point lights that follow the player only while they are inside
-    // the north room band, faking the bright diffuse bounce of a real room.
-    this.fillLights = [];
-    for (let i = 0; i < 2; i++) {
-      const l = new THREE.PointLight(0xfff6ec, 0, 20, 1.45);
-      l.castShadow = false;
-      this.scene.add(l);
-      this.fillLights.push(l);
-    }
-    this.fillLevel = 0;
     this._lampTarget = new Float32Array(this.LAMP_LIGHTS || 10);
     this._rectTarget = new Float32Array(this.RECT_LIGHTS || 6);
     // 灯池"粘性归属"：槽位绑定到具体 fixture/window，只有在该槽已经暗到看不见时
@@ -135,7 +127,7 @@ export class Engine {
     const maxW = CFG.maxInternalWidth;
     const minW = CFG.minInternalWidth;
     let iw = Math.min(maxW, Math.round(w * 0.82));
-    iw = Math.max(minW, Math.min(iw, w));
+    iw = Math.min(w, Math.max(minW, iw));
     const ih = Math.max(1, Math.round(iw * h / w));
     return { iw, ih };
   }
@@ -152,6 +144,37 @@ export class Engine {
   }
 
   cacheEnv(s) { this._env = s; }
+
+  /**
+   * 阴影贴图尺寸（画质档的唯一执行入口；裁决在 render/quality.js）。
+   * 只改 mapSize + 丢弃旧 map + 标记 shadowDirty，下一帧由 renderer 重建；
+   * 默认 4096 与旧行为完全一致（quality 调不到时不会改变默认值）。
+   * @param {number} size 512..4096（会 clamp；太阳用 size，月亮用一半）
+   */
+  setShadowQuality(size) {
+    const s = Math.max(512, Math.min(4096, Math.round((Number(size) || 4096) / 512) * 512));
+    const sun = this.sun;
+    if (!sun || !sun.shadow) return this;
+    const cur = sun.shadow.mapSize.x;
+    if (cur === s) return this;
+    // 旧 map 必须显式释放，否则 three 在下次渲染时才换新 RT，旧 FBO 直到 GC
+    const disposeMap = (light) => {
+      if (light && light.shadow && light.shadow.map) {
+        light.shadow.map.dispose();
+        light.shadow.map = null;
+      }
+    };
+    disposeMap(sun);
+    sun.shadow.mapSize.set(s, s);
+    const moonSize = Math.max(512, s >> 1);
+    if (this.moon && this.moon.shadow) {
+      disposeMap(this.moon);
+      this.moon.shadow.mapSize.set(moonSize, moonSize);
+    }
+    this.shadowDirty = true;
+    this._shadowKey = ''; // 强制下一帧 syncEnvLighting 重新判定脏状态
+    return this;
+  }
 
   syncEnvLighting(playerPos, envState) {
     const s = envState;
@@ -225,16 +248,24 @@ export class Engine {
       return;
     }
     const hx = playerPos.x, hy = playerPos.y + 1.35, hz = playerPos.z;
-    const winCand = world.nearbyWindows(playerPos.x, playerPos.y + 1.0, playerPos.z, this.RECT_LIGHTS * 6, 46);
-    const cand = new Map();
-    for (const w of winCand) {
-      // sample just inside the room so the window plane itself is not "blocking"
-      const sx = w.pos.x + w.normal.x * 0.55;
-      const sy = w.pos.y + w.normal.y * 0.55;
-      const sz = w.pos.z + w.normal.z * 0.55;
-      if (world.segmentBlocked(sx, sy, sz, hx, hy, hz)) continue;
-      cand.set(w, w);
-      if (cand.size >= this.RECT_LIGHTS * 3) break;
+    let cand;
+    const cached = this._windowVisibility;
+    if (cached && cached.world === world && cached.revision === world.geometryRevision
+      && cached.x === hx && cached.y === hy && cached.z === hz) {
+      cand = cached.visible;
+    } else {
+      const winCand = world.nearbyWindows(playerPos.x, playerPos.y + 1.0, playerPos.z, this.RECT_LIGHTS * 6, 46);
+      cand = new Map();
+      for (const w of winCand) {
+        // sample just inside the room so the window plane itself is not "blocking"
+        const sx = w.pos.x + w.normal.x * 0.55;
+        const sy = w.pos.y + w.normal.y * 0.55;
+        const sz = w.pos.z + w.normal.z * 0.55;
+        if (world.segmentBlocked(sx, sy, sz, hx, hy, hz)) continue;
+        cand.set(w, w);
+        if (cand.size >= this.RECT_LIGHTS * 3) break;
+      }
+      this._windowVisibility = { world, revision:world.geometryRevision, x:hx, y:hy, z:hz, visible:cand };
     }
     const lum = Math.max(1e-4, (s.windowColor.r + s.windowColor.g + s.windowColor.b) / 3);
     // 1) 仍然可见的窗口保持归属；其余淡出（位置不动，暗掉即可）
@@ -277,36 +308,35 @@ export class Engine {
     }
   }
 
-  /** soft, invisible interior fill so north-side rooms stay luminous */
-  updateInteriorFill(camera, playerPos, envState) {
-    const CH = CFG.chunk;
-    const localZ = playerPos.z - (Math.floor(playerPos.z / CH) + 0.5) * CH;
-    const inRoom = THREE.MathUtils.smoothstep(localZ, 1.9, 3.6);
-    const onRoof = playerPos.y > CFG.roofF * CFG.floorH - 1.0;
-    const target = onRoof ? 0 : inRoom;
-    this.fillLevel += (target - this.fillLevel) * 0.08;
-    const day = envState ? (0.55 + 0.45 * envState.daylight) : 1;
-    const dist = 2.4;
-    const fx = -Math.sin(camera.rotation.y) * dist;
-    const fz = -Math.cos(camera.rotation.y) * dist;
-    const rightX = Math.cos(camera.rotation.y);
-    const rightZ = -Math.sin(camera.rotation.y);
-    for (let i = 0; i < this.fillLights.length; i++) {
-      const l = this.fillLights[i];
-      const s = i === 0 ? -1 : 1;
-      l.position.set(
-        playerPos.x + fx + rightX * s * 1.7,
-        playerPos.y + 2.15,
-        playerPos.z + fz + rightZ * s * 1.7
-      );
-      l.color.setRGB(1.0, 0.965, 0.92);
-      l.intensity = this.fillLevel * day * 16;
+  /**
+   * 某个灯管槽位的目标强度（公式在 world/lampLogic.js 里，纯函数可单测）。
+   * 7-a 方向化：读 guideState 的只读光球方向（orbDirX/orbDirZ），按"灯相对玩家的水平方向
+   * 与光球飞行方向的 dot"做平滑偏置 —— 正前 ×1.2、反方向 ×0.1、过渡带 smoothstep。
+   * 只在 orbDirOk 有效时生效（fallback 路线模式/无光球方向时 bias=1，行为与旧版一致）。
+   */
+  _lampTargetOf(c, s, hx, hz) {
+    const t = lampTargetIntensity(c, s.lampPower, this.lampScale ?? 0.62);
+    const gs = guideState;
+    if (!gs || !gs.active || !gs.orbDirOk) return t;
+    const dirX = Number(gs.orbDirX), dirZ = Number(gs.orbDirZ);
+    if (!Number.isFinite(dirX) || !Number.isFinite(dirZ)) return t;
+    const dx = c.fx.x - hx, dz = c.fx.z - hz;
+    const len = Math.hypot(dx, dz) || 1;
+    const dot = (dx / len) * dirX + (dz / len) * dirZ;
+    let u = (dot + 0.35) / 0.7;
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const sm = u * u * (3 - 2 * u);
+    const bias = 0.1 + 1.1 * sm; // 反方向 0.1×，正前方 1.2×，过渡平滑无硬切
+    // 调试/证据：最近几帧的方向偏置统计（O(1)，不影响热路径）
+    const st = this._lampBiasStats;
+    if (st) {
+      st.calls++;
+      st.minBias = Math.min(st.minBias, bias);
+      st.maxBias = Math.max(st.maxBias, bias);
+      st.minDot = Math.min(st.minDot, dot);
+      st.maxDot = Math.max(st.maxDot, dot);
     }
-  }
-
-  /** 某个灯管槽位的目标强度（公式在 world/lampLogic.js 里，纯函数可单测） */
-  _lampTargetOf(c, s) {
-    return lampTargetIntensity(c, s.lampPower, this.lampScale ?? 0.62);
+    return t * bias;
   }
 
   updateLampPool(world, playerPos) {
@@ -326,17 +356,31 @@ export class Engine {
       return;
     }
     const hx = playerPos.x, hy = playerPos.y + 1.35, hz = playerPos.z;
+    // 7-a 方向化调试统计（每帧重置；_lampTargetOf 内累加）
+    this._lampBiasStats = {
+      ok: !!(guideState && guideState.orbDirOk), active: !!(guideState && guideState.active),
+      dirX: guideState ? guideState.orbDirX : 0, dirZ: guideState ? guideState.orbDirZ : 0,
+      calls: 0, minBias: 9, maxBias: 0, minDot: 9, maxDot: -9,
+    };
     // 46m 候选：旧版 38m 且先按 chunk 中心筛，边界附近整块 5 盏灯同时进出
-    const raw = world.nearbyFixtures(playerPos.x, playerPos.y + 1.2, playerPos.z, 46);
-    const cand = [];
-    for (const c of raw) {
-      if (world.segmentBlocked(c.fx.x, c.fx.y - 0.06, c.fx.z, hx, hy, hz)) continue;
-      cand.push(c);
+    let cand;
+    const cached = this._lampVisibility;
+    if (cached && cached.world === world && cached.revision === world.geometryRevision
+      && cached.x === hx && cached.y === hy && cached.z === hz) {
+      cand = cached.visible;
+    } else {
+      const raw = world.nearbyFixtures(playerPos.x, playerPos.y + 1.2, playerPos.z, 46);
+      cand = [];
+      for (const c of raw) {
+        if (world.segmentBlocked(c.fx.x, c.fx.y - 0.06, c.fx.z, hx, hy, hz)) continue;
+        cand.push(c);
+      }
+      cand.sort((a, b) => a.d - b.d || a.fx.x - b.fx.x || a.fx.z - b.fx.z);
+      this._lampVisibility = { world, revision:world.geometryRevision, x:hx, y:hy, z:hz, visible:cand };
     }
-    cand.sort((a, b) => a.d - b.d || a.fx.x - b.fx.x || a.fx.z - b.fx.z);
     // 粘性归属：只在"暗到看不见"的槽上换绑；换绑的槽位由这里负责瞬移灯的 position
     const { changed } = assignLampSlots(this._lampSlots, cand, {
-      targetOf: (c) => this._lampTargetOf(c, s),
+      targetOf: (c) => this._lampTargetOf(c, s, hx, hz),
     });
     for (const idx of changed) {
       const fx = this._lampSlots[idx].fx;
@@ -358,11 +402,18 @@ export class Engine {
     }
   }
 
-  render() {
+  prepareShadows(orbLight) {
     if (this.shadowDirty) {
+      const active = this.sun.castShadow ? this.sun : this.moon;
+      active.shadow.needsUpdate = true;
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowDirty = false;
     }
+    if (orbLight?.shadow?.needsUpdate) this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  render() {
+    this.prepareShadows();
     this.renderer.render(this.scene, this.camera);
   }
 }

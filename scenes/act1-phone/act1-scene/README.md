@@ -1,56 +1,54 @@
-# 第一幕场景参考 · Act I Scene Reference
+# 《市井烟火·百味人间》第一幕
 
-前端创意演出项目（Web 端实时 3D 演出，共 **三幕**）的 **第一幕场景建模与渲染参考资源**。
+暮色里的教学楼、追着人走的消息、往下延伸的楼梯。这一幕由观众自己走完；不需要读完所有消息，手机里的事和眼前这条路可以同时发生。
 
-本分支只包含第一幕发生的场景——**无限白模教学楼 / liminal school** 的可漫游参考实现，
-**不是第一幕的完整版本**：剧情编排、镜头演出、交互事件、音效与界面流程会由主项目
-（`site/` 四幕交互叙事框架）后续集成，不在本分支范围内。
+## 试玩
 
-## 快速查看
+- 用桌面浏览器打开 `index.html`，无需服务器或联网。独立试玩在第一幕黑场结束，不启动第二幕。
+- 点击「进入教学楼」，用 **WASD / 方向键** 移动、鼠标转身。**Esc** 释放鼠标，再点击画面恢复。
+- **滚轮向上抬起、向下放回**。抬起后，移动鼠标操作屏幕；按住左键上下拖动浏览，聊天中右拖返回，任务消息左拖露出操作。
 
-- 直接双击 `index.html`（自包含单文件，无需服务器、无需联网）。
-- 或在本目录执行 `npx serve .` 后打开页面。
-- 操作：点击进入 → **WASD / 方向键** 移动、**Shift** 快走、**鼠标** 视角、**ESC** 呼出太阳滑杆（点击画面继续）。
+## 构建与验证
 
-## 场景内容
+在本目录执行（需要已安装本幕 `package.json` 的依赖）：
 
-- 纯白 PBR 白模：**无外部模型、无贴图、无字体、无场景文字**，颜色全部来自光照。
-- 无限流式教学楼板：13 类空间（走廊 / 教室 / 储藏 / 楼梯间 / 中庭光井 / 巨构大厅 / 池核泳池 / 故障空间 / 过街天桥 / 屋顶 / 天台…）。
-- 可走通的竖向交通：双跑楼梯贯通 5 层 + 屋顶露台，中庭以走廊桥横跨光井。
-- 真实太阳与月光（平行光 + 阴影）、窗面自发光与面阵光、感应吸顶灯、SSGI 屏幕空间全局光照 + AO、
-  体积雾与真实阴影光柱、泛光、自动曝光、景深 + 相机运动模糊、FXAA、胶片调色与低分辨率模拟质感。
-- 唯一 UI：太阳角度滑杆（驱动时间、色温、天空、雾、窗光与月光）。
-
-## 目录
-
-```
-act1-scene/
-  index.html              # 构建产物：自包含单文件演示（双击即开）
-  src/                    # 源码（render / world / player / input / ui ...）
-  build.mjs               # esbuild 打包脚本（把 three 与全部代码内联进 index.html）
-  package.json
-  docs/WORLD_SPEC.md      # 世界与区块设计
-  docs/POST_SPEC.md       # 后处理与光照管线
-  screenshots/            # 4 张场景预览
+```powershell
+node build.mjs --minify
+node test/run-all.mjs --only=node
+pwsh -File ../../../_work/tools/run-browser-test.ps1 -Name act1-light -Command 'node test/e2e/light-occlusion.mjs'
+pwsh -File ../../../_work/tools/run-browser-test.ps1 -Name act1-visual -Command 'node test/e2e/polish-review.mjs index.html .tmp/visual-review 2 1280 --visual'
 ```
 
-## 构建
+浏览器抽查使用真实键鼠和跳时检查指定节拍。可加 `--handoff` 用独立 iframe 验证转场消息，不启动真实 shell。试玩默认自适应画质；在地址末尾加 `?quality=2` 可锁高档。演出意图见 `docs/ACT1-DESIGN-v2.md`，运行边界见 `docs/ACT1-REWRITE-CONTRACTS.md`。
 
-```bash
-npm install
-node build.mjs            # 重新生成 index.html
-node build.mjs --minify   # 压缩版（当前提交即压缩版）
+## 回滚镜头、雾与脱手转场（2026-11-19）
+
+本地快照 `.tmp/before-motion-4445833.tar` 包含改动前的源码、文档、测试、README 和独立演出，也保留了当时未提交的工作。在本目录执行 `tar -xf .tmp/before-motion-4445833.tar` 会用快照覆盖对应文件。只想对照旧版时，请解压到空目录，打开其中的 `index.html`（MD5 `4445833E98DE65C92C763C582DC66581`）。
+
+## 回滚建模与白色校准（上一轮）
+
+本地快照 `.tmp/before-model-22a61f3.tar` 保存了本轮开始时的源码、测试、文档及独立演出，包含当时尚未提交的修改。旧版演出的 MD5 为 `22A61F34B3FABC074882CAE7D66CFB12`。
+
+仅预览旧演出时，在本目录运行以下命令，然后打开 `.tmp/model-previous/index.html`。
+
+```powershell
+New-Item -ItemType Directory -Force .tmp/model-previous | Out-Null
+tar -xf .tmp/before-model-22a61f3.tar -C .tmp/model-previous index.html
 ```
 
-## 集成建议
+需要撤回本轮且这些文件上没有后续改动要保留时，在本目录恢复以下文件。
 
-- **轻量接入**：把 `index.html` 放到主项目的静态目录（例如 `site/public/reference/act1-scene.html`），
-  以 iframe 或新页面打开；单文件、无依赖、无需改主应用。
-- **深度接入**：把 `src/render/*`、`src/world/*` 的 Three.js 场景模块移植到 `site/src/render`，
-  由主应用保留唯一的 `requestAnimationFrame` 与生命周期管理；`src/main.js` 中的 `window.__TEST`
-  仅为本地自动化验收提供，接入时可删除。
-- 场景完全程序化生成，无第三方贴图/模型授权问题；开发期使用的参考照片（本地 `ref/`）未随仓库分发。
+```powershell
+tar -xf .tmp/before-model-22a61f3.tar index.html README.md docs/ACT1-DESIGN-v2.md src/env.js src/render/post.js src/phone/device.js src/phone/screen.js test/unit/render-curves.mjs src/world/corridor_props.js src/world/kit.js src/world/props.js src/world/rooms.js src/world/special.js src/world/stair.js
+Remove-Item -LiteralPath src/world/profiles.js
+```
 
-## 版权
+## 回滚上一轮光照与交互迭代
 
-项目组内部参考资源。
+- 直接打开 `.tmp/act1-before-visual-348104f.html` 看上一版；MD5 为 `348104F4A01235989AC4BD5B62A147DB`。
+- 上一轮的源码本来就未提交。若要精确恢复而且没有之后要保留的修改，在仓库根目录先按下面小节把第一幕的 tracked 文件恢复到移交基线，再执行 `git apply scenes/act1-phone/act1-scene/.tmp/pre-visual-348104f.patch`。把 `.tmp/pre-visual-polish-review.mjs` 复制回 `test/e2e/polish-review.mjs`，再把旧演出备份复制回 `index.html` 以保持字节完全一致。最后只移除本轮新增的 `src/render/shadowFallback.js`、`test/e2e/light-occlusion.mjs`，不清理其他目录。
+
+## 回滚到移交前
+
+- 只看旧演出：打开本机 `.tmp/act1-before-88fffc3.html`，它是旧 `index.html` 的逐字节备份（8,779,144 bytes，MD5 `A3CEDF7ED8F45038405EB2822D0FBA0B`）。
+- 撤回本轮第一幕改动：确认没有后续修改要保留后，在仓库根目录运行 `git restore --source=88fffc3b053bbad26e48d52532e1ef530d439220 --worktree -- scenes/act1-phone/act1-scene`。若要恢复精确的交接前文件集，再单独移除本轮新增的 `test/e2e/polish-review.mjs`；不需要清理其他目录。

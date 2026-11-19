@@ -1,7 +1,7 @@
 // 手机屏幕 DOM 单应贴合：把手机本地屏幕矩形的四角投影到屏幕像素，
 // 解 3×3 单应 → CSS matrix3d（第一幕 ScreenOverlay 的数学，重写一份）。
 // 屏幕内容永远是 DOM（清晰可读），手机本体是点云。
-const solveHomography = (w, h, dst) => {
+export const solveHomography = (w, h, dst) => {
   const src = [[0, 0], [w, 0], [w, h], [0, h]];
   const A = [];
   const b = [];
@@ -53,7 +53,8 @@ export class PhoneScreen {
       <div class="photo-vignette"></div>
       <div class="photo-grain"></div>
       <div class="screen-bar"><span id="screenTime">16:42</span><span>5G&nbsp;&nbsp;▮</span></div>
-      <div class="screen-head" id="screenHead">阿伟</div>
+      <button class="notice" hidden><small>消息　·　刚刚</small><strong>林小雨</strong>晚上吃夜宵来不来？</button>
+      <div class="screen-head" id="screenHead">林小雨</div>
       <div class="screen-caption" id="screenCaption"></div>
       <div class="screen-glare"></div>
       <div class="screen-chat" id="screenChat"></div>
@@ -105,8 +106,6 @@ export class PhoneScreen {
   showKeyboard(on) {
     this.el.classList.toggle('kb-on', !!on);
     // 真键盘仍可用（input 保持可聚焦），但屏幕外输入条不再可见，避免"像在操作网页"
-    const rb = document.getElementById('replybar');
-    if (rb) rb.classList.toggle('kb-hidden', !!on);
     if (!on) this.setKeyboardText('');
   }
 
@@ -138,7 +137,6 @@ export class PhoneScreen {
     if (typing) el.innerHTML = '<i></i><i></i><i></i>';
     else el.textContent = text;
     this.chatEl.appendChild(el);
-    this.el.classList.add('chat-on');
     this.chatEl.scrollTop = this.chatEl.scrollHeight;
     return el;
   }

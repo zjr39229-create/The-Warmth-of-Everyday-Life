@@ -80,6 +80,7 @@ export const QQ_CONTENT = {
     ack: '收到',
     acked: '已读',
     ackedNote: '你已确认该通知',
+    emptyChat: '暂无消息',
     // C：滑动确认（替换掉原来的「收到」按钮）
     read: '已读',
     del: '删除',

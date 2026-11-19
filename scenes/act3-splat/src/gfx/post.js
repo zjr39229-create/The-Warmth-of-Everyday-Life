@@ -18,7 +18,7 @@ out vec4 o;
 uniform sampler2D tColor, tDepth;
 uniform vec2 uSceneSize;
 uniform float uFocus, uStrength, uMaxCoc, uFrame, uFar;
-#define TAPS 12
+#define TAPS 42
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float zOf(float d){ return d >= 0.99999 ? 900.0 : d * uFar + 0.1; }
 float cocOf(float z){ return clamp(uStrength * abs(z - uFocus) / max(z, 0.25), 0.0, uMaxCoc); }
@@ -31,18 +31,20 @@ void main(){
   if (radiusPx < 0.6) { o = vec4(center, 1.0); return; }
   vec3 sum = center;
   float wsum = 1.0;
-  float rot = hash12(gl_FragCoord.xy + uFrame * 2.17) * 6.2831853;
+  const float sector = 1.04719755;
   vec2 texel = 1.0 / uSceneSize;
   for (int i = 0; i < TAPS; i++){
     float fi = float(i);
     float r = radiusPx * sqrt((fi + 0.5) / float(TAPS));
-    float a = rot + fi * 2.39996323;
+    float a = fi * 2.39996323;
+    r *= .8660254 / cos(mod(a,sector)-sector*.5);
     vec2 off = vec2(cos(a), sin(a)) * r * 2.0 * texel;
     vec2 suv = clamp(vUv + off, vec2(0.0), vec2(1.0));
     vec3 sc = texture(tColor, suv).rgb;
     float sz = zOf(texture(tDepth, suv).r);
     float scoc = cocOf(sz) * uSceneSize.y * 0.5;
     float w = smoothstep(r - 1.0, r + 1.0, scoc);
+    w *= 1.0 + 2.4 * smoothstep(.62,.94,max(sc.r,max(sc.g,sc.b)));
     sum += sc * w;
     wsum += w;
   }

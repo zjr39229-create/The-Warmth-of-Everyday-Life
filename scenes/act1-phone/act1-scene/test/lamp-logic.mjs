@@ -1,16 +1,18 @@
-// 灯池 / 灯引导的纯 node 门禁（不启动浏览器）。
+// 灯池 / 灯引导的纯 node 门禁（<1s，不启动浏览器）。
 //
-// 覆盖 A2 的三条回归（和 test/lamp-stream.mjs 同源，但只测纯逻辑，<1s 可跑）：
-//   ① 可见灯位不瞬移：槽位换绑只允许发生在强度 < LAMP_DIM 的熄灭过渡里。
-//   ② 灯材质颜色无硬跳：单帧变化 <= COLOR_SLEW*dt + eps（引导开关/过场切换也算）。
-//   ③ 新 stream-in chunk 初始亮度 = SENSOR_BASE × 环境灯色，不是纯白。
+// 覆盖 A2 的三条回归（值不能改）：
+//   ① 可见灯位不瞬移：槽位换绑只允许发生在强度 < LAMP_DIM 的熄灭过渡里；
+//   ② 灯颜色无硬跳：单帧变化 <= COLOR_SLEW*dt + eps（引导开关/过场切换也算）；
+//   ③ 新 chunk 初始亮度 = SENSOR_BASE × 环境灯色，不是纯白。
+// 另加：灯引导判据的唯一来源 = world/guidance.js（routeBandTarget / fixtureTarget），
+// 本文件只验证纯公式与平滑，不重复实现。
 //
 // 用法：node test/lamp-logic.mjs   （退出码 0 = 全 PASS）
 import {
   LAMP_DIM, SENSOR_BASE, COLOR_SLEW,
   assignLampSlots, lampTargetIntensity, smoothTo, sensorBrightness,
-  guideChunkTarget, guideIsActive,
 } from '../src/world/lampLogic.js';
+import { GUIDE, routeBandTarget, fixtureTarget } from '../src/world/guidance.js';
 
 const DT = 1 / 240;
 const PLAYER_Y = 8.4;
@@ -100,11 +102,11 @@ for (let f = 0; f < frames; f++) {
   }
   if (f % 6 === 0) updateSensors(px, PLAYER_Y, DT * 6);
   if (f % 3 === 0) visibleTeleports += poolStep(px, DT * 3, f).length;
-  // 引导关闭（state=1 → 不生效）：颜色 = 灯色 × sensor 亮度，单帧平滑
+  // 引导关闭：颜色 = 灯色 × sensor 亮度，单帧平滑
   for (const c of chunks.values()) {
     const k = sensorBrightness(c.sensor);
     if (c.glow === undefined) c.glow = k;
-    c.glow = smoothTo(c.glow, k, 3.5, DT);
+    c.glow = smoothTo(c.glow, k, 5.0, DT);
     const col = LAMP_COLOR.map((x) => x * c.glow);
     const prev = prevColor.get(c.cx);
     if (prev) {
@@ -123,6 +125,7 @@ const worstFresh = Math.max(...freshSeen.map((c) => Math.max(...LAMP_COLOR.map((
 check('③ 新 chunk 首帧灯色 = 0.06×灯色（非纯白）', worstFresh < 0.6, `worst=${worstFresh.toFixed(3)} 新块=${freshSeen.length}`);
 
 // ---- 场景 2：引导开关 / 过场切换（旧实现会在切换帧硬跳） ----
+// 引导期间灯具目标来自 guidance 的单一判据：fixtureTarget（onRoute→距离带 1.0→2.2）。
 let maxGuideStep = 0, maxGuideStepAt = null;
 const glow2 = new Map();
 for (const c of chunks.values()) glow2.set(c.cx, SENSOR_BASE);
@@ -134,12 +137,14 @@ for (let f = 0; f < 240 * 10; f++) {
   for (const c of chunks.values()) {
     let k;
     if (active) {
-      k = guideChunkTarget({ cx: (c.cx + 0.5) * 24, playerX: px, dir, half: 12 });
+      const chunkX = (c.cx + 0.5) * 24;
+      const d = (chunkX - px) * dir;
+      k = fixtureTarget({ onRoute: true, isPlayerChunk: d >= -12 && d < 12, dist: d > 12 ? d - 12 : 12 });
     } else {
       k = sensorBrightness(c.sensor);
     }
     const cur = glow2.get(c.cx);
-    const next = smoothTo(cur, k, 3.5, DT);
+    const next = smoothTo(cur, k, 5.0, DT);
     const dc = LAMP_COLOR.map((x) => x * Math.abs(next - cur));
     const d = Math.max(...dc);
     if (d > maxGuideStep) { maxGuideStep = d; maxGuideStepAt = { f, cx: c.cx, d }; }
@@ -149,16 +154,30 @@ for (let f = 0; f < 240 * 10; f++) {
 check(`② 引导/过场切换颜色无硬跳（<=${allowed.toFixed(4)}/帧）`, maxGuideStep <= allowed,
   `worst=${maxGuideStep.toFixed(4)} ${maxGuideStepAt ? `@f${maxGuideStepAt.f} cx${maxGuideStepAt.cx}` : ''}`);
 
-// ---- 场景 3：guide 生效条件（C 起跨层生效；TRIP/CUTSCENE 不生效）----
-check('guideIsActive: SEARCH/FINAL 生效（跨层也算）、TRIP/CUTSCENE 不生效',
-  guideIsActive(0, 3) && guideIsActive(2, 3) && !guideIsActive(3, 3) && !guideIsActive(1, 3) && !guideIsActive(0, null));
+// ---- 场景 3：引导判据（唯一来源 guidance.js）----
+check('guide 判据：路线距离带 = 身后0.06 / 脚下1.0 / 8–34m 渐亮 / ≥34m 2.2',
+  routeBandTarget(-2) === GUIDE.OFF && routeBandTarget(0) === GUIDE.NORMAL
+  && routeBandTarget(8) === GUIDE.NORMAL && routeBandTarget(34) === GUIDE.GAIN
+  && routeBandTarget(60) === GUIDE.GAIN
+  && routeBandTarget(21) > GUIDE.NORMAL && routeBandTarget(21) < GUIDE.GAIN);
+check('guide 判据：跨层/楼梯 1.7、玩家块正常、非路线熄灭',
+  fixtureTarget({ onRoute: true, isStair: true }) === GUIDE.STAIR_GAIN
+  && fixtureTarget({ onRoute: true, crossFloor: true }) === GUIDE.STAIR_GAIN
+  && fixtureTarget({ onRoute: true, isPlayerChunk: true }) === GUIDE.NORMAL
+  && fixtureTarget({ onRoute: false, isPlayerChunk: true }) === GUIDE.NORMAL
+  && fixtureTarget({ onRoute: false }) === GUIDE.OFF);
 
-// ---- 场景 4：引导目标公式的单调/边界（world 坐标：玩家 x=100，块中心 84/108/132）----
-const behind = guideChunkTarget({ cx: 84, playerX: 100, dir: 1, half: 12 });    // 整块在身后
-const current = guideChunkTarget({ cx: 108, playerX: 100, dir: 1, half: 12 });  // 玩家在块里
-const ahead = guideChunkTarget({ cx: 132, playerX: 100, dir: 1, half: 12 });    // 前方
-check('guideChunkTarget: 身后<=1、当前=1、前方>=1 且 <=2.5',
-  behind <= 1 && current === 1 && ahead >= 1 && ahead <= 2.5, `behind=${behind.toFixed(2)} current=${current} ahead=${ahead.toFixed(2)}`);
+// ---- 场景 4：距离带单调/边界（world 坐标：玩家 x=100，块中心 84/108/132）----
+const behind = routeBandTarget(84 - 100);   // 整块在身后
+const current = routeBandTarget(100 - 100); // 玩家所在
+const ramp = routeBandTarget(132 - 100);    // 前方 32m：仍在 8–34 渐亮带内
+const ahead = routeBandTarget(132 - 100 + 6); // 前方 38m：已过 34m → 2.2
+let mono = true, prevT = -Infinity;
+for (let d = -20; d <= 80; d += 0.5) { const t = routeBandTarget(d); if (t < prevT - 1e-12) mono = false; prevT = t; }
+check('routeBandTarget: 身后 0.06、当前 1.0、渐亮带 1<k<2.2、≥34m 2.2、单调不减',
+  behind === GUIDE.OFF && current === GUIDE.NORMAL && ahead === GUIDE.GAIN && mono
+  && ramp > GUIDE.NORMAL && ramp < GUIDE.GAIN,
+  `behind=${behind} current=${current} ramp=${ramp.toFixed(3)} ahead=${ahead} mono=${mono}`);
 
 console.log('\n===== lamp-logic (pure node) =====');
 for (const l of lines) console.log(l);

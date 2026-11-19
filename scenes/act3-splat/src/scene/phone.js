@@ -578,7 +578,7 @@ export class Phone {
       dissolve: this.dissolve,
       // U18 根因修复：场景点云有"整体呼吸漂移"（drift=1，振幅 1cm），手机若也吃这个漂移
       // 就会在 0.26m 处被抖成 ±33px 的一圈散点 —— 道具必须 drift=0（贴面、不散）。
-      drift: 0,
+      drift: 0, wind: 0,
       // 点径规则与 act2 统一：投影间距 × 1.35（uDotRatio），不再用固定像素上限
       // U18：手机的最终点径 = uDotRatio × 屏幕投影间距（不再额外乘 uSizeMul，保证比值稳定在 1.35）
       sizeMul: this.style === 'shaded' ? 1.0 : pass.sizeMul,

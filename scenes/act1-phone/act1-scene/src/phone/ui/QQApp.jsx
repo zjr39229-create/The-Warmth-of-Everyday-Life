@@ -1,11 +1,17 @@
 // QQ 界面：会话列表 / 聊天 / 滑动确认。
-// B1：按真机 QQ 深色模式截图（docs/refs/qq-list.jpg / qq-chat.jpg）重排结构与间距，
+// B1：按真机 QQ 深色模式截图（docs/refs/qq-list.jpg / qq-chat.jpg）排版，
 //     逻辑画布 412×892，原图 1200×2670 = 2.91×。
-// 数据来自 messages.js（动态），文案来自 content.js。
+// 数据来自 messages（ui/data.js 归一化面），文案来自 content.js。
+//
+// 2026-11-17 精修：
+//   · 任务消息保留「收到」显式按钮（设计 §5.2：确认才算已读）+ 左滑「已读/删除」两条路
+//     都走同一个 ack 链（messages.ack），语义单一；
+//   · 只做位移/透明度动效（页面 CSS 已收口），组件内不写内联动画；
+//   · 会话行/消息行的 key 稳定，不做逐帧重建。
 
 import { useEffect, useRef } from 'react';
 import { QQ_CONTENT as C } from './content.js';
-import { useChatSwipe } from './SwipeChat.jsx';
+import { isAckable, useChatSwipe } from './SwipeChat.jsx';
 
 const STROKE = {
   fill: 'none',
@@ -184,7 +190,10 @@ function Home({ onOpen, messages }) {
                 {unread > 0 && <span className="qq-badge">{unread > 99 ? '99+' : unread}</span>}
               </div>
               <div className="qq-item-main">
-                <div className="qq-item-name">{g.name}</div>
+                <div className="qq-item-name">
+                  {g.name}
+                  {g.members ? <span className="qq-item-count">({g.members})</span> : null}
+                </div>
                 <div className="qq-item-sub">{messages.lastOf(g.id)}</div>
               </div>
               <div className="qq-item-right">
@@ -224,8 +233,10 @@ function Home({ onOpen, messages }) {
   );
 }
 
-// 聊天页：左滑消息 = 已读/删除（滑到底直接确认），右滑 = 返回。
+// 聊天页：任务消息「收到」按钮 + 左滑「已读/删除」（滑到底直接确认），右滑 = 返回。
 // 手势全部在 useChatSwipe 里（锁轴/跟手/回弹/阈值），这里只负责结构和样式。
+// round4：消息是否可「已阅/删除」只看数据面 ackable（phone-control 唯一真相源）；
+// 老数据回退到 kind===task；noise/story 一律没有动作层，但聊天/列表/横幅照常展示。
 function Chat({ groupId, onBack, onAck, onDelete, messages, reveal }) {
   const group = C.groups.find((g) => g.id === groupId);
   const all = messages.listOf(groupId);
@@ -233,7 +244,7 @@ function Chat({ groupId, onBack, onAck, onDelete, messages, reveal }) {
   const scroller = useRef(null);
   const rootRef = useRef(null);
   const swipe = useChatSwipe({ rootRef, onBack, onAck, onDelete, enabled: reveal == null });
-  const hasUnacked = msgs.some((m) => m.kind === 'task' && !m.acked);
+  const hasUnacked = msgs.some((m) => isAckable(m) && !m.acked);
   const unread = messages.unreadOf(groupId);
 
   useEffect(() => {
@@ -242,7 +253,7 @@ function Chat({ groupId, onBack, onAck, onDelete, messages, reveal }) {
 
   if (!group) return null;
   return (
-    <div className="qq-chat" ref={rootRef} {...swipe.handlers}>
+    <div className="qq-chat" ref={rootRef}>
       <div className="qq-chat-head">
         <button className="qq-back" onClick={onBack}>
           <Icon name="back" size={24} />
@@ -257,10 +268,11 @@ function Chat({ groupId, onBack, onAck, onDelete, messages, reveal }) {
       </div>
 
       <div className="qq-msgs" ref={scroller}>
+        {!msgs.length && <div className="qq-empty">{C.labels.emptyChat}</div>}
         {hasUnacked && <div className="qq-swipe-hint">{C.labels.swipeHint}</div>}
         {msgs.map((m) => (
           <div className="qq-msg-wrap" key={m.id} {...swipe.rowAttrs(m)}>
-            {m.kind === 'task' && !m.acked && (
+            {isAckable(m) && !m.acked && (
               <div className="qq-swipe-actions">
                 <button className="qq-swipe-act read" onClick={() => onAck(m.id)}>
                   {C.labels.read}
@@ -274,19 +286,26 @@ function Chat({ groupId, onBack, onAck, onDelete, messages, reveal }) {
               <div className={`qq-msg${m.me ? ' me' : ''}`}>
                 {!m.me && (
                   <div className="qq-msg-ava">
-                    <Avatar color={m.kind === 'task' ? group.color : '#4b5563'} glyph={(m.from || '?').slice(0, 1)} size={38} />
+                    <Avatar color={isAckable(m) ? group.color : '#4b5563'} glyph={(m.from || '?').slice(0, 1)} size={38} />
                   </div>
                 )}
                 <div className="qq-msg-body">
                   <div className="qq-msg-meta">
                     <span className="qq-msg-from">{m.me ? C.me.name : m.from}</span>
+                    {m.time ? <span className="qq-msg-time">{m.time}</span> : null}
                   </div>
-                  <div className={`qq-bubble${m.kind === 'task' ? ' task' : ''}`}>{m.text}</div>
-                  {m.kind === 'task' && m.acked && <span className="qq-acked">{C.labels.acked}</span>}
+                  <div className={`qq-bubble${isAckable(m) ? ' task' : ''}`}>{m.text}</div>
+                  {/* 设计 §5.2：任务消息带「收到」按钮，确认才算已读（与左滑走同一条 ack 链） */}
+                  {isAckable(m) && !m.acked && (
+                    <button className="qq-ack-btn" onClick={() => onAck(m.id)}>
+                      {C.labels.ack}
+                    </button>
+                  )}
+                  {isAckable(m) && m.acked && <span className="qq-acked">{C.labels.acked}</span>}
                 </div>
               </div>
             </div>
-            {m.kind === 'task' && !m.acked && <span className="qq-stamp">{C.labels.read}</span>}
+            {isAckable(m) && !m.acked && <span className="qq-stamp">{C.labels.read}</span>}
           </div>
         ))}
       </div>

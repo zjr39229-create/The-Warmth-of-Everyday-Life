@@ -27,6 +27,9 @@ const landingZ = CFG.chunk / 2 + 2.68;
 const world = new World(new THREE.Scene());
 function settleAt(x, y, z, maxFrames = 400) {
   let n = 0;
+  // R4 fix（world-guidance 定位）：先跑一帧让新位姿的 desired/队列生效，再进排空循环；
+  // 否则上一场景已排空时 pending()===0 && chunks.size>0 直接跳过，新位姿永远不建（机器快时必红）。
+  world.update(x, y, z); n++;
   while ((world.pending() > 0 || !world.chunks.size) && n < maxFrames) { world.update(x, y, z); n++; }
   // 再跑两帧让传感器/队列稳定
   world.update(x, y, z); world.update(x, y, z);

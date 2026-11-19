@@ -11,10 +11,12 @@
 //   roof (f=5)           y = 21, boardwalk over the footprint only
 import * as THREE from 'three';
 import { CFG } from '../config.js';
+import { turned, softPanel, placeProfile } from './profiles.js';
+import { chair as schoolChair } from './props.js';
 import { envelope, corridorCeiling, dressCorridor } from './corridor.js';
 import {
   wallRun, windowBank, slatCeiling, tubeLight, ledPanel, doorFrame, railing,
-  skylight, vent, pipeRun, cable, plaque, clock, fireCabinet, bin, plant,
+  skylight, vent, pipeRun, cable, plaque, clock, fireCabinet, bin, plant, foliage,
   chance, range,
 } from './kit.js';
 
@@ -61,10 +63,12 @@ function chunkyRail(ctx, o) {
   const n = Math.max(1, Math.round(len / postEvery));
   for (let i = 0; i <= n; i++) {
     const t = i / n;
-    ctx.bx(mat, 0.075, h, 0.075, x0 + (x1 - x0) * t, y + h / 2, z0 + (z1 - z0) * t);
+    const x = x0+(x1-x0)*t, z = z0+(z1-z0)*t;
+    ctx.bx(mat,.064,h,.064,x,y+h/2,z);
+    ctx.bx('paint',.123,.025,.123,x,y+.0125,z);
   }
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  ctx.bx(mat, alongX ? len + 0.08 : 0.1, 0.075, alongX ? 0.1 : len + 0.08, cx, y + h + 0.037, cz);
+  ctx.cylBetween(mat,.043,[x0,y+h+.03,z0],[x1,y+h+.03,z1],{seg:16});
   ctx.bx(mat, alongX ? len : 0.055, 0.055, alongX ? 0.055 : len, cx, y + h * 0.52, cz);
   if (solid) ctx.collider(cx, y + h / 2, cz, alongX ? len : 0.14, h, alongX ? 0.14 : len, 0, true, false);
   return ctx;
@@ -88,7 +92,11 @@ function bench(ctx, o) {
   const { x, y, z, len = 2.6, alongX = true, solid = true, mat = 'paint' } = o;
   const w = alongX ? len : 0.52;
   const d = alongX ? 0.52 : len;
-  ctx.bx(mat, w, 0.12, d, x, y + 0.46, z);
+  const slat = softPanel(len,.074,.25,.024,.008);
+  for (const s of [-1,1]) {
+    placeProfile(ctx,mat,slat,x+(alongX?0:s*.133),y+.48,z+(alongX?s*.133:0),
+      { yaw: alongX ? 0 : Math.PI/2 });
+  }
   for (const s of [-1, 1]) {
     const lx = alongX ? x + s * (len / 2 - 0.28) : x;
     const lz = alongX ? z : z + s * (len / 2 - 0.28);
@@ -100,20 +108,14 @@ function bench(ctx, o) {
 
 function chair(ctx, o) {
   const { x, y, z, yaw = 0, solid = false } = o;
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  ctx.bx('paint', 0.46, 0.06, 0.44, x, y + 0.45, z, { yaw });
-  ctx.bx('paint', 0.46, 0.48, 0.06, x + s * 0.19, y + 0.71, z + c * 0.19, { yaw });
-  for (const ax of [-1, 1]) for (const az of [-1, 1]) {
-    ctx.bx('dark2', 0.055, 0.42, 0.055,
-      x + c * ax * 0.18 - s * az * 0.17, y + 0.21, z - s * ax * 0.18 + c * az * 0.17);
-  }
+  schoolChair(ctx,{ x,y,z,yaw,solid:false });
   if (solid) ctx.collider(x, y + 0.5, z, 0.6, 1.0, 0.6, 0, true, false);
   return ctx;
 }
 
 function table(ctx, o) {
   const { x, y, z, w = 1.5, d = 0.85, h = 0.74 } = o;
-  ctx.bx('paint', w, 0.07, d, x, y + h, z);
+  placeProfile(ctx,'paint',softPanel(w,.07,d,.032,.007),x,y+h,z);
   for (const ax of [-1, 1]) for (const az of [-1, 1]) {
     ctx.bx('dark2', 0.07, h - 0.07, 0.07, x + ax * (w / 2 - 0.12), y + (h - 0.07) / 2, z + az * (d / 2 - 0.11));
   }
@@ -127,8 +129,7 @@ function planter(ctx, o) {
   ctx.bx('dark2', w - 0.14, 0.05, d - 0.14, x, y + h + 0.01, z);
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + 0.4;
-    ctx.bx('plant', 0.34, 0.55 + (i % 2) * 0.24, 0.34,
-      x + Math.cos(a) * (w * 0.22), y + h + 0.33, z + Math.sin(a) * (d * 0.22), { yaw: a });
+    foliage(ctx,x+Math.cos(a)*w*.22,y+h+.035,z+Math.sin(a)*d*.22,.73,i*.22);
   }
   return ctx;
 }
@@ -362,6 +363,10 @@ function roofPuddle(ctx, x, z, w, d) {
   b(ctx, 'water', w, 0.02, d, x, ROOF_Y + 0.013, z);
 }
 
+// Spun hemispherical shoulders, shallow strengthening beads and inspection hatch.
+const tankShell = turned([[0,.16],[1.22,.16],[1.39,.22],[1.49,.34],[1.5,.46],
+  [1.5,.80],[1.518,.82],[1.518,.85],[1.5,.87],[1.5,1.59],[1.518,1.61],[1.518,1.64],
+  [1.5,1.66],[1.5,2.02],[1.48,2.14],[1.38,2.23],[1.10,2.32],[.6,2.39],[.4,2.40],[0,2.40]],48);
 function roofWaterTank(ctx, x, z) {
   const y = ROOF_Y, legH = 2.5, W = 3.2;
   for (const ax of [-1, 1]) for (const az of [-1, 1]) {
@@ -372,11 +377,9 @@ function roofWaterTank(ctx, x, z) {
     b(ctx, 'metal', 0.16, 0.16, W, x + i * (W / 2 - 0.2), y + legH, z);
   }
   b(ctx, 'metal', W + 0.5, 0.14, W + 0.5, x, y + legH + 0.1, z);
-  ctx.cyl('paint', 1.5, 2.0, x, y + legH + 1.2, z, { seg: 16 });
-  ctx.cyl('metal', 1.58, 0.12, x, y + legH + 2.2, z, { seg: 16 });
-  ctx.cyl('metal', 1.54, 0.1, x, y + legH + 0.18, z, { seg: 16 });
-  ctx.cyl('wall2', 1.15, 0.22, x, y + legH + 2.35, z, { seg: 16 });
-  ctx.cyl('paint', 0.48, 0.26, x, y + legH + 2.55, z, { seg: 12 });
+  placeProfile(ctx,'paint',tankShell,x,y+legH,z);
+  ctx.cyl('metal',.45,.065,x,y+legH+2.427,z,{seg:32});
+  ctx.cyl('paint',.40,.060,x,y+legH+2.48,z,{seg:32});
   ctx.collider(x, y + legH + 1.2, z, 3.0, 2.3, 3.0, 0, true, false);
   for (const s of [-1, 1]) ctx.cyl('metal', 0.035, legH + 1.5, x + 1.58, y + (legH + 1.5) / 2, z + s * 0.28, { seg: 6 });
   for (let i = 0; i < 8; i++) ctx.cyl('metal', 0.026, 0.56, x + 1.58, y + 0.3 + i * 0.42, z, { axis: 'z', seg: 5 });
@@ -397,10 +400,16 @@ function roofAntenna(ctx, x, z) {
   }
 }
 
+const ventCowl = turned([[0,.93],[.78,.93],[.9,.95],[1.22,.98],
+  [1.25,1.01],[1.23,1.055],[1.06,1.094],[.4,1.143],[0,1.15]],28);
 function roofVentStack(ctx, x, z, h = 1.1, r = 0.3) {
-  ctx.cyl('wall2', r, h, x, ROOF_Y + h / 2, z, { seg: 12, solid: true });
-  ctx.cyl('metal', r + 0.12, 0.1, x, ROOF_Y + h + 0.02, z, { seg: 12 });
-  ctx.cyl('dark2', r * 0.55, 0.12, x, ROOF_Y + h + 0.11, z, { seg: 10 });
+  ctx.cyl('wall2',r*.86,h*.88,x,ROOF_Y+h*.44,z,{seg:24});
+  ctx.cyl('metal',r*1.08,.06,x,ROOF_Y+.035,z,{seg:24});
+  for (const a of [0,2.094,4.189]) {
+    ctx.cyl('metal',r*.06,h*.12,x+r*.77*Math.cos(a),ROOF_Y+h*.90,z+r*.77*Math.sin(a),{seg:8});
+  }
+  placeProfile(ctx,'paint',ventCowl,x,ROOF_Y,z,{sx:r,sy:h,sz:r});
+  ctx.collider(x,ROOF_Y+h/2,z,r*2,h,r*2,0,true,false);
 }
 
 function roofSkylightBox(ctx, x, z) {
@@ -835,6 +844,7 @@ function grand(ctx, rng) {
 // ===========================================================================
 //  POOL — dreamy tiled pool hall on the north side of the corridor
 // ===========================================================================
+const valveWheel = new THREE.TorusGeometry(.29,.026,8,36);
 function pool(ctx, rng) {
   const { ox, oz, oy } = ctx;
   const PW = 9.0;   // hall half width
@@ -931,10 +941,10 @@ function pool(ctx, rng) {
   }
   // valve wheel on the side wall
   const vx = ox - PW + T / 2 + 0.12, vy = oy + 1.5, vz = oz + 5.2;
-  ctx.cyl('metal', 0.34, 0.06, vx, vy, vz, { axis: 'x', seg: 16 });
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    ctx.bx('metal', 0.05, 0.06, 0.06, vx, vy + Math.cos(a) * 0.24, vz + Math.sin(a) * 0.24, { yaw: a });
+  placeProfile(ctx,'metal',valveWheel,vx,vy,vz,{yaw:Math.PI/2});
+  for (let i = 0; i < 3; i++) {
+    const a = i*2*Math.PI/3;
+    ctx.cylBetween('metal',.016,[vx,vy,vz],[vx,vy+.29*Math.cos(a),vz+.29*Math.sin(a)],{seg:8});
   }
   ctx.cyl('metal', 0.045, 0.5, vx - 0.15, vy, vz, { axis: 'x', seg: 8 });
   // a plant in the corner for scale

@@ -213,15 +213,10 @@ export class BloomPass {
     const prevTarget = r.getRenderTarget();
     const prevAutoClear = r.autoClear;
 
-    const sources = [
-      { tex: sourceTexture, w: this.sceneWidth, h: this.sceneHeight },
-    ];
-    const texelFrom = (w, h) => new THREE.Vector2(1 / Math.max(1, w), 1 / Math.max(1, h));
-
-    // 1) bright pass -> level 0
+    // 1) bright pass -> level 0（热路径无分配：texel 复用成员向量）
     const bu = this.brightMat.uniforms;
     bu.tSrc.value = sourceTexture;
-    bu.uSrcTexel.value.copy(texelFrom(sources[0].w, sources[0].h));
+    bu.uSrcTexel.value.set(1 / Math.max(1, this.sceneWidth), 1 / Math.max(1, this.sceneHeight));
     bu.uThreshold.value = this.threshold;
     bu.uKnee.value = Math.max(1e-3, this.knee);
     bu.uExposure.value = exposure;

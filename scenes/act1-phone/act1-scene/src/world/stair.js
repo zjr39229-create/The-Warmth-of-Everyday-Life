@@ -88,9 +88,12 @@ function flight(ctx, o) {
     const t2 = i / nPost;
     const z = zStart + dir * t2 * runTot;
     const yb = yBase + t2 * riseTot;
-    ctx.cyl('metal', 0.032, 1.02, innerX, yb + 0.51, z, { seg: 8 });
+    // The foot of each upright meets the actual stepped surface.
+    const treadY = yBase + Math.min(STEPS,Math.floor(t2*STEPS)+1)*RISE;
+    ctx.cyl('paint', .057,.026,innerX,treadY+.013,z+dir*.027,{seg:14});
+    ctx.cyl('metal', .03,1.02,innerX,yb+.51,z+dir*.027,{seg:12});
   }
-  ctx.cylBetween('metal', 0.038, [innerX, yBase + 1.0, zStart], [innerX, yBase + riseTot + 1.0, zEnd], { seg: 8 });
+  ctx.cylBetween('metal', .038, [innerX,yBase+1,zStart], [innerX,yBase+riseTot+1,zEnd], { seg:16 });
   ctx.cylBetween('metal', 0.022, [innerX, yBase + 0.56, zStart], [innerX, yBase + riseTot + 0.56, zEnd], { seg: 6 });
   // 内侧扶手碰撞：**沿梯段逐段贴坡**的小盒子（U6：旧版是一整块 0.11×3.15×3.57 的
   // 隐形大板，从平台一进门就会撞上"看不见的墙"，且它比可见扶手长出 0.45m 扎进平台）。
@@ -110,7 +113,9 @@ function flight(ctx, o) {
     const z = zStart + dir * (t2 * runTot);
     const yb = yBase + t2 * riseTot + 0.98;
     const x0 = o.wallX, x1 = wallRailX;
-    ctx.cylBetween('metal', 0.02, [x0, yb, z], [x1, yb, z], { seg: 6 });
+    ctx.cyl('paint',.047,.014,x0+(x1-x0)*.09,yb-.067,z,{axis:'x',seg:16});
+    ctx.cylBetween('metal',.015,[x0,yb-.067,z],[x1,yb-.067,z],{seg:10});
+    ctx.cyl('metal',.015,.069,x1,yb-.034,z,{seg:10});
   }
   // sloped soffit closing the flight from below
   P.rotBox(ctx, 'wall2', w, t, L + 0.22, xc, yMid - ny * t / 2, zMid - nz * t / 2, { pitch });

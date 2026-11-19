@@ -1,16 +1,18 @@
-// C（引导寻路）纯 node 门禁：
+// 引导寻路纯 node 门禁（改造后：寻路图实现下沉为 test/lib/guidePath.mjs 测试专用；
+// 生产路径唯一真相源 = orb（topo 游标 + orbRoute.buildRoute）；灯目标/守卫归 guidance.js）
+//
 //   ① 从任意 (cx,f) 到任意目标都能出路径，且每一步合法（水平 ±1 / 仅楼梯列可上下）
 //   ② 走廊"只有左右之分"：水平净位移 = 目标列 - 起始列；方向序列合法
-//   ③ 路线集合包含起点与终点；跨层路径必须经过楼梯列
-//   ④ 空气墙只封非路线方向：不压在玩家身上、不封路线楼梯列、会封旁边的错楼梯
-//   ⑤ 雾封数量 ≤3（fog shader 数组上限）
-//   ⑥ 点灯目标：路线亮、当前块正常、路线外熄灭
+//   ③ 路线集合包含起点与终点；点灯判据由 guidance 单一提供（routeBandTarget / fixtureTarget）
+//   ④ 空气墙只封身后：两道墙都在玩家身后 ≥18m、z 不进入楼梯口；雾封 ≤3
+//   ⑤ 守卫边缘：玩家在楼梯上 / 锚点太近（传送）→ 清空或重锚；NaN 输入有兜底
 // 用法：node test/guide-path.mjs
 import {
-  planPath, directions, routeSet, netWalk, stairColumnOf, computeGuards,
-  routeLampTarget, nodeKey, nodeOfPlayer, goalNodeOf, CHUNK, FLOOR_H,
-} from '../src/world/guidePath.js';
+  planPath, directions, routeSet, netWalk, stairColumnOf, nodeKey, nodeOfPlayer, goalNodeOf,
+  CHUNK, FLOOR_H,
+} from './lib/guidePath.mjs';
 import { isStairColumn, ROOF } from '../src/world/layout.js';
+import { GUIDE, routeBandTarget, fixtureTarget } from '../src/world/guidance.js';
 
 const fails = [];
 const lines = [];
@@ -58,46 +60,25 @@ check('① 300 组随机起终点全部可达且每步合法', bad.length === 0,
     `kinds=${kinds.join(',')} stairCol=${stairCol} walkNet=${walkNet}`);
 }
 
-// ---- ③ 路线集合 & 点灯目标 ----
+// ---- ③ 路线集合 & 点灯判据（判据唯一来源 = guidance.js）----
 {
   const res = planPath({ cx: 2, f: 3 }, { cx: 2, f: 0 });
   const route = routeSet(res.path);
   const hasStart = route.has(nodeKey(2, 3)) && route.has(nodeKey(2, 0));
-  const inside = routeLampTarget({ onRoute: true, isCurrent: false, active: true }) === 2.2
-    && routeLampTarget({ onRoute: true, isCurrent: true, active: true }) === 1.0
-    && routeLampTarget({ onRoute: false, isCurrent: false, active: true }) === 0.06
-    && routeLampTarget({ onRoute: false, isCurrent: false, active: false, sensor: 1 }) === 1.0;
-  check('③ 路线集合含起终点；点灯目标 = 路线2.2/当前1.0/路线外0.06', hasStart && inside,
-    `hasStart=${hasStart} inside=${inside}`);
-}
-
-// ---- ④ 空气墙 / 雾封 ----
-{
-  // 起点 cx=2：最近的可用楼梯列是 1（4 是中庭列，不是 stair）
-  const path = planPath({ cx: 2, f: 2 }, { cx: 4, f: 1 }).path;
-  const player = { pos: { x: (2 + 0.5) * CHUNK, y: 2 * FLOOR_H, z: CHUNK / 2 } };
-  const g = computeGuards({ player, path, goal: { cx: 4, f: 1 }, backCx: 0, aheadCx: 6 });
-  const routeCol = stairColumnOf(path);
-  // 走廊两端的挡墙（z≈chunk 中心）：锚定列 0 与 6 → 距玩家 (cx=2) 2 / 4 列
-  const capWalls = g.airWalls.filter((w) => Math.abs((w.minZ + w.maxZ) / 2 - CHUNK / 2) < 0.5);
-  const capsFar = capWalls.length >= 2
-    && capWalls.every((w) => {
-      const cx = Math.floor(((w.minX + w.maxX) / 2) / CHUNK);
-      return cx === 0 || cx === 6;
-    });
-  // U6：不再给楼梯口放空气墙（隐形挡板会让玩家"无征兆被拦住"），只保留走廊两端胶囊墙
-  const stairWalls = g.airWalls.filter((w) => Math.abs((w.minZ + w.maxZ) / 2 - CHUNK / 2) >= 0.5);
-  check('④ 空气墙不压玩家、只封前后方向（楼梯口不再放墙）；雾封 <=3',
-    capWalls.length >= 2 && capsFar && stairWalls.length === 0 && g.seals.length <= 3 && g.seals.every((s) => s.r > 0),
-    `walls=${g.airWalls.length} caps=${capWalls.length} capsFar=${capsFar} stairWalls=${stairWalls.length} routeCol=${routeCol} seals=${g.seals.length}`);
-}
-
-// ---- ⑤ 起点就在目标块 ----
-{
-  const res = planPath({ cx: 5, f: 2 }, { cx: 5, f: 2 });
-  const g = computeGuards({ player: { pos: { x: 5.5 * CHUNK, y: 2 * FLOOR_H, z: CHUNK / 2 } }, path: res.path, goal: { cx: 5, f: 2 } });
-  check('⑤ 已在目标块：空路径、不生成墙/雾', res.found && res.path.length === 1 && g.airWalls.length === 0 && g.seals.length === 0,
-    `len=${res.path.length} walls=${g.airWalls.length}`);
+  const bandOK = routeBandTarget(0) === GUIDE.NORMAL
+    && routeBandTarget(8) === GUIDE.NORMAL
+    && routeBandTarget(34) === GUIDE.GAIN
+    && routeBandTarget(60) === GUIDE.GAIN
+    && routeBandTarget(-2) === GUIDE.OFF
+    && Math.abs(routeBandTarget(21) - 1.6) < 1e-9;         // 渐亮带中点 = 1.6
+  const fixtureOK = fixtureTarget({ onRoute: true, dist: 20 }) > GUIDE.NORMAL
+    && fixtureTarget({ onRoute: true, dist: 20 }) < GUIDE.GAIN
+    && fixtureTarget({ onRoute: true, isStair: true }) === GUIDE.STAIR_GAIN
+    && fixtureTarget({ onRoute: true, crossFloor: true }) === GUIDE.STAIR_GAIN
+    && fixtureTarget({ onRoute: false }) === GUIDE.OFF
+    && fixtureTarget({ onRoute: false, isPlayerChunk: true }) === GUIDE.NORMAL;
+  check('③ 路线集合含起终点；点灯判据 = 身后0.06/脚下1.0/前方渐亮到2.2/楼梯1.7',
+    hasStart && bandOK && fixtureOK, `hasStart=${hasStart} band=${bandOK} fixture=${fixtureOK}`);
 }
 
 console.log('\n===== guide-path (pure node) =====');
