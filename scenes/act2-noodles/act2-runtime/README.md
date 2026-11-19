@@ -59,8 +59,10 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?world=mid\|p99\|open\|old` | 亮度档：open = 默认（曝光 1.05）；mid/p99 = 降曝光档；old = 改前暗世界（只给 A/B） |
 | `?curve=0..1` | 胶片 S 曲线强度：0 关 / 0.25 弱 / **0.45 默认** / 0.65 强（只压暗中间调与暗部，1.0 不动） |
 | `?rolloff=0` `?rolloffKnee=0.9` | 关高光柔滚降 / 调滚降膝点（>1.0 不再硬切白） |
-| `?table=green` | A1 回退：运行时载入绿桌版 `T01_table_lit.bin`、隐藏白桌（同几何同点位，只差反照率）。**默认是白桌（带纹理）** |
-| `?table=flat` | 白桌·无纹理版 `T01_table_lit_white_flat.bin`：桌面纹理 A/B 的 before（与默认只差纹理，阴影相同） |
+| `?table=old` | 回退到上一版手搓绿桌 `T01_table_lit.bin`（同几何同点位，只差反照率）。**默认是扫描绿桌**（2026-11-19 起） |
+| `?table=green` | 同 `?table=old` 的旧别名（保留兼容） |
+| `?table=flat` | 白桌·无纹理版 `T01_table_lit_white_flat.bin`：桌面纹理 A/B 的 before |
+| `?table=scan` | 默认值的显式写法（以前必须敲它才看得到扫描桌，现在等价于不写） |
 | `?outline=0` | B 对照：关掉可交互物的白 1px outline（同机位 A/B） |
 | `?highlight=<id>` | B 调试：强制点亮某个可交互物（`bowl` / `steam`），模拟光球吸附 |
 | `?prompt=0` | 外壳接管字幕层时关掉第二幕本地提示文案（宋体兜底） |
@@ -69,6 +71,14 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?chargeAuto=1` | C 调试/出图：boot 后自动开始充电（不用点） |
 | `?camera=1` | 第三批调试：直接进入相机取景页（跳过 C） |
 | `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
+| `?tune=pink` / `?tune=place` | **任意静物摆位台**：下拉选中哪件就调哪件（u/v 沿桌面两轴 + 绝对朝向），[复制 JSON] 里的 `at` 直接贴回 `props.json` |
+| `?tune=child` | 幼童调参台（朝向 / 坐姿 / 手 / 光影对比 / 影子倍率），**自动带上动作状态标识** |
+| `?mhud=child` | 只挂「他现在在演什么」的实时标识（发呆 / 吃手指 / 四处张望），不起面板 |
+| `?pick=1` | 只开准星拾取：按 P 把准星对着的场景点打出来（修场景点云用） |
+| `?tune=lit` / `?tune=refl` / `?tune=dof` / `?tune=vig` / `?tune=veh` | 静物受光 / 地面湿反射 / 景深 / 暗角 / 校车起点 的调参台 |
+| `?pshadow=0` / `?pshadow=2` | 关掉代理阴影（干净 A/B）/ 诊断视图（遮挡率画成品红） |
+| `?veh=lit\|old` | 校车用运行时受光的孪生版 / 退回大运 |
+| `?dof=0` / `?vig=0` | 关景深 / 关暗角（干净 A/B） |
 
 > 世界亮度恒定（设计 §5.4）。**曝光保持 1.05 不动，画面"调暗"走合成阶段的胶片 S 曲线**
 > （`gfx/post.js` 的 `uCurve`）：亮部（招牌/灯箱）保持原亮度，只压地面与暗部。
@@ -77,19 +87,30 @@ python -m http.server 8123 --bind 127.0.0.1
 
 ```
 src/
-├─ main.js          接线：状态机（eat → steam → ending）、输入、焦点、调试参数
-├─ core/config.js   全部参数：RIG、姿态、吃面节奏、gaze、结尾步骤
-├─ core/bus.js      事件总线
-├─ gfx/materials.js 点云着色器 + 蒸汽着色器
-├─ gfx/stage.js     View（相机模型）+ Stage（每帧 uniform）+ PostFX 接入
-├─ gfx/post.js      后期：离屏 RT / bloom / 高光滚降 / 胶片 S 曲线
-├─ scene/layout.js  props.json → 场景对象；按 clarity 控制可见性
-├─ scene/noodles.js BinNoodles：四态加载与交叉过渡
-├─ scene/shadow.js  碗的接触阴影烘进桌面点色
-├─ play/director.js 时间轴引擎：aim / ramp / wash / emit / dolly / parallel
-└─ play/demo.js     ?demo=1 的调度脚本
-test/               director 7 项 + audio 10 项断言（node 直接跑）
-tools/              bake_props_lit.py（环境光烘焙）/ table_gradient.py（A1 梯度验收图）
+├─ main.js            启动编排：状态机（eat → steam → ending）、输入、焦点、调试参数
+│                     （调参台接线已经搬去 dev/mount-tuners.js，见下）
+├─ core/config.js     全部参数：RIG、姿态、吃面节奏、gaze、结尾、dof/vig/refl/阴影/幼童…
+├─ core/bus.js        事件总线
+├─ core/assetcache.js 缓存：内容哈希 + assetVersion + 尺寸台账自证（见"缓存自愈"）
+├─ gfx/materials.js   点云着色器 + 蒸汽着色器 + 代理阴影（胶囊 / 静物 OBB / 接触暗斑）
+├─ gfx/stage.js       View（相机模型）+ Stage（每帧 uniform）+ PostFX 接入
+├─ gfx/post.js        后期：离屏 RT / bloom / 高光滚降 / 胶片 S 曲线 / 暗角
+├─ gfx/dof.js         景深：CoC 预过滤 + 6 tap 圆盘 gather
+├─ gfx/reflection.js  地面湿反射：运行时 envmap 查表（跟着吃面提亮走）
+├─ scene/layout.js    props.json → 场景对象；按 clarity 控制可见性
+├─ scene/proxy-shadow.js 每帧算投射体：NPC 胶囊 / 静物 OBB / 接触暗斑
+├─ scene/vehicle.js   后街车辆（大运 / 校车）：路径、淡入淡出、车底影
+├─ scene/noodles.js   BinNoodles：四态加载与交叉过渡
+├─ scene/dialogue.js  NPC 台词（世界锚点，见"技术债"）
+├─ rig/               骨架 / 实例 / 残影 / IK / motions（sit 27 KB、walk、stir）
+├─ play/director.js   时间轴引擎：aim / ramp / wash / emit / dolly / parallel
+├─ dev/tuner.js       通用调参面板（滑条 + 存快照 + 复制 JSON），所有面板共用
+├─ dev/mount-tuners.js **所有 ?tune=* / ?mhud=* / ?mood=* 的挂载点**（依赖注入，不碰启动流程）
+├─ dev/*-tune.js      各子系统 schema（纯数据）：look / mood / npc / shadow / lit / refl / seat / place / veh / dof / vig / child
+└─ dev/motion-hud.js  动作状态标识（?mhud=child）
+test/               director 7 项 + audio 10 项断言（node 直接跑）；shot-*.mjs 是出图脚本
+tools/              bake_rig.py / bake_props_lit.py（烘焙）/ squash_region.py（压平场景块）/
+                    surface_quality.py（表面质量指标）/ gen_asset_manifest.py（尺寸台账）
 ```
 
 ## 点径规则（渲染的核心约束）
@@ -465,29 +486,82 @@ python tools/bake_rig.py --id child_01 --glb <交付>.glb \
 2. **坐 0.30 m 凳子时脚是悬空的**，不能按"脚踩地"设 `ankleZ`。幼童腿全长 0.367 m，
    髋在 0.36、凳面 0.30 → 脚踝自然落在 0.19 m 高（离地 12 cm 左右晃着）。
    一开始按踩地设 `ankleZ=0.063`，腿被迫伸直，看起来像站着 —— 这是最容易搞错的一处。
+   定稿是 `ankleZ: 0.115`（比自然位置再低一点，膝盖有一点弯，读起来才像"坐着晃腿"）。
 3. `at` 是**脚底**（模型原点），骨盆在模型空间 `(0, hipBack, seatH)`、y 是"后"，
    所以 `at = 凳心 + 朝玩家方向 × hipBack`。写成"凳心 + 0.28"（成人数据约定）会让骨盆离开凳面。
 4. 影子胶囊半径按体型自动缩：`proxy-shadow._scale()` 用**绑定姿势几何包围盒的 z 高度 / 1.76**，
-   成人落在 ±6% 的中性带里返回**精确 1.0**（保证现有观感一像素不变），幼童 0.979 → k=0.55。
-   也可以用 `props.shadowScale` 覆盖。
+   成人落在 ±6% 的中性带里返回**精确 1.0**（保证现有观感一像素不变），幼童 0.979 → k≈0.55；
+   `props.json` 里用 `"shadowScale": 0.5` 显式盖掉（数据优先，改体型不用重烘 bin）。
 
-动作是 `sit` 的一个序列（`props.motion.params.sequence`）：
+**三个动作**（`props.motion.params.sequence`，面板上叫「动作标识」）：
 `发呆 12 s → 吃手指 9 s → 发呆 12 s → 四处张望 10 s`，43 s 一轮。
 段与段之间有 0.35 s 的手/头**目标点插值**（`SitMotion._stepSequence`），不是瞬移。
 坐着的人速度为 0，所以残影不会出（这是设计上顺带好处）。
 
-⚠ **影子预算是硬上限，撞上不会报错，只会静默少一条影子。** 2026-11-19 实测（4 具 NPC + 15 件静物在全场）：
+手部最终定稿（2026-11-19 用户调参）：
 
-| 通道 | 宏 | 上限 | 实测 | 余量 | 撞上会怎样 |
-|---|---|---|---|---|---|
-| NPC（每具一个包围球） | `MAX_SH_NPC` | 4 | **4** | **0** | 第 5 具不投；排序按 id，被挤掉的是字典序靠后的那具 |
-| 骨头胶囊（每具 10 个） | `MAX_SHADOW` | 40 | **40** | **0** | 同上，且内层循环按 `SHADOW_STRIDE` 截断 |
-| 贴地暗斑（每具一个） | `MAX_SH_POOL` | 16 | 4 | 12 | 多出来的 NPC 没有脚底暗斑（影子还在，只是不"坐"在地上） |
-| 静物 OBB | `MAX_SH_OBB` | 16 | **14** | **2** | 超出的静物完全没有影子 |
+| 参数 | 值 | 作用 |
+|---|---|---|
+| `fingerHand` | `L` | **左手**吃手（右手全程自然放着，两只手同时动会像在鼓掌） |
+| `restThigh` / `restThighUp` / `restThighFwd` / `restThighSide` | 0.95 / 0.05 / 0.08 / 0.1 | 发呆与张望时两只手都放在大腿上，不再悬在胸前 |
+| `elbowBend` | 20 | IK 之后再折一个肘角（度）。0 = 完全照 IK 解，这时手放大腿是一条直线，看着像断的 |
+| `shadowScale` | 0.5 | 影子胶囊半径 + 脚底暗斑都按它缩 |
 
-- 15 件可见静物里只有 14 个进着色器：`BUS` 被「承接面高度」闸门（`bottomH < −0.5`）剔掉了 —— 它跑在后街，那条路面比 `h=0` 平面低 1.25 m，属于正常现象，不是漏算。
-- 想加第 5 具 NPC（pending 里还有 `npc_stand_01/02`、`npc_walk_02`）必须同时抬 `MAX_SH_NPC` / `MAX_SHADOW` / `SHADOW_STRIDE` 三个宏；只抬一个会变成"有 slot 没胶囊"或反过来。
-- OBB 只剩 2 格：pending 里的 `bao`（小笼包蒸笼）+ `bottle`（水瓶）正好填满，再加就得抬 `MAX_SH_OBB`。
+调这块用 `?tune=child`（会**自动带上** `?mhud=child` 的动作状态标识 —— 调朝向和光的时候
+本来就得同时看见他此刻在演什么；`?mhud=child` 也可以单独开，只挂标识不起面板）。
+
+⚠ **影子预算是硬上限。** 2026-11-19 把 NPC 通道从 4 抬到 **7**（留 3 具余量）、静物 OBB 从 16 抬到 **24**，
+并且把"撞上上限"从**静默丢弃**改成**响一次 warn** —— 以前多出来的那个物件会无声地没有影子，排查极费劲。
+
+| 通道 | 宏 | 上限 | 2026-11-19 实测 | 撞上会怎样 |
+|---|---|---|---|---|
+| NPC（每具一个包围球） | `MAX_SH_NPC` | **7** | 4 | 第 8 具不投（按 id 稳定排序，被挤掉的是字典序靠后的） |
+| 骨头胶囊（每具 10 个） | `MAX_SHADOW` | **70** | 40 | 内层循环按 `SHADOW_STRIDE` 截断 |
+| 贴地暗斑（每具一个） | `MAX_SH_POOL` | **24** | 4 | 多出来的 NPC 没有脚底暗斑（影子还在，只是不"坐"在地上） |
+| 静物 OBB | `MAX_SH_OBB` | **24** | **15** | 超出的静物完全没有影子 |
+
+撞上时的**三道提示**（都只响一次，不会刷屏）：
+
+1. 控制台 `[shadow] NPC 影子上限 N 具，超出的被跳过：<id, id>`（静物同理）；
+2. `__act2.shadow.stats().dropped` 里列出被丢掉的具体 id；
+3. `?tune=shadow` 面板顶部那行会从「预算 人 4/7 …」变成红色的「⚠ 超预算被丢：…」。
+
+- 15 件可见静物里只有 15 个进着色器：`BUS` 被「承接面高度」闸门（`bottomH < −0.5`）剔掉了 ——
+  它跑在后街，那条路面比 `h=0` 平面低 1.25 m，属于正常现象，不是漏算。
+- 抬 NPC 上限要**同时**改 `MAX_SH_NPC` 和 `MAX_SHADOW`（= `MAX_SH_NPC × SHADOW_STRIDE`），
+  `SHADOW_STRIDE` 仍是 10（每具 10 根骨头）。只抬一个会变成"有 slot 没胶囊"或反过来。
+- `MAX_VERTEX_UNIFORM_VECTORS` 实测 4095（`stage` 启动时会低于 512 就 warn 一次）：
+  70 胶囊 + 24 OBB 大约吃 320 组，仍在预算内，但这是**桌面**的数字，别指望低端集显。
+
+### 2026-11-19 新接入的静物
+
+| 物件 | id | 资产 | 关键点 |
+|---|---|---|---|
+| 粉色圆凳 ×4 | `pink_stool` … `pink_stool_4` | `pink_stool_lit.bin`（**同一份资产**复用四份摆位） | 运行时受光 + OBB 投影；摆位用 `?tune=pink`（选中谁调谁） |
+| 一盘饺子 | `dumpling_plate` | `dumpling_plate_lit.bin` | 刻意做细：2.0 mm 采样 / `dotRatio` 1.2；**单独压暗** `litGain 0.8` |
+| 绿色垃圾桶 | `bin_green` | `bin_green_lit.bin` | B 档 18 mm；喷塑哑光 `--rough 0.78` |
+| 扫描绿桌 | `T01` | `T01_green_rt.bin`（309k 点 + 2048² 贴图） | **默认桌面**；`?table=old` 回退到上一版 |
+
+几条踩过的：
+
+- **绿桌是 Tripo 扫描件**（贴图 + 实时光影），不是手搓的几何。颗粒感一开始靠反照率做，会脏；
+  改成 `--tex-bump` 把颗粒搬到**法线微扰**上，颜色才干净。定稿是 p1（反差 1.35、无 bump）。
+- `?table=green` 从上线起就是坏的：它和默认白桌**同时在场、共面 z-fighting**。现在
+  默认 = 扫描绿桌，`?table=old` = 上一版手搓绿桌，`?table=green` 只是它的旧别名（保留兼容）。
+- **饺子要单独压暗**：它躺在一片提亮过的桌面上，用全局 `litProp.gain` 会整盘发白、看不出是饺子，
+  所以 `props.json` 里给这一条单独的 `litGain: 0.8`。
+- 垃圾桶是第一个用到**粗糙度**的静物资产：`bake_local_lit.py` 为此补了 `rough` / `metal` 通道
+  （`--rough 0.78`），镜面高光才有"喷塑"那种散的感觉，而不是塑料。
+
+### 调参台的挂载点（`dev/mount-tuners.js`）
+
+`?tune=*` / `?mhud=*` / `?mood=*` 这十几块面板的**接线**不在 `main.js` 里，而在 `src/dev/mount-tuners.js`：
+`main.js` 只留一句 `await mountTuners({...})`，把启动期已经造好的对象与闭包（CONFIG / layout / look /
+摆位器 / 幼童覆盖 / 各种 push 函数）作为依赖注进去。
+
+- 加一块新面板 = `dev/` 里加一个 schema，再在 `mount-tuners.js` 里加一段，**不碰启动流程**；
+- 所有回调直接读写**同一个 CONFIG 对象**（不复制、不序列化），所以"拖一下下一帧就变"逐字保留；
+- 面板标题、`window.__*Tuner` 调试句柄、URL 参数名全部沿用 —— 出图与验收脚本不用改。
 
 ### 调参台的「暂时保存」
 每一块调参台（`?tune=1` / `?tune=npc` / `?tune=shadow` / `?mood=1`）底部都有四个按钮：

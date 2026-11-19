@@ -73,6 +73,17 @@ export class Stage {
     });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     this.renderer.setClearColor(0x050505, 1);
+    // 顶点 uniform 预算体检：代理阴影是定长数组（70 胶囊 + 24 OBB ≈ 320 组 vec4），
+    // 着色器编译期超了只会"整个材质编不过、画面里那批点直接消失"，很难看出来。
+    // WebGL2 规范下限是 256，桌面实测 4095；这里只做一次体检，低于 512 就喊一声。
+    {
+      const gl = this.renderer.getContext();
+      const vu = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS);
+      if (vu && vu < 512) {
+        console.warn(`[stage] MAX_VERTEX_UNIFORM_VECTORS = ${vu}：影子/静物 OBB 那组定长 uniform 可能编不过，`
+          + '需要调小 src/gfx/materials.js 的 MAX_SH_* 宏（见 README「影子预算」）');
+      }
+    }
     this.scene = new THREE.Scene();
     // 蒸汽单独一个 scene：它要采样场景深度做软粒子，所以不能和点云一起画
     this.steamScene = new THREE.Scene();

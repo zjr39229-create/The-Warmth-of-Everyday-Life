@@ -60,7 +60,8 @@ export class ProxyShadow {
     const d = RIG.sign.direction;
     SHADOW_U.uShDir.value.set(-d[0], -d[1], -d[2]).normalize();
     this._skip = new Set([...(this.cfg.skip || []), ...DEFAULT_SKIP]);
-    this._warned = false;
+    this._warnedKeys = new Set();    // 预算溢出告警的"只响一次"台账（见 _warnOnce）
+    this._overflow = { npc: [], obb: [] };   // 上一帧因为超预算而被丢掉的物件 id（stats 用）
     this.apply();
   }
 
@@ -88,6 +89,13 @@ export class ProxyShadow {
   }
   _applyStatic() { this.apply(); }
 
+  /** 超出预算时的告警：**每种原因只响一次**，之后静默（否则每帧刷屏，反而没人看）。 */
+  _warnOnce(key, msg) {
+    if (this._warnedKeys.has(key)) return;
+    this._warnedKeys.add(key);
+    console.warn('[shadow] ' + msg);
+  }
+
   /** ?pshadow=2 诊断视图：遮挡率画成品红（不影响其它任何东西） */
   setDebug(on) { this.cfg.debug = !!on; SHADOW_U.uShDebug.value = on ? 1 : 0; }
 
@@ -114,6 +122,9 @@ export class ProxyShadow {
       strength: SHADOW_U.uShStrength.value,
       minDelta: SHADOW_U.uShMinDelta.value,
       pool: [SHADOW_U.uShPoolOn.value, SHADOW_U.uShPoolR.value, SHADOW_U.uShPoolH.value],
+      // 上一帧因为超预算被丢掉的物件：任何一项非空 = 场景已经"少影子"了，该抬宏或减物件
+      dropped: { npc: this._overflow.npc.slice(), obb: this._overflow.obb.slice() },
+      budget: { npc: MAX_SH_NPC, caps: SHADOW_STRIDE * MAX_SH_NPC, obb: MAX_SH_OBB },
     };
   }
 
@@ -127,9 +138,8 @@ export class ProxyShadow {
       const ib = c.child ? skel.bone(c.child) : ia;
       list.push({ ia, ib: ib < 0 ? ia : ib, r: c.r ?? 0.08 });
     }
-    if (list.length > SHADOW_STRIDE && !this._warned) {
-      this._warned = true;
-      console.warn(`[shadow] CONFIG.shadow.bones 有 ${list.length} 根，超过每具 ${SHADOW_STRIDE} 个槽，多的会被丢掉`);
+    if (list.length > SHADOW_STRIDE) {
+      this._warnOnce('bones', `CONFIG.shadow.bones 有 ${list.length} 根，超过每具 ${SHADOW_STRIDE} 个槽，多的会被丢掉`);
     }
     this._bones.set(skel, list);
     return list;
@@ -282,6 +292,25 @@ export class ProxyShadow {
 
     let nNpc = 0, nCaps = 0, nPool = 0, nObb = 0;
     const ks = [];        // 这一帧每具的 k，顺序和写入 uShNpcC 的顺序一致（stats 用）
+
+    // 预算溢出：先算清楚"本来该投几具 / 几件"，再决定要不要喊。
+    // 以前这里是静默 break —— 多出来的那个物件会**无声地没有影子**，排查起来极费劲。
+    const overNpc = cand.slice(capNpc).map((r) => String(r.pr.id));
+    this._overflow.npc = overNpc;
+    if (overNpc.length) {
+      this._warnOnce('npc', `NPC 影子上限 ${capNpc} 具，超出的被跳过：${overNpc.join(', ')}（调 CONFIG.shadow.maxNpc 或 MAX_SH_NPC）`);
+    }
+    let overObb = [];
+    if (propsOn) {
+      const eligible = [];
+      for (const rec of recs) if (this._wantProp(rec)) eligible.push(rec);
+      if (eligible.length > MAX_SH_OBB) {
+        overObb = eligible.slice(MAX_SH_OBB).map((r) => String(r.pr.id));
+        this._warnOnce('obb', `静物投影上限 ${MAX_SH_OBB} 件，超出的被跳过：${overObb.join(', ')}（调大 MAX_SH_OBB）`);
+      }
+    }
+    this._overflow.obb = overObb;
+
     for (const rec of cand) {
       if (nNpc >= capNpc) break;
       const list = this._index(rec.rig);

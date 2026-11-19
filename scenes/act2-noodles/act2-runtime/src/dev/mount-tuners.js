@@ -1,0 +1,293 @@
+// 所有 `?tune=* / ?mhud=* / ?mood=*` 调参台的**挂载点**。
+//
+// 为什么单独一个文件：这些面板本身是数据驱动的（schema 在 dev/*-tune.js、面板本体在 dev/tuner.js），
+// 但「哪个参数挂哪块面板、面板上的按钮回调到哪个函数」这段接线以前全塞在 main.js 的 boot() 里，
+// 一天就长到 200 多行、和启动流程搅在一起。搬出来以后：
+//   * main.js 只留一句 `await mountTuners({...})`；
+//   * 加一块新面板 = 在这个文件里加一段 + 在 dev/ 里加一个 schema，不碰启动流程；
+//   * 依赖全部**显式注入**（ctx），想知道一块面板用了什么，看这一个参数表就够。
+//
+// 兼容性约定：所有回调都直接读写 CONFIG 的同一个对象（没有任何副本、没有序列化），
+// 所以"面板改一下 → 渲染下一帧就变"这条老行为逐字保留；URL 参数名、面板标题、
+// `window.__*Tuner` 这些调试句柄也全部沿用，出图脚本和验收脚本不用改。
+
+/**
+ * @param {object} ctx  启动上下文（见 main.js 里调用处的注释；全部是**现有对象/闭包的引用**）
+ */
+export async function mountTuners(ctx) {
+  const {
+    CONFIG, QS, layout, look, view, canvas, channels, stage,
+    proxyShadow, reflection, vehicle,
+    pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
+    applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick,
+    pinkPos, pinkInfo, applyPink, aimAtPink, editList, editPick,
+    childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
+    vehPathFromConfig,
+    setSwayOn,
+  } = ctx;
+
+  // ?tune=npc：NPC 点阵质感调参台（点径 / 颗粒噪声 / 漂浮 / 运动散射 / 残影）。
+  // schema 在 dev/npc-tune.js，面板本体仍是 dev/tuner.js —— 加一条就是加一行数据。
+  if (QS.get('tune') === 'npc') {
+    const [{ openTuner }, N] = await Promise.all([
+      import('./tuner.js'), import('./npc-tune.js'),
+    ]);
+    window.__npcTuner = openTuner(CONFIG, N.NPC_SCHEMA, {
+      title: 'NPC 点阵 / 残影',
+      status: N.makeNpcStatus(layout),
+    });
+  }
+  // ?tune=shift：桌上一组东西 + 眼位的整体平移（滑条实时生效）。
+  if (QS.get('tune') === 'shift') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./tuner.js'), import('./shift-tune.js'),
+    ]);
+    window.__shiftTuner = openTuner(CONFIG, S.SHIFT_SCHEMA, {
+      title: 'SHIFT 桌子这一组',
+      onChange: (path) => {
+        // 两组滑条各自只动自己那一半：拖"视角"不会带着碗跑，反之亦然。
+        if (!path || path === '*' || path.startsWith('eyeShift')) {
+          applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
+        }
+        if (!path || path === '*' || path.startsWith('propShift')) {
+          applyShift(CONFIG.propShift.along || 0, CONFIG.propShift.across || 0, 'props');
+        }
+      },
+    });
+  }
+  // ?tune=seat：孩子那张米色凳子的**摆位调参台**（平面位置 + 朝向）。
+  // schema 在 dev/seat-tune.js；改完 [复制 JSON]，里面的 stool.at 抄回 props.json 的 S02_D。
+  if (QS.get('tune') === 'seat') {
+    // 开台时把镜头对准凳子 —— 默认机位是低头看碗的，凳子正好在画外，
+    // 不给一个"起点"的话用户第一眼找不到可以拖的东西。
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtStool();
+    const [{ openTuner }, S] = await Promise.all([
+      import('./tuner.js'), import('./seat-tune.js'),
+    ]);
+    window.__seatTuner = openTuner(CONFIG, S.SEAT_SCHEMA, {
+      title: 'SEAT 孩子凳子',
+      status: S.makeSeatStatus(stoolInfo),
+      onChange: () => { applyStool(); },
+      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
+      decorate: (out) => {
+        if (out.stool) out.stool.at = stoolPos().toArray().map((v) => +v.toFixed(4));
+        const p = getPick();
+        if (p) out.pick = p;          // 最近一次准星拾取（给"压平这块"用）
+      },
+      footerButtons: [
+        { label: '对准凳子', fn: () => aimAtStool() },
+        { label: '拾取准星 P', fn: () => doPick() },
+        { label: '回到拼桌原位', fn: () => { CONFIG.stool.u = 0; CONFIG.stool.v = 0; applyStool(); } },
+      ],
+    });
+    window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
+  }
+  // ?tune=pink / ?tune=place：**任意静物**的摆位调参台（选中哪件 → 位置 u/v 沿桌面两轴 / 绝对朝向）。
+  // 名字保留 pink 是因为它最早是给粉色凳子做的；现在它是"场景里所有静物的位置工具"。
+  // schema 在 dev/place-tune.js；改完 [复制 JSON]，把 pink.at 抄回 props.json 里那条的 at。
+  if (QS.get('tune') === 'pink' || QS.get('tune') === 'place') {
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtPink();
+    const [{ openTuner }, P] = await Promise.all([
+      import('./tuner.js'), import('./place-tune.js'),
+    ]);
+    window.__pinkTuner = openTuner(CONFIG, P.makePlaceSchema(editList), {
+      title: 'PLACE 物件摆位',
+      status: P.makePlaceStatus(pinkInfo),
+      onChange: () => { applyPink(); },
+      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
+      decorate: (out) => {
+        if (out.pink) out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
+      },
+      footerButtons: [
+        { label: '对准选中', fn: () => aimAtPink() },
+        { label: '拾取准星 P', fn: () => { if (editPick()) applyPink(); } },
+        { label: '归零 u/v', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; applyPink(); } },
+      ],
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'p' || e.key === 'P') { if (editPick()) applyPink(); }
+    });
+  }
+  // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。
+  // ?tune=child 会自动带上它 —— 调朝向 / 光的时候本来就得同时看见动作状态。
+  // 为什么不复用 ?hud=：`?hud=0` 已经用来隐藏画面上那层信息 HUD 了，同名两个含义会打架。
+  let childHud = null;
+  if (QS.get('mhud') === 'child' || QS.get('tune') === 'child') {
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtChild();
+    const M = await import('./motion-hud.js');
+    childHud = M.openMotionHud({
+      rec: childRec,
+      view,
+      // 变体中文名由坐姿 motion 定，HUD 不猜；这里只覆盖孩子身上真会演到的那三种
+      labels: { idle: '发呆', finger: '吃手指', gaze: '四处张望' },
+      avoidRight: QS.get('tune') === 'child' ? 330 : 0,
+    });
+    window.__childHud = childHud;
+  }
+  // ?tune=child：幼童 NPC 的调参台（朝向 / 坐姿 / 光影对比 / 影子倍率）。
+  // schema 在 dev/child-tune.js；改完 [复制 JSON]，把 yawAbs 与光值抄回 props.json 的 child_01。
+  if (QS.get('tune') === 'child') {
+    const [{ openTuner }, C] = await Promise.all([
+      import('./tuner.js'), import('./child-tune.js'),
+    ]);
+    window.__childTuner = openTuner(CONFIG, C.CHILD_SCHEMA, {
+      title: 'CHILD 幼童',
+      status: C.makeChildStatus(childShadeProbe, () => {
+        const r = childRec();
+        if (!r) return null;
+        const e = postureEye({ fwd: 0, drop: 0 });
+        return { dist: r.instance.origin.distanceTo(e), seat: childSeatCheck(), elbow: childElbow() };
+      }, childHud ? () => childHud.state : null),
+      onChange: () => { applyChild(); },
+      decorate: (out) => {
+        if (out.child) out.child.yawAbs = +CONFIG.child.yaw.toFixed(1);
+      },
+      footerButtons: [
+        { label: '对准孩子', fn: () => aimAtChild() },
+        { label: '动作标识 开/关', fn: () => { if (childHud) childHud.toggle(); } },
+        { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
+      ],
+    });
+    aimAtChild();
+  }
+  // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
+  // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
+  if (QS.get('tune') === 'lit') {
+    const [{ openTuner }, LT] = await Promise.all([
+      import('./tuner.js'), import('./lit-tune.js'),
+    ]);
+    window.__litTuner = openTuner(CONFIG, LT.LIT_SCHEMA, {
+      title: 'LIT 静物受光',
+      status: LT.makeLitStatus(layout),
+    });
+  }
+  // ?tune=refl：地面湿反射调参台（增益 / 上限 / 贴地高度 / 距离 / 湿度）。
+  // schema 在 dev/refl-tune.js；改完 [复制 JSON] 贴回 config.js 的 refl 段。
+  if (QS.get('tune') === 'refl') {
+    const [{ openTuner }, R] = await Promise.all([
+      import('./tuner.js'), import('./refl-tune.js'),
+    ]);
+    window.__reflTuner = openTuner(CONFIG, R.REFL_SCHEMA, {
+      title: 'REFL 地面湿反射',
+      status: R.makeReflStatus(reflection),
+      onChange: () => { if (reflection) reflection.apply(); },
+      footerButtons: [
+        { label: 'A/B 关掉反射', fn: () => { if (reflection) reflection.setEnabled(!reflection.enabled); } },
+      ],
+    });
+  }
+  // ?tune=shadow：代理阴影调参台（强度 / 最小亮度差 / 贴地暗区 / 软边 / 静物体积投影）。
+  // schema 在 dev/shadow-tune.js；改完 [复制 JSON] 贴回 config.js 的 shadow 段。
+  // 面板上还有两个"看"的按钮：诊断视图（遮挡率画成品红）、A/B 关掉阴影。
+  if (QS.get('tune') === 'shadow') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./tuner.js'), import('./shadow-tune.js'),
+    ]);
+    window.__shadowTuner = openTuner(CONFIG, S.SHADOW_SCHEMA, {
+      title: 'SHADOW 代理阴影',
+      status: S.makeShadowStatus(proxyShadow),
+      onChange: () => { if (proxyShadow) proxyShadow.apply(); },
+      footerButtons: [
+        { label: '诊断视图 开/关', fn: () => { if (proxyShadow) proxyShadow.setDebug(!proxyShadow.cfg.debug); } },
+        { label: 'A/B 关掉阴影', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
+      ],
+    });
+  }
+  // ?tune=veh：校车起点调参台（起点后延 / 横移 / 车速）。
+  // 终点 B(5,-7) 焊死，速度默认不变 —— 起点往后拉只会让路径变长、车更早出现。
+  // 滑条改的是 CONFIG.vehicle，onChange 里立刻重算路径并喂给车辆（跑着的这一趟也生效）。
+  if (QS.get('tune') === 'veh') {
+    const [{ openTuner }, V] = await Promise.all([
+      import('./tuner.js'), import('./veh-tune.js'),
+    ]);
+    window.__vehTuner = openTuner(CONFIG, V.VEH_SCHEMA, {
+      title: 'VEH 校车起点',
+      status: V.makeVehStatus(vehPathFromConfig),
+      onChange: () => { if (vehicle) vehicle.setPath(vehPathFromConfig()); },
+      footerButtons: [
+        { label: '立刻重开一趟', fn: () => { if (vehicle) { vehicle.t0 = null; vehicle.next = 0; } } },
+      ],
+    });
+  }
+  // ?tune=dof：景深调参台（焦点策略 / 虚化强度 / bloom）。
+  // schema 在 dev/dof-tune.js；改完 [复制 JSON] 贴回 config.js 的 dof 段。
+  if (QS.get('tune') === 'dof') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./tuner.js'), import('./dof-tune.js'),
+    ]);
+    window.__dofTuner = openTuner(CONFIG, S.DOF_SCHEMA, {
+      title: 'DOF 景深',
+      status: S.makeDofStatus(stage.post),
+      onChange: () => pushDof(),
+      footerButtons: [
+        { label: 'A/B 关/开景深', fn: () => { CONFIG.dof.enabled = !CONFIG.dof.enabled; pushDof(); } },
+        { label: '切焦点模式', fn: () => {
+          const order = ['auto', 'bowl', 'fixed'];
+          CONFIG.dof.mode = order[(order.indexOf(CONFIG.dof.mode) + 1) % order.length];
+          pushDof();
+        } },
+        // 锁定效果的现场演示：锁到灶口（6 m 外），桌上一片立刻就虚了
+        { label: '试锁灶口', fn: () => { dofFocusOn('demo', CONFIG.refs.steam); } },
+        { label: '解除锁定', fn: () => { dofFocusOff(); } },
+      ],
+    });
+  }
+  // ?tune=vig：暗角调参台（半径 / 强度 / 中心 / 暖黑）。
+  // schema 在 dev/vig-tune.js；改完 [复制 JSON] 贴回 config.js 的 vig 段。
+  if (QS.get('tune') === 'vig') {
+    const [{ openTuner }, S] = await Promise.all([
+      import('./tuner.js'), import('./vig-tune.js'),
+    ]);
+    window.__vigTuner = openTuner(CONFIG, S.VIG_SCHEMA, {
+      title: 'VIG 暗角',
+      status: S.makeVigStatus(),
+      onChange: () => pushVig(),
+      footerButtons: [
+        { label: 'A/B 关/开暗角', fn: () => { CONFIG.vig.on = !CONFIG.vig.on; pushVig(); } },
+        { label: '回正中', fn: () => { CONFIG.vig.centerX = 0.5; CONFIG.vig.centerY = 0.5; pushVig(); } },
+        // 把"压掉多少"本身画出来：白 = 压满，黑 = 不动 —— 一眼看出椭圆贴没贴边
+        { label: '形状可视化', fn: () => {
+          const on = !stage.post.matComposite.uniforms.uVigDbg.value;
+          stage.post.setVigDebug(!!on);
+        } },
+      ],
+    });
+  }
+  // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
+  // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
+  // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
+  const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh'];
+  if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
+    const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
+      import('./tuner.js'), import('./look-tune.js'),
+    ]);
+    window.__tuner = openTuner(CONFIG, LOOK_SCHEMA, {
+      title: 'LOOK 镜头',
+      status: makeLookStatus(look, view, canvas),
+      onChange: (path) => {
+        // 调参台改的就是 CONFIG，这里只需要把派生状态同步过来
+        if (path === '*' || path === 'look.sway.enabled') setSwayOn(CONFIG.look.sway.enabled !== false);
+      },
+    });
+  }
+  // ?mood=1：亮度 / 温暖程度调参台。
+  // 关键帧在 CONFIG.mood.keys（第一口前中后 / 第二口 / 第三口 / 蒸汽转场起终），
+  // 过渡仍然是 director 的 smoothstep，面板只改锚点。
+  if (QS.has('mood')) {
+    const [{ openTuner }, M] = await Promise.all([
+      import('./tuner.js'), import('./mood-tune.js'),
+    ]);
+    const live = M.makeLiveState(channels);
+    const ref = { current: null };
+    window.__moodLive = live;
+    ref.current = openTuner(CONFIG, M.makeMoodSchema(live), {
+      title: 'MOOD 亮度 / 温暖',
+      status: M.makeMoodStatus(channels, live),
+      onChange: () => M.applyLive(channels, live),
+      footerButtons: M.makePreviewButtons(channels, live, ref),   // 11 个关键帧预览，挂在面板最底部
+    });
+    window.__moodTuner = ref.current;
+    M.applyLive(channels, live);
+  }
+  return { childHud };
+}

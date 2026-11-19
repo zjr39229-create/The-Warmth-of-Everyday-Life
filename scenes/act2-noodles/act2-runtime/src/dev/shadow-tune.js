@@ -17,10 +17,6 @@ export const SHADOW_SCHEMA = {
           text: '只要 NPC 存在（可见 + 淡入完成）就一定有影子，不按镜头挑。\n要单独关掉某个物件，在 props.json 里给它写 "shadow": 0（老板就是这样关的）。' },
         { path: 'shadow.enabled', label: '启用', type: 'check',
           hint: '关掉等于 ?pshadow=0：完全不做阴影，用来干净 A/B' },
-        { path: 'shadow.maxNpc', label: '投影人数上限', min: 0, max: 4, step: 1, fmt: 0,
-          hint: '安全阀，不是挑选：只要 NPC 存在就一定有影子；这个只决定着色器最多装几具（0 = 关）' },
-        { path: 'shadow.rayLen', label: '沿光回溯', min: 0.5, max: 4, step: 0.05, fmt: 2, unit: 'm',
-          hint: '点在这条光线的多远之内还算被这串骨头挡住' },
       ],
     },
     {
@@ -39,8 +35,8 @@ export const SHADOW_SCHEMA = {
     {
       name: '人的影子（胶囊）',
       items: [
-        { path: 'shadow.maxNpc', label: '投影人数上限', min: 0, max: 4, step: 1, fmt: 0,
-          hint: '安全阀，不是挑选：只要 NPC 存在就一定有影子；这个只决定着色器最多装几具（0 = 关）' },
+        { path: 'shadow.maxNpc', label: '投影人数上限', min: 0, max: 7, step: 1, fmt: 0,
+          hint: '安全阀，不是挑选：只要 NPC 存在就一定有影子；这个只决定着色器最多装几具（0 = 关）。\n超了控制台会响一次 warn，__act2.shadow.stats().dropped.npc 里能看到被丢的 id' },
         { path: 'shadow.rayLen', label: '沿光回溯', min: 0.5, max: 4, step: 0.05, fmt: 2, unit: 'm',
           hint: '点在这条光线的多远之内还算被这串骨头挡住' },
       ],
@@ -97,8 +93,16 @@ export function makeShadowStatus(proxy) {
     const circles = s.circles.map((c) => `r${c.r}×${c.k}`).join('  ') || '—';
     // 体型比例：胶囊半径按"这具几何高度/1.76"缩放（幼童 ≈0.55，成人 =1.00）。
     const ks = (s.k || []).map((v) => v.toFixed(2)).join('  ') || '—';
+    // 预算：任何一项"用满/超出"都要显眼，否则加物件时影子会无声消失
+    const b = s.budget || { npc: 7, caps: 70, obb: 24 };
+    const dN = s.dropped ? s.dropped.npc.length : 0;
+    const dO = s.dropped ? s.dropped.obb.length : 0;
+    const budgetLine = dN || dO
+      ? `⚠ 超预算被丢：${dN ? dN + ' 具 NPC' : ''}${dN && dO ? ' / ' : ''}${dO ? dO + ' 件静物' : ''}`
+      : `预算 人 ${s.npc}/${b.npc}　胶囊 ${s.caps}/${b.caps}　静物 ${s.obbs}/${b.obb}`;
     return [
       `NPC <b>${s.npc}</b> 具 / 胶囊 <b>${s.caps}</b>　静物投射体 <b>${s.obbs}</b>　接触暗斑 ${s.pools}`,
+      budgetLine,
       `包围球 ${circles}`,
       `体型缩放 k ${ks}`,
       `${proxy.enabled ? '启用' : '⚠ 已关'}　strength ${s.strength.toFixed(2)}　minDelta ${s.minDelta.toFixed(3)}`,
