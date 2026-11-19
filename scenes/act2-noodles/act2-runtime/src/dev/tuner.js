@@ -26,6 +26,8 @@ const CSS = `
 #tuner h4:first-of-type{border-top:none;padding-top:2px}
 #tuner .row{display:flex;align-items:center;gap:6px;margin:2px 0}
 #tuner .row label{flex:0 0 104px;color:#9aa8a5;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tuner .row label.miss{color:#e07070}
+#tuner .row input[type=range]:disabled{opacity:.35}
 #tuner .row input[type=range]{flex:1;height:14px;min-width:60px}
 #tuner .row input[type=checkbox]{flex:0 0 auto;margin:0}
 #tuner .row select.sel{flex:1;min-width:0;height:18px;background:#0d1114;color:#e8f0ec;
@@ -167,6 +169,14 @@ export function openTuner(root, schema, opts = {}) {
       const lab = document.createElement('label');
       lab.textContent = it.label || it.path;
       lab.title = it.path + (it.hint ? '\n' + it.hint : '');
+      // ★ 路径解析不到 = 面板 schema 和当前代码对不上（典型是浏览器还拿着旧模块）：
+      //   以前这里会静默地读成 0，于是"每个滑条都停在最小值"，看起来像参数被清空了。
+      //   现在标红+禁用，一眼就能看出是**版本问题**而不是数值问题。
+      if (!r) {
+        lab.classList.add('miss');
+        lab.textContent = (it.label || it.path) + ' ⚠';
+        lab.title = `${it.path}\n⚠ 这个参数在当前代码里不存在 —— 多半是页面还跑着旧模块，硬刷新（Ctrl+Shift+R）一次`;
+      }
       row.appendChild(lab);
 
       const out = document.createElement('span');

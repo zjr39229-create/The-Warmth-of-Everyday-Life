@@ -702,6 +702,17 @@ const child = makeChildRig({ layout, stoolPos, getLook: () => look });
 `main.js` 只留一句 `await mountTuners({...})`，把启动期已经造好的对象与闭包（CONFIG / layout / look /
 摆位器 / 幼童覆盖 / 各种 push 函数）作为依赖注进去。
 
+⚠ **改完调参台的模块，普通刷新可能不生效。** 面板是一堆**动态 import** 的模块
+（`./npc-place-tune.js`、`./motion-tune.js` …），浏览器有时会继续用旧的 —— 于是出现"面板换了一半"：
+`mount-tuners.js` 是新的、`npc-place-tune.js` 还是旧的，面板上每个滑条都停在**最小值**
+（旧 schema 读的是已经不存在的字段，`resolve` 失败就当 0）。
+两个对策，都已经落进代码：
+
+1. 所有 dev 模块改走 `dev/fresh-import.js` 的 `importFresh()`：先 `HEAD` 拿 `Last-Modified`，
+   把它拼进 `import` 的 query —— 文件一变 URL 就变，模块缓存自然失效（不用改版本号）；
+2. `tuner.js` 里路径解析不到的滑条会**标红加 ⚠ 并禁用**，提示"多半是页面还跑着旧模块，硬刷新一次"。
+   以前它静默读成 0，看起来像"参数被清空了"，非常难查。
+
 - 加一块新面板 = `dev/` 里加一个 schema，再在 `mount-tuners.js` 里加一段，**不碰启动流程**；
 - 所有回调直接读写**同一个 CONFIG 对象**（不复制、不序列化），所以"拖一下下一帧就变"逐字保留；
 - 面板标题、`window.__*Tuner` 调试句柄、URL 参数名全部沿用 —— 出图与验收脚本不用改。

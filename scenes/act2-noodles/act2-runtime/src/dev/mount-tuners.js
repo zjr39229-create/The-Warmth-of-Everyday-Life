@@ -14,6 +14,8 @@
 /**
  * @param {object} ctx  启动上下文（见 main.js 里调用处的注释；全部是**现有对象/闭包的引用**）
  */
+import { importFresh } from './fresh-import.js';
+
 export async function mountTuners(ctx) {
   const {
     CONFIG, QS, layout, look, view, canvas, channels, stage,
@@ -32,7 +34,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/npc-tune.js，面板本体仍是 dev/tuner.js —— 加一条就是加一行数据。
   if (QS.get('tune') === 'npc') {
     const [{ openTuner }, N] = await Promise.all([
-      import('./tuner.js'), import('./npc-tune.js'),
+      importFresh('./tuner.js'), importFresh('./npc-tune.js'),
     ]);
     window.__npcTuner = openTuner(CONFIG, N.NPC_SCHEMA, {
       title: 'NPC 点阵 / 残影',
@@ -42,7 +44,7 @@ export async function mountTuners(ctx) {
   // ?tune=shift：桌上一组东西 + 眼位的整体平移（滑条实时生效）。
   if (QS.get('tune') === 'shift') {
     const [{ openTuner }, S] = await Promise.all([
-      import('./tuner.js'), import('./shift-tune.js'),
+      importFresh('./tuner.js'), importFresh('./shift-tune.js'),
     ]);
     window.__shiftTuner = openTuner(CONFIG, S.SHIFT_SCHEMA, {
       title: 'SHIFT 桌子这一组',
@@ -65,7 +67,7 @@ export async function mountTuners(ctx) {
     // 不给一个"起点"的话用户第一眼找不到可以拖的东西。
     if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtStool();
     const [{ openTuner }, S] = await Promise.all([
-      import('./tuner.js'), import('./seat-tune.js'),
+      importFresh('./tuner.js'), importFresh('./seat-tune.js'),
     ]);
     window.__seatTuner = openTuner(CONFIG, S.SEAT_SCHEMA, {
       title: 'SEAT 孩子凳子',
@@ -91,7 +93,7 @@ export async function mountTuners(ctx) {
   if (QS.get('tune') === 'pink' || QS.get('tune') === 'place') {
     if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtPink();
     const [{ openTuner }, P] = await Promise.all([
-      import('./tuner.js'), import('./place-tune.js'),
+      importFresh('./tuner.js'), importFresh('./place-tune.js'),
     ]);
     window.__pinkTuner = openTuner(CONFIG, P.makePlaceSchema(editList), {
       title: 'PLACE 物件摆位',
@@ -122,7 +124,7 @@ export async function mountTuners(ctx) {
   // 换人时整块面板重建 —— 这是"面板永远只显示真实存在的旋钮"最省事的实现。
   if (QS.get('tune') === 'npcplace' || QS.get('tune') === 'auntie') {
     const [{ openTuner }, N, M] = await Promise.all([
-      import('./tuner.js'), import('./npc-place-tune.js'), import('./motion-tune.js'),
+      importFresh('./tuner.js'), importFresh('./npc-place-tune.js'), importFresh('./motion-tune.js'),
     ]);
     const ids = npcPlace.list();
     if (!CONFIG.npcPlace.sel || !ids.includes(CONFIG.npcPlace.sel)) {
@@ -193,7 +195,7 @@ export async function mountTuners(ctx) {
   let childHud = null;
   if (QS.get('mhud') === 'child' || QS.get('tune') === 'child') {
     if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtChild();
-    const M = await import('./motion-hud.js');
+    const M = await importFresh('./motion-hud.js');
     childHud = M.openMotionHud({
       rec: childRec,
       view,
@@ -207,7 +209,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/child-tune.js；改完 [复制 JSON]，把 yawAbs 与光值抄回 props.json 的 child_01。
   if (QS.get('tune') === 'child') {
     const [{ openTuner }, C] = await Promise.all([
-      import('./tuner.js'), import('./child-tune.js'),
+      importFresh('./tuner.js'), importFresh('./child-tune.js'),
     ]);
     window.__childTuner = openTuner(CONFIG, C.CHILD_SCHEMA, {
       title: 'CHILD 幼童',
@@ -233,7 +235,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
   if (QS.get('tune') === 'lit') {
     const [{ openTuner }, LT] = await Promise.all([
-      import('./tuner.js'), import('./lit-tune.js'),
+      importFresh('./tuner.js'), importFresh('./lit-tune.js'),
     ]);
     window.__litTuner = openTuner(CONFIG, LT.LIT_SCHEMA, {
       title: 'LIT 静物受光',
@@ -244,7 +246,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/refl-tune.js；改完 [复制 JSON] 贴回 config.js 的 refl 段。
   if (QS.get('tune') === 'refl') {
     const [{ openTuner }, R] = await Promise.all([
-      import('./tuner.js'), import('./refl-tune.js'),
+      importFresh('./tuner.js'), importFresh('./refl-tune.js'),
     ]);
     window.__reflTuner = openTuner(CONFIG, R.REFL_SCHEMA, {
       title: 'REFL 地面湿反射',
@@ -260,7 +262,7 @@ export async function mountTuners(ctx) {
   // 面板上还有两个"看"的按钮：诊断视图（遮挡率画成品红）、A/B 关掉阴影。
   if (QS.get('tune') === 'shadow') {
     const [{ openTuner }, S] = await Promise.all([
-      import('./tuner.js'), import('./shadow-tune.js'),
+      importFresh('./tuner.js'), importFresh('./shadow-tune.js'),
     ]);
     window.__shadowTuner = openTuner(CONFIG, S.SHADOW_SCHEMA, {
       title: 'SHADOW 代理阴影',
@@ -277,7 +279,7 @@ export async function mountTuners(ctx) {
   // 滑条改的是 CONFIG.vehicle，onChange 里立刻重算路径并喂给车辆（跑着的这一趟也生效）。
   if (QS.get('tune') === 'veh') {
     const [{ openTuner }, V] = await Promise.all([
-      import('./tuner.js'), import('./veh-tune.js'),
+      importFresh('./tuner.js'), importFresh('./veh-tune.js'),
     ]);
     window.__vehTuner = openTuner(CONFIG, V.VEH_SCHEMA, {
       title: 'VEH 校车起点',
@@ -292,7 +294,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/dof-tune.js；改完 [复制 JSON] 贴回 config.js 的 dof 段。
   if (QS.get('tune') === 'dof') {
     const [{ openTuner }, S] = await Promise.all([
-      import('./tuner.js'), import('./dof-tune.js'),
+      importFresh('./tuner.js'), importFresh('./dof-tune.js'),
     ]);
     window.__dofTuner = openTuner(CONFIG, S.DOF_SCHEMA, {
       title: 'DOF 景深',
@@ -315,7 +317,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/vig-tune.js；改完 [复制 JSON] 贴回 config.js 的 vig 段。
   if (QS.get('tune') === 'vig') {
     const [{ openTuner }, S] = await Promise.all([
-      import('./tuner.js'), import('./vig-tune.js'),
+      importFresh('./tuner.js'), importFresh('./vig-tune.js'),
     ]);
     window.__vigTuner = openTuner(CONFIG, S.VIG_SCHEMA, {
       title: 'VIG 暗角',
@@ -346,7 +348,7 @@ export async function mountTuners(ctx) {
       // 默认机位是低头看碗的，她正好在画外 —— 不给个起点第一眼找不到在调谁
       if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtWalk();
       const [{ openTuner }, W] = await Promise.all([
-        import('./tuner.js'), import('./walk-tune.js'),
+        importFresh('./tuner.js'), importFresh('./walk-tune.js'),
       ]);
       W.prepareWalk(rec);
       window.__walkTuner = openTuner(rec.pr.motion, W.WALK_SCHEMA, {
@@ -383,7 +385,7 @@ export async function mountTuners(ctx) {
     'npcplace', 'auntie'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
-      import('./tuner.js'), import('./look-tune.js'),
+      importFresh('./tuner.js'), importFresh('./look-tune.js'),
     ]);
     window.__tuner = openTuner(CONFIG, LOOK_SCHEMA, {
       title: 'LOOK 镜头',
@@ -399,7 +401,7 @@ export async function mountTuners(ctx) {
   // 过渡仍然是 director 的 smoothstep，面板只改锚点。
   if (QS.has('mood')) {
     const [{ openTuner }, M] = await Promise.all([
-      import('./tuner.js'), import('./mood-tune.js'),
+      importFresh('./tuner.js'), importFresh('./mood-tune.js'),
     ]);
     const live = M.makeLiveState(channels);
     const ref = { current: null };
