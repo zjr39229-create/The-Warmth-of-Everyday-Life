@@ -153,6 +153,10 @@ export const CONFIG = {
     // 分解视图：0 正常 / 1 环境 / 2 直射 / 3 AO / 4 阴影可见度 / 5 半球因子 / 6 桌面反弹。
     // ?litdbg=N 直接进；?tune=lit 面板上也有。
     dbg: 0,
+    // 软化 Lambert：0 = 旧行为（硬交界）；0.2 ≈ 明暗过渡自然一点。
+    wrap: 0.22,
+    // 高光强度 / 锐度（归一化 Blinn-Phong，粗糙度大的物件会自动变钝）
+    specK: 0.30, specP: 30,
   },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），
@@ -212,7 +216,12 @@ export const CONFIG = {
     //   size  分辨率（1024² ≈ 5 mm/纹素）
     //   bias  深度偏移（归一化深度，~13 mm）—— 小了会自己投自己（痤疮），大了影子会脱开
     //   soft  PCF 采样半径（单位：纹素）
-    map: { enabled: true, size: 1024, bias: 0.0018, soft: 1.0 },
+    map: {
+      enabled: true, size: 1024, bias: 0.0018, soft: 1.0,
+      // PCSS：半影宽度 = 承接面到遮挡体的距离 × penumbra，钳在 [penMin, penMax] 纹素。
+      // 0 = 固定软边（旧行为），0.18 大约等于「相距 10 cm 时半影 2 cm」。
+      penumbra: 0.18, penMin: 0.6, penMax: 6.0,
+    },
     // 每骨一个胶囊：从 bone 的位置到 child 的位置，r 是半径（米）。
     // 手臂的半径给得小，是为了别把整个人糊成一根柱子。
     bones: [

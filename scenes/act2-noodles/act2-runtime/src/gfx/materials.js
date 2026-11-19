@@ -65,6 +65,13 @@ uniform float uLBncI, uLBncF;
 // 分解视图（P0 诊断台）：把光照拆开单独看，不然四个分量糊在画面里只能靠猜。
 //   0 = 正常  1 = 环境  2 = 直射  3 = AO  4 = 阴影可见度  5 = 半球因子  6 = 桌面反弹
 uniform float uLitDbg;
+// 软化 Lambert（wrap）：明暗交界不再是一条硬边。
+//   lam = max((N·L + wrap) / (1 + wrap), 0)
+// 点云本身就是硬方块，交界再硬切就是"剪纸"。wrap 0.15–0.3 是自然区间，0 = 旧行为。
+uniform float uLWrap;
+// 高光：归一化 Blinn-Phong。比 GGX 稳（点云法线有噪声，GGX 的窄瓣会闪成噪点），
+// 代价也小。uLSpecK = 0 时整段跳过（NPC 用 0，观感不变）。
+uniform float uLSpecK, uLSpecP;
 vec3 octDecode(vec2 e) {
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
@@ -72,7 +79,7 @@ vec3 octDecode(vec2 e) {
 }
 /** 世界位置 p、世界法线 nW、反照率 alb、逐点 AO（0..1）→ 受光后的颜色（未乘 exposure/fog） */
 vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
-  float lam = max(dot(nW, -uLKeyD), 0.0);
+  float lam = max((dot(nW, -uLKeyD) + uLWrap) / (1.0 + uLWrap), 0.0);
   float top = max(dot(nW, -uLSgnD), 0.0);
   vec3 vw = normalize(uEye - p);
   float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
@@ -89,6 +96,15 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   float pd = max(length(lv), 1e-6);
   float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
   dirC += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att) * shVis;
+  // 高光（归一化 Blinn-Phong）：形体是"读"出来的 —— 圆柱/圆角靠一条沿曲率走的高光。
+  // 粗糙度来自 bin 的两字节（aRM.x），没设置的（0）退回 uLSpecP。
+  if (uLSpecK > 0.001) {
+    float aa = clamp(aRM.x, 0.0, 1.0);
+    float pw = aa > 0.001 ? mix(uLSpecP, 6.0, aa) : uLSpecP;
+    vec3 Hk = normalize(-uLKeyD + vw);
+    float nh = max(dot(nW, Hk), 0.0);
+    dirC += uLKeyC * (uLSpecK * pow(nh, pw) * lam * shVis);
+  }
   // 桌面反弹（uLBncI = 0 时整段跳过，不影响任何老资产）
   vec3 bncC = vec3(0.0);
   if (uLBncI > 0.0005) {
@@ -152,6 +168,10 @@ export const SHADOW_MAP_U = {
   uShMapTexel: { value: 1 / 1024 },
   uShMapBias: { value: 0.0018 },
   uShMapSoft: { value: 1.0 },
+  // PCSS：半影宽度由「承接面到遮挡体的距离」推出来（近硬远软）
+  uShMapPenK: { value: 300 },
+  uShMapPenMin: { value: 0.6 },
+  uShMapPenMax: { value: 6.0 },
 };
 
 export const SHADOW_U = {
@@ -281,6 +301,7 @@ uniform float uShObbOn;
 uniform sampler2D uShMap;
 uniform mat4 uShVP;
 uniform float uShMapOn, uShMapTexel, uShMapBias, uShMapSoft;
+uniform float uShMapPenK, uShMapPenMin, uShMapPenMax;
 // 地面湿反射（运行时 envmap）：同样只有 scene 打开 uReflOn。
 uniform sampler2D uReflTex;
 uniform vec3 uReflE1, uReflE2;
@@ -485,10 +506,16 @@ void main(){
       vec2 uv = ndc.xy * 0.5 + 0.5;
       if (uv.x > 0.002 && uv.x < 0.998 && uv.y > 0.002 && uv.y < 0.998) {
         float dz = ndc.z * 0.5 + 0.5;          // 承接面自己的光空间深度
+        // PCSS 的廉价版：先用 1 个 tap 拿到「这个方向上遮挡体离我多远」，再由它定半影宽度。
+        // 贴着物件 → dz≈m → 半影≈0（硬边，接触感强）；离得远 → 半影变宽（虚）。
+        // 教科书 PCSS 要先做 blocker 搜索（5×5 起步），顶点着色器里每点 25 次采样做不起；
+        // 单 tap 版本在「一个物件投一个影子」的场面里够用，代价只多 1 次采样。
+        float m0 = textureLod(uShMap, uv, 0.0).r;
+        float pen = clamp((dz - m0) * uShMapPenK, uShMapPenMin, uShMapPenMax) * uShMapSoft;
         float occ = 0.0;
         for (int i = 0; i < 4; i++) {
           vec2 o = vec2((i == 0 || i == 3) ? 1.0 : -1.0, (i < 2) ? 1.0 : -1.0);
-          float m = textureLod(uShMap, uv + o * uShMapTexel * 0.5 * uShMapSoft, 0.0).r;
+          float m = textureLod(uShMap, uv + o * uShMapTexel * pen, 0.0).r;
           // m < dz − bias → 这个方向上有人挡在更靠近光的地方
           occ += step(m + uShMapBias, dz);
         }
@@ -956,6 +983,9 @@ export function makeLitPointMaterial(opts = {}) {
   m.uniforms.uLPracF = { value: RIG.practical.falloffM };
   m.uniforms.uLitGain = { value: opts.gain ?? 1 };
   m.uniforms.uLitDbg = { value: 0 };
+  m.uniforms.uLWrap = { value: 0 };
+  m.uniforms.uLSpecK = { value: 0 };
+  m.uniforms.uLSpecP = { value: 28 };
   // 半球环境 + AO + 桌面反弹（2026-11-19）。默认 uLHem = 0、uLAO = 1、uLBncI = 0：
   //   · uLHem=0 → 环境项还是那一块常量 uLEnv，老资产的观感逐像素不变；
   //   · uLAO=1  → 有 aAO 的物件吃 AO，没有的（LIT_AO 未定义）恒等于 1，也不变；

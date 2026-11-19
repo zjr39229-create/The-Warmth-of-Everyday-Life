@@ -198,6 +198,13 @@ export class SplatShadowMap {
     SHADOW_MAP_U.uShMapTexel.value = 1.0 / this.size;
     SHADOW_MAP_U.uShMapBias.value = this.cfg.bias ?? 0.0018;
     SHADOW_MAP_U.uShMapSoft.value = this.cfg.soft ?? 1.0;
+    // PCSS 的半影换算：dz 是 0..1 的归一化深度，跨度约 3R；纹素世界尺寸 = 2R/size。
+    // 想要「相距 d 米 → 约 d*k 米宽半影」：
+    //   penTexel = (dz差) * 3R * (size / 2R) * k = (dz差) * 1.5 * size * k
+    const k = this.cfg.penumbra ?? 0.18;
+    SHADOW_MAP_U.uShMapPenK.value = 1.5 * this.size * k;
+    SHADOW_MAP_U.uShMapPenMin.value = this.cfg.penMin ?? 0.6;
+    SHADOW_MAP_U.uShMapPenMax.value = this.cfg.penMax ?? 6.0;
     this._radius = radius;
   }
 
