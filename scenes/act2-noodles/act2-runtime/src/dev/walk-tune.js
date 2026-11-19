@@ -109,6 +109,12 @@ export const WALK_SCHEMA = {
         { path: 'params.pelvisYaw', label: '骨盆扭转', min: 0, max: 8, step: 0.25, fmt: 2, unit: '°',
           hint: '真人约 4°（每侧）。能顺带加一点步幅' },
         { path: 'params.pelvisRoll', label: '骨盆侧倾', min: 0, max: 6, step: 0.25, fmt: 2, unit: '°' },
+        { path: 'params.pelvisTilt', label: '骨盆静态倾斜（补腿长差）', min: -4, max: 6, step: 0.25, fmt: 2, unit: '°',
+          hint: '正 = 抬高左髋。这副骨架左腿比右腿长 6.5 mm，骨盆上限取短的那条 ⇒ 左膝常年多弯 15°。'
+              + ' 2° ≈ atan(6.5 mm / 190 mm)，实测左右膝 23.2/17.4 → 20.6/20.7' },
+        { path: 'params.bodyLag', label: '上半身延迟', min: 0, max: 0.12, step: 0.005, fmt: 3,
+          hint: '骨盆先动、胸腔→颈→头依次慢半拍（按 0.35 / 0.65 / 1.0 分配）。'
+              + ' 腿不吃这个延迟，触地精度不受影响。0 = 上身一体同步（会显得僵）' },
         { path: 'params.shoulderCounter', label: '肩髋反向', min: 0, max: 1, step: 0.05, fmt: 2 },
         { path: 'params.lean', label: '躯干前倾', min: -4, max: 12, step: 0.25, fmt: 2, unit: '°' },
         { path: 'params.headStab', label: '头部稳定', min: 0, max: 1, step: 0.05, fmt: 2,

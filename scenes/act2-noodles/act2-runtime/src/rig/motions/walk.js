@@ -75,6 +75,16 @@ export const WALK_DEFAULTS = {
   pelvisSway: 0.018,   // 骨盆左右摆
   pelvisYaw: 4.5,      // 骨盆扭转（度）
   pelvisRoll: 1.5,     // 骨盆侧倾（度）
+  // 静态侧倾（度，正 = 抬高左髋）。**不是审美参数，是补腿长差**：
+  // 这副骨架左腿骨总长 0.7708 m、右腿 0.7643 m，差 6.5 mm。骨盆上限取短的那条
+  // （见 enter 里 legLen 取 min），于是长的那条永远多 6.5 mm 余量 ——
+  // 两骨 IK 在接近伸直处 1 mm ≈ 2°，左膝因此常年比右膝多弯 ~15°
+  // （绑定时左膝 15.6°、右膝 3.2°，正是这个差）。真人遇到腿长差也是抬一侧髋代偿。
+  // 经验值 ≈ atan(6.5 mm / 0.19 m 髋宽) ≈ 2°；按左右膝角实测扫一遍再定。
+  pelvisTilt: 2,
+  // 上半身分段延迟（一个周期的比例）：骨盆是主动件，胸腔/颈/头依次慢半拍。
+  // 这是"人味"里最便宜的一条 —— 手 K 的走路之所以活，一半靠这个 overlap。
+  bodyLag: 0.045,
   shoulderCounter: 0.55, // 脊柱反向扭转系数（肩与髋反向）
   armSwing: 14,        // 手臂前后摆幅（度，绕模型 X 轴 = 真正的"前后"）
   armOut: 0,           // 手臂自然外张（度）
@@ -279,7 +289,7 @@ export class WalkMotion {
     if (hips >= 0) sk.p[hips].set(p.pelvisSway * Math.sin(2 * Math.PI * ph), 0, this._hipRest);
     const w = 2 * Math.PI * ph;
     sk.rotateWorld('Hips', Z, p.pelvisYaw * Math.sin(w));
-    sk.rotateWorld('Hips', Y, p.pelvisRoll * Math.cos(w));
+    sk.rotateWorld('Hips', Y, p.pelvisRoll * Math.cos(w) - (p.pelvisTilt || 0));
     sk.update();
     let hz = this._hipRest;
     for (const side of ['L', 'R']) {
@@ -305,7 +315,7 @@ export class WalkMotion {
     const p = this.p;
     return [p.stride, p.duty, p.ankleZ, p.heelBack, p.ballFwd, p.heelStrike, p.toeOff,
       p.flatIn, p.flatOut, p.stepH, p.landSoft, p.toeTrail, p.swingDorsi,
-      p.pelvisSway, p.pelvisYaw, p.pelvisRoll, p.settle, p.settleLag,
+      p.pelvisSway, p.pelvisYaw, p.pelvisRoll, p.pelvisTilt, p.settle, p.settleLag,
       p.hipBlend, p.hipSmooth, p.hipDip, p.hipClear, p.reach].join(',');
   }
 
@@ -441,7 +451,7 @@ export class WalkMotion {
     if (hips >= 0) sk.p[hips].set(p.pelvisSway * Math.sin(2 * Math.PI * ph), 0, this._hipRest);
     const w = 2 * Math.PI * ph;
     sk.rotateWorld('Hips', Z, p.pelvisYaw * Math.sin(w));
-    sk.rotateWorld('Hips', Y, p.pelvisRoll * Math.cos(w));
+    sk.rotateWorld('Hips', Y, p.pelvisRoll * Math.cos(w) - (p.pelvisTilt || 0));
     sk.update();
 
     let hzGeo = this._hipRest;
@@ -458,13 +468,19 @@ export class WalkMotion {
     this._hipZ = Math.min(this._hipAt(ph), hzGeo);
     if (hips >= 0) { sk.p[hips].z = this._hipZ; sk.update(); }  // 只改高度，x/y 不动
 
-    // ⑤ 脊柱反向、脖子再抵消一部分 —— 全部用模型空间轴
-    sk.rotateWorld('Spine', Z, -p.pelvisYaw * p.shoulderCounter * Math.sin(w));
+    // ⑤ 脊柱反向、脖子再抵消一部分 —— 全部用模型空间轴。
+    //    bodyLag：骨盆是主动件，胸腔 → 颈 → 头 依次慢半拍（overlap / follow-through）。
+    //    腿不吃这个延迟，所以触地精度一点不受影响；错开的只有上身相位。
+    const lag = Math.max(0, p.bodyLag || 0);
+    const wc = 2 * Math.PI * (ph - lag * 0.35);
+    const wn = 2 * Math.PI * (ph - lag * 0.65);
+    const whp = 2 * Math.PI * (ph - lag);
+    sk.rotateWorld('Spine', Z, -p.pelvisYaw * p.shoulderCounter * Math.sin(wc));
     sk.rotateWorld('Spine', X, p.lean);
-    sk.rotateWorld('Chest', X, p.lean * 0.4 + p.chestBob * Math.cos(2 * w));
-    sk.rotateWorld('Neck', Z, -p.pelvisYaw * p.shoulderCounter * p.headStab * Math.sin(w));
-    sk.rotateWorld('Neck', X, -p.lean * 0.6 - p.chestBob * 0.5 * Math.cos(2 * w));
-    sk.rotateWorld('Head', X, -p.headBob * Math.cos(2 * w));
+    sk.rotateWorld('Chest', X, p.lean * 0.4 + p.chestBob * Math.cos(2 * wc));
+    sk.rotateWorld('Neck', Z, -p.pelvisYaw * p.shoulderCounter * p.headStab * Math.sin(wn));
+    sk.rotateWorld('Neck', X, -p.lean * 0.6 - p.chestBob * 0.5 * Math.cos(2 * wn));
+    sk.rotateWorld('Head', X, -p.headBob * Math.cos(2 * whp));
 
     // ⑥ 手臂：前后摆（绕模型空间 X 轴），不是左右甩
     for (const side of ['L', 'R']) {

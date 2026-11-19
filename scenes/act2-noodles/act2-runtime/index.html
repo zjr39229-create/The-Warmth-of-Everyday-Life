@@ -2,6 +2,9 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
+<!-- 空 data URI：Chrome 默认会去要 /favicon.ico，那条 404 会一直挂在控制台里，
+     验收口径是"404 清零（音频白名单除外）"，所以在这里直接给一个空图标。 -->
+<link rel="icon" href="data:,">
 <title>第二幕 · 运行时骨架</title>
 <style>
   html,body{margin:0;height:100%;background:#050505;overflow:hidden;
