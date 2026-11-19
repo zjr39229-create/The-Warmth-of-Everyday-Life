@@ -113,10 +113,14 @@ export class LoiterMotion {
     inst.travel = 0;
     inst.laps = 0;
     sk.update();
+    // ⚠ 踝目标要的是**模型空间**的绝对位置，不是 `sk.restP[i]`。
+    //   restP 是 rig.json 里的**父级相对**偏移（Foot.L 实测 (0,0,0.374)），
+    //   直接当目标用会把髋到踝的距离压到 0.49 m（腿全长 0.78 m），人立刻蹲下去 ——
+    //   2026-11-19 卫衣小伙第一版就是这么蹲着的。stand.js 同一个坑，已一并修。
     for (const side of ['L', 'R']) {
       const i = sk.bone('Foot.' + side);
-      if (i >= 0) this._ankle[side].copy(sk.restP[i]);
-      else this._ankle[side].set(side === 'L' ? 0.105 : -0.105, 0, 0.10);
+      if (i >= 0) this._ankle[side].copy(sk.pos(i));
+      else this._ankle[side].set(side === 'L' ? 0.105 : -0.105, 0, 0.083);
     }
     this._segIndex = -1;
     this._blend = 1;

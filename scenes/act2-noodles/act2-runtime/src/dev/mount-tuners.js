@@ -116,12 +116,13 @@ export async function mountTuners(ctx) {
       if (e.key === 'p' || e.key === 'P') { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } }
     });
   }
-  // ?tune=npcplace（别名 ?tune=auntie）：**蒙皮 NPC 的摆位台** + 站姿动作参数。
+  // ?tune=npcplace（别名 ?tune=auntie）：**蒙皮 NPC 的摆位台** + 这个 NPC 的动作参数。
   // schema 在 dev/npc-place-tune.js；写入路径在 scene/npc-place.js（和静物摆位不是同一条，见那里注释）。
-  // 改完 [复制 JSON]，把 at / yaw 抄回 props.json 里那一具。
+  // 动作那一组**按选中那具正在跑的动作渲染**（注册表在 dev/motion-tune.js）：
+  // 换人时整块面板重建 —— 这是"面板永远只显示真实存在的旋钮"最省事的实现。
   if (QS.get('tune') === 'npcplace' || QS.get('tune') === 'auntie') {
-    const [{ openTuner }, N] = await Promise.all([
-      import('./tuner.js'), import('./npc-place-tune.js'),
+    const [{ openTuner }, N, M] = await Promise.all([
+      import('./tuner.js'), import('./npc-place-tune.js'), import('./motion-tune.js'),
     ]);
     const ids = npcPlace.list();
     if (!CONFIG.npcPlace.sel || !ids.includes(CONFIG.npcPlace.sel)) {
@@ -129,6 +130,10 @@ export async function mountTuners(ctx) {
     }
     npcPlace.select(CONFIG.npcPlace.sel);
     const cur = () => npcPlace.byId(CONFIG.npcPlace.sel);
+    const motionOf = () => {
+      const r = cur();
+      return (r && r.instance && r.instance.motion) || null;
+    };
     /** 换人：朝向滑条跟着这个 NPC 现在的角度走（不拖就不动） */
     const grabYaw = () => {
       const r = cur();
@@ -141,48 +146,45 @@ export async function mountTuners(ctx) {
       z: CONFIG.npcPlace.z || 0,
       yaw: CONFIG.npcPlace.yaw,
     });
-    /** 动作参数推进正在跑的那个 motion（不重建实例，只改参数表 + 轮播表） */
-    const applyStand = () => {
-      const r = cur();
-      const m = r && r.instance && r.instance.motion;
-      if (!m || !m.setSequence) return;
-      const s = CONFIG.stand || {};
-      m.p.lookTurn = s.lookTurn;
-      m.p.wipeZ = s.wipeZ;
-      m.p.wipeHalf = s.wipeHalf;
-      m.p.wipeHz = s.wipeHz;
-      m.p.idleOnCounter = s.idleOnCounter === false ? 0 : 1;
-      m.setSequence([['wipe', s.seqWipe], ['idle', s.seqIdle], ['look', s.seqLook]]);
-    };
     grabYaw();
     applyPlace();
-    applyStand();
-    // 开台就把镜头对准她：默认机位是低头看碗的，阿姨在柜台那头、正好在画外，
+    // 开台就把镜头对准它：默认机位是低头看碗的，NPC 往往正好在画外，
     // 不给一个起点的话第一眼就是"面板有、人找不到"。
     if (!QS.has('yaw') && !QS.has('pitch')) npcPlace.aim(CONFIG.npcPlace.sel);
+
     let npcTuner = null;
-    npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list()), {
-      title: 'NPC 摆位 / 站姿',
-      status: N.makeNpcPlaceStatus(npcPlace, () => {
-        const r = cur();
-        const m = r && r.instance && r.instance.motion;
-        return m && m.debugState ? m.debugState() : null;
-      }),
-      onChange: (path) => {
-        if (path === 'npcPlace.sel') {
-          npcPlace.select(CONFIG.npcPlace.sel);
-          grabYaw();
-          if (npcTuner) npcTuner.sync();
-        }
-        if (!path || path === '*' || path.startsWith('npcPlace')) applyPlace();
-        if (!path || path === '*' || path.startsWith('stand')) applyStand();
-      },
-      footerButtons: [
-        { label: '对准它', fn: () => npcPlace.aim(CONFIG.npcPlace.sel) },
-        { label: '归零 u/v', fn: () => { CONFIG.npcPlace.u = 0; CONFIG.npcPlace.v = 0; applyPlace(); } },
-      ],
-    });
-    window.__npcPlaceTuner = npcTuner;
+    const build = () => {
+      if (npcTuner) npcTuner.destroy();
+      npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list(), motionOf()), {
+        title: 'NPC 摆位 / 动作',
+        status: N.makeNpcPlaceStatus(npcPlace, () => {
+          const m = motionOf();
+          return m && m.debugState ? m.debugState() : null;
+        }),
+        // 动作参数直接写进 motion.p（item.root 指过去），只有"轮播时长"那一组走 setSequence，
+        // 由 motion-tune.js 里的适配器自己完成 —— 所以这里不需要再推一次。
+        onChange: (path) => {
+          if (path === 'npcPlace.sel') {
+            npcPlace.select(CONFIG.npcPlace.sel);
+            grabYaw();
+            build();                       // 动作组整套换掉
+            return;
+          }
+          if (!path || path === '*' || path.startsWith('npcPlace')) applyPlace();
+        },
+        // 导出时把当前动作的参数一起带上：{ npcPlace:{...}, motion:{ name, ...旋钮 } }
+        decorate: (out) => {
+          const snap = M.motionSnapshot(motionOf());
+          if (snap) out.motion = snap;
+        },
+        footerButtons: [
+          { label: '对准它', fn: () => npcPlace.aim(CONFIG.npcPlace.sel) },
+          { label: '归零 u/v', fn: () => { CONFIG.npcPlace.u = 0; CONFIG.npcPlace.v = 0; applyPlace(); } },
+        ],
+      });
+      window.__npcPlaceTuner = npcTuner;
+    };
+    build();
     window.__npcPlace = npcPlace;      // 控制台直调：__npcPlace.apply({id,u,v,yaw}) / aim(id)
   }
   // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。

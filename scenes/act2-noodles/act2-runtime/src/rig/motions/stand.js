@@ -131,9 +131,11 @@ export class StandMotion {
     inst.travel = 0;
     inst.laps = 0;
     sk.update();
+    // ⚠ 同 loiter.js：要**模型空间**的踝位置，不能拿 restP（父级相对偏移）当目标，
+    //   否则髋到踝只剩 0.49 m，人会一直半蹲着（阿姨站在柜台后，腿被挡住才一直没被发现）。
     for (const side of ['L', 'R']) {
       const i = sk.bone('Foot.' + side);
-      if (i >= 0) this._ankle[side].copy(sk.restP[i]);
+      if (i >= 0) this._ankle[side].copy(sk.pos(i));
       else this._ankle[side].set(side === 'L' ? 0.105 : -0.105, 0, 0.10);
     }
     this._segIndex = -1;

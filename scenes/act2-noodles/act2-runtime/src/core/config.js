@@ -117,19 +117,9 @@ export const CONFIG = {
   //   sel 选中的 id；u/v 是**相对基准**的增量（米，沿场景两条轴）；yaw 是绝对朝向角。
   //   调完把 [复制 JSON] 里的 at / yaw 抄回 props.json 那一具。
   npcPlace: { sel: null, u: 0, v: 0, z: 0, yaw: 0 },
-  // 站姿 NPC（阿姨）的动作参数：`?tune=npcplace` 的"动作"组直接读写这里，
-  // onChange 会推给正在跑的那个 StandMotion（见 dev/mount-tuners.js）。
-  // 三段是"擦柜台 → 发呆 → 转头看客人"的循环时长（秒），0 表示跳过该段。
-  stand: {
-    lookTurn: 46,      // 转头看客人：向右多少度（内部取负，见 stand.js 头注释 ②）
-    wipeZ: 1.05,       // 抹布手**离地多高**（米）—— 对齐柜台面，抹的时候小臂才是平的
-    wipeHalf: 0.14,    // 抹布左右行程（米，半程）
-    wipeHz: 0.16,      // 每秒几个来回
-    idleOnCounter: 1,  // 发呆/看客人时手搭柜台（关掉则垂在身侧，抹布会吊到膝盖）
-    seqWipe: 9,
-    seqIdle: 5,
-    seqLook: 5,
-  },
+  // ⚠ 这里原来有一段 `stand: {...}`（阿姨的 7 个动作参数），2026-11-19 删掉了：
+  //   动作参数现在由面板**直接写进正在跑的那个 motion.p**（注册表在 dev/motion-tune.js），
+  //   不再经过 CONFIG 里的一份镜像 —— 少一层"改完还要记得推一次"的同步。
   // 粉色凳子 + **任意物件的摆位编辑**（?tune=pink）。
   // 这块不再只服务粉色凳：sel 记录"现在选中的是哪件"，面板可以直接切到场景里任意一件静物。
   //   sel  选中的物件 id（props.json 里的 id）

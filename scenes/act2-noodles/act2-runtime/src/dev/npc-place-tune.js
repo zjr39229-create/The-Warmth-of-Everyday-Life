@@ -7,8 +7,9 @@
 //
 // u / v 是**场景自己的两条轴**（不是世界 x/z，场景和世界差约 45°），和 ?tune=place 同源。
 import { CONFIG } from '../core/config.js';
+import { makeMotionGroups, segLabel } from './motion-tune.js';
 
-export function makeNpcPlaceSchema(idsFn) {
+export function makeNpcPlaceSchema(idsFn, motion = null) {
   return {
     groups: [
       {
@@ -41,27 +42,9 @@ export function makeNpcPlaceSchema(idsFn) {
             hint: '0° = 模型空间的"正面"对上世界 +Z 方向；转身时影子和接触暗斑会一起转' },
         ],
       },
-      {
-        name: '动作（三选一轮播）',
-        items: [
-          { type: 'note',
-            text: '擦柜台 → 站着发呆 → 转头看客人，循环。下面三行是每段秒数（0 会跳过该段）。\n' +
-                  '转头方向固定朝**她的右手边**（客人那一侧），这里是角度大小。' },
-          { path: 'stand.seqWipe', label: '擦柜台 时长', min: 1, max: 30, step: 0.5, fmt: 1, unit: 's' },
-          { path: 'stand.seqIdle', label: '发呆 时长', min: 0, max: 30, step: 0.5, fmt: 1, unit: 's' },
-          { path: 'stand.seqLook', label: '看客人 时长', min: 0, max: 30, step: 0.5, fmt: 1, unit: 's' },
-          { path: 'stand.lookTurn', label: '转头角度', min: 0, max: 85, step: 1, fmt: 0, unit: '°',
-            hint: '向右转多少度。太大脖子会扭断，40–55 最自然' },
-          { path: 'stand.wipeZ', label: '抹布高度', min: 0.7, max: 1.3, step: 0.005, fmt: 3, unit: 'm',
-            hint: '手**离地**多高（不是相对胸口）。对齐柜台面，小臂才是平的；太低会像在擦大腿' },
-          { path: 'stand.wipeHalf', label: '抹布行程', min: 0, max: 0.35, step: 0.005, fmt: 3, unit: 'm',
-            hint: '手在柜台面上左右抹的半程' },
-          { path: 'stand.wipeHz', label: '抹动速度', min: 0.05, max: 0.6, step: 0.01, fmt: 2, unit: 'Hz' },
-          { path: 'stand.idleOnCounter', label: '发呆时手搭柜台', type: 'check',
-            hint: '关掉 = 两只手垂在身侧。开着的话抹布搭在台面上；关掉它会吊在膝盖高度，' +
-                  '10 mm 采样下容易读成"凭空一撮点"' },
-        ],
-      },
+      // 动作那一组**由选中 NPC 正在跑的动作决定**（见 dev/motion-tune.js 的注册表）。
+      // 换人时面板会整块重建，所以这里永远只显示当前这具真正有的旋钮。
+      ...makeMotionGroups(motion),
     ],
   };
 }
@@ -72,7 +55,6 @@ export function makeNpcPlaceStatus(placement, probe) {
     const id = CONFIG.npcPlace && CONFIG.npcPlace.sel;
     const i = placement && id ? placement.info(id) : null;
     const d = probe ? probe(id) : null;
-    const segName = { wipe: '擦柜台', idle: '发呆', look: '看客人' };
     const lines = [];
     if (i) {
       lines.push(`<b>${i.id}</b>　at (${i.at.join(', ')})　yaw ${i.yaw}°`);
@@ -81,7 +63,8 @@ export function makeNpcPlaceStatus(placement, probe) {
       lines.push('（没有选中 NPC）');
     }
     if (d) {
-      lines.push(`正在演 <b>${segName[d.variant] || d.variant}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
+      // 段名跟着动作变（阿姨 wipe/idle/look、卫衣 pocket/phone），不再写死一张表
+      lines.push(`正在演 <b>${segLabel(d.variant)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
     }
     return lines.join('\n');
   };
