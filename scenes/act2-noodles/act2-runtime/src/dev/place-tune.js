@@ -43,6 +43,9 @@ export function makePlaceSchema(idsFn) {
             hint: '正 = 往原来拼桌那一侧（远离桌面中心）；键盘 ← / → 每次 5 mm' },
           { path: 'pink.v', label: '沿桌深 v', min: -8.0, max: 8.0, step: 0.005, fmt: 3, unit: 'm',
             hint: '正 = 往柜台/凳子那一排走（远），负 = 往玩家怀里收（近）；键盘 ← / → 每次 5 mm' },
+          { path: 'pink.z', label: '高度 z', min: -0.30, max: 0.40, step: 0.001, fmt: 3, unit: 'm',
+            hint: '沿**世界 UP**（真正的竖直方向，不是世界 y —— 地面有 7° 倾角）。' +
+                  '桌面上那五件（碗/料碟/纸巾/手机/充电宝）就靠它抬到不陷进桌面' },
         ],
       },
       {
@@ -65,8 +68,8 @@ export function makePlaceStatus(info) {
     const [x, y, z] = i.at;
     const lines = [
       `<b>${i.id}</b>  at (${x.toFixed(3)}, ${y.toFixed(3)}, ${z.toFixed(3)})`,
-      `桌宽 ${i.u >= 0 ? '+' : ''}${i.u.toFixed(3)}　桌深 ${i.v >= 0 ? '+' : ''}${i.v.toFixed(3)} m　离地 ${i.h.toFixed(3)} m`,
-      `到眼睛 ${i.dist.toFixed(2)} m　朝向 ${(i.yaw || 0).toFixed(0)}°　${i.on ? '在场景里' : '⚠ 已收起'}`,
+      `桌宽 ${i.u >= 0 ? '+' : ''}${i.u.toFixed(3)}　桌深 ${i.v >= 0 ? '+' : ''}${i.v.toFixed(3)}　高度 ${i.z >= 0 ? '+' : ''}${(i.z || 0).toFixed(3)} m`,
+      `离地 ${i.h.toFixed(3)} m　到眼睛 ${i.dist.toFixed(2)} m　朝向 ${(i.yaw || 0).toFixed(0)}°　${i.on ? '在场景里' : '⚠ 已收起'}`,
       `${i.lit ? '运行时受光' : '⚠ 走烘焙色'}　${i.shadow ? '吃投影' : '⚠ 不吃投影'}　共 ${i.count} 件可摆`,
     ];
     return lines.join('\n');

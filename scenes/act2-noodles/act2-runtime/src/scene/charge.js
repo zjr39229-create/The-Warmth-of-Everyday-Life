@@ -62,7 +62,17 @@ export class ChargeTimeline {
     if (this.state !== 'idle' || !this.power) return false;
     this.state = 'attach';
     this.t0 = now;
-    if (this.phone && !window.__pbrPhone) this.phone.pts.visible = true;   // PBR 手机启用时不再显示点云
+    // ⚠ 必须**同时写 pr.visible**，只写 pts.visible 是没用的：
+    //   props.json 的旧写法 `bin` 会被 clipSpecs 归一成 clips.default（1 帧），
+    //   于是这部手机走的是 layout 的多帧分支（applyClarity / updateFrames），
+    //   那里每帧按 `pr.visible !== false` 重算可见性 —— 直接改 pts.visible 当帧就被盖回去。
+    //   表现就是"点了充电宝，手机根本不出现"（2026-11-19 定位）。
+    //   顺便：不再看 __pbrPhone —— PBR 网格在主管线里画不出来（见 main.js 的注释），
+    //   点云手机才是桌面上真正能看到的那一份。
+    if (this.phone) {
+      this.phone.pr.visible = true;
+      this.phone.pts.visible = true;
+    }
     return true;
   }
 

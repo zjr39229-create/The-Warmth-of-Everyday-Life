@@ -288,6 +288,10 @@ const STEAM_POS = V3(CONFIG.refs.steam);
 // ---- 桌上一组东西的整体平移（桌子本身不动，见 boot）
 // 四件小物件 + 人眼位一起走同一个位移向量，所以它们彼此的相对关系、以及跟人的相对关系都不变。
 const SHIFT_IDS = ['B01', 'SAUCER', 'TISSUE', 'PHN', 'PWR'];
+// 可以单独再推一层的物件（?tune=shift 的"单个物件"组）。顺序无关紧要，但必须在 SHIFT_IDS 里，
+// 否则整组平移不会先把它写到基准位置，叠加就会错。
+const ITEM_SHIFT_IDS = ['PWR', 'PHN'];
+const _itemCur = new THREE.Vector3();
 const _shiftDirW = new THREE.Vector3();      // 桌宽方向
 const _shiftFwdW = new THREE.Vector3();      // 桌深方向
 const _shiftBase = new Map();                // id → 物件的基准 uOrigin
@@ -318,6 +322,22 @@ function applyShift(along, across, what = 'both') {
     }
     BOWL_POS.copy(_shiftBowlBase).add(d);
     if (noodles && noodles.setBowl) noodles.setBowl(BOWL_POS);   // 面/汤/料跟着碗走
+    // 单车物件微调（充电宝 / 手机）：在整组位移之上再叠一层。
+    // 必须放在"整组已写回基准 + d"之后，这样每次都是从基准重算 → 幂等，滑条不会越拖越偏。
+    for (const id of ITEM_SHIFT_IDS) {
+      const o = CONFIG.itemShift && CONFIG.itemShift[id];
+      if (!o) continue;
+      const r = layout.getRec ? layout.getRec(id) : null;
+      if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) continue;
+      const e = _itemCur.set(0, 0, 0)
+        .addScaledVector(_shiftDirW, o.along || 0)
+        .addScaledVector(_shiftFwdW, o.across || 0)
+        .addScaledVector(UP, o.up || 0);          // up 是竖直方向，不是世界 y
+      r.mat.uniforms.uOrigin.value.add(e);
+      if (r.pr && Array.isArray(r.pr.at)) {
+        r.pr.at[0] += e.x; r.pr.at[1] += e.y; r.pr.at[2] += e.z;
+      }
+    }
   }
   if (what === 'both' || what === 'view') setEyeShift(d);
   refreshAnchors();
@@ -743,11 +763,13 @@ async function boot() {
   reflection = new GroundReflection(CONFIG.refl);
   if (QS.get('refl') === '2') reflection.setDebug(true);
   // ① PBR 手机（默认启用；?pbrOff=1 用于对照/排障，届时手机位置为空）
+  // 手机显隐的唯一权威是 props.json 的 pr.visible（charge 时间线会把它打开），
+  // 这里不再顺手改 pts.visible —— 那样会在 PBR 载入/失败的瞬间把手机吃掉。
   window.__phnRec = layout.getRec('PHN');
   window.__timings = window.__timings || {};
   window.__timings.ready = performance.now();
-  // PBR 默认启用时才隐藏点云；pbrOff 时点云手机保留作为回退
-  if (!QS.has('pbrOff') && window.__phnRec) window.__phnRec.pts.visible = false;
+  // 注意：这里**不要**因为"PBR 启用"而隐藏点云手机。
+  // PBR 网格在主管线里画不出来（见下面 loop 里那段注释），隐藏点云 = 桌面上彻底没有手机。
   if (!QS.has('pbrOff')) {
     // 懒加载：场景就绪后再载 3MB GLB，避免拖慢入场；freeze 取证时同步加载
     const loadPbr = async () => {
@@ -799,10 +821,8 @@ async function boot() {
         root.position.copy(phn ? V3(phn.pr.at) : new THREE.Vector3(3.24, 0.729, -0.472));
         root.userData.phoneRoot = true;
         stage.scene.add(root);
-        if (phn) {
-          phn.pts.visible = false;
-          window.__phnRec = phn;
-        }
+        // 只记下引用，**不动点云手机的显隐**（那由 props.visible + charge 时间线说了算）
+        if (phn) window.__phnRec = phn;
         window.__pbrPhone = root;
         window.__timings.pbrLoaded = performance.now();
         console.log('[pbrPhone] loaded', root.children.length, 'in', Math.round(performance.now() - t0), 'ms');
@@ -1276,7 +1296,8 @@ async function boot() {
   // 相机页出图/联调：?camera=1 直接进取景；?cameraShot=1 进相机后自动按快门
   if (QS.has('camera')) {
     if (interact) interact.setEnabled('phone', true);
-    if (phnRec && !window.__pbrPhone) phnRec.pts.visible = true;   // 仅 PBR 不可用时才回退点云
+    // 相机页需要看得见手机：pr.visible 也要一起打开（多帧分支按它重算，只改 pts 会被盖回去）
+    if (phnRec) { phnRec.pr.visible = true; phnRec.pts.visible = true; }
     if (camera) camera.enter(performance.now());
     if (QS.has('cameraShot')) {
       setTimeout(() => { if (camera) camera.shutter(performance.now()); }, 1600);
@@ -1647,6 +1668,9 @@ function loop(now) {
   if (saucerFx) saucerFx.update(performance.now(), view);
   if (vehicle) vehicle.update(performance.now());
   // PBR 手机：位姿跟随点云手机动画（拿起/翻转/相机页仍走原 CameraMode）
+  // ⚠ 这里**不要再把点云手机压回 false**：PBR 网格在主管线里画不出来（stage.camera 只为了
+  //   three 能渲染而存在，从未跟 view 同步；而且点云写的是线性深度、网格写的是透视深度，
+  //   两者共用一张深度缓冲，网格会被桌子整片遮住）。所以桌面/充电时看得见的是点云手机。
   if (window.__pbrPhone && window.__phnRec) {
     const u = window.__phnRec.mat.uniforms;
     const m3 = u.uBasis.value;
@@ -1659,8 +1683,6 @@ function loop(now) {
     window.__pbrPhone.position.copy(u.uOrigin.value);
     window.__pbrPhone.quaternion.setFromRotationMatrix(m4);
     window.__pbrPhone.visible = true;
-    // 任何流程（拿起/相机页/充电）都不得再把点云手机显示出来
-    window.__phnRec.pts.visible = false;
   }
   if (dialogueLabel) dialogueLabel.update(performance.now(), view);
 

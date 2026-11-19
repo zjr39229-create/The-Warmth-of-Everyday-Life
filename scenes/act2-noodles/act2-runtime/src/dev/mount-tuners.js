@@ -46,11 +46,12 @@ export async function mountTuners(ctx) {
     window.__shiftTuner = openTuner(CONFIG, S.SHIFT_SCHEMA, {
       title: 'SHIFT 桌子这一组',
       onChange: (path) => {
-        // 两组滑条各自只动自己那一半：拖"视角"不会带着碗跑，反之亦然。
+        // 三组滑条各自只动自己那一半：拖"视角"不会带着碗跑，反之亦然。
         if (!path || path === '*' || path.startsWith('eyeShift')) {
           applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
         }
-        if (!path || path === '*' || path.startsWith('propShift')) {
+        // itemShift 也走 'props' 这一路：它是在"整组到位"之后叠加的，必须让整组先写一遍。
+        if (!path || path === '*' || path.startsWith('propShift') || path.startsWith('itemShift')) {
           applyShift(CONFIG.propShift.along || 0, CONFIG.propShift.across || 0, 'props');
         }
       },

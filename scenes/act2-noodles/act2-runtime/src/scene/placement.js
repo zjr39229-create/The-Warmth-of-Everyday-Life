@@ -56,7 +56,10 @@ export function makePlacementTools({ layout, view, canvas, getLook, axes }) {
       const s = cfg();
       return out.copy(base)
         .addScaledVector(U, s.u || 0)
-        .addScaledVector(V, s.v || 0);
+        .addScaledVector(V, s.v || 0)
+        // z = **竖直方向**（世界 UP）。不能加世界 y：场景地面本身有 7° 倾角，
+        // 加 y 会斜着漂走，而且离地高度的读数会跟着变，看不出自己到底抬没抬。
+        .addScaledVector(UP, s.z || 0);
     }
 
     /** 换一件物件当目标：基准 = 它**当前**的 uOrigin。
@@ -110,7 +113,7 @@ export function makePlacementTools({ layout, view, canvas, getLook, axes }) {
         ok: !!rec,
         id: s.id,
         at: p.toArray(),
-        u: s.u || 0, v: s.v || 0,           // 相对基准的偏移（就是滑条上的值）
+        u: s.u || 0, v: s.v || 0, z: s.z || 0,   // 相对基准的偏移（就是滑条上的值）
         h: p.dot(UP) - (RIG.ground ? RIG.ground.d : -1.1194034432406412),
         dist: p.distanceTo(eye),
         on: s.on !== false,
@@ -165,7 +168,7 @@ export function makePlacementTools({ layout, view, canvas, getLook, axes }) {
       sel = ok ? id : null;
       const s = cfg();
       s.sel = sel;
-      s.u = 0; s.v = 0;
+      s.u = 0; s.v = 0; s.z = 0;
       s.yaw = (ok && r.pr && Number.isFinite(r.pr.yaw)) ? r.pr.yaw : 0;
       if (!keepOn) s.on = true;                      // 换目标时别把它藏起来（boot 时不覆盖 CONFIG）
       return ok;

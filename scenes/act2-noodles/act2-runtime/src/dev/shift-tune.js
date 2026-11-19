@@ -27,5 +27,20 @@ export const SHIFT_SCHEMA = {
         { path: 'propShift.across', label: '前后（桌深）', min: -0.8, max: 0.8, step: 0.005, fmt: 3, unit: 'm' },
       ],
     },
+    {
+      name: '单个物件（充电宝 / 手机）',
+      items: [
+        { type: 'note',
+          text: '在"整组平移"之上再单独挪一件，别的物件不动。\n换了新充电宝（厚 20 mm）以后，手机要跟着抬 —— 拖下面那个「高度」。' },
+        { path: 'itemShift.PWR.along', label: '充电宝·左右', min: -0.15, max: 0.15, step: 0.001, fmt: 3, unit: 'm' },
+        { path: 'itemShift.PWR.across', label: '充电宝·前后', min: -0.15, max: 0.15, step: 0.001, fmt: 3, unit: 'm' },
+        { path: 'itemShift.PWR.up', label: '充电宝·高度', min: -0.05, max: 0.08, step: 0.001, fmt: 3, unit: 'm',
+          hint: '沿世界 UP（真正的竖直方向，不是世界 y）' },
+        { path: 'itemShift.PHN.along', label: '手机·左右', min: -0.15, max: 0.15, step: 0.001, fmt: 3, unit: 'm' },
+        { path: 'itemShift.PHN.across', label: '手机·前后', min: -0.15, max: 0.15, step: 0.001, fmt: 3, unit: 'm' },
+        { path: 'itemShift.PHN.up', label: '手机·高度', min: -0.05, max: 0.08, step: 0.001, fmt: 3, unit: 'm',
+          hint: '手机是"扣在充电宝上"的：换更厚的充电宝就把它抬起来，别让它陷进去' },
+      ],
+    },
   ],
 };

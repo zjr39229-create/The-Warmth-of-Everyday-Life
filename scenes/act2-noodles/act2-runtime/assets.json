@@ -164,8 +164,6 @@
   "data/prop_vehicle.bin": 171008,
   "data/rig/child_01_lit.bin": 221700,
   "data/rig/child_01_lit.skin.bin": 88680,
-  "data/rig/npc_auntie_lit.bin": 706040,
-  "data/rig/npc_auntie_lit.skin.bin": 282416,
   "data/rig/npc_boss.bin": 49600,
   "data/rig/npc_boss.skin.bin": 24800,
   "data/rig/npc_boss_lit.bin": 62000,
@@ -178,10 +176,10 @@
   "data/rig/npc_sit_01.skin.bin": 74272,
   "data/rig/npc_sit_01_lit.bin": 185680,
   "data/rig/npc_sit_01_lit.skin.bin": 74272,
-  "data/rig/npc_walk_01.bin": 933504,
-  "data/rig/npc_walk_01.skin.bin": 466752,
-  "data/rig/npc_walk_01_lit.bin": 1166880,
-  "data/rig/npc_walk_01_lit.skin.bin": 466752,
+  "data/rig/npc_walk_01.bin": 533760,
+  "data/rig/npc_walk_01.skin.bin": 266880,
+  "data/rig/npc_walk_01_lit.bin": 667200,
+  "data/rig/npc_walk_01_lit.skin.bin": 266880,
   "data/scene.bin": 21524688
  }
 }
