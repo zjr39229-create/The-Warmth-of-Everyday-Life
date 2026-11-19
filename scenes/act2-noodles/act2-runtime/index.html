@@ -46,12 +46,20 @@
 <div id="err" style="position:fixed;left:12px;bottom:12px;max-width:90vw;color:#f66;
      font:12px/1.5 monospace;white-space:pre-wrap;z-index:20;pointer-events:none"></div>
 <script>
+  // 出错时把**调用栈**也露出来：只报一行 message:file:line 的时候，
+  // 像 "firstElem.toArray is not a function" 这种发生在 three 内部、根因在别处的错误，
+  // 没有栈根本查不下去（2026-11-19 就吃过这个亏）。
+  const showErr = (head, e) => {
+    let st = '';
+    if (e && e.stack) st = '\n' + String(e.stack).split('\n').slice(0, 8).join('\n');
+    document.getElementById('err').textContent = head + st;
+  };
   window.addEventListener('error', e => {
-    document.getElementById('err').textContent =
-      (e.message || 'error') + '\n' + (e.filename || '') + ':' + (e.lineno || '');
+    showErr((e.message || 'error') + '\n' + (e.filename || '') + ':' + (e.lineno || ''), e.error);
   });
   window.addEventListener('unhandledrejection', e => {
-    document.getElementById('err').textContent = 'promise: ' + (e.reason && e.reason.message || e.reason);
+    const r = e.reason;
+    showErr('promise: ' + ((r && r.message) || r), r);
   });
 </script>
 

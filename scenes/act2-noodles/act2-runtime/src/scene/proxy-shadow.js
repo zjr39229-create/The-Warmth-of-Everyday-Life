@@ -193,6 +193,15 @@ export class ProxyShadow {
       if (y < y0) y0 = y; if (y > y1) y1 = y;
       if (z < z0) z0 = z; if (z > z1) z1 = z;
     }
+    // ★ 空几何（资产没加载出来 / bin 是 0 字节）会留下 min=+∞、max=−∞，
+    //   往下算 (x0+x1)*0.5 就是 NaN。NaN 一旦写进 uShObbC 的**第 0 个元素**，
+    //   three 上传 vec4[] 时会抛 `firstElem.toArray is not a function`，
+    //   而那个异常发生在渲染里 ⇒ 整页黑屏、每帧都抛（2026-11-19 用户遇到的真凶）。
+    //   这里直接退化成一个边长 0.2 m 的小盒子，别让非有限值流出去。
+    if (!(n > 0) || !Number.isFinite(x0 + y0 + z0 + x1 + y1 + z1)) {
+      this._warnOnce('bbox', '有物件的点云是空的（资产没加载出来？），影子按 0.2 m 小盒兜底');
+      x0 = y0 = z0 = -0.1; x1 = y1 = z1 = 0.1;
+    }
     b = { x0, y0, z0, x1, y1, z1 };
     this._box.set(pts.geometry, b);
     return b;
@@ -251,11 +260,37 @@ export class ProxyShadow {
     return Math.min(SCALE_MAX, Math.max(SCALE_MIN, raw));
   }
 
-  /** 把一条"接触暗斑"写进 uniform：中心（水平）、半径、落脚平面高度 */
+  /** 把一条"接触暗斑"写进 uniform：中心（水平）、半径、落脚平面高度。
+   *  非有限值不许进 uniform —— 见 _sanitize() 的注释（会让 three 抛异常、整页黑屏）。 */
   _pushPool(nPool, cx, cy, cz, r, baseH) {
     const C = SHADOW_U.uShPoolC.value;
+    if (!Number.isFinite(cx + cy + cz + r + baseH)) {
+      this._warnOnce('pool', '接触暗斑出现非有限值，已按 0 处理');
+      cx = cy = cz = r = baseH = 0;
+    }
     SHADOW_U.uShPoolB.value[nPool] = baseH;
     C[nPool * 4] = cx; C[nPool * 4 + 1] = cy; C[nPool * 4 + 2] = cz; C[nPool * 4 + 3] = r;
+  }
+
+  /** 兜底：three 上传 `vec4 uShA[72]` 这种数组 uniform 时，只看 `value[0]` 是不是数字；
+   *  一旦是 NaN/Infinity 就退化成"当作对象数组"去调 `firstElem.toArray` ⇒
+   *  `TypeError: firstElem.toArray is not a function`，而且是在渲染里抛的，
+   *  于是**每一帧都抛、整页黑屏**（2026-11-19 用户遇到的就是这个）。
+   *  所以这里在交给 three 之前把非有限值清掉：代价是这一帧少一块影子，比崩掉强得多。 */
+  _sanitize() {
+    const checks = [
+      ['uShA', SHADOW_U.uShA.value], ['uShB', SHADOW_U.uShB.value],
+      ['uShNpcC', SHADOW_U.uShNpcC.value], ['uShPoolC', SHADOW_U.uShPoolC.value],
+      ['uShObbC', SHADOW_U.uShObbC.value], ['uShObbH', SHADOW_U.uShObbH.value],
+      ['uShObbX', SHADOW_U.uShObbX.value], ['uShObbY', SHADOW_U.uShObbY.value],
+      ['uShObbZ', SHADOW_U.uShObbZ.value],
+    ];
+    for (const [name, arr] of checks) {
+      if (!Number.isFinite(arr[0])) {
+        arr.fill(0);
+        this._warnOnce('sanitize:' + name, `阴影数组 ${name}[0] 不是有限数，已清零（这一帧少一块影子）`);
+      }
+    }
   }
 
   /**
@@ -266,6 +301,7 @@ export class ProxyShadow {
     if (!this.enabled) {
       SHADOW_U.uShN.value = 0; SHADOW_U.uShNpcN.value = 0; SHADOW_U.uShPoolN.value = 0;
       SHADOW_U.uShObbN.value = 0;
+      this._sanitize();          // 关掉的时候也不能把上一次的 NaN 留在 uniform 里
       this._ks = [];
       return 0;
     }
@@ -345,6 +381,15 @@ export class ProxyShadow {
         _wb.copy(_b).applyMatrix3(basis).add(origin);
         const r = c.r * k;                 // 体型缩放只作用在半径上；k=1 时 r ≡ c.r（乘 1 精确）
         const o = (base + cnt) * 4;
+        // 骨头位置理论上一定有限，但蒙皮矩阵一旦出一个 NaN 就会顺着流进 uniform。
+        // 宁可这根胶囊没影子，也不要让 NaN 传到 three 的 uniform 上传里（那一抛就是黑屏）。
+        if (!Number.isFinite(_wa.x + _wa.y + _wa.z + _wb.x + _wb.y + _wb.z + r)) {
+          this._warnOnce('cap', '某个骨头胶囊出现非有限值，已跳过');
+          A[o] = A[o + 1] = A[o + 2] = A[o + 3] = 0;
+          B[o] = B[o + 1] = B[o + 2] = B[o + 3] = 0;
+          cnt++;
+          continue;
+        }
         A[o] = _wa.x; A[o + 1] = _wa.y; A[o + 2] = _wa.z; A[o + 3] = r * fade;
         B[o] = _wb.x; B[o + 1] = _wb.y; B[o + 2] = _wb.z; B[o + 3] = 0;
         if (_wa.x < minX) minX = _wa.x; if (_wa.x > maxX) maxX = _wa.x;
@@ -417,6 +462,11 @@ export class ProxyShadow {
         if (bottomH < -0.5 || bottomH > 2.0) continue;
 
         const o = nObb * 3;
+        // 同一个理由：非有限值不许进 uniform（uShObbC[0] 是 NaN 就会整页黑屏）。
+        if (!Number.isFinite(_wa.x + _wa.y + _wa.z + hx + hy + hz + bottomH)) {
+          this._warnOnce('obb-nan', '某个静物的投影体出现非有限值，已跳过（物件本身不受影响）');
+          continue;
+        }
         Xo[o] = e3[0]; Xo[o + 1] = e3[1]; Xo[o + 2] = e3[2];
         Yo[o] = e3[3]; Yo[o + 1] = e3[4]; Yo[o + 2] = e3[5];
         Zo[o] = e3[6]; Zo[o + 1] = e3[7]; Zo[o + 2] = e3[8];
@@ -435,6 +485,7 @@ export class ProxyShadow {
     SHADOW_U.uShPoolN.value = nPool;
     SHADOW_U.uShPoolH.value = poolH;
     SHADOW_U.uShObbN.value = nObb;
+    this._sanitize();
     this._ks = ks;
     return nCaps;
   }

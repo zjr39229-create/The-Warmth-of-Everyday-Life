@@ -136,7 +136,7 @@ export function makeWalkStatus(rec) {
     const len = (inst.path && inst.path.length) || 0;
     const lip = m && Number.isFinite(m._hipZ) ? m._hipZ.toFixed(3) : '—';
     return [
-      `状态 <b>${inst.state}</b>　走位 ${inst.travel.toFixed(2)} / ${len} m　相位 ${inst.phase.toFixed(2)}`,
+      `状态 <b>${inst.paused ? '⏸ 暂停' : inst.state}</b>　走位 ${inst.travel.toFixed(2)} / ${len} m　相位 ${inst.phase.toFixed(2)}`,
       `速度 ${(inst.speed || 0).toFixed(2)} × ${(inst.speedScale ?? 1).toFixed(2)} m/s　淡出/等待中 fade=${inst.fade.toFixed(2)}`,
       `髋高 ${lip}　够不着 ${((inst.reachOver || 0) * 1000).toFixed(1)} mm`,
       `步幅 ${p.stride} m　步频 ${(p.speed && p.stride ? (p.speed / p.stride * 2).toFixed(2) : '—')} 步/秒`,

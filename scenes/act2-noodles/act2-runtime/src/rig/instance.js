@@ -52,6 +52,7 @@ export class RigInstance {
     this.gazeAngle = 0;         // 目标相对她正前方的夹角（度，正 = 在她右手边）
     this.gazeDist = 0;
     this.speedScale = 1;        // 走的 motion 会乘这个（看摊位时减速）
+    this.paused = false;        // 调参台按的"暂停"：姿势/走位/转头全停，随时能按回来
   }
 
   setMotion(m, opts = {}) {
@@ -144,14 +145,18 @@ export class RigInstance {
    *  否则出 A/B 对比图时 NPC 还在走/搅锅，"逐像素可比"就不成立。 */
   update(nowMs, frozen = false) {
     const t = nowMs / 1000;
-    const dt = (frozen || this.last === undefined) ? 0 : Math.min(0.05, Math.max(0, t - this.last));
+    // paused：调参台按的"暂停"（?tune=walk 的按钮）。姿势、走位、转头全部停住，
+    // 但和 frozen 的区别是它随时能按回来 —— 而且**时间戳照常推进**（this.last 每帧都写），
+    // 否则解除暂停的那一帧会一次性吃掉整段暂停时长，人直接瞬移。
+    const hold = frozen || this.paused;
+    const dt = (hold || this.last === undefined) ? 0 : Math.min(0.05, Math.max(0, t - this.last));
     this.last = t;
-    if (!frozen) this.time += dt;
+    if (!hold) this.time += dt;
 
     this.sk.reset();
     // 隐身等待期间不要推进相位，否则淡入时人已经走到半路了
     if (this.motion) {
-      this.motion.apply(this.sk, this, (frozen || this.state === 'wait') ? 0 : dt);
+      this.motion.apply(this.sk, this, (hold || this.state === 'wait') ? 0 : dt);
     }
     // 位移 → 世界：沿这个人的"前方向"推 uOrigin。
     // 注意用的是 layout 给的**世界**前向（已投影到 UP 平面），不是 rig.json 里的模型空间 up
@@ -161,8 +166,8 @@ export class RigInstance {
     this.origin.copy(this.baseOrigin).addScaledVector(this.fwd, this.travel);
 
     // 视野：在 motion 摆完姿势之后、最终 FK 之前叠加转头 + 减速。
-    if (this.gaze && !frozen) this._gaze(dt);
-    this._pathStep(frozen ? 0 : dt);
+    if (this.gaze && !hold) this._gaze(dt);
+    this._pathStep(hold ? 0 : dt);
     this.sk.update();          // FK + 蒙皮矩阵（必须每帧一次，否则摆的姿势不出画面）
     return this;
   }

@@ -276,6 +276,10 @@ export async function mountTuners(ctx) {
         onChange: (path) => W.applyWalk(rec, path),
         footerButtons: [
           { label: '对准这只 NPC', fn: () => aimAtWalk() },
+          // 暂停：姿势/走位/转头全停，方便一帧一帧看形态（再按一次继续）。
+          // 用的是 instance.paused（见 rig/instance.js），不动 walk motion 的任何状态，
+          // 所以解除暂停后相位、路径、看摊位的权重都从原地接着走，不会跳。
+          { label: '暂停 / 继续', fn: () => { rec.instance.paused = !rec.instance.paused; } },
           { label: '重走一趟', fn: () => { rec.instance.resetPath(); rec.instance.fade = 1; } },
           { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
         ],
