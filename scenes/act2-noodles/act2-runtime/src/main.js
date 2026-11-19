@@ -45,6 +45,9 @@ applyOverrides();
 
 const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
+// 静物光照分解视图（P0 诊断台）：把四个分量拆开单独看，否则只能靠猜。
+//   ?litdbg=1 环境　2 直射　3 AO　4 阴影可见度　5 半球因子　6 桌面反弹
+if (QS.has('litdbg')) CONFIG.litProp.dbg = Math.max(0, Math.min(6, +QS.get('litdbg') || 0));
 const demoLines = [];
 // 资源缓存：默认开（Cache API，服务器发不发 Cache-Control 都生效）。
 // ?nocache=1 关掉 —— 改完 bin 又懒得清缓存时用。

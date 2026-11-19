@@ -62,6 +62,9 @@ uniform vec3 uLUp;            // 世界 up（不能用顶点里的 uUp：那是�
 // 少了这一项，物件底部一律死平，看上去像"贴"在桌上而不是"放"在桌上。
 uniform vec3 uLBncP, uLBncC;
 uniform float uLBncI, uLBncF;
+// 分解视图（P0 诊断台）：把光照拆开单独看，不然四个分量糊在画面里只能靠猜。
+//   0 = 正常  1 = 环境  2 = 直射  3 = AO  4 = 阴影可见度  5 = 半球因子  6 = 桌面反弹
+uniform float uLitDbg;
 vec3 octDecode(vec2 e) {
   vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
   if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * sign(n.xy);
@@ -76,24 +79,34 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   // 半球环境：hemi = 0 朝下、1 朝天
   float hemi = clamp(0.5 + 0.5 * dot(nW, uLUp), 0.0, 1.0);
   float aoK = mix(1.0, ao, uLAO);
-  vec3 env = mix(uLEnv, mix(uLEnvDown, uLEnvUp, hemi), uLHem) * aoK;
+  vec3 envC = mix(uLEnv, mix(uLEnvDown, uLEnvUp, hemi), uLHem) * aoK;
   // AO 只乘"环境"，不乘直射光（否则受光面也会被压暗，等于把灯关小）
   // 阴影只衰减**直射光**，环境项不动：这样物件被自己挡住的地方变成"暗"而不是"死黑一片"。
   // 留 15% 的直射残余，是为了让影子里的形体仍然读得出来（纯 0 会变成剪影）。
   float shVis = mix(0.15, 1.0, 1.0 - clamp(shOcc, 0.0, 1.0));
-  vec3 lit = env + uLDir * (uLAmb * aoK + (uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim)) * shVis);
+  vec3 dirC = uLDir * (uLAmb * aoK + (uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim)) * shVis);
   vec3 lv = uLPracP - p;
   float pd = max(length(lv), 1e-6);
   float att = 1.0 / (1.0 + (pd / max(uLPracF, 1e-6)) * (pd / max(uLPracF, 1e-6)));
-  lit += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att) * shVis;
+  dirC += uLDir * uLPracC * (uLPracI * max(dot(nW, lv / pd), 0.0) * att) * shVis;
   // 桌面反弹（uLBncI = 0 时整段跳过，不影响任何老资产）
+  vec3 bncC = vec3(0.0);
   if (uLBncI > 0.0005) {
     vec3 bl = uLBncP - p;
     float bd = max(length(bl), 1e-4);
     float batt = (uLBncF * uLBncF) / (uLBncF * uLBncF + bd * bd);
-    lit += uLBncC * (uLBncI * batt * max(dot(nW, bl / bd), 0.0));
+    bncC = uLBncC * (uLBncI * batt * max(dot(nW, bl / bd), 0.0));
   }
-  return alb * lit * uLitGain;
+  // ---- 诊断：只输出被选中的那一项（外面的 POINT_VERT 会 clamp + 转 sRGB）----
+  if (uLitDbg > 0.5) {
+    if (uLitDbg < 1.5) return alb * envC * uLitGain;                 // 环境
+    if (uLitDbg < 2.5) return alb * dirC * uLitGain;                 // 直射
+    if (uLitDbg < 3.5) return vec3(aoK);                             // AO
+    if (uLitDbg < 4.5) return vec3(shVis);                           // 阴影（1 = 全亮）
+    if (uLitDbg < 5.5) return vec3(hemi);                            // 半球因子
+    return alb * bncC * uLitGain;                                    // 桌面反弹
+  }
+  return alb * (envC + dirC + bncC) * uLitGain;
 }
 #endif
 `;
@@ -492,7 +505,9 @@ void main(){
   //   默认（旧）：直接用烘焙进 bin 的最终色 —— 现有 40 个道具与场景全走这条，不许变。
   float fogK = exp(-uFog * max(0.0, z - 1.5));
 #ifdef LIT
-  vec3 c = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV, shOcc) * uExposure * fogK;
+  vec3 lit0 = litShade(p, normalize(uBasis * nModel), aPacked.rgb, aoV, shOcc);
+  // 分解视图：不要乘曝光/雾（否则看不出分量），clamp 后转 sRGB 才读得懂
+  vec3 c = (uLitDbg > 0.5) ? pow(clamp(lit0, 0.0, 1.0), vec3(0.4545)) : (lit0 * uExposure * fogK);
 #else
   vec3 c = aPacked.rgb * uExposure * fogK;
 #endif
@@ -940,6 +955,7 @@ export function makeLitPointMaterial(opts = {}) {
   m.uniforms.uLPracI = { value: RIG.practical.intensity };
   m.uniforms.uLPracF = { value: RIG.practical.falloffM };
   m.uniforms.uLitGain = { value: opts.gain ?? 1 };
+  m.uniforms.uLitDbg = { value: 0 };
   // 半球环境 + AO + 桌面反弹（2026-11-19）。默认 uLHem = 0、uLAO = 1、uLBncI = 0：
   //   · uLHem=0 → 环境项还是那一块常量 uLEnv，老资产的观感逐像素不变；
   //   · uLAO=1  → 有 aAO 的物件吃 AO，没有的（LIT_AO 未定义）恒等于 1，也不变；

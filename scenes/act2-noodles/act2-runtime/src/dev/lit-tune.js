@@ -62,6 +62,19 @@ export const LIT_SCHEMA = {
         { path: 'litProp.bounce.falloff', label: '衰减半径', min: 0.3, max: 4, step: 0.05, fmt: 2, unit: 'm' },
       ],
     },
+    {
+      name: '分解视图 / 阴影图',
+      items: [
+        { type: 'note',
+          text: '分解视图把光照拆开单独看（0 = 正常）：\n1 环境　2 直射　3 AO　4 阴影可见度　5 半球因子　6 桌面反弹\n"暗面还是平"到底是哪一项的问题，切一下就知道了。' },
+        { path: 'litProp.dbg', label: '分解视图', min: 0, max: 6, step: 1, fmt: 0,
+          hint: '也可以用 URL：?litdbg=1..6' },
+        { path: 'shadow.map.bias', label: '阴影偏移', min: 0, max: 0.02, step: 0.0005, fmt: 4,
+          hint: '小了会自己投自己（痤疮），大了影子会从物件底下脱开' },
+        { path: 'shadow.map.soft', label: '阴影软边', min: 0.5, max: 4, step: 0.1, fmt: 1,
+          hint: 'PCF 采样半径（纹素）。现在是固定半径，PCSS 之后会变成"近硬远软"' },
+      ],
+    },
   ],
 };
 
