@@ -5,8 +5,15 @@
 //   motion    （walk.js / idle.js …）只管摆姿势
 //   RigInstance 管时间、位移、可见性这些"这个人的状态"
 import * as THREE from 'three';
+import { RIG } from '../gfx/lightrig.js';
 
 const _v = new THREE.Vector3();
+// 世界 up（Y 向下，所以 UP 是"上"）。和 proxy-shadow / groundshadow 用的是同一个。
+const UP = new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]).normalize();
+const Z_AXIS = new THREE.Vector3(0, 0, 1);   // 模型空间：z 向上
+const X_AXIS = new THREE.Vector3(1, 0, 0);   // 模型空间：x 向右（俯仰轴）
+const _g = new THREE.Vector3();
+const _gr = new THREE.Vector3();
 
 export class RigInstance {
   /** @param {Skeleton} skel @param {object} pr props.json 里那一条
@@ -36,6 +43,15 @@ export class RigInstance {
     this.state = this.path ? 'walk' : 'idle';   // 没有路径的（坐着 / 站着）不该显示成 walk
     this.fade = 1;
     this.timer = 0;
+
+    // 视野（props.gaze）：目标点 + 阈值，**全部运行时按她自己的朝向算**，不写死"走了几米"。
+    // 换路径、挪摊位、加第二具 NPC 都不用改代码。
+    this.gaze = pr.gaze && Array.isArray(pr.gaze.target) ? { ...pr.gaze } : null;
+    this.gazeOn = false;        // 迟滞状态：现在算不算"正在看"
+    this.gazeW = 0;             // 权重 0..1（缓动后的实际强度）
+    this.gazeAngle = 0;         // 目标相对她正前方的夹角（度，正 = 在她右手边）
+    this.gazeDist = 0;
+    this.speedScale = 1;        // 走的 motion 会乘这个（看摊位时减速）
   }
 
   setMotion(m, opts = {}) {
@@ -78,6 +94,51 @@ export class RigInstance {
     this.origin.copy(this.baseOrigin);
   }
 
+  /** 视野：她**自己**看到的东西。每帧用当前朝向算夹角，不是按"走了几米"判断。
+   *  · 夹角 < enterDeg 且在近距内 → 开始看；夹角 > exitDeg 或走远了 → 松开（带迟滞）
+   *  · 转头按 Chest 15% / Neck 35% / Head 50% 分层 —— 真人不是只拧脖子
+   *  · 同时给出 speedScale（默认 1.05 → 0.86），走路的 motion 自己会乘上去 */
+  _gaze(dt) {
+    const g = this.gaze;
+    const tgt = _v.set(g.target[0], g.target[1], g.target[2]).sub(this.origin);
+    const up = tgt.dot(UP);                             // 目标比她高多少
+    tgt.addScaledVector(UP, -up);                       // 只留水平分量
+    const dist = tgt.length();
+    this.gazeDist = dist;
+    if (dist > 1e-3) {
+      _gr.crossVectors(UP, this.fwd).normalize();       // 她的右手方向（与 layout 的 basis 一致）
+      const cf = tgt.dot(this.fwd) / dist;
+      const cr = tgt.dot(_gr) / dist;
+      this.gazeAngle = Math.atan2(cr, cf) * 180 / Math.PI;
+    } else {
+      this.gazeAngle = 0;
+    }
+    const a = Math.abs(this.gazeAngle);
+    const enter = g.enterDeg ?? 60, exit = g.exitDeg ?? 110;
+    const nearM = g.nearM ?? 3.0, farM = g.farM ?? 3.8;
+    // 两路都带迟滞：角度放松到 exit、距离放松到 farM 才松开，避免在阈值上抖
+    this.gazeOn = (this.gazeOn ? a < exit : a < enter) && (this.gazeOn ? dist < farM : dist < nearM);
+
+    const ease = Math.max(0.15, g.ease ?? 1.2);
+    const w = dt > 0 ? Math.min(1, dt * 2 / ease) : 0;
+    this.gazeW += ((this.gazeOn ? 1 : 0) - this.gazeW) * w;
+    if (this.gazeW < 1e-3) this.gazeW = 0;
+
+    this.speedScale = 1 - (1 - (g.speedScale ?? 0.82)) * this.gazeW;
+
+    if (this.gazeW <= 1e-3) return;
+    const yawMax = g.yawMax ?? 50;
+    const yaw = Math.max(-yawMax, Math.min(yawMax, this.gazeAngle)) * this.gazeW;
+    // 目标在她眼睛上方时 up>0 → 抬头。模型空间 +X 旋转是"低头"，所以取负。
+    const pitchMax = g.pitchMax ?? 10;
+    const pit = Math.max(-pitchMax, Math.min(pitchMax, Math.atan2(up, Math.max(dist, 0.2)) * 180 / Math.PI)) * this.gazeW;
+    this.sk.rotateWorld('Chest', Z_AXIS, yaw * 0.15);
+    this.sk.rotateWorld('Neck', Z_AXIS, yaw * 0.35);
+    this.sk.rotateWorld('Head', Z_AXIS, yaw * 0.50);
+    this.sk.rotateWorld('Neck', X_AXIS, -pit * 0.4);
+    this.sk.rotateWorld('Head', X_AXIS, -pit * 0.6);
+  }
+
   /** 每帧；nowMs 用与 layout.updateFrames 同一个时钟（wall clock，暂停/切后台都不会漂）。
    *  frozen=true（?freeze=1）时不推进时间、不推进路径状态机，姿势停在上一帧 ——
    *  否则出 A/B 对比图时 NPC 还在走/搅锅，"逐像素可比"就不成立。 */
@@ -92,14 +153,17 @@ export class RigInstance {
     if (this.motion) {
       this.motion.apply(this.sk, this, (frozen || this.state === 'wait') ? 0 : dt);
     }
-    this._pathStep(frozen ? 0 : dt);
-    this.sk.update();          // FK + 蒙皮矩阵（必须每帧一次，否则摆的姿势不出画面）
-
     // 位移 → 世界：沿这个人的"前方向"推 uOrigin。
     // 注意用的是 layout 给的**世界**前向（已投影到 UP 平面），不是 rig.json 里的模型空间 up
     // ——2026-11-17 踩过：拿模型空间的 (0,0,1) 去投影世界方向，直接把方向投成零向量，
     // 结果 travel 一直在涨、人却纹丝不动。
+    // 放在 _gaze 之前：视野读的是"这一帧她在哪"，晚一帧会让减速和转头对不上位置。
     this.origin.copy(this.baseOrigin).addScaledVector(this.fwd, this.travel);
+
+    // 视野：在 motion 摆完姿势之后、最终 FK 之前叠加转头 + 减速。
+    if (this.gaze && !frozen) this._gaze(dt);
+    this._pathStep(frozen ? 0 : dt);
+    this.sk.update();          // FK + 蒙皮矩阵（必须每帧一次，否则摆的姿势不出画面）
     return this;
   }
 }

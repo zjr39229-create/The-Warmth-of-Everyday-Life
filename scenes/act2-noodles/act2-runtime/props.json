@@ -131,6 +131,17 @@
           "fadeIn": 0.4
         }
       },
+      "gaze": {
+        "target": [5.2, -1.2517, 2.35],
+        "enterDeg": 60,
+        "exitDeg": 110,
+        "nearM": 3.0,
+        "farM": 3.8,
+        "yawMax": 50,
+        "pitchMax": 10,
+        "speedScale": 0.82,
+        "ease": 1.2
+      },
       "lintRole": "npc_street",
       "warmTint": [
         1.06,

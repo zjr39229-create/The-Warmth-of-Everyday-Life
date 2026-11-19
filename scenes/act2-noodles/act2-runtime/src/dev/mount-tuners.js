@@ -253,10 +253,39 @@ export async function mountTuners(ctx) {
       ],
     });
   }
+  // ?tune=walk：街上那具走路 NPC 的步态调参台（步幅 / 步频 / 脚掌滚动 / 摆臂 / 路径循环）。
+  // 根对象就是 props.json 里那条 `motion`（{ params, path }），所以 [复制 JSON] 出来的
+  // 结构与落盘结构逐字一致；实时生效靠 walk-tune.js 的 applyWalk()。
+  if (QS.get('tune') === 'walk') {
+    const rec = (layout.items || []).find((r) => r.isRig && r.pr && r.pr.id === 'npc_walk_01');
+    if (rec) {
+      const aimAtWalk = () => {
+        if (!look || !look.set || !view) return;
+        const o = rec.instance.origin, e = view.eye;
+        look.set(Math.atan2(o.x - e.x, o.z - e.z), -6 * Math.PI / 180);
+      };
+      // 默认机位是低头看碗的，她正好在画外 —— 不给个起点第一眼找不到在调谁
+      if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtWalk();
+      const [{ openTuner }, W] = await Promise.all([
+        import('./tuner.js'), import('./walk-tune.js'),
+      ]);
+      window.__walkTuner = openTuner(rec.pr.motion, W.WALK_SCHEMA, {
+        title: 'WALK 步态',
+        key: 'walk',
+        status: W.makeWalkStatus(rec),
+        onChange: (path) => W.applyWalk(rec, path),
+        footerButtons: [
+          { label: '对准这只 NPC', fn: () => aimAtWalk() },
+          { label: '重走一趟', fn: () => { rec.instance.resetPath(); rec.instance.fade = 1; } },
+          { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
+        ],
+      });
+    }
+  }
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh'];
+  const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./tuner.js'), import('./look-tune.js'),

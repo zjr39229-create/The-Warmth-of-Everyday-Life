@@ -1,0 +1,118 @@
+// 「街上的走路 NPC」步态调参台的 schema —— 纯数据，面板本体是 dev/tuner.js。
+// 加一个可调项 = 加一行；导出走 tuner 的 [复制 JSON]，贴回 props.json 那条 motion 即可。
+//
+// 根对象是 **props.json 里的 motion 块本身**（{ params, path }），所以导出的 JSON 与
+// 落盘结构逐字对应，不需要手工搬字段。实时生效靠 applyWalk()：把值写回正在跑的那个
+// WalkMotion 实例（它的 p 是构造函数里拷出来的一份，所以要显式同步）。
+
+export const WALK_SCHEMA = {
+  groups: [
+    {
+      name: '步幅 / 步频',
+      items: [
+        { type: 'note',
+          text: '相位是按**位移**推的（phase += 速度·dt / 步幅），所以改变速度只改步频、不会滑脚。' },
+        { path: 'params.stride', label: '步幅（两步）', min: 0.5, max: 1.6, step: 0.01, fmt: 2, unit: 'm',
+          hint: '一个完整循环走多远。步幅越大腿越斜，接触帧的髋高越低' },
+        { path: 'params.speed', label: '速度', min: 0.3, max: 1.8, step: 0.01, fmt: 2, unit: 'm/s',
+          hint: '真人闲逛 0.9–1.2。步频 = 速度 / 步幅' },
+        { path: 'params.duty', label: '支撑期占比', min: 0.5, max: 0.75, step: 0.01, fmt: 2,
+          hint: '0.5 = 没有双脚支撑（竞走/跑），0.62 是最像普通人走路的' },
+        { path: 'params.stepH', label: '抬脚高度', min: 0.01, max: 0.12, step: 0.005, fmt: 3, unit: 'm' },
+      ],
+    },
+    {
+      name: '脚掌滚动',
+      items: [
+        { type: 'note',
+          text: '三段：绕脚跟 → 全掌走直线 → 绕前掌。每段的支点都钉在地上，\n所以支撑期接触点的世界速度是 0（不滑）。' },
+        { path: 'params.heelStrike', label: '脚跟着地角', min: -30, max: 0, step: 0.5, fmt: 1, unit: '°',
+          hint: '负 = 脚尖上翘。0 = 平脚落地（会显得生硬）' },
+        { path: 'params.toeOff', label: '前掌蹬地角', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
+        { path: 'params.heelBack', label: '脚跟支点后移', min: 0.02, max: 0.12, step: 0.005, fmt: 3, unit: 'm',
+          hint: '从踝往后的距离。按鞋长量：脚长约 0.30 m 时约 0.07' },
+        { path: 'params.ballFwd', label: '前掌支点前移', min: 0.06, max: 0.22, step: 0.005, fmt: 3, unit: 'm' },
+        { path: 'params.flatIn', label: '落到全掌', min: 0.05, max: 0.45, step: 0.01, fmt: 2,
+          hint: '支撑期内走到这个进度就全掌着地（0..1）' },
+        { path: 'params.flatOut', label: '开始抬跟', min: 0.4, max: 0.95, step: 0.01, fmt: 2 },
+        { path: 'params.ankleZ', label: '踝高', min: 0.06, max: 0.16, step: 0.001, fmt: 3, unit: 'm',
+          hint: '必须等于烘焙时的绑定值（rig.json 的 ankleZ）。改这个会重算腿长' },
+        { path: 'params.reach', label: '腿长使用比例', min: 0.95, max: 1.0, step: 0.001, fmt: 3,
+          hint: '1.0 = 直腿走到极限；0.98 以下会全程屈膝。默认 0.995' },
+      ],
+    },
+    {
+      name: '上半身',
+      items: [
+        { path: 'params.pelvisSway', label: '骨盆左右摆', min: 0, max: 0.04, step: 0.002, fmt: 3, unit: 'm' },
+        { path: 'params.pelvisYaw', label: '骨盆扭转', min: 0, max: 8, step: 0.25, fmt: 2, unit: '°',
+          hint: '真人约 4°（每侧）。能顺带加一点步幅' },
+        { path: 'params.pelvisRoll', label: '骨盆侧倾', min: 0, max: 6, step: 0.25, fmt: 2, unit: '°' },
+        { path: 'params.shoulderCounter', label: '肩髋反向', min: 0, max: 1, step: 0.05, fmt: 2 },
+        { path: 'params.lean', label: '躯干前倾', min: -4, max: 12, step: 0.25, fmt: 2, unit: '°' },
+        { path: 'params.headStab', label: '头部稳定', min: 0, max: 1, step: 0.05, fmt: 2,
+          hint: '1 = 头完全不动、0 = 跟着肩膀晃' },
+      ],
+    },
+    {
+      name: '手臂 / 伞',
+      items: [
+        { type: 'note',
+          text: '左手插兜（pocket），那只手臂完全不摆；右手撑伞，摆幅要小，\n手腕再用 steadyK 反向补一点，伞面才不会被甩得乱晃。' },
+        { path: 'params.armSwing', label: '摆臂幅度', min: 0, max: 20, step: 0.5, fmt: 1, unit: '°' },
+        { path: 'params.armOut', label: '手臂外张', min: 0, max: 8, step: 0.25, fmt: 2, unit: '°' },
+        { path: 'params.elbow', label: '肘部常弯', min: 0, max: 25, step: 0.5, fmt: 1, unit: '°' },
+        { path: 'params.steadyK', label: '持物手补偿', min: 0, max: 1, step: 0.05, fmt: 2,
+          hint: '0 = 不补（伞跟着手臂甩），1 = 完全抵消' },
+        { path: 'params.pocketIn', label: '插兜·内收', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
+        { path: 'params.pocketBack', label: '插兜·后摆', min: -10, max: 40, step: 0.5, fmt: 1, unit: '°' },
+        { path: 'params.pocketElbow', label: '插兜·前臂折', min: -90, max: 0, step: 1, fmt: 0, unit: '°' },
+      ],
+    },
+    {
+      name: '路径循环',
+      items: [
+        { path: 'path.length', label: '路径长度', min: 2, max: 20, step: 0.1, fmt: 1, unit: 'm' },
+        { path: 'path.fadeIn', label: '淡入', min: 0.05, max: 3, step: 0.05, fmt: 2, unit: 's' },
+        { path: 'path.fadeOut', label: '淡出', min: 0.05, max: 3, step: 0.05, fmt: 2, unit: 's' },
+        { path: 'path.pause', label: '隐身等待', min: 0, max: 20, step: 0.5, fmt: 1, unit: 's',
+          hint: '这段时间人是**不可见**的（淡出结束后才传送回起点）' },
+      ],
+    },
+  ],
+};
+
+/** 任何一条改动后调用：把值写回正在跑的实例。
+ *  · params 与 motion.p 是同一个对象引用 → 直接生效；
+ *  · path 被 RigInstance 缓存在 this.path → 需要同步；
+ *  · reach / ankleZ 改了要重算腿长（enter 会重置相位，可以接受）。 */
+export function applyWalk(rec, changedPath) {
+  if (!rec || !rec.instance) return;
+  const inst = rec.instance;
+  const m = inst.motion;
+  if (!m) return;
+  const before = { reach: m.p.reach, ankleZ: m.p.ankleZ };
+  Object.assign(m.p, rec.pr.motion.params);
+  inst.path = rec.pr.motion.path;
+  // 只有"腿长/踝高"改了才需要重算绑定量 —— 重算会重置相位（人会跳回起点），
+  // 所以拖步幅、摆幅这些滑条时**不要**每帧重来。
+  if (m.p.reach !== before.reach || m.p.ankleZ !== before.ankleZ) m.enter(inst.sk, inst);
+}
+
+/** 每帧状态：把"这一刻她到底在做什么"报出来，免得调半天没看出是哪一项在起作用 */
+export function makeWalkStatus(rec) {
+  if (!rec || !rec.instance) return '（没找到 npc_walk_01）';
+  return () => {
+    const inst = rec.instance;
+    const m = inst.motion;
+    const p = m ? m.p : {};
+    const len = (inst.path && inst.path.length) || 0;
+    const lip = m && Number.isFinite(m._hipZ) ? m._hipZ.toFixed(3) : '—';
+    return [
+      `状态 <b>${inst.state}</b>　走位 ${inst.travel.toFixed(2)} / ${len} m　相位 ${inst.phase.toFixed(2)}`,
+      `速度 ${(inst.speed || 0).toFixed(2)} × ${(inst.speedScale ?? 1).toFixed(2)} m/s　淡出/等待中 fade=${inst.fade.toFixed(2)}`,
+      `髋高 ${lip}　够不着 ${((inst.reachOver || 0) * 1000).toFixed(1)} mm`,
+      `步幅 ${p.stride} m　步频 ${(p.speed && p.stride ? (p.speed / p.stride * 2).toFixed(2) : '—')} 步/秒`,
+    ].join('\n');
+  };
+}
