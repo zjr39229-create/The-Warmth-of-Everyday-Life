@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "assetVersion": "2026-11-17a",
   "_comment": "assetVersion 是缓存键的第二段（version = props 内容哈希 + assetVersion）。重烘了同名 bin（路径没变、内容变了）以后必须改它，否则 Cache API 会一直发旧文件。改这里等于「强制所有客户端重新下载」。",
-  "assetVersion": "2026-11-19b",
+  "assetVersion": "2026-11-19-auntie",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
@@ -602,6 +602,43 @@
         }
       },
       "note": "幼童（0.98 m / 22 骨 / 受光轨）。坐在 S02_D 米色圆凳上，yaw 27 = 侧身朝桌外（用户 2026-11-18 定稿）。★ 锚点是**骨盆**：applyChild() 把骨盆钉在座面正上方、再由它反推模型原点（脚底）写回 at/yaw，所以 at 只是落盘快照（at = 凳心 + 朝前方向 × hipBack），转朝向绕屁股转、脚动屁股不动。坐姿：seatH 0.36 = 凳面 0.30 + 髋 0.06；hipBack 0.19 = 脚往前伸；ankleZ 0.115 = 脚踝离地，幼童腿长 0.367 m > 凳高 0.30 m，所以脚是悬空的（由 IK 解膝弯，不硬掰）。手：fingerHand L = **左手吃手**，右手全程自然放置；leftRest + restThigh 让两只手在发呆/张望时都放大腿上（默认值等于旧行为，两具成人资产逐帧不变）。sequence：发呆 12s → 吃手指 9s → 发呆 12s → 四处张望 10s。光值 litGain 0.8 / dirK 0.9 / envAdd 0 / sheen 0 与 src/core/config.js 的 CONFIG.child 必须一致。资产来源 GPT_work/child_character_work/delivery/child_color0/child_poseable_v002.glb（COLOR_0 = u16 顶点色），烘焙用 neutral_child.json（空表，模型本来就是低 A-pose）。"
+    },
+    {
+      "id": "npc_auntie",
+      "space": "local",
+      "at": [
+        6.1,
+        0.888,
+        2.2
+      ],
+      "yaw": 145,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_auntie_lit.rig.json",
+      "bin": "./data/rig/npc_auntie_lit.bin",
+      "skin": "./data/rig/npc_auntie_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "stand",
+        "params": {
+          "sequence": [
+            [
+              "wipe",
+              9
+            ],
+            [
+              "idle",
+              5
+            ],
+            [
+              "look",
+              5
+            ]
+          ]
+        }
+      },
+      "note": "包子阿姨（1.72 m / 20 骨 / 受光轨 / 10 mm = 35,302 点）。站柜台后擦抹布，按 stand 的 sequence 轮播「擦柜台 9s → 发呆 5s → 转头看客人 5s」。at 是**占位**，用 ?tune=npcplace 摆好再把 at/yaw 抄回来。资产来源 GPT_work/npc_auntie_rig_work/delivery/npc_auntie/npc_auntie.glb，烘焙必须用随附的 neutral_auntie.json（空表；用成人那份会把手臂再转 74°）。台词接口：props 里加 \"dialogue\" 或 data/npc_dialogue.json 加一条即可，现在故意留空。"
     }
   ],
   "pending": [

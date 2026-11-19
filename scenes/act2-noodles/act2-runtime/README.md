@@ -73,6 +73,7 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
 | `?tune=pink` / `?tune=place` | **任意静物摆位台**：下拉选中哪件就调哪件（u/v 沿桌面两轴 + 绝对朝向），[复制 JSON] 里的 `at` 直接贴回 `props.json` |
 | `?tune=child` | 幼童调参台（朝向 / 坐姿 / 手 / 光影对比 / 影子倍率），**自动带上动作状态标识** |
+| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；同一块面板还能调站姿动作的三段时长 / 转头角度 / 抹布行程 |
 | `?mhud=child` | 只挂「他现在在演什么」的实时标识（发呆 / 吃手指 / 四处张望），不起面板 |
 | `?pick=1` | 只开准星拾取：按 P 把准星对着的场景点打出来（修场景点云用） |
 | `?tune=lit` / `?tune=refl` / `?tune=dof` / `?tune=vig` / `?tune=veh` | 静物受光 / 地面湿反射 / 景深 / 暗角 / 校车起点 的调参台 |
@@ -467,6 +468,44 @@ python tools/gen_asset_manifest.py --check    # 提交前校验
 （凳子/桌子脚下一条影都看不见，就是用户反馈的那个问题）。两条路不许同时开。
 
 `?pshadow=2` 是诊断视图（遮挡率直接画成品红），`?tune=shadow` 是调参台。
+
+### 站姿 NPC：`stand` 动作 + NPC 摆位台（`npc_auntie`）
+
+第 6 具蒙皮 NPC（包子阿姨，1.72 m / 20 骨 / 10 mm = 35,302 点）。她**不坐着**，站在柜台后
+做三件事，按 `sequence` 轮播：**擦柜台 9 s → 站着发呆 5 s → 转头看客人 5 s**。
+
+- 动作在 `src/rig/motions/stand.js`，注册名 `stand`。改轮播就是改 props 里的
+  `motion.params.sequence`，或者在 `?tune=npcplace` 面板上拖"三段时长"。
+- **转头方向固定朝她的右手边**（客人那一侧）。模型空间里正面是 −Y、右手边是 −X，
+  绕 +Z 转正角会转向 +X = 她的左边，所以参数写"向右多少度"、内部统一取负。
+- 脚是钉死的：踝关节固定在绑定姿势的位置，只让腿去追上身；不钉的话躯干一前倾人就原地滑步。
+- 两只手的落点都是 **IK 目标**（`solveArm`），相对胸腔算，所以换身高/换体型不用改数值。
+
+摆位用 **`?tune=npcplace`**（别名 `?tune=auntie` 直接选中她）：
+
+```
+https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=auntie
+```
+
+面板里选人 → 拖 u/v（沿场景两条轴）+ 绝对朝向，画面实时跟着动；[对准它] 把镜头转过去；
+调完 [复制 JSON]，把 `at` / `yaw` 抄回 `props.json` 的 `npc_auntie` 那一条。
+
+为什么不能像静物那样用 `?tune=place`：静物的位姿只活在 `uOrigin/uBasis` 两个 uniform 上，
+而蒙皮 NPC 的 `uOrigin` **每帧**被 `layout.updateFrames` 用 `instance.origin` 覆盖 —— 
+只改 uniform 下一帧就被打回原样。`src/scene/npc-place.js` 因此同时改**数据源**
+（`pr.at` / `pr.yaw`）和**运行期副本**（`instance.baseOrigin/fwd` + `uBasis`）。
+
+### NPC 台词的接口（只留口，不写词）
+
+台词有三个入口，都是数据驱动，加 NPC **不用改 `main.js`**：
+
+1. `data/npc_dialogue.json` —— 按 id 集中写（字符串，或 `{lines, gapMs, angle, anchorDy, once}`）；
+2. `props.json` 里那一具的 `"dialogue": {…}` —— 和资产一起走，复制一份 props 就把台词带走；
+3. 两边都空着 —— 这个 NPC 只是**不说话**，别的照常。
+
+优先级 ① > ②。注册条件是 **`rec.isRig`**（蒙皮 NPC）而不再是"id 以 `npc_` 开头"——
+以前用前缀判断，`child_01` 这种命名不一致的就永远注册不上；现在 `child_01` 和 `npc_auntie`
+都只差一句台词就能开口。想验证接口通了，往上面任一处加一句再看能不能弹出即可。
 
 ### 幼童 NPC（`child_01`）
 

@@ -23,6 +23,7 @@ export async function mountTuners(ctx) {
     pinkPos, pinkInfo, applyPink, aimAtPink, editList, editPick,
     childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
     vehPathFromConfig,
+    npcPlace,
     setSwayOn,
   } = ctx;
 
@@ -107,6 +108,72 @@ export async function mountTuners(ctx) {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'p' || e.key === 'P') { if (editPick()) applyPink(); }
     });
+  }
+  // ?tune=npcplace（别名 ?tune=auntie）：**蒙皮 NPC 的摆位台** + 站姿动作参数。
+  // schema 在 dev/npc-place-tune.js；写入路径在 scene/npc-place.js（和静物摆位不是同一条，见那里注释）。
+  // 改完 [复制 JSON]，把 at / yaw 抄回 props.json 里那一具。
+  if (QS.get('tune') === 'npcplace' || QS.get('tune') === 'auntie') {
+    const [{ openTuner }, N] = await Promise.all([
+      import('./tuner.js'), import('./npc-place-tune.js'),
+    ]);
+    const ids = npcPlace.list();
+    if (!CONFIG.npcPlace.sel || !ids.includes(CONFIG.npcPlace.sel)) {
+      CONFIG.npcPlace.sel = ids.includes('npc_auntie') ? 'npc_auntie' : (ids[0] || null);
+    }
+    npcPlace.select(CONFIG.npcPlace.sel);
+    const cur = () => npcPlace.byId(CONFIG.npcPlace.sel);
+    /** 换人：朝向滑条跟着这个 NPC 现在的角度走（不拖就不动） */
+    const grabYaw = () => {
+      const r = cur();
+      CONFIG.npcPlace.yaw = r ? (Number(r.pr.yaw) || 0) : 0;
+    };
+    const applyPlace = () => npcPlace.apply({
+      id: CONFIG.npcPlace.sel,
+      u: CONFIG.npcPlace.u || 0,
+      v: CONFIG.npcPlace.v || 0,
+      yaw: CONFIG.npcPlace.yaw,
+    });
+    /** 动作参数推进正在跑的那个 motion（不重建实例，只改参数表 + 轮播表） */
+    const applyStand = () => {
+      const r = cur();
+      const m = r && r.instance && r.instance.motion;
+      if (!m || !m.setSequence) return;
+      const s = CONFIG.stand || {};
+      m.p.lookTurn = s.lookTurn;
+      m.p.wipeHalf = s.wipeHalf;
+      m.p.wipeHz = s.wipeHz;
+      m.setSequence([['wipe', s.seqWipe], ['idle', s.seqIdle], ['look', s.seqLook]]);
+    };
+    grabYaw();
+    applyPlace();
+    applyStand();
+    // 开台就把镜头对准她：默认机位是低头看碗的，阿姨在柜台那头、正好在画外，
+    // 不给一个起点的话第一眼就是"面板有、人找不到"。
+    if (!QS.has('yaw') && !QS.has('pitch')) npcPlace.aim(CONFIG.npcPlace.sel);
+    let npcTuner = null;
+    npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list()), {
+      title: 'NPC 摆位 / 站姿',
+      status: N.makeNpcPlaceStatus(npcPlace, () => {
+        const r = cur();
+        const m = r && r.instance && r.instance.motion;
+        return m && m.debugState ? m.debugState() : null;
+      }),
+      onChange: (path) => {
+        if (path === 'npcPlace.sel') {
+          npcPlace.select(CONFIG.npcPlace.sel);
+          grabYaw();
+          if (npcTuner) npcTuner.sync();
+        }
+        if (!path || path === '*' || path.startsWith('npcPlace')) applyPlace();
+        if (!path || path === '*' || path.startsWith('stand')) applyStand();
+      },
+      footerButtons: [
+        { label: '对准它', fn: () => npcPlace.aim(CONFIG.npcPlace.sel) },
+        { label: '归零 u/v', fn: () => { CONFIG.npcPlace.u = 0; CONFIG.npcPlace.v = 0; applyPlace(); } },
+      ],
+    });
+    window.__npcPlaceTuner = npcTuner;
+    window.__npcPlace = npcPlace;      // 控制台直调：__npcPlace.apply({id,u,v,yaw}) / aim(id)
   }
   // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。
   // ?tune=child 会自动带上它 —— 调朝向 / 光的时候本来就得同时看见动作状态。
@@ -289,7 +356,8 @@ export async function mountTuners(ctx) {
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk'];
+  const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
+    'npcplace', 'auntie'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       import('./tuner.js'), import('./look-tune.js'),

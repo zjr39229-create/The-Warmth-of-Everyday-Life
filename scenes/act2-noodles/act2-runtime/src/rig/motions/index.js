@@ -3,12 +3,14 @@
 import { WalkMotion } from './walk.js';
 import { SitMotion } from './sit.js';
 import { StirMotion } from './stir.js';
+import { StandMotion } from './stand.js';
 
 export function createMotion(name, params = {}) {
   switch (name) {
     case 'walk': return new WalkMotion(params);
     case 'sit': return new SitMotion(params);
     case 'stir': return new StirMotion(params);
+    case 'stand': return new StandMotion(params);
     default:
       console.warn(`[rig] 未知 motion "${name}"`);
       return null;

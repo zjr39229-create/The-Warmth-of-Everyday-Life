@@ -22,6 +22,7 @@ import { SaucerFx } from './scene/dish.js';
 import { Vehicle } from './scene/vehicle.js';
 import { DialogueLabel } from './scene/dialogue.js';
 import { makePlacementTools } from './scene/placement.js';
+import { makeNpcPlacement } from './scene/npc-place.js';
 import { makeChildRig } from './scene/child-rig.js';
 import { LookController } from './scene/look.js';
 import { mountTuners } from './dev/mount-tuners.js';
@@ -352,6 +353,13 @@ function refreshAnchors() {
 const place = makePlacementTools({
   layout, view, canvas,
   getLook: () => look,
+  axes: () => ({ u: _shiftDirW, v: _shiftFwdW }),
+});
+// 蒙皮 NPC 的摆位（?tune=npcplace）：和静物走两条写入路径，见 scene/npc-place.js 的头注释。
+// look 用 getter 传：LookController 在装配完成之后才创建。
+const npcPlace = makeNpcPlacement({
+  layout, view,
+  look: () => look,
   axes: () => ({ u: _shiftDirW, v: _shiftFwdW }),
 });
 const {
@@ -1073,18 +1081,23 @@ async function boot() {
   }
 
   // G：NPC 对话（每个 NPC 一句；焦点只亮最近一个，不长期满屏 outline）
-  // 台词数据两种写法都支持（见 data/npc_dialogue.json）：
-  //   旧：  "npc_sit_01": "你先吃，我不急。"
-  //   新：  "npc_sit_01": { "lines": ["…", "…"], "gapMs": 2600, "angle": 12, "anchorDy": 1.25, "once": false }
-  // 注册逻辑不认具体 NPC 名字，只认 id 前缀与数据形状 → 加 NPC 不用改这里。
+  //
+  // ★ 台词"接口"有三个入口，都是数据驱动，加 NPC 不用改这段代码：
+  //   ① data/npc_dialogue.json  —— 按 id 集中写（旧：字符串；新：{lines,gapMs,angle,anchorDy,once}）
+  //   ② props.json 里那一具的 `"dialogue": {…}`  —— 和资产一起走，复制一份 props 就带走台词
+  //   ③ 以上都没有 → 这个 NPC 只是**不说话**，但仍然可以被交互系统点亮（见下面的 silent 说明）
+  // 优先级：① > ②。想"只留接口、先不写词"，就两边都空着，什么都不用做。
+  //
+  // 注册条件：**蒙皮 NPC**（rec.isRig），不再要求 id 以 npc_ 开头 ——
+  //   child_01 / npc_auntie 这种命名不一致的也能接上；以前用前缀判断，孩子就一直注册不上。
   dialogueLabel = new DialogueLabel();
   {
     const registered = new Set();
     for (const rec of layout.items) {
       const id = rec.pr && rec.pr.id;
-      if (!id || !id.startsWith('npc_') || registered.has(id) || !rec.pts) continue;
+      if (!id || !rec.isRig || registered.has(id) || !rec.pts) continue;
       registered.add(id);
-      const spec = normalizeNpcLine(npcLines[id]);
+      const spec = normalizeNpcLine(npcLines[id] || (rec.pr && rec.pr.dialogue));
       if (!spec) continue;
       let spent = false;
       // 锚点给一份初值就行，之后每帧由 loop() 按 rig 实例原点重算（见 npcAnchor）。
@@ -1303,6 +1316,7 @@ async function boot() {
     editList: () => place.edit.list(), editPick: () => place.edit.pick(),
     childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
     vehPathFromConfig,
+    npcPlace,
     setSwayOn: (v) => { swayOn = v; },
   });
 
