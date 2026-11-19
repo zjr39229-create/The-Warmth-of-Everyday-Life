@@ -37,7 +37,7 @@ import sys
 import numpy as np
 
 REC_IN = 20
-REC_OUT = 21
+REC_OUT = 20   # 不涨字节：rough/metal 挤进 1 字节，另一字节给 AO
 
 
 def oct_decode(e):
@@ -166,11 +166,23 @@ def main():
     print(f'[ao] mean {ao.mean():.3f}  p1 {q[0]:.3f}  p5 {q[1]:.3f}  p25 {q[2]:.3f}  '
           f'p50 {q[3]:.3f}  p75 {q[4]:.3f}  p95 {q[5]:.3f}  p99 {q[6]:.3f}')
 
+    # 输出仍然是 20 B/点 —— 不涨字节。做法是把原来那 2 个字节（rough, metal）
+    # 挤进 1 个：高 6 位 rough、低 2 位 metal，腾出来的那 1 个给 AO。
+    #   byte18 = (rough6 << 2) | metal2      byte19 = ao
+    # 6 位粗糙度 = 64 级，够用（渲染里只是调制镜面强度）；2 位金属度 = 4 级，
+    # 我们的静物全是非金属，实际只用到 0 和 1。
+    # 读的时候靠 props.json 的 "ao": 1 区分这两种 20 B 布局 —— 老 bin 没有这个字段，
+    # 仍然按 (rough, metal) 原样解释，逐字节不变。
+    rough = u8[:, 18].astype(np.uint16)
+    metal = u8[:, 19].astype(np.uint16)
+    packed = ((np.round(rough / 255.0 * 63.0)).astype(np.uint16) << 2) | \
+             np.round(metal / 255.0 * 3.0).astype(np.uint16)
     out = np.empty((n, REC_OUT), dtype=np.uint8)
-    out[:, :REC_IN] = u8
-    out[:, REC_IN] = np.round(ao * 255.0).astype(np.uint8)
+    out[:, :18] = u8[:, :18]
+    out[:, 18] = packed.astype(np.uint8)
+    out[:, 19] = np.round(ao * 255.0).astype(np.uint8)
     out.tofile(a.dst)
-    print(f'[ao] -> {a.dst}  {n * REC_OUT} B  ({REC_OUT} B/点)')
+    print(f'[ao] -> {a.dst}  {n * REC_OUT} B  ({REC_OUT} B/点，rough6+metal2 / ao)')
 
 
 if __name__ == '__main__':

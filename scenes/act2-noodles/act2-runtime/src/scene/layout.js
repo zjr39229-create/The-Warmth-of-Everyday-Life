@@ -24,7 +24,8 @@ const MAX_FILL = 8;
  *  三种记录长度：
  *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 烘焙色资产
  *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ rough u8 + metal u8   ← lit:'runtime'
- *    21 字节  上面 20 字节 + ao u8（255 = 完全开阔）         ← 受光 + 烘了 AO 的资产
+ *    20 字节（AO 版）  同上，但第 18 字节是 rough6|metal2、第 19 字节是 ao u8
+ *                        —— 不涨字节，靠 props.json 的 "ao": 1 区分
  *  第 17/18 字节是八面体压缩的法线；着色器里展开成单位向量。8 bit 的八面体精度约 0.5°，
  *  对漫反射足够，换来的是比 float×3 省 10 字节/点。
  *  **三种长度可以共存**：同一场景里既有烘焙道具、也有实时光物件，各走各的材质。
@@ -34,7 +35,11 @@ const MAX_FILL = 8;
 export function geometryFromBin(buf, opts = {}) {
   const lit = !!opts.lit;
   const ao = lit && !!opts.ao;
-  const stride = lit ? (ao ? 21 : 20) : 16;
+  // 两种 20 B 布局，靠 props.json 的 "ao": 1 区分：
+  //   普通 20 B：… nrm u8×2 | rough u8 | metal u8
+  //   AO   20 B：… nrm u8×2 | rough6<<2|metal2 | ao u8      ← tools/bake_ao.py
+  // 字节数一样，所以 stride 只由 lit 决定，老 bin 一个字节都不用改。
+  const stride = lit ? 20 : 16;
   const n = Math.floor(buf.byteLength / stride);
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
   const pos = new Float32Array(n * 3);
@@ -53,8 +58,16 @@ export function geometryFromBin(buf, opts = {}) {
     pack[i*4+2] = u8[o+14]; pack[i*4+3] = u8[o+15];
     if (lit) {
       nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17];
-      rm[i*2] = u8[o+18]; rm[i*2+1] = u8[o+19];
-      if (ao) aoBuf[i] = u8[o+20];
+      if (ao) {
+        // 20 B 的 AO 布局：第 18 字节是 rough6|metal2，第 19 字节是 AO。
+        // 这里就地把它们展开成 aRM 的两个归一化分量，着色器那边完全不用改。
+        const packed = u8[o+18];
+        rm[i*2] = ((packed >> 2) / 63) * 255;
+        rm[i*2+1] = ((packed & 3) / 3) * 255;
+        aoBuf[i] = u8[o+19];
+      } else {
+        rm[i*2] = u8[o+18]; rm[i*2+1] = u8[o+19];
+      }
     }
   }
   const g = new THREE.BufferGeometry();
