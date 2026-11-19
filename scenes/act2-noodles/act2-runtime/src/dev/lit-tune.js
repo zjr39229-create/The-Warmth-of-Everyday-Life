@@ -41,6 +41,22 @@ export const LIT_SCHEMA = {
           hint: '朝天的面吃这么多环境光（天光/招牌光）' },
         { path: 'litProp.hemi.down', label: '朝下 · 倍率', min: 0.05, max: 1.2, step: 0.02, fmt: 2,
           hint: '朝下的面吃这么多（地面反弹，暗面就靠它压深）。up/down 的平均≈1 才不会整体变亮/变暗' },
+        { path: 'litProp.hemi.azK', label: '环境水平方向性', min: 0, max: 0.8, step: 0.01, fmt: 2,
+          hint: '★ 这是"暗部有没有深浅"的关键：上下半球只分朝天/朝下，竖直面（圆柱侧面）的 N·up=0，' +
+                '整个侧面会是一个亮度。这一项让"朝店面那侧"比"朝暗街那侧"亮，侧面才有过渡。0 = 关' },
+      ],
+    },
+    {
+      name: '收尾（交界软硬 / 高光）',
+      items: [
+        { type: 'note',
+          text: '这两项改的是"手感"不是"结构"，放在最后调。' },
+        { path: 'litProp.wrap', label: '明暗交界软化', min: 0, max: 0.6, step: 0.01, fmt: 2,
+          hint: '0 = 硬切（旧行为）。点云本身是硬方块，交界再硬切就像剪纸；0.2 左右自然' },
+        { path: 'litProp.specK', label: '高光强度', min: 0, max: 1.2, step: 0.02, fmt: 2,
+          hint: '0 = 关。高光是"读形体"的关键：圆柱/圆角靠一条沿曲率走的高光才有圆润感' },
+        { path: 'litProp.specP', label: '高光锐度', min: 6, max: 90, step: 1, fmt: 0,
+          hint: '越大越紧。逐点粗糙度大的物件（喷塑垃圾桶）会自动变钝，跟这个值相乘' },
       ],
     },
     {

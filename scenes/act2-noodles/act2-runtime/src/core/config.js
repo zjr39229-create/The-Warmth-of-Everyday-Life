@@ -141,12 +141,12 @@ export const CONFIG = {
     // 2026-11-19：env 0.6→0.5、dir 0.58→0.85 —— 原来环境光是方向项的两倍多，
     // 暗面被抬得跟亮面差不多，所以"明暗区分不明显"。现在方向项成为主对比来源，
     // 环境交给下面的半球项去分"朝天/朝下"。
-    gain: 1.0, env: 0.40, dir: 1.05, sheen: 0.36,
+    gain: 1.0, env: 0.42, dir: 1.00, sheen: 0.36,
     // hemi：把"一整块常量环境光"拆成上/下两种环境色，按法线插值。
     //       mix=0 完全回到旧观感（逐像素可 A/B）；up/down 是相对物件自己 uLEnv 的倍率。
-    hemi: { on: true, mix: 1.0, up: 1.30, down: 0.49, azK: 0.35 },
+    hemi: { on: true, mix: 0.5, up: 1.10, down: 0.31, azK: 0.35 },
     // ao：逐点 AO 的强度（1 = 全吃）。AO 只乘环境项，不动直射光。
-    ao: 0.64,
+    ao: 0.60,
     // bounce：桌面反弹光（真光源）。位置取 T01 的世界包围盒中心，亮度每帧 × mood.bright，
     //         所以吃面提亮时它也跟着变强；falloff 是衰减半径（米）。
     bounce: { on: true, gain: 1.0, falloff: 1.6, colour: [1.0, 0.97, 0.90] },
@@ -217,7 +217,7 @@ export const CONFIG = {
     //   bias  深度偏移（归一化深度，~13 mm）—— 小了会自己投自己（痤疮），大了影子会脱开
     //   soft  PCF 采样半径（单位：纹素）
     map: {
-      enabled: true, size: 1024, bias: 0.0018, soft: 1.0,
+      enabled: true, size: 1024, bias: 0.0020, soft: 1.0,
       // PCSS：半影宽度 = 承接面到遮挡体的距离 × penumbra，钳在 [penMin, penMax] 纹素。
       // 0 = 固定软边（旧行为），0.18 大约等于「相距 10 cm 时半影 2 cm」。
       penumbra: 0.18, penMin: 0.6, penMax: 6.0,
