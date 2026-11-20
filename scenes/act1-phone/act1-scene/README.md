@@ -26,6 +26,8 @@
 
 修正光照管线引入的异常亮斑：雾里光球的立方体阴影原点改为光源世界坐标（`PointLightShadow` 不写 `shadow.matrix`，旧写法恒得世界原点，光球被墙挡住时雾中仍会亮出不该有的光斑/漏光）；方向光自定义 PCF 在阴影相机视锥外按 three 语义返回全亮、边界淡向亮（旧写法返回全阴影，会在贴图边界压出一条没有遮挡者的暗带）。改完需 `node build.mjs --minify` 重建 `index.html`。
 
+白模轮廓上（门框 / 窗框 / 墙面横线 / 道具剪影）的亮斑与虚线，根因是 **HDR 场景 pass 没有硬件 MSAA**：单采样硬边在同分辨率的 FXAA 下无法恢复亚像素覆盖，最终 pass 放大（低画质档内部 0.72x）后这些边缘被"珠串化"。现在 `sceneRT` 开 4x MSAA（`post.msaaSamples` 可调，0 关闭；保留 `depthTexture`，GI/雾/DOF 的深度消费不变），另外半分辨率 GI 解析在轮廓/细线处不再淡到 0（改用通过校验的样本归一化、全被拒时回退最近有效 texel），接触阴影保持连续。同机位、同会话 A/B 证据见 `.tmp/bug-hunt2/msaa-ab.png`（samples 0 → 4）。改完需 `node build.mjs --minify` 重建 `index.html`。
+
 在本目录执行（需要已安装本幕 `package.json` 的依赖）：
 
 ```powershell
