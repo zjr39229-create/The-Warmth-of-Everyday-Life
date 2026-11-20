@@ -348,7 +348,36 @@ export class Layout {
   /** 蒙皮 NPC：一份点云 + 一份权重 + 一份骨架，取代原来的 N 帧 bin。
    *  props 里写： "rig": "./data/rig/x.rig.json", "bin": "...x.bin", "skin": "...x.skin.bin"
    *  其余（at / yaw / dotPx / drift / role）与普通道具完全一样。 */
+  /**
+   * 「坐在某件静物上」的 NPC：把 at 从**那件静物**推出来，椅子一动人就跟着动。
+   *
+   * props 里写 `"seat": { "id": "S02_E", "back": 0.28 }`：
+   *   back = 凳心 → 模型原点（脚底）的距离，方向 = 这个 NPC 自己的朝向（pr.yaw）。
+   *   为什么不用解"贴地"：basisFromYaw 已经把前向投到**⊥ UP 的平面**上了，
+   *   所以沿它走 f·UP ≡ 0 —— 高度一分不变，凳子在 h=0，人就还在 h=0。
+   *   （npc_winter_jacket 那条以前是手算的 at，正是这个式子，误差 4e-5。）
+   *
+   * 找不到那件静物 / 没给 id → 什么都不做，退回 props 里写的 at（改错 id 不会把人扔到原点）。
+   * 为什么放在 addRig 里而不是 boot：props 是按顺序建的，凳子在 NPC 前面，这里一定能查到。
+   */
+  _applySeatRef(pr) {
+    const s = pr.seat;
+    if (!s || !s.id) return pr;
+    const c = this.getRec(s.id);
+    const cat = c && c.pr && c.pr.at;
+    if (!Array.isArray(cat)) {
+      console.warn(`[layout] ${pr.id} 的 seat.id=${s.id} 找不到（或它还没被建出来），沿用 props 里的 at`);
+      return pr;
+    }
+    const back = Number.isFinite(s.back) ? s.back : 0.28;
+    const { f } = basisFromYaw(pr.yaw || 0, this.up);
+    pr.at = [cat[0] + f.x * back, cat[1] + f.y * back, cat[2] + f.z * back];
+    pr.seatAt = cat.slice();        // 记下是哪把椅子推出来的，调参台/排查时能对账
+    return pr;
+  }
+
   async addRig(pr, bufs) {
+    this._applySeatRef(pr);           // 「坐在某把椅子上」的先由椅子定 at（见这个方法的注释）
     const get = (u) => (bufs && bufs.has(u) ? bufs.get(u) : loadBin(u));
     const [buf, skinBuf, rigRes] = await Promise.all([get(pr.bin), get(pr.skin), fetchJSON(pr.rig)]);
     const rigJson = rigRes.data;
