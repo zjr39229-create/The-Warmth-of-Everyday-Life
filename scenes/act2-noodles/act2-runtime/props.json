@@ -675,16 +675,16 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        4.455,
-        1.0424,
-        0.905
+        4.5427,
+        1.023,
+        1.0633
       ],
-      "yaw": 62,
+      "yaw": 67,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "第五把粉色凳子（0.45 m 高 × 0.32 m 座面），和 pink_stool…4 共用 data/pink_stool_lit_ao.bin。**位置只是起手的落点，还没定稿**：取在 S_mid 那把米色凳沿桌子长轴往外 0.62 m（同一排、桌子远端外侧的空地上，h≈−0.00004 贴地），离 npc_zhou 0.88 m、离最近的粉凳 0.89 m，四周没有压着的东西。定稿流程照旧：?tune=place 下拉选 pink_mid → 拖 → [复制 JSON] → 把 pink.at / yaw 抄回这条。yaw 62 先照抄其他粉凳的默认值（圆凳，朝向本身无意义，除非以后换成非圆的东西）。"
+      "note": "第五把粉色凳子（0.45 m 高 × 0.32 m 座面），和 pink_stool…4 共用 data/pink_stool_lit_ao.bin。**位置已定稿 2026-11-20**：用户在 ?tune=place 里从起手落点挪到 u −0.175 / v +0.05 / yaw 67 导出，at 就是导出值（h ≈ −0.00004 m 贴地）。离 S_mid 那把米色凳 0.80 m、离 pink_stool 0.83 m、离 npc_zhou / 黄袄姑娘 0.99 m。yaw 67 和旁边几把粉凳的朝向同量级（圆凳，朝向本身无意义，只有以后换成非圆的东西才用得上）。要再挪仍用 ?tune=place（列表里选 pink_mid），导出的 at / yaw 抄回这条。"
     },
     {
       "id": "bin_green",
