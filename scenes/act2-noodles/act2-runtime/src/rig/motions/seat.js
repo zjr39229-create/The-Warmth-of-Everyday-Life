@@ -110,6 +110,19 @@ export const SEAT_DEFAULTS = {
   lookNpc: '',        // NPC 的 props id；空 = 老行为（只用 headDown 这个固定角）
   lookNpcUp: 0.10,    // 瞄头骨根部再往上多少米（≈ 脸的位置；0.10 大约在眉心）
   lookNpcW: 1,        // 0..1 强度（拖到 0 = 完全不看，退回 headDown）
+  // ── 躯干前倾张合**自己的时间轴**（回正 / 下倾分开调）
+  //   用户 2026-11-20 的原话：「两个人同时快速地身体回正，然后又同时快速地下去」——
+  //   原因是前倾角以前搭在换段插值（sequenceBlend，0.6 s）上：段边界一到，两边一起"啪"一下。
+  //   这里把它从换段插值里拆出来，单独给"回正"和"下倾"各一对「延迟 + 渐变时长」：
+  //     回正 = 进 gaze 段时 lean → leanUp（直起来）
+  //     下倾 = 出 gaze 段时 leanUp → lean（再趴回去看手机）
+  //   延迟从**段边界**算起。两具 syncTo 的时候边界是同一个瞬间，
+  //   所以"她要在他之后 0.8 s 才开始"就写 leanUpDelay: 0.8（只对写这一行的那一具生效）。
+  //   两个 Smooth 都是 0 时整条时间轴**不启用** → 退回旧的换段插值（厚袄小伙逐帧不变）。
+  leanUpSmooth: 0,    // 回正用多少秒渐变（0 = 退回 sequenceBlend）
+  leanUpDelay: 0,     // 回正延后多少秒开始
+  leanDownSmooth: 0,  // 下倾用多少秒渐变（0 = 退回 sequenceBlend）
+  leanDownDelay: 0,   // 下倾延后多少秒开始
   // ── 序列轮播：每一项 = [变体名, 秒]
   sequence: [['idle', 14], ['phone', 12], ['gaze', 18]],
   sequenceBlend: 0.6, // 换段插值时长（秒）
@@ -251,6 +264,8 @@ export class SeatMotion {
     out.variant = s.variant;
     out.t = tc - s.start;
     out.dur = s.sec;
+    out.tc = tc;          // 周期内时刻：躯干那条独立时间轴（_leanEnvelope）按它算
+    out.start = s.start;  // 本段在周期里的起点（同上）
     if (i !== this._segIndex) {
       if (this._segIndex >= 0) {
         this._prevHand.copy(this._lastHand);
@@ -269,6 +284,57 @@ export class SeatMotion {
       this._blend = Math.min(1, this._blend + dt / Math.max(1e-3, this.p.sequenceBlend));
     }
     return out;
+  }
+
+  /** 某一段该有的前倾角：gaze 段回正，其余（idle / phone）都前倾。 */
+  _leanOf(variant) {
+    return variant === 'gaze' ? this.p.leanUp : this.p.lean;
+  }
+
+  /** 从"圈起点时的前倾角 v"沿着各段的过渡走到 tEnd，返回那一刻的角度。
+   *  段可以短到过渡还没走完就结束 —— 那时候剩下的角带到下一段去，所以这里按**实际值**递推，
+   *  而不是每段都从目标角重新起步（那样短段会在接缝上跳一下）。 */
+  _leanWalk(v, tEnd) {
+    const p = this.p;
+    const seq = this._seq;
+    const upS = Math.max(0, Number(p.leanUpSmooth) || 0);
+    const downS = Math.max(0, Number(p.leanDownSmooth) || 0);
+    const blend = Math.max(0, Number(p.sequenceBlend) || 0);
+    let from = v;
+    for (let j = 0; j < seq.length; j++) {
+      const s = seq[j];
+      const to = this._leanOf(s.variant);
+      if (Math.abs(to - from) < 1e-6) { from = to; continue; }
+      const up = to < from;                                    // 回正 = 角度变小
+      const delay = Math.max(0, Number(up ? p.leanUpDelay : p.leanDownDelay) || 0);
+      const dur = Math.max(1e-3, up ? (upS > 0 ? upS : blend) : (downS > 0 ? downS : blend));
+      const t0 = s.start + delay;
+      const at = (tt) => (tt <= t0 ? from : lerp(from, to, smooth(clamp((tt - t0) / dur, 0, 1))));
+      if (tEnd < s.end) return at(tEnd);
+      from = at(s.end);                                        // 这一段过完了：带着实际值进下一段
+    }
+    return from;
+  }
+
+  /** 躯干前倾在这一刻（周期时刻 tc）该是多少度；返回 null = 这一具没开独立时间轴。
+   *
+   *  为什么是纯函数而不是"上一帧值 + dt 逼近"：
+   *    ① 暂停 / 冻结 / 换 syncTo 对象都不用重置状态；
+   *    ② 帧率抖动不会把 1 s 的过渡拖成 1.3 s；
+   *    ③ 两具各自算各自的曲线，但边界是同一个瞬间（syncTo），所以"她比他晚 0.8 s"是**绝对**的。
+   *  周期解：圈起点的值先当成"最后一段的目标"（上一圈结束时已经落定），走一圈得到圈末值，
+   *  再走一圈取 tc。段很短、过渡跨过环接缝时第二圈就收敛了，接缝上不会跳。 */
+  _leanEnvelope(tc) {
+    const p = this.p;
+    const seq = this._seq;
+    if (!seq || !(seq.length)) return null;
+    const upS = Math.max(0, Number(p.leanUpSmooth) || 0);
+    const downS = Math.max(0, Number(p.leanDownSmooth) || 0);
+    if (!(upS > 0 || downS > 0)) return null;    // 两个时长都是 0 → 完全退回旧行为
+    const last = this._leanOf(seq[seq.length - 1].variant);
+    let v = this._leanWalk(last, this._seqTotal);
+    v = this._leanWalk(v, this._seqTotal);
+    return this._leanWalk(v, clamp(tc, 0, this._seqTotal));
   }
 
   /** 张望：把 gazeKeys 铺满 [0, span) 秒，返回这一帧该转到哪个角（度）。 */
@@ -467,7 +533,10 @@ export class SeatMotion {
     const it = this._intent(variant, vt, dur);
     let lean = it.lean, twist = it.twist, turn = it.headTurn, down = it.headDown, pitch = it.pitch;
     if (seg) {
-      lean = lerp(this._prevHead.lean || lean, lean, k);
+      // 前倾角优先走它自己那条时间轴（回正 / 下倾各有延迟+渐变，见 _leanEnvelope）；
+      // 没开（两个 Smooth 都是 0）时才用旧的换段插值 —— 厚袄小伙逐帧不变。
+      const env = this._leanEnvelope(seg.tc);
+      lean = env !== null ? env : lerp(this._prevHead.lean || lean, lean, k);
       twist = lerp(this._prevHead.twist, twist, k);
       turn = lerp(this._prevHead.turn, turn, k);
       down = lerp(this._prevHead.down, down, k);
@@ -628,6 +697,9 @@ export class SeatMotion {
       segments: this._seq ? this._seq.map((s) => ({ variant: s.variant, sec: s.sec })) : null,
       blend: this._blend,
       seqOn: !!this._seq,
+      // 这一帧实际施加的前倾角（回正/下倾过渡曲线可以从这里逐帧对表）
+      lean: +(+this._prevHead.lean || 0).toFixed(2),
+      leanOn: (Number(this.p.leanUpSmooth) > 0 || Number(this.p.leanDownSmooth) > 0),
       lookW: this._it.lookW,
       aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
       phoneW: +this.phoneW.toFixed(3),

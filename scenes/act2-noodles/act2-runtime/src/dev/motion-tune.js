@@ -127,6 +127,19 @@ export const MOTION_TUNE = {
         hint: '发呆时头往一侧偏一点（正 = 朝他的左手边），不会那么"摆拍"' },
       { path: 'phoneDown', label: '头·看手机低头', min: 0, max: 60, step: 0.5, fmt: 1, unit: '°',
         hint: '要能看见屏幕：手机在胸口高度时 30–38° 差不多' },
+      { type: 'note', text: '── 躯干张合的时间轴（回正 / 下倾各有延迟和时长）──\n' +
+        '前倾角以前是搭在「换段插值」上的（0.6 s），所以段边界一到就"啪"一下 —— 两具同时更明显。\n' +
+        '现在它自己走一条曲线：「回正」= 进张望段、从 lean 收到 leanUp；「下倾」= 出张望段、再放回去。\n' +
+        '延迟从**段边界**算：两具 syncTo 的时候边界是同一个瞬间，所以"她比他晚 0.8 s"就在她那边填 0.8。\n' +
+        '两个「过渡」都填 0 = 这一具退回旧行为（厚袄小伙就是全 0，逐帧不变）。' },
+      { path: 'leanUpSmooth', label: '躯干·回正过渡', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's',
+        hint: '0 = 退回 0.6 s 的换段插值。1 = 一秒钟慢慢直起来' },
+      { path: 'leanUpDelay', label: '躯干·回正延后', min: 0, max: 6, step: 0.1, fmt: 1, unit: 's',
+        hint: '比段边界晚多久才开始直。两具配对时它就是"比她/他晚多少秒"' },
+      { path: 'leanDownSmooth', label: '躯干·下倾过渡', min: 0, max: 6, step: 0.1, fmt: 1, unit: 's',
+        hint: '0 = 退回 0.6 s。3.5 = 慢慢趴下去看手机' },
+      { path: 'leanDownDelay', label: '躯干·下倾延后', min: 0, max: 8, step: 0.1, fmt: 1, unit: 's',
+        hint: '比段边界晚多久才开始趴下去' },
       { type: 'note', text: '── 手（都搭在腿上，右手全程不动）──' },
       { path: 'restThighUp', label: '手·离腿高', min: -0.02, max: 0.15, step: 0.005, fmt: 3, unit: 'm',
         hint: '手搭腿的位置：髋↔膝中点再抬高多少。0 上下就是"手心贴着大腿"' },
