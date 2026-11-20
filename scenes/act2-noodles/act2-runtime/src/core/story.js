@@ -18,6 +18,7 @@
 
 import { STORY } from './story-data.js';
 import { pulse01, pulseEnv, pulseTiming } from './pulse.js';
+import { listenStatus, listenTable, LISTEN_REASONS } from './listen-rules.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -225,6 +226,10 @@ export class StoryLayer {
     // 聆听
     this.listenItems = [];     // [{itemId, slot, npcId}]
     this.listenDone = {};      // slotId → true
+    this.listenEndAt = {};     // slotId → 听完那一刻（秒）：第二轮的冷却从这里起算
+    this.listenSeg = {};       // npcId → 此刻动作段名（只有 requireSeg 的槽用）
+    // ?listenDbg=1：聆听开关变化时在控制台喊一声（理由码一起打）
+    this._dbgListen = ctx.listenDbg === true;
     this.listen = null;        // {slot, t0, dur, phase:'in'|'play'|'out', …}
     this.biteEndAt = {};       // 第 n 口结束的时刻（闸门 sinceBiteEndSec 用）
     this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
@@ -244,11 +249,14 @@ export class StoryLayer {
   }
 
   // ---------------------------------------------------------------- 初始化
-  /** 把所有聆听槽注册成可交互项（每具 NPC 一个；成组的两具各注册一个，指向同一槽） */
+  /** 把所有聆听槽注册成可交互项（每具 NPC 一个；成组的两具各注册一个，指向同一槽）
+   *  注册只是为了"能聚焦/能点亮"，**能不能点**每帧由 _applyGates 按 listen-rules 重算。 */
   _registerListenItems() {
     const { interact, layout, V3 } = this.ctx;
     if (!interact || !layout) return;
     const L = this.S.listen;
+    this.listenEndAt = {};      // slotId → 听完那一刻（秒）：第二轮冷却从这里算
+    this.listenSeg = {};        // npcId → 此刻动作段名（只对写了 requireSeg 的槽有兴趣）
     for (const slot of L.slots) {
       const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
       for (const npcId of npcs) {
@@ -268,6 +276,72 @@ export class StoryLayer {
         this.listenItems.push({ itemId, slot, npcId, item });
       }
     }
+  }
+
+  /** 每帧把"这一具此刻在动作序列的哪一段"读进来（seat 动作才有 seg；别的给 null）。
+   *  只有写了 requireSeg 的槽会用到它，所以纯读、代价可忽略。 */
+  _pollListenSeg() {
+    const { layout } = this.ctx;
+    if (!layout) return;
+    const seen = new Set();
+    for (const slot of this.S.listen.slots) {
+      if (!slot.requireSeg) continue;
+      const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
+      for (const npcId of npcs) {
+        if (seen.has(npcId)) continue;
+        seen.add(npcId);
+        const rec = layout.getRec(npcId);
+        const m = rec && rec.instance && rec.instance.motion;
+        this.listenSeg[npcId] = (m && m.seg) ? m.seg : null;
+      }
+    }
+  }
+
+  /** 聆听现场（喂给 listen-rules 的 ctx）：纯数据，测试也能照着造 */
+  _listenCtx(slot) {
+    const states = this.S.states || [];
+    const done = this.listenDone;
+    let prevDone = true, prevEndAt = null;
+    if ((slot.round || 1) >= 2) {
+      const prev = (this.S.listen.slots || []).find(
+        (s) => (s.entity || s.id) === (slot.entity || slot.id) && (s.round || 1) === 1);
+      prevDone = prev ? !!done[prev.id] : true;
+      prevEndAt = prev ? (this.listenEndAt[prev.id] ?? null) : null;
+    }
+    return {
+      clock: this.clock,
+      stateIndex: this.stateIndex,
+      stateIds: states.map((s) => s.id),
+      done,
+      prevDone,
+      prevEndAt,
+      seg: this.listenSeg,
+      listening: !!this.listen,
+      busy: !!(this.ctx.state && this.ctx.state.busy),
+    };
+  }
+
+  /** 某一槽现在能不能点 / 为什么不能 */
+  listenStatusOf(slot) { return listenStatus(slot, this._listenCtx(slot)); }
+
+  /** 全部槽的读数（调试面板 / 自动验收 / __act2.story.listenInfo()） */
+  listenInfo() {
+    const slots = this.S.listen.slots || [];
+    const rows = slots.map((slot) => ({
+      id: slot.id,
+      entity: slot.entity || null,
+      round: slot.round || 1,
+      reqSeg: slot.requireSeg || null,
+      ...this.listenStatusOf(slot),
+    }));
+    for (const r of rows) r.reasonText = LISTEN_REASONS[r.reason] || r.reason;
+    return {
+      rows,
+      done: Object.keys(this.listenDone),
+      endAt: { ...this.listenEndAt },
+      seg: { ...this.listenSeg },
+      listening: this.listen ? this.listen.slot.id : null,
+    };
   }
 
   /** 故事层接管 NPC 之后，"点一下出字幕"的旧交互让位（聆听是音频，不是字幕） */
@@ -660,13 +734,26 @@ export class StoryLayer {
       const it = interact.get(item);
       if (it) it.enabled = !!open[item];
     }
-    // 聆听：状态到了才亮；只亮"还没听完、当前也没在听"的那些 NPC（听完连白框都不亮）
+    // 聆听：**逐槽**按 core/listen-rules.js 判定（不是"闸门一开就全亮"）。
+    //   规则：S2 只给第一次 / S3 起才放第二轮 / 第二轮要求第一轮听完且隔 gapSec /
+    //   黄袄+蓝袄那一组只在"讨论"(gaze)那一段可触发。理由会一起记下来给调试面板。
+    this._pollListenSeg();
     const listenOpen = this.S.gates
       .filter((g) => g.item === 'listen')
       .some((g) => g.when.every((c) => this._cond(c)));
+    this.listenGateOpen = !!listenOpen;
     for (const li of this.listenItems) {
       if (!li.item) continue;
-      li.item.enabled = listenOpen && !this.listenDone[li.slot.id] && !this.listen;
+      const st = listenOpen ? this.listenStatusOf(li.slot) : { can: false, reason: 'stage' };
+      const was = li.item.enabled;
+      li.item.enabled = !!st.can;
+      li.status = st;
+      // ?listenDbg=1：开关一变就喊一声（"为什么它不亮"不用反复开控制台查）
+      if (this._dbgListen && was !== li.item.enabled) {
+        const extra = st.leftSec != null ? ` 还差 ${st.leftSec}s`
+          : (st.segMissing ? ` 不在「${st.segWanted}」段：${st.segMissing.join(',')}` : '');
+        console.log(`[listen] ${li.itemId} ${li.item.enabled ? '亮' : '灭'}　${st.reason}${extra}`);
+      }
     }
   }
 
@@ -674,6 +761,8 @@ export class StoryLayer {
   _startListen(slot) {
     const { state, dofOn } = this.ctx;
     if (this.listen || state.busy || this.listenDone[slot.id]) return;
+    // 规则层再挡一次：外壳/光球可以 activateById 绕过"焦点"，但不能绕过规则
+    if (!this.listenStatusOf(slot).can) return;
     const L = this.S.listen;
     const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
     const target = this._npcAnchor(npcs[0], 1.15);
@@ -742,6 +831,9 @@ export class StoryLayer {
     const per = this._listenShare();
     this.battery += Math.max(0, per - (l.paid || 0));
     this.listenDone[l.slot.id] = true;
+    // 第二轮冷却的起点 = **这一轮听完的时刻**（不是"开始"）——
+    // 导演口径："如果第一次聆听是在此阶段完成的，仍然有时间锁的限制"。
+    this.listenEndAt[l.slot.id] = this.clock;
     state.busy = false;
     if (dofOff) dofOff('listen');
     try { if (l.audio) { l.audio.pause(); l.audio = null; } } catch (e) { /* ignore */ }
@@ -855,6 +947,8 @@ export class StoryLayer {
       },
       listenDone: Object.keys(this.listenDone),
       listening: this.listen ? this.listen.slot.id : null,
+      // 聆听的逐槽读数：{ rows:[{id,can,reason,reasonText,…}], done, seg, endAt }
+      listen: this.listenInfo(),
       gates: this._gateSnapshot(),
       transitionReady: this._transitionReady(),
     };

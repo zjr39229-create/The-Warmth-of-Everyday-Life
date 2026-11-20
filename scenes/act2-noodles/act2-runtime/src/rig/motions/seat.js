@@ -106,6 +106,10 @@ export const SEAT_DEFAULTS = {
   gazeKeys: [[0, 1.8], [26, 0.7], [26, 1.4], [-18, 0.7], [-18, 1.6]],
   gazeTwist: 0.25,    // 身体跟随转角的比例
   gazeTwistMax: 10,   // 跟随上限（度）
+  // 张望那一段的**节奏**：0 = 关键帧铺满整段（旧行为；段一拉长就变慢动作）；
+  //   1 = 关键帧按自己的秒数跑（原速），多出来的时间全给"转头看着他并停住"。
+  //   想让"交谈段"更长时用这个 —— 只改 sequence 的秒数会把摆头也一起拉慢。
+  gazePace: 0,
   // ── 端详用户（这一段是"算出来的"，不是写死的角度）
   lookIn: 0.8,        // 转过去用多久（秒）
   lookHold: 2.0,      // 停住看多久（秒）
@@ -402,12 +406,20 @@ export class SeatMotion {
     return smooth(clamp((tc - start - dl) / d, 0, 1));
   }
 
-  /** 张望：把 gazeKeys 铺满 [0, span) 秒，返回这一帧该转到哪个角（度）。 */
-  _sampleGaze(t, span) {
+  /** gazeKeys 的关键帧总时长（秒）—— gazePace 用它决定"张望跑多久"。 */
+  _gazeKeysTotal() {
     const keys = this.p.gazeKeys;
     if (!Array.isArray(keys) || !keys.length) return 0;
     let total = 0;
     for (const k of keys) total += Math.max(0, Number(k[1]) || 0);
+    return total;
+  }
+
+  /** 张望：把 gazeKeys 铺满 [0, span) 秒，返回这一帧该转到哪个角（度）。 */
+  _sampleGaze(t, span) {
+    const keys = this.p.gazeKeys;
+    if (!Array.isArray(keys) || !keys.length) return 0;
+    const total = this._gazeKeysTotal();
     if (!(total > 0)) return 0;
     const tt = (t * total / Math.max(0.1, span)) % total;
     let acc = 0, prev = 0;
@@ -546,8 +558,20 @@ export class SeatMotion {
     if (variant !== 'gaze') return it;      // idle：就是前倾发呆
 
     it.lean = p.leanUp;
-    const Tlook = Math.max(0, p.lookIn) + Math.max(0, p.lookHold) + Math.max(0, p.lookOut);
-    const tg = Math.max(0.2, dur - Tlook);
+    const lookIn = Math.max(0, Number(p.lookIn) || 0);
+    const lookOut = Math.max(0, Number(p.lookOut) || 0);
+    const keyTotal = this._gazeKeysTotal();
+    const pace = Math.max(0, Number(p.gazePace) || 0);
+    // 张望 → 转头看着他并停住 → 转回来，三段的切分：
+    //   gazePace = 0（旧行为）：张望把"去掉转头/转回之后"的整段铺满 —— 段一拉长，摆头就成了慢动作。
+    //   gazePace > 0：关键帧按**自己的秒数**跑（1 = 原速），多出来的时间**全给"看着他"那一段**。
+    //     这样把 gaze 段从 12 s 拉到 24 s，多出来的 12 s 是真正的"在跟他说话"，不是慢动作。
+    const sweepSec = pace > 0
+      ? clamp(keyTotal / pace, 0.2, Math.max(0.2, dur - lookIn - lookOut))
+      : Math.max(0.2, dur - (lookIn + Math.max(0, p.lookHold) + lookOut));
+    const holdSec = Math.max(0, dur - sweepSec - lookIn - lookOut);
+    this._gazeSplit = { sweep: +sweepSec.toFixed(2), hold: +holdSec.toFixed(2) };
+    const tg = sweepSec;
     if (vt < tg) {
       // ① 四处张望
       const turn = this._sampleGaze(vt, tg);
@@ -555,11 +579,11 @@ export class SeatMotion {
       it.headTurn = turn - it.twist;
       return it;
     }
-    // ② 端详用户：从"张望的最后角度"过渡到"真的看着镜头"
+    // ② 端详对方：从"张望的最后角度"过渡到"真的看着那个人"
     const u = vt - tg;
-    const w = u < p.lookIn ? smooth(u / Math.max(1e-3, p.lookIn))
-      : u < p.lookIn + p.lookHold ? 1
-      : 1 - smooth(clamp((u - p.lookIn - p.lookHold) / Math.max(1e-3, p.lookOut), 0, 1));
+    const w = u < lookIn ? smooth(u / Math.max(1e-3, lookIn))
+      : u < lookIn + holdSec ? 1
+      : 1 - smooth(clamp((u - lookIn - holdSec) / Math.max(1e-3, lookOut), 0, 1));
     it.lookW = w * clamp(p.lookW, 0, 1);
     const keyTurn = this._sampleGaze(tg - 1e-3, tg);
     // 用**上一帧实测**的角度做过渡起点（这一帧的头还没动，先算再用会差一帧）
@@ -853,6 +877,8 @@ export class SeatMotion {
       headLowOn: Number(this.p.headLowSmooth) > 0,
       headUpOn: Number(this.p.headUpSmooth) > 0,
       turnOn: Number(this.p.turnSmooth) > 0,
+      // 张望段怎么切：sweep = 四处看的时长，hold = 转头看着他停住的时长（gazePace 决定）
+      gazeSplit: this._gazeSplit || null,
       lookW: this._it.lookW,
       aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
       phoneW: +this.phoneW.toFixed(3),
@@ -895,5 +921,23 @@ export class SeatMotion {
     if (name) this.variant = name;
     else this._prepareSequence();
     return name || '(sequence)';
+  }
+
+  /**
+   * 当前这一帧落在序列的哪一段（'idle' / 'phone' / 'gaze' / 'voice'）。
+   *
+   * 给情节层用：黄袄姑娘 + 蓝袄小伙那组的【聆听】只在"讨论"那一段（gaze）可触发，
+   * 所以需要一个**公开**的读数 —— 以前段名只活在 `_seg` 里，外面只能靠 info() 里的
+   * segLabels 猜（那是"这一具会用到的段名"，不是"现在在第几段"）。
+   * 没有序列（forceVariant / 单段）时返回 `variant` 本身。
+   */
+  get seg() {
+    if (this._seg && this._seq) return this._seg.variant;
+    return this.variant || null;
+  }
+
+  /** 段序号（0 起）；没有序列时 -1。 */
+  get segIndex() {
+    return this._seq ? (this._seg ? this._seg.index : -1) : -1;
   }
 }

@@ -66,6 +66,7 @@
 | 改亮/暖的斜率 | `battery.map.anchors[1].at`（见 §3） |
 | 改吃面那一下的明暗 | `battery.biteLight.{pre,peak,settle}`（见 §3 末；面板 `?tune=stage`） |
 | 改"点完之后多久才能再点" | `CONFIG.interaction.{lockSec,perItemSec}`（见 §2.5，**不在** STORY 里） |
+| 改聆听什么时候能点 | `listen.slots[].{entity,round,minState,gapSec,requireSeg}`（见 §2.6） |
 | 改充电动画的节拍/角度 | `CONFIG.chargeChoreo`（面板 `?tune=charge`，见 `docs/CHARGE-ANIM.md`） |
 
 ### 2.1 视角限制：一个圆心 + 四条半径 + 超椭圆 + 一股阻力（2026-11-20 第五版）
@@ -330,6 +331,48 @@ interaction: { lockSec: 0.9, perItemSec: 1.6 }
   光球落点 `anchors()` 也带了 `locked` / `lockLeftMs`，外壳想让那一颗变灰就有依据。
 - 实测（`.tmp/probe-three.mjs 2`）：第一下成功、紧接着同件被挡、锁期内换一件也被挡、
   1.6 s 后恢复、`blocked` 计数递增、锁期内 `focus === null`。
+
+---
+
+### 2.6 聆听的触发规则（2026-11-21）
+
+规则在 `core/listen-rules.js`（纯函数，`test/listen-rules.test.mjs` 60+ 条断言），
+数据在 `listen.slots[]` 的四个字段里，**代码里没有任何 if (id === …)**：
+
+| 字段 | 含义 |
+|---|---|
+| `entity` | 同一实体共用一个名字（`auntie` / `pair` / `child`）—— 第二轮冷却按**实体**算 |
+| `round` | `1` 第一次 / `2` 第二次 |
+| `minState` | 从哪个状态起可点：第一次 `'s2'`、第二次 `'s3'` |
+| `gapSec` | 听完同一实体**上一轮**之后，至少隔多少秒才能点下一轮（从"听完"时刻算） |
+| `requireSeg` | 只在这一段动作里允许**触发**（进入聆听之后就与段无关） |
+
+导演定稿的三条：
+
+1. **S2（吃完第二口）**：三种实体都**只能触发第一次**（`auntie-1` / `pair-1` / `child-1`）。
+2. **S3（吃完第三口）起**：有第二轮的实体（阿姨、黄袄+蓝袄这一组）才放第二次；
+   第二次要求**第一次已听完**、且离第一次**结束**≥ `gapSec`（出厂 10 s）。
+   ——"如果第一次聆听是在此阶段完成的，仍然有时间锁的限制"就是这一条。
+   第一次**任何时候都能补**（S3 里补听第一次是允许的）。
+3. **黄袄姑娘 + 蓝袄小伙那一组**的聆听**只能在"讨论"那一段（`gaze`）触发**；
+   触发之后他们去玩手机也照样听完（这条只写在触发判定里，不参与 `_tickListen`）。
+
+**为什么不用 `scene/interact.js` 那条交互时间锁**：那条管**手速**（`lockSec 0.9` /
+`perItemSec 1.6`，从"触发"起算）。聆听本身要好几秒，锁在聆听还没结束时就过期了；
+而且每个槽是不同的 item id，单体冷却不会从第 1 段继承到第 2 段。两条并存、互不替代。
+
+**读数**：
+- `__act2.story.listenInfo()` → `{ rows:[{id,can,reason,reasonText,leftSec,…}], done, seg, endAt }`
+  原因码：`ok / listening / done / stage / round1 / gap / seg / busy`
+- `?listenDbg=1` → 开关一变就在控制台喊 `[listen] listen:pair-1:npc_blue_hoodie 亮　ok`
+- `?tune=stage` 状态栏多两行：`聆听 pair-1 不在讨论段 …` 和 `动作段 blue_hoodie:gaze yellow_jacket:gaze`
+
+实测（`.tmp/probe-listen.mjs`）：S2 下 `auntie-1/pair-1/child-1` 亮、两个第二轮 `stage`；
+S3 刚听完第一次 → `gap` 剩 9.98 s；隔 10.5 s → 亮；回到 S2 → 重新关上；
+段名从动作序列实时读到（`phone/idle/gaze` 都在表里）。
+
+> ⚠ 现成数据里"讨论"段是 12 s / 周期 44 s，所以这一组的【聆听】只有约 27% 的时间亮着，
+> 白框会一闪一闪。导演已说明后面会把讨论时间拉长，这里不改。
 
 ---
 

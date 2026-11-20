@@ -341,26 +341,42 @@ export const STORY = {
     // 成组：`npc` 写成数组 = 这几具是**一个整体**（点谁都接着放这个组的下一段）。
     // 「蓝袄小伙 + 黄袄姑娘」共享 2 段聆听 → pair-1 / pair-2 的 npc 数组都写这两具。
     //
+    // ★ 触发规则（导演 2026-11-21 定稿，实现在 core/listen-rules.js）：
+    //   entity    同一"实体"的几个槽共用一个名字（阿姨 / 这一组 / 小孩）—— 冷却按实体会籍算
+    //   round     1 = 第一次，2 = 第二次
+    //   minState  从哪个状态起可点；第一次 's2'，第二次 's3'（吃完第三口）
+    //             第一次始终留着 —— 所以 S3 里补听第一次是允许的（导演："也可以触发第一次"）
+    //   gapSec    听完同一实体**上一轮**之后至少隔多少秒才能点下一轮（从"听完"时刻算）
+    //             为什么不用 scene/interact.js 那条全局时间锁：那条管手速（0.9/1.6 s，
+    //             从"触发"起算），聆听本身要好几秒，锁在聆听结束前就过期了；
+    //             而且每个槽是不同的 item id，单体冷却不会从第 1 段继承到第 2 段。
+    //   requireSeg 只在这一段动作里才允许**触发**（进入聆听之后就与段无关了）
+    //
     // pending: true = 这具 NPC 还没接进 props.json（NPC 系统正在改）；运行时自动跳过，
     //   自检也不会因此报错。资产到位后删掉 pending 即可。
     slots: [
-      { id: 'auntie-1', npc: 'npc_noodle_cook', audio: './audio/listen_auntie_1.ogg',
-        note: '煮面阿姨 第 1 段' },
-      { id: 'auntie-2', npc: 'npc_noodle_cook', audio: './audio/listen_auntie_2.ogg',
-        note: '煮面阿姨 第 2 段' },
-      { id: 'pair-1', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'], group: 'pair',
+      { id: 'auntie-1', entity: 'auntie', round: 1, minState: 's2', npc: 'npc_noodle_cook',
+        audio: './audio/listen_auntie_1.ogg', note: '煮面阿姨 第 1 段（S2 起）' },
+      { id: 'auntie-2', entity: 'auntie', round: 2, npc: 'npc_noodle_cook',
+        minState: 's3', gapSec: 10,
+        audio: './audio/listen_auntie_2.ogg',
+        note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s）' },
+      { id: 'pair-1', entity: 'pair', round: 1, minState: 's2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
+        group: 'pair', requireSeg: 'gaze',
         audio: './audio/listen_pair_1.ogg',
-        note: '蓝袄小伙 + 黄袄姑娘 = 一个整体，第 1 段（点哪一具都算）' },
-      { id: 'pair-2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'], group: 'pair',
+        note: '黄袄姑娘 + 蓝袄小伙 = 一个整体，第 1 段；**只能在"讨论"(gaze)那一段触发**' },
+      { id: 'pair-2', entity: 'pair', round: 2, npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
+        group: 'pair', requireSeg: 'gaze', minState: 's3', gapSec: 10,
         audio: './audio/listen_pair_2.ogg',
-        note: '蓝袄小伙 + 黄袄姑娘 第 2 段' },
-      { id: 'child-1', npc: 'child_01', audio: './audio/listen_child_1.ogg',
-        note: '小孩子 第 1 段' },
+        note: '同一组第 2 段（S3 起 + 第 1 段听完隔 10 s + 讨论段）' },
+      { id: 'child-1', entity: 'child', round: 1, minState: 's2', npc: 'child_01',
+        audio: './audio/listen_child_1.ogg', note: '小孩子 第 1 段（只有这一段）' },
     ],
     // 可选：某一轮想晚点才可听，给这一槽加 when（语法同 gates）
     roundGate: null,
     note: '一具 NPC（或一个组）的所有槽都放完 → 不再显示【聆听】、不再亮白框。'
-        + '加更多聆听只需要在 slots 里加行（电量自动均分，不用改代码）。',
+        + '触发规则看上面那几个字段（entity / round / minState / gapSec / requireSeg）；'
+        + '运行时读数 __act2.story.listenInfo() 会逐个槽报"能不能点 + 为什么"。',
   },
 
   // ---------------------------------------------------------------- 6. 蒸汽

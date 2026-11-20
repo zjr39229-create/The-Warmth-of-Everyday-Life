@@ -328,6 +328,23 @@ export function makeStageStatus(look, getStageName, getCenterLabel, getInfo) {
         + ` 暗部 ${b.lift >= 0 ? '+' : ''}${b.lift}`
         + `　⇒ 下发 亮 <b>${c.bright ?? '—'}</b> 暖 ${c.warmth ?? '—'} 暗部 ${c.lift ?? '—'}`);
     }
+    // —— 聆听：每个槽此刻能不能点 + 为什么（规则在 core/listen-rules.js） ——
+    if (inf && inf.listen && inf.listen.rows && inf.listen.rows.length) {
+      const tag = (r) => {
+        if (r.can) return `<b>${r.id}</b> 可听`;
+        const why = r.reason === 'gap' ? `冷却 ${r.leftSec}s`
+          : r.reason === 'seg' ? '不在讨论段'
+          : r.reason === 'round1' ? '第一次未听'
+          : r.reason === 'done' ? '已听完'
+          : r.reason === 'stage' ? '状态未到'
+          : r.reasonText || r.reason;
+        return `${r.id} <span class="warn">${why}</span>`;
+      };
+      lines.push('聆听 ' + inf.listen.rows.map(tag).join('　'));
+      const seg = inf.listen.seg || {};
+      const segTxt = Object.entries(seg).map(([k, v]) => `${k.replace(/^npc_/, '')}:${v || '—'}`).join(' ');
+      if (segTxt) lines.push(`动作段 ${segTxt}`);
+    }
     return lines.join('\n');
   };
 }

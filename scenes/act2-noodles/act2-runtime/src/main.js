@@ -1360,6 +1360,8 @@ async function boot() {
       startBattery: QS.has('battery') ? +QS.get('battery') : NaN,
       // ?biteLight=0：关掉"吃面前后的明暗过渡"（A/B 对照用）
       biteLightOff: QS.get('biteLight') === '0',
+      // ?listenDbg=1：聆听开关一变就在控制台报"为什么亮/为什么灭"
+      listenDbg: QS.has('listenDbg'),
       dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
       dofOff: (id) => dofFocusOff(id),
       getSaucerUses: () => window.__saucerUses || 0,

@@ -256,6 +256,19 @@ console.log('\n[6] 聆听');
   ok(byNpc('npc_blue_hoodie') === 2 && byNpc('npc_yellow_jacket') === 2,
     '蓝袄小伙 + 黄袄姑娘 各 2 段（同一个整体）');
   ok(byNpc('child_01') === 1, `小孩子 1 段（实际 ${byNpc('child_01')}）`);
+  // 触发规则（2026-11-21）：S2 只给第一次；第二轮 s3 起 + 要求第一次听完 + gapSec；
+  // 黄袄+蓝袄那一组只在讨论段可触发。规则本体在 core/listen-rules.js，那边有 60+ 条单测，
+  // 这里只检查**数据表把该写的字段都写上了**（数据和规则脱节才是最容易出的错）。
+  const ents = [...new Set(L.slots.map((s) => s.entity))];
+  ok(ents.length === 3 && !ents.includes(undefined), `三种实体都有 entity 名：${ents.join(' / ')}`);
+  for (const s of L.slots) {
+    ok(s.minState === ((s.round || 1) >= 2 ? 's3' : 's2'), `${s.id} 的 minState = ${s.minState}`);
+    if ((s.round || 1) >= 2) ok(s.gapSec > 0, `${s.id} 有冷却 ${s.gapSec}s`);
+  }
+  const r2ents = [...new Set(L.slots.filter((s) => (s.round || 1) === 2).map((s) => s.entity))];
+  ok(r2ents.length === 2, `只有两个实体有第二轮：${r2ents.join(' / ')}`);
+  ok(L.slots.filter((s) => s.entity === 'pair').every((s) => s.requireSeg === 'gaze'),
+    '这一组的两段都要求"讨论"(gaze) 段');
   // 成组的两槽必须指向同一组，且带 group 标记
   const pairSlots = L.slots.filter((s) => s.group === 'pair');
   ok(pairSlots.length === 2, '成组的槽有 2 个且带 group 标记');
