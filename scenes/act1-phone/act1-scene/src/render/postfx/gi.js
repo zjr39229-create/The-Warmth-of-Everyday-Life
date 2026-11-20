@@ -334,10 +334,17 @@ void main() {
   vec2 center=vUv*uTraceSize-.5;
   vec4 sum=vec4(0.);
   float weight=0.;
+  // Nearest valid half-res texel, used only when every tap is rejected (see below).
+  vec4 fallback=vec4(0.);
+  float fallbackDelta=1e9;
   for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) {
     vec2 pixel=floor(center+.5)+vec2(float(x),float(y));
     vec2 uv=(pixel+.5)/uTraceSize;
     vec4 other=textureLod(tSurface,uv,0.);
+    if (other.w>0.) {
+      float depthDelta=abs(other.w-z);
+      if (depthDelta<fallbackDelta) { fallbackDelta=depthDelta; fallback=textureLod(tLight,uv,0.); }
+    }
     float sameNormal=smoothstep(.87,.99,dot(n,other.xyz));
     if (other.w<=0. || sameNormal<=0.) continue;
     vec3 delta=positionAt(uv)-p;
@@ -349,7 +356,13 @@ void main() {
     sum+=textureLod(tLight,uv,0.)*w;
     weight+=w;
   }
-  gl_FragColor=mix(gl_FragColor,sum/max(1e-5,weight),smoothstep(.015,.22,weight));
+  // A half-resolution texel is missing on the other side of a silhouette or across a thin
+  // trim; the plane/normal/depth checks then reject every tap. The old fade-to-zero turned
+  // such pixels into "no AO / no indirect light", which punched a dotted hole along every
+  // thin edge (the bright dashes that read as speckles on door frames, props and wall
+  // grooves). Use the normalised average of the taps that do agree, and fall back to the
+  // nearest valid texel when none agree, so contact occlusion stays continuous.
+  gl_FragColor = weight>1e-5 ? sum/weight : fallback;
 }
 `;
 

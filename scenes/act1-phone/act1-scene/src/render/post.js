@@ -591,6 +591,8 @@ export class Post {
     this.finaleActive = false;
     this._fovRef = 0;
     this._finaleWarned = false;
+    // 场景 pass 的硬件多重采样数（0 = 关；WebGL2 有效）。调试可用 __TEST.post 覆盖后重建。
+    this.msaaSamples = 4;
 
     this._makeTargets(1280, 720);
   }
@@ -657,6 +659,12 @@ export class Post {
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
       depthTexture,
+      // Hardware MSAA on the HDR scene pass. Without it every shallow white-on-white edge
+      // (door frames, wall trims, slats, prop silhouettes) is only one hard sample wide;
+      // once the low internal resolution is upscaled those single samples read as a string
+      // of bright dashes. FXAA runs later at the same low resolution and cannot recover
+      // sub-pixel coverage, so sample it properly here.
+      samples: this.msaaSamples ?? 4,
     });
     this.compositeRT = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
