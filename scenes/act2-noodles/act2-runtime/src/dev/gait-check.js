@@ -108,6 +108,7 @@ export function mountGaitCheck({ layout, QS }) {
         footW: { L: new THREE.Vector3(), R: new THREE.Vector3() },
         hips: new THREE.Vector3(), hipAz: NaN, shAz: NaN,
         arms: [0, 0], knees: [0, 0], travel: inst.travel || 0, speed: inst.speed || 0,
+        st: inst.state,
       };
       if (fL >= 0) this.toWorld(fr.footW.L, sk.pos(fL, _p), u);
       if (fR >= 0) this.toWorld(fr.footW.R, sk.pos(fR, _p), u);
@@ -151,9 +152,12 @@ export function mountGaitCheck({ layout, QS }) {
     }
 
     compute(now) {
-      const F = this.frames;
+      // 只用**步态段**（state === 'walk'）统计：停步/淡出期速度在降，混进来会把
+      // 根速退、脚滑、脚抖全部拉红（实测停步那 1.7 s 能把 根速退 顶到 0.3）。
+      const ALL = this.frames;
+      const F = ALL.filter((f) => f.st === 'walk');
       if (F.length < 6) return null;
-      const t0 = F[0].t, dt = now - t0;
+      const t0 = F[0].t, dt = F[F.length - 1].t - t0;   // 只用 walk 段的跨度（别把停步时间算进步频）
       const p2p = (get) => {
         let lo = Infinity, hi = -Infinity;
         for (const f of F) { const v = get(f); if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }

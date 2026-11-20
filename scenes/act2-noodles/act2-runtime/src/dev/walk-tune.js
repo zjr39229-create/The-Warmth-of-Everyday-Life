@@ -248,6 +248,24 @@ export function mountWalkTune(ctx) {
     fmt: (v) => v.toFixed(1) + ' s',
   }));
   syncers.push(slider(body, {
+    label: '停步 stop', min: 0, max: 3, step: 0.05,
+    get: () => {
+      const P0 = path(); if (!P0) return 0;
+      if (P0.stop != null) return P0.stop;
+      const i = inst();
+      return i && i.motion && i.motion.stopDuration ? +i.motion.stopDuration(i.speed || 1).toFixed(2) : 1.7;
+    },
+    set: (v, commit) => { const P0 = path(); if (P0) { P0.stop = v; if (commit) refreshExport(); } },
+    fmt: (v) => (v <= 0.01 ? '关' : v.toFixed(2) + ' s'),
+    title: '到终点前留出的停步时长（0 = 直接淡出）。不手动设时 = 停步片段自己的长度。' +
+           '减速是 smoothstep，走的距离正好是 v·T/2，所以他停在 path.length 上。',
+  }));
+  {
+    const row = document.createElement('div');
+    button('停步时长=自动', () => { const P0 = path(); if (P0) { delete P0.stop; sync(); refreshExport(); } }, row);
+    body.appendChild(row);
+  }
+  syncers.push(slider(body, {
     label: '淡入 fadeIn', min: 0, max: 4, step: 0.05,
     get: () => (path() && path().fadeIn != null ? path().fadeIn : 1.2),
     set: (v, commit) => { const P = path(); if (P) { P.fadeIn = v; if (commit) refreshExport(); } },
@@ -718,12 +736,14 @@ export function mountWalkTune(ctx) {
           toeOut: +(p.toeOut || 0),
           groundRef: +(p.groundRef ?? 1),
           blend: +(p.blend ?? 0.3),
+          stopBlend: +(p.stopBlend ?? 0.25),
         },
         path: {
           length: +(P0.length ?? 4).toFixed(4),
           fadeOut: +(P0.fadeOut ?? 1.2),
           pause: +(P0.pause ?? 3),
           fadeIn: +(P0.fadeIn ?? 1.2),
+          ...(P0.stop != null ? { stop: +(P0.stop).toFixed(2) } : {}),
           cycle: +(P0.cycle ?? 0),
           win: (Array.isArray(P0.win) ? P0.win : [0, 0]).map((v) => +(+v).toFixed(2)),
           ...(P0.dh ? { dh: +(P0.dh).toFixed(4) } : {}),

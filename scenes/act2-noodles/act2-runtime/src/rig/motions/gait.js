@@ -41,10 +41,19 @@ const DEFAULTS = {
   //   但先读那段注释 —— 正确做法是速度级（把根速度平滑地拉到支撑脚速度），不是位置级。
   footLock: 0,
   lockEase: 0.08,              // 进出接触相的权重过渡时长（秒）
+  // ---- 三态（idle ↔ move ↔ stop，2026-11-21）----
+  // 库里现成有两条停步片段（cmu_stop_16_34 0.86 m/s、cmu_stop_16_08 1.09 m/s，一次性、不循环），
+  // 它们就是"走路 → 站定"的完整过渡。停步阶段把姿态源从步态片段**交叉淡化**到停步片段，
+  // 同时根速度按 smoothstep 收到 0（速度与相位依然同源，所以停的过程脚不打滑）。
+  stopClip: '',                // 空 = 自动按当前速度挑最接近的停步片段
+  // 停步**时长**不在这里：它属于路径（`path.stop`），因为 instance 要提前按它算"提前多久开始停"。
+  // 不写 path.stop 时默认 = 停步片段自己的长度（约 2.2 s），见 stopDuration()。
+  stopBlend: 0.25,             // 步态 → 停步片段的交叉淡化时长（秒）
 };
 
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 const _qw = new THREE.Quaternion(), _lq = new THREE.Quaternion();
+const _qdA = new THREE.Quaternion(), _qdB = new THREE.Quaternion();   // 两条片段的采样（交叉淡化用）
 const _v = new THREE.Vector3(), _vA = new THREE.Vector3(), _vB = new THREE.Vector3();
 const IDENT = new THREE.Quaternion();
 
@@ -215,6 +224,60 @@ export class GaitMotion {
     return v;
   }
 
+  /** 采样第 i 根骨的**世界增量** Δ（模型空间，已乘 rest；含手臂方向分支）。
+   *  x = 归一化相位（0..1）。两条片段（步态 / 停步）都用它采，然后 slerp 交叉淡化 ——
+   *  能这么做的前提就是这套数据存的是"相对各自 rest 的增量"，两条片段的 Δ 在同一空间里。 */
+  _deltaInto(g, clip, x, i, out) {
+    const nF = clip.nFrames, B = g.B;
+    const xi = Math.min(nF - 1, Math.max(0, x));
+    const i0 = Math.floor(xi), i1 = Math.min(nF - 1, i0 + 1), u = xi - i0;
+    const b = g.map[i], k = g.arm[i];
+    if (k >= 0 && clip.dir) {
+      const d0 = (i0 * 4 + k) * 3, d1 = (i1 * 4 + k) * 3;
+      _vA.set(clip.dir[d0], clip.dir[d0 + 1], clip.dir[d0 + 2]);
+      if (i1 !== i0) {
+        _vB.set(clip.dir[d1], clip.dir[d1 + 1], clip.dir[d1 + 2]);
+        _vA.lerp(_vB, u);
+      }
+      if (_vA.lengthSq() < 1e-8) _vA.copy(g.restDir[i]);
+      _vA.normalize();
+      _qa.setFromUnitVectors(g.restDir[i], _vA);
+      return out.copy(_qa).multiply(g.restW[i]);
+    }
+    if (b < 0) return out.copy(g.restW[i]);
+    const o0 = (i0 * B + b) * 4, o1 = (i1 * B + b) * 4;
+    _qa.set(clip.q[o0], clip.q[o0 + 1], clip.q[o0 + 2], clip.q[o0 + 3]);
+    if (i1 !== i0) {
+      _qb.set(clip.q[o1], clip.q[o1 + 1], clip.q[o1 + 2], clip.q[o1 + 3]);
+      _qa.slerp(_qb, u);
+    }
+    return out.copy(_qa).multiply(g.restW[i]);       // Δ · rest
+  }
+
+  /** 按当前速度挑一条停步片段（一次性、不循环）。挑错了也不崩：拿不到就返回 null（退回减速走）。 */
+  _stopClipFor(pack, speed) {
+    const want = this.p.stopClip;
+    if (want && pack.clips[want]) return pack.clips[want];
+    if (this._stopPick && this._stopPick.pack === pack && this._stopPick.speed === want) return this._stopPick.clip;
+    const cands = Object.values(pack.clips).filter((c) => /stop/.test(c.name) && c.loop === false);
+    if (!cands.length) return null;
+    let best = cands[0], bd = Infinity;
+    for (const c of cands) {
+      const d = Math.abs((c.naturalSpeed || 0) - (speed || 0.9));
+      if (d < bd) { bd = d; best = c; }
+    }
+    this._stopPick = { pack, speed: want, clip: best };
+    return best;
+  }
+
+  /** 停步片段有多长（秒）。instance 用它决定"提前多久开始停"、以及停步进度怎么归一化。 */
+  stopDuration(speed = 1) {
+    const pack = gaitPack();
+    if (!pack) return 1.0;
+    const c = this._stopClipFor(pack, speed);
+    return c ? c.nFrames / (c.fps || 60) : 1.0;
+  }
+
   apply(sk, inst, dt) {
     const pack = gaitPack();
     const g = this._prep(sk);
@@ -238,18 +301,33 @@ export class GaitMotion {
     const effRate = sp / Math.max(0.05, autoSp);          // 相位率跟着根速度走
     const cyc = (1 / loopDur) * effRate / Math.max(0.5, p.strideBias || 1);
     inst.phase = ((inst.phase + dt * cyc) % 1 + 1) % 1;
-    inst.speed = sp;
-    // 起停：姿势还在从 rest 混进来的时候**不要推位移**，否则"姿势没动、人却往前滑"
-    //（用户 2026-11-21 报的"静止态往前滑步"就是这一条：窗口一开就在淡入，
-    //  前 0.3 s 腿还在 rest，身体已经走了 0.3 m）。按混合权重缩放，接得平。
-    inst.travel += sp * dt * this._w;
+
+    // ③ 三态（2026-11-21）：stop/idle 时姿态源切到**停步片段**，根速度按 smoothstep 收到 0。
+    //    · stop 阶段：xs 从 0 走到 1（片段按自己的节奏演"走 → 站定"），交叉淡化 sw 0→1
+    //    · idle：停在片段末帧（站定姿势），不再推进
+    //    · 拿不到停步片段就退回"只减速"（walk 片段继续放慢直到停）—— 不会崩，也不会抽搐
+    const st8 = inst.state;
+    const inStop = st8 === 'stop';
+    // 停过步之后，淡出（out）/ 隐身（wait）期间**保持站定姿势**，别再迈步子。
+    // （第一版只判了 stop：结果 stop 一结束就切回步态片段，一个站定的人开始抡腿一边溶解。）
+    const holding = !!inst.didStop && (st8 === 'out' || st8 === 'wait');
+    const stopClip = (inStop || holding) ? this._stopClipFor(pack, sp) : null;
+    let sw = 0, xStop = 0, prog = 0;
+    if (stopClip) {
+      prog = inStop ? Math.min(1, Math.max(0, inst.stopP ?? 0)) : 1;
+      xStop = prog * (stopClip.nFrames - 1);
+      sw = holding ? 1 : Math.min(1, (inst.stopT ?? 0) / Math.max(1e-3, p.stopBlend ?? 0.25));
+    }
+    // 减速：smoothstep 到 0（两端导数为 0，起步/收步都不"弹"）
+    const sstep = prog * prog * (3 - 2 * prog);
+    const spEff = stopClip ? sp * (1 - sstep) : sp;
+    inst.speed = spEff;
+    inst.travel += spEff * dt * this._w;
 
     // ② 采样：帧间 slerp（相位 = 归一化时间；我们没有跨片段同步，所以不需要相位表）
     const x = inst.phase * (nF - 1);
-    const i0 = Math.floor(x), i1 = Math.min(nF - 1, i0 + 1), u = x - i0;
-    const B = pack.boneNames.length;
 
-    // ③ 世界朝向：w = Δ · w_rest（模型空间），再逐骨反解局部
+    // ④ 世界朝向：w = Δ · w_rest（模型空间），再逐骨反解局部
     const st = this._styleInto(sk, inst.phase);
     let styled = false;
     for (let i = 0; i < sk.n; i++) if (st[i]) { styled = true; break; }
@@ -259,43 +337,30 @@ export class GaitMotion {
       if (!wq[i]) wq[i] = new THREE.Quaternion();
       if (styled && !cum[i]) cum[i] = new THREE.Quaternion();
     }
+    // 风格旋转沿骨链累加（父的累加 × 自己的）；默认全零时这条路径根本不进
+    const styleOf = (i) => {
+      if (!styled) return;
+      const pi = sk.parent[i];
+      if (pi < 0) cum[i].copy(st[i] || IDENT);
+      else cum[i].copy(cum[pi]).multiply(st[i] || IDENT);
+      wq[i].premultiply(cum[i]);
+    };
+    // 第一遍：除"手"以外的骨（手跟着小臂走，必须等小臂定下来）
     for (let i = 0; i < sk.n; i++) {
-      const b = g.map[i];
-      const o0 = (i0 * B + b) * 4, o1 = (i1 * B + b) * 4;
-      const k = g.arm[i];
-      if (k >= 0 && clip.dir) {
-        // 手臂：按方向重定向（最短弧把"片段里这根骨指哪儿"搬到目标骨的 rest 上）
-        const d0 = (i0 * 4 + k) * 3, d1 = (i1 * 4 + k) * 3;
-        _vA.set(clip.dir[d0], clip.dir[d0 + 1], clip.dir[d0 + 2]);
-        if (i1 !== i0) {
-          _vB.set(clip.dir[d1], clip.dir[d1 + 1], clip.dir[d1 + 2]);
-          _vA.lerp(_vB, u);
-        }
-        if (_vA.lengthSq() < 1e-8) _vA.copy(g.restDir[i]);
-        _vA.normalize();
-        _qa.setFromUnitVectors(g.restDir[i], _vA);
-        _qw.copy(_qa).multiply(g.restW[i]);
-      } else if (g.inherit[i] && sk.parent[i] >= 0) {
-        // 手：跟着小臂走（保留 rest 里手相对前臂的姿态）
-        _qw.copy(wq[sk.parent[i]]).multiply(g.restLocal[i]);
-      } else if (b < 0) {
-        _qw.copy(g.restW[i]);
-      } else {
-        _qa.set(clip.q[o0], clip.q[o0 + 1], clip.q[o0 + 2], clip.q[o0 + 3]);
-        if (i1 !== i0) {
-          _qb.set(clip.q[o1], clip.q[o1 + 1], clip.q[o1 + 2], clip.q[o1 + 3]);
-          _qa.slerp(_qb, u);
-        }
-        _qw.copy(_qa).multiply(g.restW[i]);        // Δ · rest
+      if (g.inherit[i] && sk.parent[i] >= 0) continue;
+      this._deltaInto(g, clip, x, i, _qdA);
+      if (sw > 0.001) {
+        this._deltaInto(g, stopClip, xStop, i, _qdB);
+        _qdA.slerp(_qdB, sw);
       }
-      wq[i].copy(_qw);
-      if (styled) {
-        // 风格旋转沿骨链累加（父的累加 × 自己的），默认全零时这条路径根本不进
-        const pi = sk.parent[i];
-        if (pi < 0) cum[i].copy(st[i] || IDENT);
-        else cum[i].copy(cum[pi]).multiply(st[i] || IDENT);
-        wq[i].premultiply(cum[i]);
-      }
+      wq[i].copy(_qdA);
+      styleOf(i);
+    }
+    // 第二遍：手 = 父（小臂）的世界朝向 × rest 里手相对前臂的姿态
+    for (let i = 0; i < sk.n; i++) {
+      if (!(g.inherit[i] && sk.parent[i] >= 0)) continue;
+      wq[i].copy(wq[sk.parent[i]]).multiply(g.restLocal[i]);
+      styleOf(i);
     }
 
     // 局部 = 父⁻¹ · 自己（父一定在子前面，rig.json 的顺序就是拓扑序）
@@ -314,10 +379,20 @@ export class GaitMotion {
     if (w < 0.999 && dt > 0) this._w = Math.min(1, w + dt / Math.max(0.05, p.blend || 0.3));
 
     // ④ 髋：水平位移按本具腿长缩放；竖直交给贴地（不抄片段的曲线，避免和膝盖角打架）
+    //    两条片段（步态 / 停步）的髋位移按同一个 sw 混，和姿态保持同步。
     const hips = g.hips;
+    const hipLerp = (c2, xx, o) => {
+      const nn = c2.nFrames;
+      const xi = Math.min(nn - 1, Math.max(0, xx));
+      const a = Math.floor(xi), b = Math.min(nn - 1, a + 1), t = xi - a;
+      return lerp(c2.hips[a * 3 + o], c2.hips[b * 3 + o], t) * g.legLen;
+    };
     if (hips >= 0) {
-      const hx = lerp(clip.hips[i0 * 3], clip.hips[i1 * 3], u) * g.legLen;
-      const hy = lerp(clip.hips[i0 * 3 + 1], clip.hips[i1 * 3 + 1], u) * g.legLen;
+      let hx = hipLerp(clip, x, 0), hy = hipLerp(clip, x, 1);
+      if (sw > 0.001) {
+        hx += (hipLerp(stopClip, xStop, 0) - hx) * sw;
+        hy += (hipLerp(stopClip, xStop, 1) - hy) * sw;
+      }
       sk.p[hips].set(sk.restP[hips].x + hx, sk.restP[hips].y + hy, sk.restP[hips].z);
     }
 
@@ -370,6 +445,8 @@ export class GaitMotion {
       clip: clip.name, phase: +inst.phase.toFixed(3), rate: +rate.toFixed(3),
       cadence: Math.round((clip.cadence || 0) * rate), nat: +nat.toFixed(2),
       contact, lock: lockInfo,
+      loco: st8, stopP: +(inst.stopP ?? 0).toFixed(3),
+      stopClip: stopClip ? stopClip.name : null, stopBlend: +sw.toFixed(2),
     };
   }
 }

@@ -43,6 +43,9 @@ export class RigInstance {
     this.state = this.path ? 'walk' : 'idle';   // 没有路径的（坐着 / 站着）不该显示成 walk
     this.fade = 1;
     this.timer = 0;
+    this.didStop = false;       // 这一轮有没有经过停步（淡出期间要维持站定姿势）
+    this.stopT = 0;             // 停步阶段已用时（秒）
+    this.stopP = 0;             // 停步进度 0..1（motion 用它取停步片段）
     // 本轮（cycle 的第几个窗口）有没有起过步。**没起过 = undefined**，所以窗口一开就会走；
     // 走过一趟之后置成 wid，本轮剩下的时间不再起第二步（见 _pathStep 的 ready）。
     this._startedWin = undefined;
@@ -116,8 +119,25 @@ export class RigInstance {
     const cyc = w.cyc, win = w.win, wid = w.wid;
     if (this.state === 'walk') {
       this.fade = 1;
-      // 有 cycle：窗一关就走"淡出"，哪怕还没走到终点（保证不会拖进别人的窗口）
-      if (this.travel >= (P.length ?? 4) || (cyc && !win)) { this.state = 'out'; this.timer = 0; }
+      // 到终点之前留出一段**停步**距离：smoothstep 减速走过的距离是 v·T/2，
+      // 这样他正好停在 path.length 上（而不是"走到一半原地溶解"）。
+      // 时长默认取停步片段自己的长度（2.2 s 左右），props 的 path.stop 可以覆盖或关掉（0）。
+      const len = P.length ?? 4;
+      const stopDur = P.stop ?? (this.motion && this.motion.stopDuration ? this.motion.stopDuration(this.speed) : 1.0);
+      if (stopDur > 0.01 && this.travel >= len - (this.speed || 1) * stopDur * 0.5) {
+        this.state = 'stop'; this.stopT = 0; this.stopP = 0; this.didStop = true;
+      } else if (this.travel >= len || (cyc && !win)) {
+        // 窗一关就走"淡出"，哪怕还没走到终点（保证不拖进别人的窗口；
+        // 这种情况**不做停步**——他该消失，不该在别人窗口里慢慢站定）
+        this.state = 'out'; this.timer = 0;
+      }
+    } else if (this.state === 'stop') {
+      // 停步：姿态交给 motion 的停步片段，这里只负责计时；走完淡出。
+      const dur = Math.max(0.05, P.stop ?? (this.motion && this.motion.stopDuration ? this.motion.stopDuration(this.speed) : 1.0));
+      this.stopT = (this.stopT || 0) + dt;
+      this.stopP = Math.min(1, this.stopT / dur);
+      this.fade = 1;
+      if (this.stopT >= dur) { this.state = 'out'; this.timer = 0; }
     } else if (this.state === 'out') {
       this.timer += dt;
       // 缓出：smoothstep（两端导数为 0）比线性舒服得多；配合着色器里的**逐点丢弃**
@@ -145,6 +165,9 @@ export class RigInstance {
     this.laps = 0;
     this.phase = 0;
     this.travel = 0;
+    this.stopT = 0;
+    this.stopP = 0;
+    this.didStop = false;
     this.last = undefined;
     this.origin.copy(this.baseOrigin);
   }
