@@ -36,6 +36,7 @@ export async function loadGaitPack(url = './data/clips/index.json') {
       clips[c.name] = { ...c, q: new Float32Array(qb), hips: new Float32Array(hb), dir: db ? new Float32Array(db) : null };
     }));
     state.pack = { ...idx, clips };
+    if (typeof window !== 'undefined') window.__gaitPack = state.pack;   // 调参台/探针用
     const bad = clipList.filter((c) => !clips[c.name]).length;
     if (bad) console.warn(`[gait] ${bad} 条片段没读进来`);
     console.log(`[gait] 片段库 ${Object.keys(clips).length} 条 / ${idx.boneNames.length} 骨 / ${idx.fps} fps`);

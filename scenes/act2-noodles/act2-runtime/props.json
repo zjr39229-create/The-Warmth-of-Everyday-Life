@@ -103,8 +103,8 @@
       "motion": {
         "name": "gait",
         "params": {
-          "clip": "cmu_slowwalk_16_33",
-          "speed": 0.69,
+          "clip": "cmu_walk_02_02",
+          "speed": 0,
           "rate": 1,
           "strideBias": 1.0,
           "lean": 0,
@@ -116,10 +116,10 @@
           "fadeOut": 0.7,
           "pause": 3,
           "fadeIn": 0.7,
-          "cycle": 24,
+          "cycle": 22,
           "win": [
             0,
-            12
+            11
           ]
         }
       },
@@ -150,8 +150,8 @@
       "motion": {
         "name": "gait",
         "params": {
-          "clip": "cmu_slowwalk_08_04",
-          "speed": 1.0,
+          "clip": "cmu_walk_07_01",
+          "speed": 0,
           "rate": 1,
           "strideBias": 1.0,
           "lean": 0,
@@ -163,10 +163,10 @@
           "fadeOut": 0.7,
           "pause": 3,
           "fadeIn": 0.7,
-          "cycle": 24,
+          "cycle": 22,
           "win": [
-            12,
-            24
+            11,
+            22
           ]
         }
       },

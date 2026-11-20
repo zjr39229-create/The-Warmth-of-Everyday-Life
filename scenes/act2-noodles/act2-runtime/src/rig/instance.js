@@ -111,6 +111,7 @@ export class RigInstance {
 
   /** 回到路径起点（重走）。 */
   resetPath() {
+    this._justReset = true;      // gait.js 看到它就重新开始一次"从 rest 混入"
     this.laps = 0;
     this.phase = 0;
     this.travel = 0;

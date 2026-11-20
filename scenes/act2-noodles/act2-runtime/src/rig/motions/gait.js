@@ -107,7 +107,7 @@ export class GaitMotion {
     // 直接继承父骨的局部 rest，避免又转飞一次。
     const inherit = new Uint8Array(sk.n);
     for (const n of ['Hand.L', 'Hand.R']) { const i = sk.bone(n); if (i >= 0) inherit[i] = 1; }
-    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, arm, restDir, restLocal, inherit };
+    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, arm, restDir, restLocal, inherit, B: names.length };
     return sk.__gait;
   }
 
@@ -138,11 +138,81 @@ export class GaitMotion {
     return st;
   }
 
+  /** 实测"这条片段在这具骨架上"的支撑脚后移速度（m/s，rate = 1）。
+   *
+   *  为什么必须实测：我们的骨架和 xbot 腿长比例不同，重定向只保住**关节角**，
+   *  步幅会按腿长缩水（实测 leqian 的支撑脚只有 0.40 m/s，而片段自身是 0.69）。
+   *  根速度若照 prop 里写的 0.74 走，差值全部变成脚往前滑 —— 这就是用户报的"静止态滑步"。
+   *  做法：把整条 clip 逐帧 FK 一遍，用片段自己的 contact 相量"支撑脚在模型空间的后移"。
+   *  每具骨架 × 每条片段只算一次（进 enter 时），之后每帧零成本。 */
+  _stanceSpeed(sk, g, clip) {
+    if (!clip) return 0.7;
+    g._speedCache = g._speedCache || {};
+    const hit = g._speedCache[clip.name];
+    if (hit !== undefined) return hit;
+    const feet = ['Foot.L', 'Foot.R'].map((n) => sk.bone(n)).filter((i) => i >= 0);
+    const nF = clip.nFrames, B = g.B;
+    const fL = sk.bone('Foot.L'), fR = sk.bone('Foot.R');
+    const dt = 1 / (clip.fps || 30);
+    const ys = { L: new Float32Array(nF), R: new Float32Array(nF) };
+    const qSave = sk.q.map((q) => q.clone());
+    const wqTmp = [];
+    for (let i = 0; i < sk.n; i++) wqTmp[i] = new THREE.Quaternion();
+    for (let f = 0; f < nF; f++) {
+      const x = (f / Math.max(1, nF - 1)) * (nF - 1);
+      const i0 = Math.floor(x), i1 = Math.min(nF - 1, i0 + 1), u = x - i0;
+      for (let i = 0; i < sk.n; i++) {
+        const b = g.map[i];
+        if (b < 0) { sk.q[i].copy(sk.restQ[i]); continue; }
+        const o0 = (i0 * B + b) * 4, o1 = (i1 * B + b) * 4;
+        _qa.set(clip.q[o0], clip.q[o0 + 1], clip.q[o0 + 2], clip.q[o0 + 3]);
+        if (i1 !== i0) {
+          _qb.set(clip.q[o1], clip.q[o1 + 1], clip.q[o1 + 2], clip.q[o1 + 3]);
+          _qa.slerp(_qb, u);
+        }
+        _qw.copy(_qa).multiply(g.restW[i]);
+        const pi = sk.parent[i];
+        if (pi >= 0) { _lq.copy(wqTmp[pi]).invert().multiply(_qw); sk.q[i].copy(_lq); }
+        else sk.q[i].copy(_qw);
+        wqTmp[i].copy(_qw);   // ⚠ 必须 copy：存引用会被下一次迭代覆盖（第一次就是这么错的）
+      }
+      // 髋的水平位移也算进"脚在模型空间的位置"：它是身体左右摆，脚会跟着动，
+      // 漏掉这一段实测速度会偏低 ~15%（第一版就漏了，运行时才暴露成 160 mm/s 残滑）。
+      if (g.hips >= 0) {
+        sk.p[g.hips].set(
+          sk.restP[g.hips].x + lerp(clip.hips[i0 * 3], clip.hips[i1 * 3], u) * g.legLen,
+          sk.restP[g.hips].y + lerp(clip.hips[i0 * 3 + 1], clip.hips[i1 * 3 + 1], u) * g.legLen,
+          sk.restP[g.hips].z,
+        );
+      }
+      sk.update();
+      if (fL >= 0) ys.L[f] = sk.world[fL].elements[13];
+      if (fR >= 0) ys.R[f] = sk.world[fR].elements[13];
+    }
+    for (let i = 0; i < sk.n; i++) sk.q[i].copy(qSave[i]);
+    sk.update();
+    const meas = (arr, k, ysarr) => {
+      let sum = 0, n = 0;
+      for (let f = 1; f < nF; f++) {
+        if (arr && arr[f] && arr[f - 1]) { sum += (ysarr[f] - ysarr[f - 1]) / dt; n++; }
+      }
+      return n ? sum / n : 0;
+    };
+    const vL = meas(clip.contactL, 0, ys.L);
+    const vR = meas(clip.contactR, 0, ys.R);
+    const vals = [vL, vR].filter((v) => v > 0.05);
+    const v = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : (clip.naturalSpeed || 0.7);
+    g._speedCache[clip.name] = v;
+    console.log(`[gait] ${clip.name} 在 ${sk.names[g.hips] || '?'} 这具上实测支撑脚 ${v.toFixed(2)} m/s（片段自身 ${(clip.naturalSpeed || 0).toFixed(2)}）`);
+    return v;
+  }
+
   apply(sk, inst, dt) {
     const pack = gaitPack();
     const g = this._prep(sk);
     if (!pack || !g) return;                       // 片段没加载：保持 rest（不动，但不崩）
     const p = this.p;
+    if (inst._justReset) { inst._justReset = false; this._w = 0; }   // 每次重走都从 rest 混入
     const clip = pickClip(pack, p.clip, p.speed);
     if (!clip) return;
 
@@ -151,15 +221,20 @@ export class GaitMotion {
     const loopDur = Math.max(1 / fps, (nF - 1) / fps);
     const nat = Math.max(0.2, clip.naturalSpeed || 0.9);
 
-    // ① 相位与根位移**同源**：两个都由 sp 推。不同源就是脚滑的根源（旧 walk.js 用位移推相位、
-    //    相位又折回位移，是"钉死踝换步真"的老办法；这里反过来：相位按时间 × 片段速率走，
-    //    位移按 sp 走，sp = 片段自然速度 × rate 时两者一致，脚自然不滑）。
-    const sp = p.speed * (inst.speedScale ?? 1);
-    const rate = Number.isFinite(p.rate) && p.rate > 0 ? p.rate : sp / nat;
-    const cyc = (1 / loopDur) * rate / Math.max(0.5, p.strideBias || 1);
+    // ① 相位与根位移**同源**：两个都由 sp 推。
+    //    sp 默认 = **实测的支撑脚速度**（见 _stanceSpeed）—— 只有这样脚才真的钉在地上；
+    //    props 里写 speed > 0 才是手动覆盖（会打滑，调参用）。
+    const autoSp = this._stanceSpeed(sk, g, clip);
+    const rate = Number.isFinite(p.rate) && p.rate > 0 ? p.rate : 1;
+    const sp = (Number.isFinite(p.speed) && p.speed > 0 ? p.speed : autoSp) * rate * (inst.speedScale ?? 1);
+    const effRate = sp / Math.max(0.05, autoSp);          // 相位率跟着根速度走
+    const cyc = (1 / loopDur) * effRate / Math.max(0.5, p.strideBias || 1);
     inst.phase = ((inst.phase + dt * cyc) % 1 + 1) % 1;
     inst.speed = sp;
-    inst.travel += sp * dt;
+    // 起停：姿势还在从 rest 混进来的时候**不要推位移**，否则"姿势没动、人却往前滑"
+    //（用户 2026-11-21 报的"静止态往前滑步"就是这一条：窗口一开就在淡入，
+    //  前 0.3 s 腿还在 rest，身体已经走了 0.3 m）。按混合权重缩放，接得平。
+    inst.travel += sp * dt * this._w;
 
     // ② 采样：帧间 slerp（相位 = 归一化时间；我们没有跨片段同步，所以不需要相位表）
     const x = inst.phase * (nF - 1);
