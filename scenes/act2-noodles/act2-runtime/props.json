@@ -163,6 +163,7 @@
           "fadeOut": 1.2,
           "pause": 3,
           "fadeIn": 1.2,
+          "stop": 0,
           "cycle": 36,
           "win": [
             18,
