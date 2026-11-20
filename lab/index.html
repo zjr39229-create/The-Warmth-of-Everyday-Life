@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walking Lab · 骨骼动画实时方案实验台</title>
+<style>
+  :root { --bg:#0d0f12; --fg:#e8eef5; --dim:#8b98a8; --line:#1e252e; --ok:#55d68a; --warn:#f0b429; --bad:#ef5f5f; --acc:#6fb3ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:13px/1.45 ui-monospace,"Cascadia Mono",Consolas,monospace; overflow:hidden; }
+  #app { position:fixed; inset:0; display:flex; flex-direction:column; }
+  #stage { position:relative; flex:1; min-height:0; }
+  canvas { display:block; width:100%; height:100%; }
+  #hudTop { position:absolute; left:10px; top:8px; right:10px; display:flex; gap:10px;
+    align-items:flex-start; pointer-events:none; }
+  .card { background:rgba(10,13,17,.82); border:1px solid var(--line); border-radius:6px;
+    padding:7px 9px; backdrop-filter:blur(4px); }
+  #panels { display:flex; gap:8px; flex-wrap:wrap; }
+  .panel { min-width:186px; }
+  .panel h3 { margin:0 0 3px; font-size:12px; letter-spacing:.06em; color:var(--acc); font-weight:600; }
+  .panel .row { display:flex; justify-content:space-between; gap:8px; color:var(--dim); }
+  .panel .row b { color:var(--fg); font-weight:500; font-variant-numeric:tabular-nums; }
+  .bad { color:var(--bad)!important; } .ok { color:var(--ok)!important; } .warn { color:var(--warn)!important; }
+  #bar { border-top:1px solid var(--line); background:#0a0c0f; padding:6px 10px;
+    display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  #bar label { color:var(--dim); display:flex; gap:5px; align-items:center; }
+  button, select { background:#151b22; color:var(--fg); border:1px solid #27313d;
+    border-radius:4px; padding:3px 8px; font:inherit; cursor:pointer; }
+  button:hover { border-color:#3c4c5f; } button.on { background:#1d2b3a; border-color:var(--acc); color:#cfe6ff; }
+  input[type=range] { width:110px; }
+  #err { position:absolute; left:10px; bottom:10px; right:10px; color:var(--bad); white-space:pre-wrap; }
+  #loading { position:absolute; inset:0; display:grid; place-items:center; color:var(--dim); background:var(--bg); }
+  .tag { display:inline-block; padding:0 4px; border-radius:3px; background:#1b2330; color:var(--dim); font-size:11px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><canvas id="c"></canvas>
+    <div id="hudTop"><div id="panels" class="card" style="display:flex"></div></div>
+    <div id="err"></div>
+    <div id="loading">loading assets…</div>
+  </div>
+  <div id="bar">
+    <label>候选<select id="sel"></select></label>
+    <label>模式<select id="mode"><option value="solo">solo</option><option value="compare">compare</option></select></label>
+    <label>视角<select id="cam"><option value="track">track</option><option value="side">side</option><option value="front">front</option><option value="back">back</option><option value="top">top</option></select></label>
+    <label>速度<input id="speed" type="range" min="0" max="2.2" step="0.05" value="1.4"><span id="speedV" class="tag">1.4</span></label>
+    <label>步频<input id="cadence" type="range" min="60" max="200" step="2" value="112"><span id="cadenceV" class="tag">自动</span></label>
+    <label>步幅<input id="stride" type="range" min="0.3" max="1.4" step="0.02" value="0.75"><span id="strideV" class="tag">自动</span></label>
+    <label><input id="gaitOn" type="checkbox"> 解耦</label>
+    <label>动作<select id="action"><option value="none">无</option><option value="phone">看手机</option><option value="stir">煮面</option><option value="eat">吃面</option></select></label>
+    <label>停步时长<input id="stopT" type="range" min="0.2" max="1.2" step="0.05" value="0.45"><span id="stopTV" class="tag">0.45</span></label>
+    <button id="randStyle">随机走姿</button>
+    <label>朝向<input id="heading" type="range" min="-180" max="180" step="1" value="0"><span id="headingV" class="tag">0</span></label>
+    <label>渲染<select id="render"><option value="mesh">网格</option><option value="points">点云</option></select></label>
+    <label>点大小<input id="psize" type="range" min="0.5" max="3" step="0.1" value="1.4"></label>
+    <button id="pause">暂停</button><button id="reset">重置</button>
+    <label><input id="footprint" type="checkbox" checked> 脚印</label>
+    <label><input id="trail" type="checkbox" checked> 轨迹</label>
+    <span id="stat" class="tag"></span>
+    <span id="renderer" class="tag"></span>
+  </div>
+</div>
+<script type="importmap">
+{ "imports": { "three": "/node_modules/three/build/three.module.js",
+               "three/addons/": "/node_modules/three/examples/jsm/" } }
+</script>
+<script type="module" src="/lab/src/main.js"></script>
+</body>
+</html>

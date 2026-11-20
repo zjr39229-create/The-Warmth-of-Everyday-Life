@@ -1,0 +1,14 @@
+2026-11-20T10:22:20+08:00  STEP1 fetch characters  Xbot.glb=2930032B md5=0fe16ad39ef83bd4d47abc3bb2e0af1d | Soldier.glb=2160468B md5=0998e2b4baf1dfd2e0877805fe1f5f5b | Michelle.glb=3276888B (仅 SambaDance，缺 walk，弃用)
+2026-11-20T10:22:20+08:00  STEP2 glTF parse  xbot: 67 bones / 28374 verts / 49112 tris / clips=agree,headShake,idle,run,sad_pose,sneak_pose,walk (idle 2.5s, walk 0.967s, run 0.7s @30fps)
+2026-11-20T10:22:20+08:00  STEP2 glTF parse  soldier: 49 bones / 7434 verts / 11376 tris / clips=Idle(1.967s),Run(0.7s),Walk(1.033s) @30fps
+2026-11-20T10:22:20+08:00  STEP3 model space  xbot H=1.809m P=identity | soldier H=1.832m P=0.01*RotX(-90) dev=4.1e-7 | restPose FK err=1e-16
+2026-11-20T10:22:20+08:00  STEP4 MANIFEST  assets/dist/MANIFEST.json 2 characters, clips+restPose+bones written, points pending
+2026-11-20T10:30:29+08:00  PAUSE(HALT) 完成: roles=2(xbot 67骨 H1.809m / soldier 49骨 H1.832m, clips idle+walk+run) + MANIFEST.json + 点云 2x25000pts x 1,000,000B(weightSumErr=0, bindPoseSkinErr<=2.7e-6m) + CMU BVH 3条(02_01/02/03, md5 bca5157/7b95426/955d4eb) | 停点: bvh2stats.py 已跑通但读数无效(cadence=0/stride=nan, 触地检测失败), 正查 BVH 时基: 文件写 Frame Time 0.04(25fps) 但运动学像 120fps(髋位移3.28m/13.76s=0.24m/s, 趾峰速仅0.148m/s) => 疑似 cgspeed BVH 被抽帧但未改时基 | 下一步第一件事: 数 02_01.amc 原始帧数定 fps, 改 frame_time 并重做地面/触地判定 | 半成品警告: assets/dist/ref/gait_ref.json 当前数值无效(cadence=0, stride=null)勿用
+2026-11-20T12:47:40+08:00  T1 FIX 时基: 02_01.amc=343帧 vs BVH=344帧(1:1) => CMU 原始 120Hz; BVH 头 Frame Time 0.04(25fps) 错误, bvh2stats 强制 --fps 120
+2026-11-20T12:47:40+08:00  T1 FIX 触地: 高度阈值全失效(脚趾关节常驻离地3-5cm) => 改髋相对速度判据(平滑后 rel<-0.15*rootSpeed), 逐完整周期统计; 地面基准=该脚支撑期5分位
+2026-11-20T12:47:40+08:00  T1 DONE gait_ref.json 覆盖重写: walk(02_01) cadence=109.1 stance=0.592 double=0.185 stride/H=0.760 toeClr=0.0131m bob=0.0479m | run(02_03) cadence=154.8 stance=0.452 flight=0.548 stride=2.041m bob=0.152m | walk_alt(02_02 快步) cadence=122.7 stride/H=0.967
+2026-11-20T12:47:40+08:00  T1 ACCEPT 全部落区间: cadence 100-125 PASS | stance 0.55-0.70 PASS | double 0.15-0.30 PASS | stride/H 0.60-0.85 PASS | toeClr 0.01-0.04 PASS -> ALL GREEN
+2026-11-20T12:55:11+08:00  T3 DONE tools/fetch_assets.mjs 幂等(6项: 2 GLB+3 BVH(Range抽取自1.05GB zip,2710 entry)+1 AMC); --check 与 --force 均跑通 ALL GREEN; 修 curl -X HEAD 重定向导致 content-length 错误的坑
+2026-11-20T12:55:11+08:00  T3 DONE tools/verify_assets.mjs 61项全绿: 角色2(骨数/名字/restPose FK/height/forward/clips) + 点云(尺寸=count*40/权重和0/骨索引/法线/pad/绑定姿势蒙皮1.05e-6与2.72e-6m) + gait_ref 5项区间 + 体积6.85MB<60MB
+2026-11-20T12:55:11+08:00  T3 DONE docs/41-资产管线.md 写入(流水线命令/网络源策略/空间约定与0.01缩放坑/点云格式/实测读数/CMU时基与触地坑/许可引用/替换自有角色步骤/10条坑)
+2026-11-20T12:55:11+08:00  T3 DONE 可复现性: 重跑 bake 后 xbot.bin md5 不变(b95910ab...) soldier.bin(0a4bab28...); MANIFEST loop 修正为 idle/walk/run 三条 loop=true, 其余 false

@@ -1,0 +1,828 @@
+{
+  "version": 1,
+  "generated": "2026-11-20T04:50:55.858884+00:00",
+  "generator": "tools/bvh2stats.py",
+  "dataset": {
+    "name": "CMU Graphics Lab Motion Capture Database — subject 02",
+    "url": "http://mocap.cs.cmu.edu/",
+    "license": "CMU mocap 数据可自由用于研究并允许再分发，要求注明来源 mocap.cs.cmu.edu（NSF EIA-0196217 资助）；BVH 转换版由 Bruce Hahne (cgspeed) 免费发布，README 声明同许可。",
+    "citation": "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.",
+    "format": "BVH（cgspeed MotionBuilder-friendly 转换版，帧与 CMU 原始 120 Hz 数据 1:1）",
+    "files": {
+      "02_01": {
+        "trial": "02_01",
+        "frames": 344,
+        "md5": "bca51576c13498441e38c9bd5e3ed3be",
+        "frameTimeHeader": 0.04,
+        "fpsUsed": 120.0,
+        "analysisWindow": [
+          0.583,
+          2.783
+        ]
+      },
+      "02_02": {
+        "trial": "02_02",
+        "frames": 299,
+        "md5": "7b954263c3ce20081c5ceeca3d65c0d6",
+        "frameTimeHeader": 0.04,
+        "fpsUsed": 120.0,
+        "analysisWindow": [
+          0.583,
+          2.05
+        ]
+      },
+      "02_03": {
+        "trial": "02_03",
+        "frames": 174,
+        "md5": "955d4eb6ed92448506b1b7e8c7d6e4f4",
+        "frameTimeHeader": 0.04,
+        "fpsUsed": 120.0,
+        "analysisWindow": [
+          0.417,
+          1.192
+        ]
+      }
+    }
+  },
+  "method": {
+    "fps": "强制 120 Hz：CMU 原始 120 Hz（02_01.amc 343 帧 vs BVH 344 帧，1:1）；BVH 头写的 0.04 s(25 Hz) 会让步行速度变成 0.24 m/s 的荒谬值。按 120 Hz 解算速度/步频/步幅全部落人区间。",
+    "units": "BVH 原始单位 cm，内部换算米",
+    "contact": "髋部相对水平速度（沿前进方向）<-0.15×根速度 判支撑；支撑期脚相对髋向后滑、摆动期向前",
+    "ground": "这套骨架无脚跟/脚掌标记点、脚趾关节离地 3-5 cm（重定向腿略弯+根高度未补偿），故离地高度改为\"相对该脚支撑期 5 分位接触面\"的增量",
+    "angles": "几何角（世界位置矢量夹角），不依赖 BVH 通道欧拉约定",
+    "window": "跳过开头 0.3s 瞬态；统计窗=首个触地→末个触地（完整步态周期）",
+    "stature": "站立帧 head 关节高度+12 cm（颅底中点到头顶）；同一受试者各 trial 一致"
+  },
+  "walk": {
+    "trial": "02_01",
+    "clip": "walk",
+    "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+    "info": {
+      "file": "02_01.bvh",
+      "trial": "02_01",
+      "frames": 344,
+      "fps_used": 120.0,
+      "frame_time_header": 0.04,
+      "fps_header": 25.0,
+      "duration": 2.8667,
+      "analysisWindow": [
+        0.583,
+        2.783
+      ],
+      "cycles": 3,
+      "contacts": 5,
+      "unitsDetected": "cm",
+      "rootSpeed": 1.1185,
+      "forwardAxis": [
+        0.0108,
+        0.9999
+      ],
+      "statureEstimate": 1.6748,
+      "hipHeight": 0.8724,
+      "endSites": 47,
+      "md5": "bca51576c13498441e38c9bd5e3ed3be"
+    },
+    "perFoot": {
+      "l": {
+        "contactLevel": 0.044489,
+        "toeLevel": 0.052517,
+        "soleMin": 0.013044,
+        "soleMedian": 0.02606,
+        "toeMin": 0.017994,
+        "toeMedian": 0.030849
+      },
+      "r": {
+        "contactLevel": 0.060879,
+        "toeLevel": 0.067567,
+        "soleMin": 0.006683,
+        "soleMedian": 0.018833,
+        "toeMin": 0.013094,
+        "toeMedian": 0.025158
+      }
+    },
+    "metrics": {
+      "cadence": {
+        "value": 109.090909,
+        "unit": "steps/min",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "步/分=(触地事件数-1)/分析窗时长×60；触地=髋相对速度<-0.15×根速度"
+      },
+      "stanceRatio": {
+        "value": 0.592413,
+        "unit": "ratio",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐完整步态周期（同侧相邻触地）平均的支撑帧占比"
+      },
+      "doubleSupport": {
+        "value": 0.184806,
+        "unit": "ratio",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期平均：双足同时支撑帧占比"
+      },
+      "flightRatio": {
+        "value": 0.222781,
+        "unit": "ratio",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "1-stanceRatio-doubleSupport（跑步才有腾空）"
+      },
+      "strideLen": {
+        "value": 1.272408,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同侧相邻触地之间髋部水平位移（一个完整步态周期）"
+      },
+      "stepLen": {
+        "value": 0.636204,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "strideLen/2"
+      },
+      "strideOverHeight": {
+        "value": 0.759758,
+        "unit": "ratio",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "strideLen/身高估计"
+      },
+      "stepTime": {
+        "value": 1.1,
+        "unit": "s",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "单步时间"
+      },
+      "toeClearanceMin": {
+        "value": 0.013094,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "摆动中段(25%-75%)趾关节最低点-该脚支撑期趾关节5分位；两脚取小"
+      },
+      "toeClearanceMedian": {
+        "value": 0.015544,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同上，两脚取中位"
+      },
+      "soleClearanceMin": {
+        "value": 0.006683,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "摆动中段脚最低点(踝+所有趾关节y最小)-该脚支撑期5分位；两脚取小"
+      },
+      "soleClearanceMedian": {
+        "value": 0.009863,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同上，两脚取中位"
+      },
+      "pelvisBob": {
+        "value": 0.047894,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期髋关节y峰峰值平均"
+      },
+      "pelvisSway": {
+        "value": 0.071672,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期髋关节x峰峰值平均"
+      },
+      "hipFlexRange": {
+        "value": 21.307873,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "180°-(躯干,大腿)夹角峰峰值，左右平均；0°=直立"
+      },
+      "kneeFlexRange": {
+        "value": 60.947485,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "(大腿,小腿)夹角峰峰值，左右平均；0°=伸直"
+      },
+      "ankleRange": {
+        "value": 46.825487,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "(小腿,足趾)夹角峰峰值，左右平均；站立≈90°"
+      },
+      "lHipFlexRange": {
+        "value": 19.64895,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左髋：180°-(躯干,左大腿)夹角峰峰值；0°=直立"
+      },
+      "rHipFlexRange": {
+        "value": 22.966796,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右髋：180°-(躯干,右大腿)夹角峰峰值；0°=直立"
+      },
+      "lKneeFlexRange": {
+        "value": 62.264881,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左膝：(左大腿,左小腿)夹角峰峰值；0°=伸直"
+      },
+      "rKneeFlexRange": {
+        "value": 59.630088,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右膝：(右大腿,右小腿)夹角峰峰值；0°=伸直"
+      },
+      "lAnkleRange": {
+        "value": 45.994148,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左踝：(左小腿,左足趾)夹角峰峰值；站立≈90°"
+      },
+      "rAnkleRange": {
+        "value": 47.656827,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右踝：(右小腿,右足趾)夹角峰峰值；站立≈90°"
+      },
+      "hipShoulderYaw": {
+        "value": 14.7762,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "髋轴与肩轴水平面夹角峰峰值"
+      },
+      "armSwingRange": {
+        "value": 22.000077,
+        "unit": "deg",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "躯干轴与上臂(肩→肘)夹角峰峰值（左臂）"
+      },
+      "pelvisBobWholeSegment": {
+        "value": 0.067867,
+        "unit": "m",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "整个统计窗内髋关节 y 峰峰值（不按周期平均）"
+      },
+      "cycleDuration": {
+        "value": 1.097222,
+        "unit": "s",
+        "trial": "02_01",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "完整步态周期时长平均"
+      }
+    }
+  },
+  "run": {
+    "trial": "02_03",
+    "clip": "run/jog",
+    "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+    "info": {
+      "file": "02_03.bvh",
+      "trial": "02_03",
+      "frames": 174,
+      "fps_used": 120.0,
+      "frame_time_header": 0.04,
+      "fps_header": 25.0,
+      "duration": 1.45,
+      "analysisWindow": [
+        0.417,
+        1.192
+      ],
+      "cycles": 1,
+      "contacts": 3,
+      "unitsDetected": "cm",
+      "rootSpeed": 2.6265,
+      "forwardAxis": [
+        -0.0021,
+        1.0
+      ],
+      "statureEstimate": 1.6983,
+      "hipHeight": 0.8477,
+      "endSites": 47,
+      "md5": "955d4eb6ed92448506b1b7e8c7d6e4f4"
+    },
+    "perFoot": {
+      "l": {
+        "contactLevel": 0.035249,
+        "toeLevel": 0.046732,
+        "soleMin": 0.145668,
+        "soleMedian": 0.145668,
+        "toeMin": 0.142367,
+        "toeMedian": 0.142367
+      },
+      "r": {
+        "contactLevel": 0.051264,
+        "toeLevel": 0.064472,
+        "soleMin": 0.052217,
+        "soleMedian": 0.052217,
+        "toeMin": 0.052111,
+        "toeMedian": 0.052111
+      }
+    },
+    "metrics": {
+      "cadence": {
+        "value": 154.83871,
+        "unit": "steps/min",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "步/分=(触地事件数-1)/分析窗时长×60；触地=髋相对速度<-0.15×根速度"
+      },
+      "stanceRatio": {
+        "value": 0.451613,
+        "unit": "ratio",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐完整步态周期（同侧相邻触地）平均的支撑帧占比"
+      },
+      "doubleSupport": {
+        "value": 0.0,
+        "unit": "ratio",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期平均：双足同时支撑帧占比"
+      },
+      "flightRatio": {
+        "value": 0.548387,
+        "unit": "ratio",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "1-stanceRatio-doubleSupport（跑步才有腾空）"
+      },
+      "strideLen": {
+        "value": 2.040788,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同侧相邻触地之间髋部水平位移（一个完整步态周期）"
+      },
+      "stepLen": {
+        "value": 1.020394,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "strideLen/2"
+      },
+      "strideOverHeight": {
+        "value": 1.201683,
+        "unit": "ratio",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "strideLen/身高估计"
+      },
+      "stepTime": {
+        "value": 0.775,
+        "unit": "s",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "单步时间"
+      },
+      "toeClearanceMin": {
+        "value": 0.052111,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "摆动中段(25%-75%)趾关节最低点-该脚支撑期趾关节5分位；两脚取小"
+      },
+      "toeClearanceMedian": {
+        "value": 0.097239,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同上，两脚取中位"
+      },
+      "soleClearanceMin": {
+        "value": 0.052217,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "摆动中段脚最低点(踝+所有趾关节y最小)-该脚支撑期5分位；两脚取小"
+      },
+      "soleClearanceMedian": {
+        "value": 0.098942,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同上，两脚取中位"
+      },
+      "pelvisBob": {
+        "value": 0.152128,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期髋关节y峰峰值平均"
+      },
+      "pelvisSway": {
+        "value": 0.040729,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期髋关节x峰峰值平均"
+      },
+      "hipFlexRange": {
+        "value": 30.954926,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "180°-(躯干,大腿)夹角峰峰值，左右平均；0°=直立"
+      },
+      "kneeFlexRange": {
+        "value": 81.406451,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "(大腿,小腿)夹角峰峰值，左右平均；0°=伸直"
+      },
+      "ankleRange": {
+        "value": 45.72817,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "(小腿,足趾)夹角峰峰值，左右平均；站立≈90°"
+      },
+      "lHipFlexRange": {
+        "value": 28.81513,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左髋：180°-(躯干,左大腿)夹角峰峰值；0°=直立"
+      },
+      "rHipFlexRange": {
+        "value": 33.094722,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右髋：180°-(躯干,右大腿)夹角峰峰值；0°=直立"
+      },
+      "lKneeFlexRange": {
+        "value": 82.841761,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左膝：(左大腿,左小腿)夹角峰峰值；0°=伸直"
+      },
+      "rKneeFlexRange": {
+        "value": 79.971142,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右膝：(右大腿,右小腿)夹角峰峰值；0°=伸直"
+      },
+      "lAnkleRange": {
+        "value": 43.988654,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左踝：(左小腿,左足趾)夹角峰峰值；站立≈90°"
+      },
+      "rAnkleRange": {
+        "value": 47.467685,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右踝：(右小腿,右足趾)夹角峰峰值；站立≈90°"
+      },
+      "hipShoulderYaw": {
+        "value": 22.223681,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "髋轴与肩轴水平面夹角峰峰值"
+      },
+      "armSwingRange": {
+        "value": 47.720164,
+        "unit": "deg",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "躯干轴与上臂(肩→肘)夹角峰峰值（左臂）"
+      },
+      "pelvisBobWholeSegment": {
+        "value": 0.152128,
+        "unit": "m",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "整个统计窗内髋关节 y 峰峰值（不按周期平均）"
+      },
+      "cycleDuration": {
+        "value": 0.775,
+        "unit": "s",
+        "trial": "02_03",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "完整步态周期时长平均"
+      }
+    }
+  },
+  "crosscheck_literature": {
+    "note": "lab 文档（docs/00-RECON、lab/CONTRACT.md §3）引用的人体步态常识区间，用于交叉检查，不是本数据集实测值。",
+    "walk": {
+      "cadence": [
+        100,
+        120,
+        "steps/min"
+      ],
+      "stanceRatio": [
+        0.55,
+        0.7,
+        "ratio"
+      ],
+      "doubleSupport": [
+        0.15,
+        0.3,
+        "ratio"
+      ],
+      "strideOverHeight": [
+        0.6,
+        0.85,
+        "ratio"
+      ],
+      "toeClearanceMin": [
+        0.01,
+        0.04,
+        "m"
+      ],
+      "pelvisBob": [
+        0.04,
+        0.06,
+        "m"
+      ],
+      "pelvisSway": [
+        0.02,
+        0.04,
+        "m"
+      ],
+      "hipShoulderYaw": [
+        6,
+        12,
+        "deg"
+      ],
+      "armSwingRange": [
+        25,
+        40,
+        "deg"
+      ],
+      "maxKneeFlexSwing": [
+        55,
+        70,
+        "deg"
+      ]
+    }
+  },
+  "walk_alt": {
+    "trial": "02_02",
+    "clip": "walk (brisk)",
+    "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+    "info": {
+      "file": "02_02.bvh",
+      "trial": "02_02",
+      "frames": 299,
+      "fps_used": 120.0,
+      "frame_time_header": 0.04,
+      "fps_header": 25.0,
+      "duration": 2.4917,
+      "analysisWindow": [
+        0.583,
+        2.05
+      ],
+      "cycles": 2,
+      "contacts": 4,
+      "unitsDetected": "cm",
+      "rootSpeed": 1.5596,
+      "forwardAxis": [
+        0.0105,
+        0.9999
+      ],
+      "statureEstimate": 1.6135,
+      "hipHeight": 0.8152,
+      "endSites": 47,
+      "md5": "7b954263c3ce20081c5ceeca3d65c0d6"
+    },
+    "perFoot": {
+      "l": {
+        "contactLevel": 0.003654,
+        "toeLevel": 0.013299,
+        "soleMin": 0.049483,
+        "soleMedian": 0.057297,
+        "toeMin": 0.047805,
+        "toeMedian": 0.055832
+      },
+      "r": {
+        "contactLevel": 0.015418,
+        "toeLevel": 0.024875,
+        "soleMin": 0.048185,
+        "soleMedian": 0.048185,
+        "toeMin": 0.048694,
+        "toeMedian": 0.048694
+      }
+    },
+    "metrics": {
+      "cadence": {
+        "value": 122.727273,
+        "unit": "steps/min",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "步/分=(触地事件数-1)/分析窗时长×60；触地=髋相对速度<-0.15×根速度"
+      },
+      "stanceRatio": {
+        "value": 0.586176,
+        "unit": "ratio",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐完整步态周期（同侧相邻触地）平均的支撑帧占比"
+      },
+      "doubleSupport": {
+        "value": 0.159532,
+        "unit": "ratio",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期平均：双足同时支撑帧占比"
+      },
+      "flightRatio": {
+        "value": 0.254292,
+        "unit": "ratio",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "1-stanceRatio-doubleSupport（跑步才有腾空）"
+      },
+      "strideLen": {
+        "value": 1.560791,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同侧相邻触地之间髋部水平位移（一个完整步态周期）"
+      },
+      "stepLen": {
+        "value": 0.780395,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "strideLen/2"
+      },
+      "strideOverHeight": {
+        "value": 0.967305,
+        "unit": "ratio",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "strideLen/身高估计"
+      },
+      "stepTime": {
+        "value": 0.977778,
+        "unit": "s",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "单步时间"
+      },
+      "toeClearanceMin": {
+        "value": 0.047805,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "摆动中段(25%-75%)趾关节最低点-该脚支撑期趾关节5分位；两脚取小"
+      },
+      "toeClearanceMedian": {
+        "value": 0.048249,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同上，两脚取中位"
+      },
+      "soleClearanceMin": {
+        "value": 0.048185,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "摆动中段脚最低点(踝+所有趾关节y最小)-该脚支撑期5分位；两脚取小"
+      },
+      "soleClearanceMedian": {
+        "value": 0.048834,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "同上，两脚取中位"
+      },
+      "pelvisBob": {
+        "value": 0.05922,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期髋关节y峰峰值平均"
+      },
+      "pelvisSway": {
+        "value": 0.04707,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "逐周期髋关节x峰峰值平均"
+      },
+      "hipFlexRange": {
+        "value": 24.812092,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "180°-(躯干,大腿)夹角峰峰值，左右平均；0°=直立"
+      },
+      "kneeFlexRange": {
+        "value": 67.120234,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "(大腿,小腿)夹角峰峰值，左右平均；0°=伸直"
+      },
+      "ankleRange": {
+        "value": 47.286147,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "(小腿,足趾)夹角峰峰值，左右平均；站立≈90°"
+      },
+      "lHipFlexRange": {
+        "value": 26.769779,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左髋：180°-(躯干,左大腿)夹角峰峰值；0°=直立"
+      },
+      "rHipFlexRange": {
+        "value": 22.854405,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右髋：180°-(躯干,右大腿)夹角峰峰值；0°=直立"
+      },
+      "lKneeFlexRange": {
+        "value": 66.239148,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左膝：(左大腿,左小腿)夹角峰峰值；0°=伸直"
+      },
+      "rKneeFlexRange": {
+        "value": 68.00132,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右膝：(右大腿,右小腿)夹角峰峰值；0°=伸直"
+      },
+      "lAnkleRange": {
+        "value": 44.679598,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "左踝：(左小腿,左足趾)夹角峰峰值；站立≈90°"
+      },
+      "rAnkleRange": {
+        "value": 49.892696,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "右踝：(右小腿,右足趾)夹角峰峰值；站立≈90°"
+      },
+      "hipShoulderYaw": {
+        "value": 16.691894,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "髋轴与肩轴水平面夹角峰峰值"
+      },
+      "armSwingRange": {
+        "value": 27.62845,
+        "unit": "deg",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "躯干轴与上臂(肩→肘)夹角峰峰值（左臂）"
+      },
+      "pelvisBobWholeSegment": {
+        "value": 0.061741,
+        "unit": "m",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "整个统计窗内髋关节 y 峰峰值（不按周期平均）"
+      },
+      "cycleDuration": {
+        "value": 0.966667,
+        "unit": "s",
+        "trial": "02_02",
+        "source": "CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu/), subject 02; BVH by Bruce Hahne / cgspeed (MotionBuilder-friendly release), extracted via HTTP Range from HF dataset AmmarkoV/MocapNET-CMUBVH-Dataset",
+        "method": "完整步态周期时长平均"
+      }
+    }
+  }
+}

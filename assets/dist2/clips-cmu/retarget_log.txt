@@ -1,0 +1,25 @@
+cmu_slowwalk_07_04     nFrames= 88 speed=1.14m/s cadence=82/min double=18% groundResidualMax=0.0mm loop=true knee=108–171° inplace=0.0cm scale=1.212 cmuSpeedRef=1.14  ⚠ 慢走 speed 1.14 出 0.6–1.0
+cmu_slowwalk_07_05     nFrames= 88 speed=1.17m/s cadence=82/min double=30% groundResidualMax=0.0mm loop=true knee=113–172° inplace=0.0cm scale=1.214 cmuSpeedRef=1.17  ⚠ 慢走 speed 1.17 出 0.6–1.0; 实测速度 0.69 与基准 1.17 差 >0.45
+cmu_slowwalk_08_04     nFrames= 80 speed=1.34m/s cadence=90/min double=16% groundResidualMax=0.0mm loop=true knee=108–165° inplace=0.0cm scale=1.266 cmuSpeedRef=1.34  ⚠ 慢走 speed 1.34 出 0.6–1.0
+cmu_slowwalk_16_33     nFrames= 63 speed=0.77m/s cadence=86/min double=46% groundResidualMax=0.0mm loop=true knee=104–156° inplace=0.0cm scale=1.219 cmuSpeedRef=0.77
+cmu_slowwalk_37_01     nFrames= 80 speed=1.09m/s cadence=90/min double=23% groundResidualMax=0.0mm loop=true knee=104–174° inplace=0.0cm scale=1.248 cmuSpeedRef=1.09  ⚠ 慢走 speed 1.09 出 0.6–1.0
+cmu_walk_02_01         nFrames= 67 speed=1.38m/s cadence=107/min double=24% groundResidualMax=0.0mm loop=true knee=105–166° inplace=0.0cm scale=1.196 cmuSpeedRef=1.38
+cmu_walk_02_02         nFrames= 60 speed=2.06m/s cadence=120/min double=13% groundResidualMax=0.0mm loop=true knee=99–166° inplace=0.0cm scale=1.282 cmuSpeedRef=2.06  ⚠ 常速 speed 2.06 出 1.0–1.5
+cmu_walk_05_01         nFrames= 73 speed=1.18m/s cadence=99/min double=59% groundResidualMax=0.0mm loop=true knee=112–171° inplace=0.0cm scale=1.236 cmuSpeedRef=1.18  ⚠ cadence 99 出 100–125; 实测速度 0.20 与基准 1.18 差 >0.45
+cmu_walk_06_01         nFrames= 74 speed=1.24m/s cadence=73/min double=22% groundResidualMax=0.0mm loop=true knee=104–162° inplace=0.0cm scale=1.216 cmuSpeedRef=1.24  ⚠ cadence 73 出 100–125; 实测速度 0.70 与基准 1.24 差 >0.45
+cmu_walk_07_01         nFrames= 66 speed=1.66m/s cadence=109/min double=15% groundResidualMax=0.0mm loop=true knee=106–172° inplace=0.0cm scale=1.215 cmuSpeedRef=1.66  ⚠ 常速 speed 1.66 出 1.0–1.5
+cmu_walk_07_02         nFrames= 66 speed=1.60m/s cadence=109/min double=15% groundResidualMax=0.0mm loop=true knee=105–171° inplace=0.0cm scale=1.210 cmuSpeedRef=1.60  ⚠ 常速 speed 1.60 出 1.0–1.5
+cmu_walk_07_03         nFrames= 74 speed=1.21m/s cadence=97/min double=19% groundResidualMax=0.0mm loop=true knee=108–172° inplace=0.0cm scale=1.185 cmuSpeedRef=1.21  ⚠ cadence 97 出 100–125
+cmu_walk_08_05         nFrames= 66 speed=2.09m/s cadence=109/min double=39% groundResidualMax=0.0mm loop=true knee=110–165° inplace=0.0cm scale=1.297 cmuSpeedRef=2.09  ⚠ 常速 speed 2.09 出 1.0–1.5; 实测速度 0.86 与基准 2.09 差 >0.45
+cmu_run_02_03          nFrames= 44 speed=3.13m/s cadence=123/min double=11% groundResidualMax=0.0mm loop=true knee=66–177° inplace=0.0cm scale=1.239 cmuSpeedRef=3.13  ⚠ 跑 cadence 123 出 150–200; 实测速度 2.12 与基准 3.13 差 >0.45
+cmu_run_09_01          nFrames= 38 speed=4.21m/s cadence=142/min double=8% groundResidualMax=0.0mm loop=true knee=61–177° inplace=0.0cm scale=1.240 cmuSpeedRef=4.21  ⚠ 跑 cadence 142 出 150–200; 实测速度 2.67 与基准 4.21 差 >0.45
+cmu_run_16_35          nFrames= 41 speed=3.51m/s cadence=132/min double=12% groundResidualMax=0.0mm loop=true knee=73–176° inplace=0.0cm scale=1.294 cmuSpeedRef=3.51  ⚠ 跑 cadence 132 出 150–200; 实测速度 1.87 与基准 3.51 差 >0.45
+cmu_run_35_17          nFrames= 42 speed=3.73m/s cadence=171/min double=21% groundResidualMax=0.0mm loop=true knee=81–169° inplace=0.0cm scale=1.260 cmuSpeedRef=3.73  ⚠ 实测速度 2.44 与基准 3.73 差 >0.45
+cmu_veer_16_11         nFrames= 55 speed=1.11m/s cadence=98/min double=25% groundResidualMax=0.0mm loop=true knee=111–158° inplace=0.0cm scale=1.249 cmuSpeedRef=1.11
+cmu_veer_16_12         nFrames= 55 speed=1.29m/s cadence=98/min double=15% groundResidualMax=0.0mm loop=true knee=114–158° inplace=0.0cm scale=1.266 cmuSpeedRef=1.29
+cmu_veer_16_13         nFrames= 72 speed=1.23m/s cadence=100/min double=19% groundResidualMax=0.0mm loop=true knee=107–159° inplace=0.0cm scale=1.238 cmuSpeedRef=1.23
+cmu_veer_16_14         nFrames= 79 speed=1.09m/s cadence=91/min double=24% groundResidualMax=0.0mm loop=true knee=108–160° inplace=0.0cm scale=1.240 cmuSpeedRef=1.09
+cmu_turn90_16_17       nFrames= 67 speed=1.08m/s cadence=107/min double=31% groundResidualMax=0.0mm loop=false knee=113–158° inplace=0.0cm scale=1.214 cmuSpeedRef=1.08
+cmu_turn90_16_18       nFrames= 67 speed=1.10m/s cadence=107/min double=28% groundResidualMax=0.0mm loop=false knee=112–158° inplace=0.0cm scale=1.221 cmuSpeedRef=1.10
+cmu_stop_16_34         nFrames= 67 speed=0.96m/s cadence=81/min double=49% groundResidualMax=0.0mm loop=false knee=105–157° inplace=0.0cm scale=1.229 cmuSpeedRef=0.96
+cmu_stop_16_08         nFrames= 51 speed=1.50m/s cadence=106/min double=59% groundResidualMax=0.0mm loop=false knee=94–149° inplace=0.0cm scale=1.197 cmuSpeedRef=1.50

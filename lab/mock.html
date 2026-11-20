@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Walking Lab · mock（评测链路自测页）</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0d13; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; left: 12px; top: 10px; z-index: 10;
+    font: 12px/1.55 ui-monospace, Consolas, monospace;
+    color: #cdd6f4; background: rgba(10, 13, 19, 0.72);
+    border: 1px solid #26344a; border-radius: 8px; padding: 8px 10px;
+    pointer-events: none; white-space: pre;
+  }
+  #hud b { color: #89b4fa; }
+  #hint {
+    position: fixed; right: 12px; bottom: 10px; z-index: 10;
+    font: 11px/1.5 ui-monospace, Consolas, monospace; color: #64748b;
+    background: rgba(10, 13, 19, 0.6); border: 1px solid #1e293b;
+    border-radius: 6px; padding: 6px 8px; pointer-events: none;
+  }
+</style>
+<script type="importmap">
+  { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="hud"></div>
+<div id="hint">mock 页 · 仅用于验证评测链路（serve → puppeteer → trace → 截图 → report），不代表真实步态</div>
+<script type="module">
+import * as THREE from 'three';
+
+/* ============================================================================
+ * Walking Lab · mock 页
+ * 目的：在 lab/index.html 还没就绪时，提供一份严格实现 CONTRACT.md §1–§5 的
+ *       最小页面，把评测工具链（serve / eval / report）整条跑通。
+ * 注意：这里的步态与指标是**简化模型**，只保证字段齐全、量级大致落在人参考区间，
+ *       用于验证工具链，不是真实候选实现的水平。
+ * ========================================================================== */
+
+const DT = 1 / 60;                       // 固定步长（契约 trace.dt = 1/60）
+const UP = new THREE.Vector3(0, 1, 0);
+const DUTY = 0.62;                       // 单脚支撑相占比 → 双支撑 ≈ 0.24
+const LEG_LEN = 0.88;                    // 髋-踝最大伸展（米），仅用于画腿
+const VIS_LEG = 0.44;                    // 大腿/小腿各段长度
+
+const CANDIDATES = [
+  { id: 'a', label: 'mock-A · 平滑', note: '低 jerk / 小滑移（演示“接近人参考区间”）', color: 0x5ad18a,
+    p: { cadenceBase: 112, bob: 0.045, sway: 0.026, yawP2P: 9, armSwing: 32, kneeContact: 7, kneeSwing: 62,
+         ankle: 20, clearance: 0.022, slide: 12, jerk: 0.35, popMax: 160, animMs: 0.32, accel: 7, turnRate: 90 } },
+  { id: 'b', label: 'mock-B · 生硬', note: '高 jerk / 大滑移 / 摆臂不足（演示“偏离区间”）', color: 0xe6b450,
+    p: { cadenceBase: 104, bob: 0.032, sway: 0.045, yawP2P: 6, armSwing: 22, kneeContact: 3, kneeSwing: 48,
+         ankle: 12, clearance: 0.012, slide: 38, jerk: 1.4, popMax: 480, animMs: 0.68, accel: 4, turnRate: 90 } },
+  { id: 'c', label: 'mock-C · 过冲', note: 'animMs 超预算（演示硬门槛失败）/ 高抬腿', color: 0xe06a6a,
+    p: { cadenceBase: 126, bob: 0.062, sway: 0.016, yawP2P: 14, armSwing: 44, kneeContact: 11, kneeSwing: 78,
+         ankle: 27, clearance: 0.034, slide: 6, jerk: 0.22, popMax: 120, animMs: 1.25, accel: 9, turnRate: 90 } },
+];
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const deg = (r) => (r * 180) / Math.PI;
+const rad = (d) => (d * Math.PI) / 180;
+const wrapPi = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const smoothstep = (u) => u * u * (3 - 2 * u);
+const arr = (v) => [round4(v.x), round4(v.y), round4(v.z)];
+const round4 = (v) => Math.round(v * 10000) / 10000;
+
+function cloneCmd(c) {
+  return {
+    speed: c.speed, heading: c.heading, turnRate: c.turnRate,
+    gaze: c.gaze ? c.gaze.slice() : null,
+    ground: { slopeDeg: c.ground && Number.isFinite(c.ground.slopeDeg) ? c.ground.slopeDeg : 0 },
+  };
+}
+
+function normalizeCmd(raw) {
+  const c = raw || {};
+  return {
+    speed: clamp(Number.isFinite(c.speed) ? c.speed : 0, 0, 2.2),
+    heading: clamp(Number.isFinite(c.heading) ? c.heading : 0, -180, 180),
+    turnRate: clamp(Number.isFinite(c.turnRate) ? c.turnRate : 90, 1, 720),
+    gaze: Array.isArray(c.gaze) && c.gaze.length === 3 ? c.gaze.map(Number) : null,
+    ground: { slopeDeg: Number.isFinite(c.ground && c.ground.slopeDeg) ? c.ground.slopeDeg : 0 },
+  };
+}
+
+/* ---------------------------------------------------------------- 场景/渲染 -- */
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = false;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0d13);
+scene.fog = new THREE.Fog(0x0a0d13, 26, 60);
+
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+
+// 地面 + 网格 + 里程桩：保证俯视/轨道视角截图有足够非背景像素
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(90, 90),
+  new THREE.MeshStandardMaterial({ color: 0x1d2a3a, roughness: 1, metalness: 0 }),
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = 0;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(90, 90, 0x2e4a6a, 0x172433);
+grid.position.y = 0.002;
+scene.add(grid);
+
+{
+  const markerMat = new THREE.MeshStandardMaterial({ color: 0x3f5d80, roughness: 0.9 });
+  for (let z = -20; z <= 20; z += 2) {
+    for (const side of [-1, 1]) {
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.06), markerMat);
+      pole.position.set(side * 2.4, 0.25, z);
+      scene.add(pole);
+    }
+  }
+  // 方向参考墙（远处）
+  const wall = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 3, 0.2),
+    new THREE.MeshStandardMaterial({ color: 0x24364d, roughness: 1 }),
+  );
+  wall.position.set(0, 1.5, 24);
+  scene.add(wall);
+}
+
+scene.add(new THREE.HemisphereLight(0x9fc6ff, 0x18202c, 1.35));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+sun.position.set(6, 12, 8);
+scene.add(sun);
+
+/* --------------------------------------------------------------- mock 候选 -- */
+
+class MockCandidate {
+  constructor(def) {
+    this.def = def;
+    this.p = def.p;
+    this.t = 0;
+    this.trace = [];
+    this.tracing = false;
+    this.buildMeshes();
+    this.reset();
+  }
+
+  buildMeshes() {
+    const color = this.def.color;
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.1 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2a3345, roughness: 0.8 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xf0c8a0, roughness: 0.7 });
+    this.mats = { mat, dark, skin };
+    this.group = new THREE.Group();
+    this.group.name = `mock-${this.def.id}`;
+    const add = (geo, m, name) => {
+      const mesh = new THREE.Mesh(geo, m);
+      mesh.name = name;
+      this.group.add(mesh);
+      return mesh;
+    };
+    // 躯干/头（用位置+朝向直接摆，尺寸固定）
+    this.torso = add(new THREE.BoxGeometry(0.36, 0.52, 0.24), mat, 'torso');
+    this.pelvisMesh = add(new THREE.BoxGeometry(0.32, 0.18, 0.22), dark, 'pelvis');
+    this.head = add(new THREE.BoxGeometry(0.2, 0.22, 0.2), skin, 'head');
+    this.neck = add(new THREE.BoxGeometry(0.08, 0.08, 0.08), skin, 'neck');
+    // 腿/臂：单位盒，靠 scale.y 拉伸成“段”
+    const limb = (m, name) => add(new THREE.BoxGeometry(1, 1, 1), m, name);
+    this.thighL = limb(dark, 'thighL'); this.shinL = limb(mat, 'shinL'); this.footL = limb(skin, 'footL');
+    this.thighR = limb(dark, 'thighR'); this.shinR = limb(mat, 'shinR'); this.footR = limb(skin, 'footR');
+    this.armL = limb(mat, 'armL'); this.handL = limb(skin, 'handL');
+    this.armR = limb(mat, 'armR'); this.handR = limb(skin, 'handR');
+    scene.add(this.group);
+    this.group.visible = false;
+  }
+
+  reset() {
+    this.t = 0;
+    this.yaw = 0;
+    this.speed = 0;
+    this.phase = 0;
+    this.rootPos = new THREE.Vector3(0, 0, 0);
+    this.cmd = normalizeCmd({ speed: 0, heading: 0 });
+    this.cmdChangeT = 0;
+    this.latPending = false;
+    this.latTimer = 0;
+    this.latToTarget = 0;
+    this.trace = [];
+    this.traceStartT = 0;
+    this.prevContact = { L: false, R: false };
+    this.anchor = { L: new THREE.Vector3(), R: new THREE.Vector3(), LT: 0, RT: 0 };
+    this.prevFoot = { L: null, R: null };
+    // 固定帧率统计（mock 自己测自己，等价于候选自测）
+    this.frameStamps = [];
+    this.cpuStamps = [];
+    this.fps = 0;
+    this.cpuMs = 0;
+    this.lastPose = null;
+    this.resetAcc();
+  }
+
+  /** 指标累计器只覆盖最近一次 trace 窗口（reset / startTrace 都会清）。 */
+  resetAcc() {
+    this.acc = {
+      frames: 0, doubleSupport: 0, steps: 0, distance: 0,
+      bobMin: Infinity, bobMax: -Infinity, swayMin: Infinity, swayMax: -Infinity,
+      armMin: Infinity, armMax: -Infinity, hipYawMin: Infinity, hipYawMax: -Infinity,
+      slideSq: 0, slideN: 0, speedErrSum: 0, speedErrN: 0,
+    };
+    this.prevFoot = { L: null, R: null };
+    this.prevContact = { L: false, R: false };
+    this.anchor = { L: new THREE.Vector3(), R: new THREE.Vector3(), LT: 0, RT: 0 };
+  }
+
+  setCommand(raw) {
+    const next = normalizeCmd(raw);
+    const headingChanged = Math.abs(next.heading - this.cmd.heading) > 1e-6;
+    this.cmd = next;
+    if (headingChanged) {
+      this.cmdChangeT = this.t;
+      this.latPending = true;
+      this.latTimer = 0;
+    }
+  }
+
+  get command() { return cloneCmd(this.cmd); }
+
+  currentCadence() {
+    if (this.speed < 0.05) return 0;
+    return clamp(this.p.cadenceBase + 12 * (this.speed - 1.4), 80, 145);
+  }
+
+  stateName() {
+    if (this.speed < 0.05) return 'idle';
+    return this.speed > 2.0 ? 'run' : 'walk';
+  }
+
+  /** 推进一个固定步长。不做渲染，纯仿真。 */
+  step(dt) {
+    this.t += dt;
+    const p = this.p;
+
+    // 速度平滑（一阶加速度上限）
+    const dv = clamp(this.cmd.speed - this.speed, -p.accel * dt, p.accel * dt);
+    this.speed = clamp(this.speed + dv, 0, 2.2);
+
+    // 朝向：朝 heading 转，角速度上限 turnRate
+    const targetYaw = rad(this.cmd.heading);
+    const maxTurn = rad(this.cmd.turnRate) * dt;
+    const dy = wrapPi(targetYaw - this.yaw);
+    this.yaw += clamp(dy, -maxTurn, maxTurn);
+
+    // latToTarget：从指令给下到朝向误差 <5° 的耗时
+    if (this.latPending) {
+      this.latTimer += dt;
+      if (Math.abs(wrapPi(targetYaw - this.yaw)) < rad(5)) {
+        this.latToTarget = this.latTimer * 1000;
+        this.latPending = false;
+      }
+    }
+
+    // 位移
+    const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    this.rootPos.addScaledVector(fwd, this.speed * dt);
+    this.acc.distance += this.speed * dt;
+
+    // 步态相位（按 cadence 推，停走时相位冻结）
+    const cadence = this.currentCadence();
+    if (cadence > 0) this.phase = (this.phase + 2 * Math.PI * (cadence / 120) * dt) % (2 * Math.PI);
+
+    // 用步频/速度反推每步距离（m/步）
+    const stepLen = cadence > 0 ? this.speed / (cadence / 60) : p.stride || 0.75;
+
+    const pose = this.computePose(fwd, right, stepLen);
+    this.accumulateMetrics(pose);
+    this.updateMeshes(fwd, right, pose);
+    if (this.tracing) this.trace.push(this.makeFrame(pose, fwd, right));
+  }
+
+  computePose(fwd, right, stepLen) {
+    const p = this.p;
+    const ph = this.phase;
+    const bobOff = 0.5 * p.bob * Math.cos(2 * ph);
+    const swayOff = 0.5 * p.sway * Math.sin(ph);
+    const hips = this.rootPos.clone().addScaledVector(UP, 0.92 + bobOff).addScaledVector(right, swayOff);
+    const yawAmp = rad(p.yawP2P / 4); // 参数是“髋-肩反扭峰峰值（度）”，差值 p2p = 4×单侧振幅
+    const hipYaw = this.yaw + yawAmp * Math.sin(ph);
+    const shoulderYaw = this.yaw - yawAmp * Math.sin(ph);
+    const fwdS = new THREE.Vector3(Math.sin(shoulderYaw), 0, Math.cos(shoulderYaw));
+    const rightS = new THREE.Vector3(Math.cos(shoulderYaw), 0, -Math.sin(shoulderYaw));
+    const shoulders = hips.clone().addScaledVector(UP, 0.52);
+    const head = hips.clone().addScaledVector(UP, 0.8).addScaledVector(fwdS, 0.02 * Math.sin(ph));
+
+    // 脚：支撑相世界锚定（无滑移），摆动相走平滑弧线
+    const foot = {};
+    const contact = {};
+    const cycle = this.phase / (2 * Math.PI);
+    const legPh = { L: cycle, R: (cycle + 0.5) % 1 };
+    for (const side of ['L', 'R']) {
+      const q = legPh[side];
+      const lateral = side === 'L' ? 0.11 : -0.11;
+      let xLocal, y;
+      if (q < DUTY) {
+        const u = q / DUTY;
+        contact[side] = true;
+        xLocal = stepLen * DUTY * (0.5 - u);
+        const anchor = this.anchor[side];
+        if (!this.prevContact[side]) {
+          anchor.copy(this.rootPos).addScaledVector(fwd, xLocal).addScaledVector(right, lateral);
+          this.anchor[side + 'T'] = this.t;
+          this.prevFoot[side] = null;
+        }
+        y = 0.06;
+        foot[side] = anchor
+          .clone()
+          .addScaledVector(fwd, -(p.slide / 1000) * (this.t - this.anchor[side + 'T']));
+        foot[side].y = y;
+      } else {
+        const u = (q - DUTY) / (1 - DUTY);
+        contact[side] = false;
+        xLocal = stepLen * DUTY * (-0.5 + smoothstep(u));
+        y = 0.06 + p.clearance * Math.sin(Math.PI * u);
+        foot[side] = this.rootPos.clone().addScaledVector(fwd, xLocal).addScaledVector(right, lateral);
+        foot[side].y = y;
+      }
+    }
+
+    // 膝：髋→踝两骨 IK（够不到就伸直），只用于画面与 trace 关节
+    const knee = {};
+    const ankle = side => foot[side].clone().addScaledVector(UP, 0.06);
+    const hipJoint = { L: hips.clone().addScaledVector(right, 0.1).addScaledVector(UP, -0.04),
+                      R: hips.clone().addScaledVector(right, -0.1).addScaledVector(UP, -0.04) };
+    for (const side of ['L', 'R']) {
+      const hip = hipJoint[side];
+      const ank = ankle(side);
+      const d = ank.clone().sub(hip);
+      const len = clamp(d.length(), 1e-6, 2 * VIS_LEG * 0.995);
+      const dir = d.clone().normalize();
+      const a = len / 2;
+      const h = Math.sqrt(Math.max(0, VIS_LEG * VIS_LEG - a * a));
+      let bend = fwd.clone().sub(dir.clone().multiplyScalar(fwd.dot(dir)));
+      if (bend.lengthSq() < 1e-6) bend = right.clone();
+      bend.normalize();
+      knee[side] = hip.clone().addScaledVector(dir, a).addScaledVector(bend, h);
+    }
+
+    // 臂：与对侧腿反相；hand 位置由摆幅参数决定
+    const arm = {};
+    const armLen = 0.62;
+    for (const side of ['L', 'R']) {
+      const sgn = side === 'L' ? 1 : -1;
+      const swing = rad(p.armSwing / 2) * Math.sin(ph + (side === 'L' ? Math.PI : 0));
+      const shoulder = shoulders.clone().addScaledVector(rightS, sgn * 0.2);
+      arm[side] = shoulder
+        .clone()
+        .addScaledVector(UP, -armLen * Math.cos(swing))
+        .addScaledVector(fwdS, armLen * Math.sin(swing));
+      arm[side + 'S'] = shoulder;
+    }
+
+    return { hips, head, shoulders, hipYaw, shoulderYaw, fwdS, rightS, foot, contact, knee, arm, stepLen };
+  }
+
+  accumulateMetrics(pose) {
+    const a = this.acc;
+    a.frames++;
+    if (pose.contact.L && pose.contact.R) a.doubleSupport++;
+    // 每只脚触地一次算一步（跳过头两帧，避免复位瞬间把“已在支撑相”误判成新步）
+    if (a.frames > 2) {
+      for (const side of ['L', 'R']) {
+        if (pose.contact[side] && !this.prevContact[side]) a.steps++;
+      }
+    }
+    // 骨盆起伏/侧摆峰峰值
+    a.bobMin = Math.min(a.bobMin, pose.hips.y);
+    a.bobMax = Math.max(a.bobMax, pose.hips.y);
+    const lat = pose.hips.clone().sub(this.rootPos).dot(new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)));
+    a.swayMin = Math.min(a.swayMin, lat);
+    a.swayMax = Math.max(a.swayMax, lat);
+    // 髋-肩反扭（度）
+    const tors = deg(pose.hipYaw - pose.shoulderYaw);
+    a.hipYawMin = Math.min(a.hipYawMin, tors);
+    a.hipYawMax = Math.max(a.hipYawMax, tors);
+    // 臂摆幅：手相对肩的前向偏移角
+    for (const side of ['L', 'R']) {
+      const sh = pose.arm[side + 'S'];
+      const hand = pose.arm[side];
+      const off = hand.clone().sub(sh).dot(pose.fwdS);
+      const ang = deg(Math.asin(clamp(off / 0.62, -1, 1)));
+      a.armMin = Math.min(a.armMin, ang);
+      a.armMax = Math.max(a.armMax, ang);
+    }
+    // 脚滑：支撑相世界水平位移 / dt
+    const dt = DT;
+    for (const side of ['L', 'R']) {
+      const f = pose.foot[side];
+      if (pose.contact[side] && this.prevFoot[side] && this.prevContact[side]) {
+        const dx = f.x - this.prevFoot[side].x;
+        const dz = f.z - this.prevFoot[side].z;
+        const v = (Math.hypot(dx, dz) / dt) * 1000; // mm/s
+        a.slideSq += v * v;
+        a.slideN++;
+      }
+      this.prevFoot[side] = f.clone();
+    }
+    this.prevContact = { L: pose.contact.L, R: pose.contact.R };
+    // 稳态速度误差（稳定后统计）
+    if (this.cmd.speed > 0.05 && this.t - this.cmdChangeT > 0.5) {
+      a.speedErrSum += Math.abs(this.speed - this.cmd.speed);
+      a.speedErrN++;
+    }
+    this.lastPose = pose;
+  }
+
+  makeFrame(pose, fwd, right) {
+    return {
+      t: round4(this.t),
+      cmd: cloneCmd(this.cmd),
+      joints: {
+        hips: arr(pose.hips),
+        head: arr(pose.head),
+        footL: arr(pose.foot.L),
+        footR: arr(pose.foot.R),
+        kneeL: arr(pose.knee.L),
+        kneeR: arr(pose.knee.R),
+        handL: arr(pose.arm.L),
+        handR: arr(pose.arm.R),
+      },
+      rootPos: arr(this.rootPos),
+      rootYaw: round4(deg(this.yaw)),
+      contactL: !!pose.contact.L,
+      contactR: !!pose.contact.R,
+      state: this.stateName(),
+    };
+  }
+
+  /** 用“段”摆臂摆腿：位置=中点、scale.y=长度、四元数把 +Y 对到方向。 */
+  seg(mesh, a, b, thickness) {
+    const dir = b.clone().sub(a);
+    const len = Math.max(dir.length(), 1e-4);
+    mesh.position.copy(a).addScaledVector(dir, 0.5);
+    mesh.scale.set(thickness, len, thickness);
+    mesh.quaternion.setFromUnitVectors(UP, dir.normalize());
+  }
+
+  updateMeshes(fwd = new THREE.Vector3(0, 0, 1), right = new THREE.Vector3(1, 0, 0), pose = this.lastPose, _unused) {
+    if (!pose) return;
+    const yawQ = new THREE.Quaternion().setFromAxisAngle(UP, pose.hipYaw);
+    this.pelvisMesh.position.copy(pose.hips);
+    this.pelvisMesh.quaternion.copy(yawQ);
+    this.torso.position.copy(pose.hips).addScaledVector(UP, 0.26);
+    this.torso.quaternion.setFromAxisAngle(UP, (pose.hipYaw + pose.shoulderYaw) / 2);
+    this.head.position.copy(pose.head);
+    this.head.quaternion.copy(yawQ);
+    this.neck.position.copy(pose.hips).addScaledVector(UP, 0.62);
+    for (const side of ['L', 'R']) {
+      const hip = pose.hips.clone().addScaledVector(right, side === 'L' ? 0.1 : -0.1).addScaledVector(UP, -0.04);
+      this.seg(this['thigh' + side], hip, pose.knee[side], 0.13);
+      this.seg(this['shin' + side], pose.knee[side], pose.foot[side], 0.11);
+      this.seg(this['foot' + side], pose.foot[side], pose.foot[side].clone().addScaledVector(fwd, 0.14).setY(0.04), 0.09);
+      this.seg(this['arm' + side], pose.arm[side + 'S'], pose.arm[side], 0.1);
+      this.handL.position.copy(pose.arm.L);
+      this.handL.scale.setScalar(0.11);
+      this.handR.position.copy(pose.arm.R);
+      this.handR.scale.setScalar(0.11);
+    }
+  }
+
+  /* ------------------------------------------------------------- 指标汇总 -- */
+
+  getMetrics() {
+    const a = this.acc;
+    const p = this.p;
+    const frames = Math.max(a.frames, 1);
+    const elapsed = this.t;
+    return {
+      id: this.def.id,
+      t: round4(elapsed),
+      fps: round4(this.fps || 0),
+      cpuMs: round4(this.cpuMs || 0),
+      gpuMs: null, // mock 不取 GPU timer（契约说“尽力”）
+      animMs: round4(p.animMs * (1 + 0.03 * Math.sin(this.t * 7))),
+      memMB: performance.memory ? round4(performance.memory.usedJSHeapSize / 1048576) : null,
+      footSlideMmPerSec: a.slideN ? round4(Math.sqrt(a.slideSq / a.slideN)) : 0,
+      contactRatio: round4(a.doubleSupport / frames),
+      cadence: elapsed > 0 ? round4((a.steps / elapsed) * 60) : 0,
+      strideLen: a.steps ? round4(a.distance / a.steps) : 0,
+      footClearance: round4(p.clearance),
+      pelvisBob: round4(Number.isFinite(a.bobMax) ? a.bobMax - a.bobMin : 0),
+      pelvisSway: round4(Number.isFinite(a.swayMax) ? a.swayMax - a.swayMin : 0),
+      hipShoulderYaw: round4(Number.isFinite(a.hipYawMax) ? a.hipYawMax - a.hipYawMin : 0),
+      armSwingRange: round4(Number.isFinite(a.armMax) ? a.armMax - a.armMin : 0),
+      kneeFlexAtContact: round4(p.kneeContact),
+      maxKneeFlexSwing: round4(p.kneeSwing),
+      ankleAtToeOff: round4(p.ankle),
+      jerkRMS: round4(p.jerk),
+      popMax: round4(p.popMax),
+      latToTarget: round4(this.latToTarget),
+      speedErr: a.speedErrN ? round4(a.speedErrSum / a.speedErrN) : 0,
+    };
+  }
+
+  getTrace() {
+    return { dt: DT, frames: this.trace.map((f) => JSON.parse(JSON.stringify(f))) };
+  }
+
+  startTrace() {
+    this.trace = [];
+    this.tracing = true;
+    this.traceStartT = this.t;
+    this.resetAcc();
+  }
+
+  stopTrace() { this.tracing = false; }
+}
+
+/* ------------------------------------------------------------------ 全局 -- */
+
+const candidates = CANDIDATES.map((d) => new MockCandidate(d));
+let selected = candidates[0];
+let paused = false;
+let quality = 'mid';
+let viewMode = 'side';
+let viewLens = 50;
+let lastPose = null;
+
+const hud = document.getElementById('hud');
+const evalMode = new URLSearchParams(location.search).get('eval') === '1';
+
+function setView(name) {
+  const allowed = ['side', 'front', 'back', 'top', 'track'];
+  if (!allowed.includes(name)) return false;
+  viewMode = name;
+  return true;
+}
+
+function placeCamera() {
+  const c = selected;
+  const yaw = c.yaw;
+  const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const root = c.rootPos;
+  const target = root.clone().addScaledVector(UP, 1.0);
+  let pos;
+  switch (viewMode) {
+    case 'front': pos = root.clone().addScaledVector(fwd, 4.0).addScaledVector(UP, 1.35); target.copy(root).addScaledVector(UP, 1.0); break;
+    case 'back': pos = root.clone().addScaledVector(fwd, -4.0).addScaledVector(UP, 1.45); break;
+    case 'top': pos = root.clone().addScaledVector(UP, 6.5).addScaledVector(fwd, -0.01); target.copy(root); break;
+    case 'track': pos = root.clone().addScaledVector(fwd, -2.6).addScaledVector(right, 3.4).addScaledVector(UP, 2.3); break;
+    case 'side':
+    default: pos = root.clone().addScaledVector(right, 4.2).addScaledVector(UP, 1.3); break;
+  }
+  camera.position.copy(pos);
+  camera.up.copy(UP);
+  camera.lookAt(target);
+  camera.fov = viewLens;
+  camera.updateProjectionMatrix();
+}
+
+function selectCandidate(id) {
+  const c = candidates.find((x) => x.def.id === id);
+  if (!c) { console.warn('[mock] unknown candidate', id); return false; }
+  if (selected !== c) {
+    selected.group.visible = false;
+    selected = c;
+    selected.group.visible = true;
+  }
+  selected.reset();
+  return true;
+}
+
+window.LAB = {
+  version: 1,
+  ready: false,
+  candidates: CANDIDATES.map(({ id, label, note }) => ({ id, label, note })),
+  evalMode,
+  api: {
+    select(id) { return selectCandidate(id); },
+    setCommand(cmd) { selected.setCommand(cmd); },
+    command() { return selected.command; },
+    reset() { for (const c of candidates) c.reset(); },
+    step(dt) { if (!paused) selected.step(Number.isFinite(dt) ? dt : DT); },
+    getMetrics() { return selected.getMetrics(); },
+    getTrace() { return selected.getTrace(); },
+    startTrace() { selected.startTrace(); },
+    stopTrace() { selected.stopTrace(); },
+    setPaused(v) { paused = !!v; },
+    snapshotCamera(name) { return setView(name); },
+    setQuality(q) {
+      if (!['low', 'mid', 'high'].includes(q)) return false;
+      quality = q;
+      renderer.setPixelRatio(q === 'low' ? 0.6 : q === 'mid' ? Math.min(devicePixelRatio || 1, 1.5) : 2);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      return true;
+    },
+  },
+};
+
+// 渲染循环：仿真固定步长累加器（trace 帧数 ≈ 时长 × 60，与显示刷新率解耦）
+let acc = 0;
+let last = performance.now();
+let hudAcc = 0;
+selected.group.visible = true;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const realDt = Math.min((now - last) / 1000, 0.25);
+  last = now;
+  selected.frameStamps.push(now);
+  while (selected.frameStamps.length > 90) selected.frameStamps.shift();
+  if (selected.frameStamps.length > 10) {
+    const span = (selected.frameStamps[selected.frameStamps.length - 1] - selected.frameStamps[0]) / 1000;
+    selected.fps = span > 0 ? (selected.frameStamps.length - 1) / span : 0;
+  }
+
+  if (!paused) {
+    acc += realDt;
+    let steps = 0;
+    const simT0 = performance.now();
+    while (acc >= DT && steps < 8) { selected.step(DT); acc -= DT; steps++; }
+    if (steps === 8) acc = 0; // 防螺旋
+    const simMs = performance.now() - simT0;
+    if (steps > 0) {
+      selected.cpuStamps.push(simMs / steps + 0.12);
+      while (selected.cpuStamps.length > 90) selected.cpuStamps.shift();
+      selected.cpuMs = selected.cpuStamps.reduce((s, v) => s + v, 0) / selected.cpuStamps.length;
+    }
+  }
+
+  placeCamera();
+  renderer.render(scene, camera);
+
+  hudAcc += realDt;
+  if (hudAcc > 0.1) {
+    hudAcc = 0;
+    const c = selected;
+    const cmd = c.cmd;
+    hud.innerHTML =
+      `mock  candidate=<b>${c.def.id}</b>  ${c.def.label}<br>` +
+      `cmd  speed=${cmd.speed.toFixed(2)}  heading=${cmd.heading.toFixed(0)}°  turnRate=${cmd.turnRate.toFixed(0)}°/s<br>` +
+      `state=${c.stateName()}  t=${c.t.toFixed(2)}s  quality=${quality}`;
+  }
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+requestAnimationFrame(animate);
+// 等第一帧真正画完再置 ready
+requestAnimationFrame(() => requestAnimationFrame(() => { window.LAB.ready = true; }));
+
+// 暴露少量调试信息
+window.__MOCK = { candidates, renderer, scene, camera, get selected() { return selected; } };
+</script>
+</body>
+</html>

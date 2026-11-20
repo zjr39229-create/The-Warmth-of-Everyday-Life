@@ -1,0 +1,6 @@
+node_modules/
+assets/raw/
+shots/*.mp4
+out/*.json
+*.log
+

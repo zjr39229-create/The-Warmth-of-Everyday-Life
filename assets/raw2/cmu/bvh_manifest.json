@@ -1,0 +1,182 @@
+{
+  "files": {
+    "16_33.bvh": {
+      "md5": "27ff39234ab66d9e91939565195934b1",
+      "bytes": 440564,
+      "entry": "MotionCapture/16/16_33.bvh",
+      "group": "slow",
+      "desc": "slow walk, stop"
+    },
+    "37_01.bvh": {
+      "md5": "5da9cccac4ba1e24a58515f12c87052b",
+      "bytes": 762195,
+      "entry": "MotionCapture/37/37_01.bvh",
+      "group": "slow",
+      "desc": "slow walk"
+    },
+    "16_35.bvh": {
+      "md5": "1c02dcb89aaf517bdafcfa3a4cde3b39",
+      "bytes": 267679,
+      "entry": "MotionCapture/16/16_35.bvh",
+      "group": "run",
+      "desc": "run/jog"
+    },
+    "35_17.bvh": {
+      "md5": "6184d9902bf586d1cf7e942f45714e0a",
+      "bytes": 274777,
+      "entry": "MotionCapture/35/35_17.bvh",
+      "group": "run",
+      "desc": "run/jog"
+    },
+    "16_11.bvh": {
+      "md5": "48bf25ee70726446523f268996b19130",
+      "bytes": 793486,
+      "entry": "MotionCapture/16/16_11.bvh",
+      "group": "veer",
+      "desc": "walk, veer left"
+    },
+    "16_12.bvh": {
+      "md5": "7970a31fbed7c4caeedc61c5d331c0ac",
+      "bytes": 661306,
+      "entry": "MotionCapture/16/16_12.bvh",
+      "group": "veer",
+      "desc": "walk, veer left"
+    },
+    "16_13.bvh": {
+      "md5": "e7e1f578f5f905cfb939e8cba42b4bc7",
+      "bytes": 666554,
+      "entry": "MotionCapture/16/16_13.bvh",
+      "group": "veer",
+      "desc": "walk, veer right"
+    },
+    "16_14.bvh": {
+      "md5": "c5cb78734234b43f5f50ce43d93d4592",
+      "bytes": 711480,
+      "entry": "MotionCapture/16/16_14.bvh",
+      "group": "veer",
+      "desc": "walk, veer right"
+    },
+    "16_17.bvh": {
+      "md5": "5e177fcb691ed819d2010676165e2c0b",
+      "bytes": 771601,
+      "entry": "MotionCapture/16/16_17.bvh",
+      "group": "turn90",
+      "desc": "walk, 90-degree left turn"
+    },
+    "16_18.bvh": {
+      "md5": "828e404bd6d2617fb9a0bb5c9c3a281b",
+      "bytes": 774459,
+      "entry": "MotionCapture/16/16_18.bvh",
+      "group": "turn90",
+      "desc": "walk, 90-degree left turn"
+    },
+    "16_34.bvh": {
+      "md5": "dcdca1e70e2658f2ce9781b0626ac5c9",
+      "bytes": 528696,
+      "entry": "MotionCapture/16/16_34.bvh",
+      "group": "stop",
+      "desc": "slow walk, stop"
+    },
+    "07_04.bvh": {
+      "md5": "9f4883585eff2ce539045480f3e8528f",
+      "bytes": 675783,
+      "entry": "MotionCapture/07/07_04.bvh",
+      "group": "slow",
+      "desc": "slow walk"
+    },
+    "07_05.bvh": {
+      "md5": "6567b99bb16ae71c6736712d4d9dd860",
+      "bytes": 772799,
+      "entry": "MotionCapture/07/07_05.bvh",
+      "group": "slow",
+      "desc": "slow walk"
+    },
+    "08_04.bvh": {
+      "md5": "9b0e448d100250a7171de520accbf59f",
+      "bytes": 723083,
+      "entry": "MotionCapture/08/08_04.bvh",
+      "group": "slow",
+      "desc": "slow walk"
+    },
+    "02_01.bvh": {
+      "md5": "bca51576c13498441e38c9bd5e3ed3be",
+      "bytes": 523875,
+      "entry": "MotionCapture/02/02_01.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "02_02.bvh": {
+      "md5": "7b954263c3ce20081c5ceeca3d65c0d6",
+      "bytes": 460802,
+      "entry": "MotionCapture/02/02_02.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "05_01.bvh": {
+      "md5": "96a335dbcdf7a8f69bffb55b2c16cc57",
+      "bytes": 888554,
+      "entry": "MotionCapture/05/05_01.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "06_01.bvh": {
+      "md5": "45515d59aea5cf9bf95b7ef122a8a774",
+      "bytes": 737583,
+      "entry": "MotionCapture/06/06_01.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "07_01.bvh": {
+      "md5": "befc1aef96e574d9d26cbc1b98bdfee6",
+      "bytes": 485925,
+      "entry": "MotionCapture/07/07_01.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "07_02.bvh": {
+      "md5": "a77d966ee62be88ea6f3493488fd81b8",
+      "bytes": 504165,
+      "entry": "MotionCapture/07/07_02.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "07_03.bvh": {
+      "md5": "5cc48de7574a21525d0cb711c7925bcd",
+      "bytes": 626976,
+      "entry": "MotionCapture/07/07_03.bvh",
+      "group": "walk",
+      "desc": "walk"
+    },
+    "08_05.bvh": {
+      "md5": "c78e236ddf3350ad015fee2c62515c74",
+      "bytes": 460599,
+      "entry": "MotionCapture/08/08_05.bvh",
+      "group": "walk",
+      "desc": "walk/stride"
+    },
+    "02_03.bvh": {
+      "md5": "955d4eb6ed92448506b1b7e8c7d6e4f4",
+      "bytes": 283630,
+      "entry": "MotionCapture/02/02_03.bvh",
+      "group": "run",
+      "desc": "run/jog"
+    },
+    "09_01.bvh": {
+      "md5": "a2cdb2e7891441d19e16a6262037d4a4",
+      "bytes": 247810,
+      "entry": "MotionCapture/09/09_01.bvh",
+      "group": "run",
+      "desc": "run"
+    },
+    "16_08.bvh": {
+      "md5": "aeebc8c072380d44f2d687a2c8b475ff",
+      "bytes": 376939,
+      "entry": "MotionCapture/16/16_08.bvh",
+      "group": "stop",
+      "desc": "walk, stop (16_57 在该数据集缺失，用 16_08 替代)"
+    }
+  },
+  "zip": "https://huggingface.co/datasets/AmmarkoV/MocapNET-CMUBVH-Dataset/resolve/main/MocapNET-CMUBVH-Dataset.zip",
+  "generated": "2026-11-20T06:45:24.128Z",
+  "count": 25
+}

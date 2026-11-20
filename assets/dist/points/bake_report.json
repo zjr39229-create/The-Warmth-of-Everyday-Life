@@ -1,0 +1,39 @@
+{
+  "target": 25000,
+  "reports": [
+    {
+      "id": "xbot",
+      "count": 25000,
+      "bytes": 1000000,
+      "bytesPerPoint": 40,
+      "bones": 67,
+      "tris": 49112,
+      "totalArea": 2.9691,
+      "degenerateNormals": 0,
+      "target": 25000,
+      "countErrorPct": 0,
+      "maxWeightSumError": 0,
+      "maxBoneIndex": 66,
+      "maxBoneIdxValue": 65,
+      "bindPoseSkinError": 0.0000010548394341648097,
+      "bin": "E:\\11-20-walking\\assets\\dist\\points\\xbot.bin"
+    },
+    {
+      "id": "soldier",
+      "count": 25000,
+      "bytes": 1000000,
+      "bytesPerPoint": 40,
+      "bones": 49,
+      "tris": 11376,
+      "totalArea": 5.1265,
+      "degenerateNormals": 0,
+      "target": 25000,
+      "countErrorPct": 0,
+      "maxWeightSumError": 0,
+      "maxBoneIndex": 49,
+      "maxBoneIdxValue": 48,
+      "bindPoseSkinError": 0.0000027231524548358095,
+      "bin": "E:\\11-20-walking\\assets\\dist\\points\\soldier.bin"
+    }
+  ]
+}

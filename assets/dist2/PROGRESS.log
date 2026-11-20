@@ -1,0 +1,5 @@
+2026-11-20T14:49:54+08:00  CMU-FETCH 25/25 BVH 就绪(13.75MB, Range 抽取自 1.05GB zip): slow x5 / walk x8 / run x4 / veer x4 / turn90 x2 / stop x2; 16_57 在数据集缺失 -> 按 lead 指示用 16_08 替代
+2026-11-20T14:49:54+08:00  CMU-RETARGET tools/retarget_cmu.mjs: 骨映射 20 对 + 世界旋转增量 + 逐帧贴地 + 纯 in-place(根水平=0) + 120->30Hz 隔4帧 + 丢开头0.3s
+2026-11-20T14:49:54+08:00  CMU-PACK 25 条 / 累计 1623 帧 / 1.76 MB; index.json 原子写(tmp->rename); 每 clip 帧数/速度/cadence/双支撑/贴地残差写入 retarget_log.txt
+2026-11-20T14:49:54+08:00  CMU-QC 贴地残差全部 0.0mm, in-place 0.0cm, 四元数 max||q|-1|=7.6e-8; 速度口径=CMU髋位移xscale(05_01=1.18 与 lead 预期一致); 已知: 跑类 cadence 在 30fps 上偏低(123-171), 4 条快步 speed 1.6-2.1 超 1.0-1.5
+2026-11-20T14:49:54+08:00  CC0 线(P1 备用): UAL1 6.67MB/46clips + UAL2 10.26MB/43clips + Mesh2Motion 索引(含 Turn_*_90/180) 均已落 assets/raw2/, 未接入; 免费档缺 walk 起步/停步
