@@ -97,7 +97,121 @@ def write_obj(path, V, F, C):
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 
-def dense_skin(glb, Mn, jidx, nB):
+def _srgb_to_linear(x):
+    x = np.clip(x, 0.0, 1.0)
+    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+
+
+def _linear_to_srgb(x):
+    x = np.clip(x, 0.0, 1.0)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+
+
+def _box_mip_srgb(tex, factor):
+    """按 factor 面积平均（在 linear 里平均再转回 sRGB —— 直接在 sRGB 上平均会系统性偏暗）。"""
+    if factor <= 1:
+        return tex
+    H, W = tex.shape[:2]
+    h, w = (H // factor) * factor, (W // factor) * factor
+    t = _srgb_to_linear(tex[:h, :w])
+    t = t.reshape(h // factor, factor, w // factor, factor, 3).mean(axis=(1, 3))
+    return _linear_to_srgb(t)
+
+
+def _glb_primitives(glb):
+    """逐 primitive 读几何。
+
+    为什么不用 gp.Skinned：它**只读 `meshes[0].primitives[0]`**（Tripo 导出一向是单
+    primitive，所以一直没暴露）。leqian 这种"正面贴图 + 背面顶点色"被切成两个 primitive，
+    照旧路径烘会**只剩前半个人**。这里把全部 primitive 拼起来，并各自记住自己的材质。
+    """
+    out, voff = [], 0
+    for m in glb.js.get("meshes", []):
+        for p in m["primitives"]:
+            at = p["attributes"]
+            d = {
+                "pos": glb.accessor(at["POSITION"])[:, :3],
+                "joints": glb.accessor(at["JOINTS_0"]).astype(np.int64) if "JOINTS_0" in at else None,
+                "weights": glb.accessor(at["WEIGHTS_0"]) if "WEIGHTS_0" in at else None,
+                "colour": glb.accessor(at["COLOR_0"])[:, :3] if "COLOR_0" in at else None,
+                "uv": glb.accessor(at["TEXCOORD_0"]) if "TEXCOORD_0" in at else None,
+                "idx": (glb.accessor(p["indices"]).astype(np.int64).ravel() + voff) if "indices" in p else None,
+                "mat": p.get("material"),
+            }
+            voff += len(d["pos"])
+            out.append(d)
+    return out
+
+
+_TEX_CACHE = {}
+
+
+def _mat_texture(glb, mat_idx, mip=2, tag=""):
+    """材质 → sRGB 贴图数组 (H,W,3) 或 None。mip 是面积平均的倍率（见 _prim_colour）。"""
+    if mat_idx is None:
+        return None
+    key = (tag, mat_idx, mip)
+    if key in _TEX_CACHE:
+        return _TEX_CACHE[key]
+    tex = None
+    try:
+        pbr = glb.js["materials"][mat_idx].get("pbrMetallicRoughness", {})
+        bt = pbr.get("baseColorTexture")
+        if bt:
+            src = glb.js["textures"][bt["index"]].get("source")
+            if src is not None:
+                im = glb.js["images"][src]
+                bv = glb.js["bufferViews"][im["bufferView"]]
+                o = bv.get("byteOffset", 0)
+                blob = glb.bin[o:o + bv["byteLength"]]
+                import io
+                from PIL import Image
+                tex = np.asarray(Image.open(io.BytesIO(blob)).convert("RGB")).astype(np.float64) / 255.0
+                tex = _box_mip_srgb(tex, mip)
+                print(f"  贴图色：prim 材质 #{mat_idx} {im.get('mimeType')} → mip {mip} "
+                      f"{tex.shape[1]}×{tex.shape[0]}")
+    except Exception as e:                                    # noqa: BLE001
+        print(f"  [warn] 读贴图失败（材质 #{mat_idx}）：{e}")
+        tex = None
+    _TEX_CACHE[key] = tex
+    return tex
+
+
+def _sample_uv(tex, uv):
+    """双线性采样。glTF 的 UV 原点在**左上**（v 向下），PIL 的第 0 行也是上边 ⇒ 不翻转。
+    （bake_props_lit.sample_tex 要翻转是因为 OBJ 的 v 朝上，两条路不一样，别抄错。）"""
+    H, W = tex.shape[:2]
+    x = np.clip(uv[:, 0], 0.0, 0.999999) * (W - 1)
+    y = np.clip(uv[:, 1], 0.0, 0.999999) * (H - 1)
+    x0 = x.astype(np.int64); y0 = y.astype(np.int64)
+    x1 = np.minimum(x0 + 1, W - 1); y1 = np.minimum(y0 + 1, H - 1)
+    fx = (x - x0)[:, None]; fy = (y - y0)[:, None]
+    return (tex[y0, x0] * (1 - fx) * (1 - fy) + tex[y0, x1] * fx * (1 - fy)
+            + tex[y1, x0] * (1 - fx) * fy + tex[y1, x1] * fx * fy)
+
+
+def _prim_colour(glb, p, tag="", vc_linear2srgb=False):
+    """一个 primitive 的逐顶点颜色。
+
+    优先级：**贴图 > 顶点色 > None**。
+    为什么贴图优先：leqian 正面那 41k 个顶点的 COLOR_0 是**纯白 1.0**（他们导出时把四角
+    重置成白，颜色只在图集里），顶点色优先会得到一件白衬衫。
+
+    vc_linear2srgb：glTF 规范里 COLOR_0 是**线性**，而 bin 里的 rgb 是 sRGB、OBJ 的顶点色
+    又被当 sRGB 直读 —— 直接吃会暗一大截（leqian 实测背面比正面暗 0.19，换算后只剩 0.011）。
+    默认关闭以保持既有资产逐字节不变；新资产显式打开。
+    """
+    if p.get("uv") is not None and p.get("mat") is not None:
+        tex = _mat_texture(glb, p["mat"], tag=tag)
+        if tex is not None:
+            return _sample_uv(tex, p["uv"])
+    c = p.get("colour")
+    if c is not None and vc_linear2srgb:
+        c = _linear_to_srgb(c)
+    return c
+
+
+def dense_skin(glb, Mn, jidx, nB, tag="", vc_linear2srgb=False):
     """把一个（与主骨架同名、同 T-pose 的）GLB 蒙到中立姿势。
 
     返回 (V, F, C, vw)：
@@ -108,44 +222,69 @@ def dense_skin(glb, Mn, jidx, nB):
 
     为什么按**名字**对齐骨：挂件（手机 / 长勺）是独立 GLB，骨骼节点顺序可能不同，
     只有名字是可靠的。它的权重 100% 落在 Hand.R 上，所以蒙完之后手机就在手里。
+
+    **多 primitive 已支持**（2026-11-20）：逐 primitive 蒙完再拼，面索引整体偏移；
+    颜色逐 primitive 决定（贴图 / 顶点色），缺色的那份用中性灰补，不会让 C 变成 None
+    把整件衣服的颜色一起丢掉。
     """
     s = gp.Skinned(glb)
-    if not s.skin or s.joints is None or s.weights is None:
+    if not s.skin:
         raise SystemExit(f"{os.path.basename(str(getattr(glb, 'path', '')))} 没有蒙皮，不能当挂件")
     names = [n.get("name") for n in s.nodes]
     jn_ = [names[j] for j in s.joint_nodes]
     Mb = [T4 @ s.globals_at(None, 0)[nid] @ T4i for nid in s.joint_nodes]
-    P0 = T4 @ np.concatenate([s.pos.astype(np.float64), np.ones((len(s.pos), 1))], 1).T
-    P0 = P0[:3].T
-    W = s.weights.astype(np.float64)
-    W = W / np.maximum(W.sum(1, keepdims=True), 1e-9)
-    J = s.joints.astype(np.int64)
+    parts = _glb_primitives(glb)
 
-    V = np.zeros_like(P0)
-    vw = np.zeros((len(P0), nB), np.float64)
-    for k in range(4):
-        jj, ww = J[:, k], W[:, k]
-        for bi in np.unique(jj):
-            nm = jn_[bi]
-            if nm not in jidx:
-                continue
-            tgt = jidx[nm]
-            sel = (jj == bi) & (ww > 1e-6)
-            if not sel.any():
-                continue
-            M = Mn[tgt] @ np.linalg.inv(Mb[bi])
-            p4 = np.concatenate([P0[sel], np.ones((int(sel.sum()), 1))], 1) @ M.T
-            V[sel] += ww[sel][:, None] * p4[:, :3]
-            vw[sel, tgt] += ww[sel]
-    F = s.idx.reshape(-1, 3) if s.idx is not None else None
-    return V, F, s.colour, vw
+    Vs, Fs, Cs, Ws, voff = [], [], [], [], 0
+    for pi, p in enumerate(parts):
+        if p["joints"] is None or p["weights"] is None:
+            raise SystemExit(f"{os.path.basename(str(getattr(glb, 'path', '')))} "
+                             f"primitive #{pi} 没有 JOINTS_0/WEIGHTS_0")
+        P0 = T4 @ np.concatenate([p["pos"].astype(np.float64), np.ones((len(p["pos"]), 1))], 1).T
+        P0 = P0[:3].T
+        W = p["weights"].astype(np.float64)
+        W = W / np.maximum(W.sum(1, keepdims=True), 1e-9)
+        J = p["joints"]
+        V = np.zeros_like(P0)
+        vw = np.zeros((len(P0), nB), np.float64)
+        for k in range(4):
+            jj, ww = J[:, k], W[:, k]
+            for bi in np.unique(jj):
+                nm = jn_[bi] if bi < len(jn_) else None
+                if nm not in jidx:
+                    continue
+                tgt = jidx[nm]
+                sel = (jj == bi) & (ww > 1e-6)
+                if not sel.any():
+                    continue
+                M = Mn[tgt] @ np.linalg.inv(Mb[bi])
+                p4 = np.concatenate([P0[sel], np.ones((int(sel.sum()), 1))], 1) @ M.T
+                V[sel] += ww[sel][:, None] * p4[:, :3]
+                vw[sel, tgt] += ww[sel]
+        Vs.append(V); Ws.append(vw)
+        Fs.append((p["idx"].reshape(-1, 3) if p["idx"] is not None else None))
+        Cs.append(_prim_colour(glb, p, tag=f"{tag}:{pi}", vc_linear2srgb=vc_linear2srgb))
+        voff += len(P0)
+
+    V = np.vstack(Vs)
+    vw = np.vstack(Ws)
+    F = None
+    if all(f is not None for f in Fs):
+        F = np.vstack(Fs)
+    if all(c is None for c in Cs):
+        C = None
+    else:
+        C = np.vstack([c if c is not None else np.full((len(v), 3), 0.5) for c, v in zip(Cs, Vs)])
+    return V, F, C, vw
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", required=True, help="props.json 里的 id（取 at/yaw）")
     ap.add_argument("--glb", required=True)
-    ap.add_argument("--neutral", default=os.path.join(RT, "data", "rig", "neutral.json"))
+    ap.add_argument("--neutral", default=None,
+                    help="中立姿势修正表（默认取 npc_bake.json 的 neutral，否则 data/rig/neutral.json）。"
+                         "已经是 A-pose 的 GLB 必须传 data/rig/neutral_apose.json（空表）")
     ap.add_argument("--spacing", type=float, default=None)
     ap.add_argument("--at", default=None, help="覆盖 props.json 的 at（x,y,z）")
     ap.add_argument("--yaw", type=float, default=None)
@@ -174,6 +313,9 @@ def main():
     ap.add_argument("--occlusion", type=float, default=None)
     ap.add_argument("--ambient-mode", default="sum")
     ap.add_argument("--shoulder", type=float, default=1.2)
+    ap.add_argument("--vc-linear2srgb", action="store_true", default=None, dest="vc_linear2srgb",
+                    help="顶点色(COLOR_0)按 glTF 规范当线性→转 sRGB。新资产（Tripo 重导出）用；"
+                         "默认从 npc_bake.json 的 vcLinear2srgb 取，缺省关闭（既有资产逐字节不变）")
     ap.add_argument("--keep-obj", action="store_true")
     a = ap.parse_args()
 
@@ -185,6 +327,11 @@ def main():
     entry = (bake_cfg.get("instances") or {}).get(a.id, {})
     defaults = bake_cfg.get("defaults") or {}
 
+    # 光照采样点：默认 = props 的 at。lightAt 是为"走完整条街的人"准备的 ——
+    # 途中每一点的光都不同，烘死在哪一点都是近似；和一个已有的同类 NPC 用**同一个点**，
+    # 三只并排时才是同一套环境光，比较才成立（否则两个新角色之间就差了 6 倍）。
+    if a.at is None and entry.get("lightAt"):
+        a.at = str(entry["lightAt"])
     at = [float(x) for x in (a.at.split(",") if a.at else prop["at"])]
     yaw = float(a.yaw if a.yaw is not None else prop.get("yaw", 0.0))
     spacing = float(a.spacing or entry.get("spacing") or defaults.get("spacing", 0.018))
@@ -198,6 +345,14 @@ def main():
             if os.path.exists(q):
                 return q
         return os.path.normpath(os.path.join(RT, "data", p))
+
+    # 中立姿势表 / 顶点色色彩空间：命令行优先，否则从 npc_bake.json 的实例条目取。
+    # 为什么单列出来：这两条**错了不会报错**（一个把手臂折进身体、一个把背面烘暗 2 倍），
+    # 只靠命令行记着传迟早会漏；写进数据文件才能"只记住 --id 和 --glb"。
+    if a.neutral is None:
+        a.neutral = resolve(entry.get("neutral") or os.path.join(RT, "data", "rig", "neutral.json"))
+    if a.vc_linear2srgb is None:
+        a.vc_linear2srgb = bool(entry.get("vcLinear2srgb", False))
 
     # 光照 / 缩放 / 切高 / 挂件：命令行优先，否则从 npc_bake.json 的实例条目取
     # （这样「重烘一个人」只要记住 --id 和 --glb，其余参数不会跟旧版跑偏）
@@ -309,7 +464,7 @@ def main():
 
     # ---- 把网格蒙到中立姿势（用 T-pose 的 IBM）
     jidx = {n: i for i, n in enumerate(jname)}
-    Vn, F, C, vw = dense_skin(glb, Mn, jidx, nJ)
+    Vn, F, C, vw = dense_skin(glb, Mn, jidx, nJ, tag=os.path.abspath(a.glb), vc_linear2srgb=a.vc_linear2srgb)
 
     def reparent():
         """Mn 动过之后把局部 TRS 重算一遍（父先子后，顺序已排好）。"""
@@ -374,7 +529,7 @@ def main():
     # ---- 挂件（手机 / 长勺）：同骨架、100% 绑 Hand.R，跟自己那套权重一起蒙
     for att in (a.attach or []):
         ag = gp.Glb(att)
-        V2, F2, C2, vw2 = dense_skin(ag, Mn, jidx, nJ)
+        V2, F2, C2, vw2 = dense_skin(ag, Mn, jidx, nJ, tag=os.path.abspath(att))
         off = len(Vn)
         Vn = np.vstack([Vn, V2])
         vw = np.vstack([vw, vw2])
@@ -449,3 +604,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

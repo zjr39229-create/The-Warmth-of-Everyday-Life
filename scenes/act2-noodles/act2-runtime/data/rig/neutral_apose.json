@@ -1,0 +1,7 @@
+{
+ "_comment": "**空的中立姿势修正表**：绑定姿势 = GLB 原始姿势。",
+ "_when": "给本来就是低 A-pose（上臂下垂 15–20°）的 GLB 用。Tripo/写实底模这类资产原样就是 A-pose。",
+ "_why": "默认的 neutral.json 是给 T-pose 模型用的（要把 UpperArm 绕 y 转 74° 才成 A-pose）。套在已经是 A-pose 的模型上，手臂会被再折 74° 直接穿进身体 —— human_tee/阿姨都踩过这个坑。",
+ "_usage": "python tools/bake_rig.py --neutral data/rig/neutral_apose.json ...",
+ "_models": ["leqian_final.glb（上臂 14.2°）", "black_blue_poseable_v004.glb（上臂 16.1°）"]
+}

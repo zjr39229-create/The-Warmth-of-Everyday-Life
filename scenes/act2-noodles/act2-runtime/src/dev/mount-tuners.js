@@ -466,11 +466,15 @@ export async function mountTuners(ctx) {
       ],
     });
   }
-  // ?tune=walk：街上那具走路 NPC 的步态调参台（步幅 / 步频 / 脚掌滚动 / 摆臂 / 路径循环）。
+  // ?tune=walk[&npc=<props id>]：街上走路 NPC 的步态调参台。
   // 根对象就是 props.json 里那条 `motion`（{ params, path }），所以 [复制 JSON] 出来的
   // 结构与落盘结构逐字一致；实时生效靠 walk-tune.js 的 applyWalk()。
+  // 2026-11-20 加 `&npc=`：换了角色/A-B 两个人时不用改代码，`?tune=walk&npc=npc_leqian_01`
+  // 直接调那一具（默认仍是 npc_walk_01，老链接零回归）。
   if (QS.get('tune') === 'walk') {
-    const rec = (layout.items || []).find((r) => r.isRig && r.pr && r.pr.id === 'npc_walk_01');
+    const WALK_ID = QS.get('npc') || 'npc_walk_01';
+    const rec = (layout.items || []).find((r) => r.isRig && r.pr && r.pr.id === WALK_ID);
+    if (!rec) console.warn(`[tune=walk] props 里没有 ${WALK_ID}（或那一具不是蒙皮 NPC）`);
     if (rec) {
       const aimAtWalk = () => {
         if (!look || !look.set || !view) return;

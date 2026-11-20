@@ -16,6 +16,22 @@
     "spacing": 0.018
   },
   "instances": {
+      "npc_leqian_01": {
+        "spacing": 0.009,
+        "height": 1.65,
+        "lightAt": "8.5,1.48427,-2.4",
+        "neutral": "rig/neutral_apose.json",
+        "vcLinear2srgb": true,
+        "_note": "乐谦（蓝条纹衬衫，1.65 m）。GLB 不在仓库里：E:\\Grade2\\竞赛\\零杯\\leqian_character_work\\delivery\\leqian\\leqian_final.glb。⚠ 三个必带参数已经写在本条里（bake_rig 会自动读）：neutral=neutral_apose（GLB 本来就是 A-pose，套成人 neutral 会把胳膊再转 74° 折进身体）、height 1.65（GLB 原始只有 0.977 单位，不是米）、vcLinear2srgb（背面 85k 顶点只有 COLOR_0 且是**线性**，不转会暗 2 倍）。多 primitive 已支持（正面贴图 41k + 背面顶点色 85k）。顺带：三条 CMU 走路基线是按它调的 —— 腿长 0.6538（walker 0.7643）⇒ stride 0.82；左右腿差 1.4 mm ⇒ pelvisTilt 必须 0。"
+      },
+      "npc_blackblue_01": {
+        "spacing": 0.009,
+        "height": 1.70,
+        "lightAt": "8.5,1.48427,-2.4",
+        "neutral": "rig/neutral_apose.json",
+        "vcLinear2srgb": true,
+        "_note": "黑蓝外套（1.70 m）。GLB：E:\\Grade2\\竞赛\\零杯\\black_blue_jacket_character_work\\delivery\\black_blue_poseable_v004.glb。单 primitive、单张 2048² 贴图、无 COLOR_0。腿长 0.6783 ⇒ stride 0.85；踝高 0.0969（比 walker 的 0.1074 低 1 cm，walk.js 的 ankleZ 必须跟着改，否则脚会陷进地里）。Toe.L/R 是空骨（0 权重），做不了脚趾滚动。"
+      },
     "npc_noodle_cook": {
       "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\noodle_cook\\npc_noodle_cook.glb",
       "attach": [
