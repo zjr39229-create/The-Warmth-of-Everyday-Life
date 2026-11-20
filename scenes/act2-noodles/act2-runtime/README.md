@@ -72,6 +72,7 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?camera=1` | 第三批调试：直接进入相机取景页（跳过 C） |
 | `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
 | `?tune=pink` / `?tune=place` | **任意静物摆位台**：下拉选中哪件就调哪件（u/v 沿桌面两轴 + **高度 z** + 绝对朝向），[复制 JSON] 里的 `at` 直接贴回 `props.json` |
+| **W/A/S/D + Q/E**（在 `?tune=place` / `?tune=npcplace` 里） | **观察镜头**：W/A/S/D 平移（W = 初始默认朝向，**固定轴，不跟转头**）、Q/E 升降、Shift 加速（×3）、**R 归零**。只挪「看」的位置 —— 写的是 `config.js` 里的 `OBS_SHIFT`，**不在任何 schema 路径上**，所以 [复制 JSON] 里没有它、`CONFIG.eyeShift` 那三个数也一点不动（用户原话：只服务于观察 NPC 和静物，不服务于导出那套）。上限：水平 12 m、上下 +6 / −1.4 m |
 | `?tune=child` | 幼童调参台（朝向 / 坐姿 / 手 / 光影对比 / 影子倍率），**自动带上动作状态标识** |
 | `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段。选中谁记得住（`localStorage`），也可以用 `?npc=npc_hoodie` 直接指定；面板第一行印「当前：谁 / 哪个动作 / schema 版本」。下拉框最后一项 **「用户（镜头）」** = 调玩家自己的眼位（同样 u/v/z 三根轴，写 `CONFIG.eyeShift` 并立刻 `applyShift`），不必再开 `?tune=place`；两处都是 **±4 m / 上下 ±2 m**（2026-11-20 从 ±1.5 放宽，原来的范围挪不到街对面）。`sit` 那三具现在也有**腿**那一组（坐高 / 屁股后退 / 脚往前伸 / 双脚外张 / 膝盖外张 / 脚踝离地） |
 | `?mhud=child` | 只挂「他现在在演什么」的实时标识（发呆 / 吃手指 / 四处张望），不起面板 |
@@ -1082,6 +1083,32 @@ const place = makePlacementTools({
    否则 PBR 手机 / 交互锚点 / 充电时间线会和外面对不上。
 
 `?tune=seat`（凳子）、`?tune=pink` / `?tune=place`（任意静物）、`?pick=1`（准星拾取）都走这里。
+
+### 观察镜头（W/A/S/D · Q/E）—— 只看，不进 JSON
+默认机位是低头看碗的（俯角 48°），要调的人和物经常在画外；以前只能改 `?eye=` 再刷新。
+2026-11-20 起两块摆位台（`?tune=place` / `?tune=npcplace`）都带一个**观察用镜头**：
+
+| 键 | 作用 |
+|---|---|
+| W / S | 沿**初始默认朝向**前后（固定轴，不跟转头走） |
+| A / D | 左右（屏幕右 = `cross(UP, fwd)`，和 `scene/camera.js` 的 `uRight` 同一个算法） |
+| Q / E | 升 / 降（沿世界 `UP`） |
+| Shift | 加速 ×3（1.2 → 3.6 m/s） |
+| R / [镜头归零] | 回真实眼位 |
+
+三条硬约定：
+
+1. **`OBS_SHIFT` 故意不放进 `CONFIG`**（就是个裸 `THREE.Vector3`，见 `core/config.js`）。
+   `openTuner` 的 `collect()` 只按 schema 路径取值 ⇒ [复制 JSON] 里永远没有它。
+   这直接来自用户的要求：「这套只服务于观察 NPC 和静物，不服务于真正调参数返回 JSON 那套」。
+2. **不碰 `CONFIG.eyeShift`**。那是「用户（镜头）」那组滑条，要抄回 config 的值；
+   验过：把镜头往后拉 1.75 m、抬高 1.75 m，导出的 `eyeShift` 仍然是 `{along:0.01, across:-0.29, up:0}`。
+3. **基是固定的**（`F0` 的水平投影）。转头之后按 W 仍然"朝摊子那边走"——
+   观察时这才是想要的；跟着视线走会越挪越偏，还找不回原来的机位。
+
+实现：`dev/view-dolly.js`（键盘 + 每帧积分）→ `postureEye()` 里的 `+OBS_SHIFT` → `view.eye`。
+`mountTuners` 里只挂一次（两块共用），换选中项时面板会整块重建、但偏移不跟着重建
+（否则每换一个人就跳回原机位）。控制台句柄：`__viewDolly.reset()` / `.offset.toArray()`。
 
 ### 调参台的「暂时保存」
 每一块调参台（`?tune=1` / `?tune=npc` / `?tune=shadow` / `?mood=1`）底部都有四个按钮：
