@@ -143,11 +143,16 @@ export const MOTION_TUNE = {
         hint: '正 = 朝他的左手边（手机举在左前方，右手才留在腿上）' },
       { path: 'phoneUp', label: '手机·上下', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
         hint: '负 = 往下（他前倾+低头时脸会降到胸口高度，手放太高会顶到嘴）' },
-      { type: 'note', text: '── 看你 ──' },
-      { path: 'lookHold', label: '看你·停多久', min: 0, max: 8, step: 0.1, fmt: 1, unit: 's' },
-      { path: 'lookW', label: '看你·强度', min: 0, max: 1, step: 0.01, fmt: 2,
-        hint: '0 = 不看你（只张望）；1 = 完全把头转过去对准镜头' },
-      { path: 'lookYawMax', label: '看你·最多转', min: 0, max: 110, step: 1, fmt: 0, unit: '°',
+      { type: 'note',
+        text: '── 转向谁（张望那一段的最后）──\n' +
+              '这几根管的是"转过去、停住、再转回来"，**目标是谁由 talkMode 决定**：\n' +
+              '  talkMode=0 → 看向镜头（厚袄小伙；坐标每帧现算，镜头一挪他就跟着看过来）\n' +
+              '  talkMode=1 → 朝下面「交谈·朝哪边」那个固定角（黄袄姑娘：跟左边的客人说话）\n' +
+              '所以标签写「看向」而不是「看你」—— 同一个滑条在两个人身上指的是不同的人。' },
+      { path: 'lookHold', label: '看向·停多久', min: 0, max: 8, step: 0.1, fmt: 1, unit: 's' },
+      { path: 'lookW', label: '看向·强度', min: 0, max: 1, step: 0.01, fmt: 2,
+        hint: '0 = 不转向（只张望）；1 = 完全转过去对准那个目标' },
+      { path: 'lookYawMax', label: '看向·最多转', min: 0, max: 110, step: 1, fmt: 0, unit: '°',
         hint: '单帧最大转角，超过就像脖子断了。他坐在你侧面，一般 60–90 够用' },
       { type: 'note', text: '── 双手拿手机（黄袄姑娘；厚袄小伙这组全是 0）──' },
       { path: 'phoneBothW', label: '双手·右手跟上', min: 0, max: 1, step: 0.01, fmt: 2,
