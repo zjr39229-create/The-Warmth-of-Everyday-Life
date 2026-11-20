@@ -58,9 +58,9 @@ export const STORY = {
         downDeg: 40,          // 低头 40° → 到 −92°，被 ±89.5° 数学兜底接住 ⇒ 低头全程自由
         yawLeftDeg: 38,       // 左偏 38°（≈ 30.6°，和第四版左边界一致）
         yawRightDeg: 22,      // 右偏 22°
-        pullR: 9.9,           // 唯一的回拽速率：越大越"抬不起头"，越大越"一松手就弹回"
+        pullR: 8,             // 唯一的回拽速率（导演 2026-11-21 定稿：8）
         shapeP: 4,            // 4 = 圆角矩形；2 = 正椭圆；≥64 ≈ 矩形（第四版行为）
-        sensScale: 0.15,      // 手速压到 15%：平衡点跟着一起压下来（线性）
+        sensScale: 0.2,       // 手速压到 20%：平衡点跟着一起压下来（线性）
         // ── 平滑 / 快档（每一态各自一套）──
         smoothTime: 0.35,     // 很沉：转头明显"发涩"
         smoothTimeFast: 0.35, // 和基准一样 → 边缘不变黏
@@ -82,11 +82,11 @@ export const STORY = {
         centerRef: 'noodles',
         upDeg: 56,            // 相对面碗：抬头 56° ≈ 绝对方位 +10°
         downDeg: 40,          // 低头 40° ≈ −86°（被 ±89.5° 兜底接住）⇒ 低头全程自由
-        yawLeftDeg: 40,       // 左偏 40°
-        yawRightDeg: 80,      // 右偏 80°（玩家从开场朝向进来时落在圆心右侧约 43°）
+        yawLeftDeg: 50,       // 左偏 50°
+        yawRightDeg: 90,      // 右偏 90°（玩家从开场朝向进来时落在圆心右侧约 43°）
         pullR: 3,
         shapeP: 4,
-        sensScale: 0.4,
+        sensScale: 0.42,
         smoothTime: 0.26,
         smoothTimeFast: 0.26,
         fastSpeed: 550,
