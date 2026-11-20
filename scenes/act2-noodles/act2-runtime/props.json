@@ -180,7 +180,7 @@
         "space": "local",
         "at": [
         6.2036,
-        1.48427,
+        1.13747,
         0.2376
       ],
         "yaw": 318.50,
@@ -242,8 +242,8 @@
                 "pocketIn": 22,
                 "pocketBack": 27,
                 "pocketElbow": -50,
-                "pocket": "L",
-                "steadyHand": "R",
+                "pocket": "",
+                "steadyHand": "",
                 "steadyK": 0.9
             },
             "path": {
@@ -265,7 +265,7 @@
         "space": "local",
         "at": [
         4.8258,
-        1.48427,
+        0.92939,
         1.8202
       ],
         "yaw": 318.50,
@@ -327,8 +327,8 @@
                 "pocketIn": 22,
                 "pocketBack": 27,
                 "pocketElbow": -50,
-                "pocket": "L",
-                "steadyHand": "R",
+                "pocket": "",
+                "steadyHand": "",
                 "steadyK": 0.9
             },
             "path": {

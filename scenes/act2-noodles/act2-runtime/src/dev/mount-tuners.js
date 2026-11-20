@@ -38,7 +38,7 @@ export async function mountTuners(ctx) {
   // ★ 它不写 CONFIG、也不在任何 schema 路径上，所以 [复制 JSON] 里没有它（用户要的正是这个）。
   let viewDolly = null;
   const TUNE0 = QS.get('tune');
-  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook'];
+  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook', 'walk'];
   if (DOLLY_TUNES.includes(TUNE0)) {
     const D = await importFresh('./view-dolly.js');
     // 把 view 传进去：W 的方向每帧要读 view.yaw（"视角中央"，由 look.update() 写）
@@ -466,53 +466,89 @@ export async function mountTuners(ctx) {
       ],
     });
   }
-  // ?tune=walk[&npc=<props id>]：街上走路 NPC 的步态调参台。
-  // 根对象就是 props.json 里那条 `motion`（{ params, path }），所以 [复制 JSON] 出来的
-  // 结构与落盘结构逐字一致；实时生效靠 walk-tune.js 的 applyWalk()。
-  // 2026-11-20 加 `&npc=`：换了角色/A-B 两个人时不用改代码，`?tune=walk&npc=npc_leqian_01`
-  // 直接调那一具（默认仍是 npc_walk_01，老链接零回归）。
+  // ?tune=walk[&npc=<props id>]：街上走路 NPC 的步态调参台（2026-11-21 重做）。
+  //
+  // 三条是这一版的骨架：
+  //   ① 面板最上面就能**换人 / 挪镜头 / 定起终点**：走路的不止一个人了，换人整块重建，
+  //      镜头 dolly 和摆位台共用同一份偏移（见上面 viewDolly 的注释）。
+  //   ② 起终点用**绝对坐标 (u,v,z)**，z = 脚底离地 —— 地面是 ⊥UP 的一个平面，
+  //      只要起点 z=0 就整条路贴地（"人陷进地里"就是 z 抄错了，见 walk-tune.js 头注释）。
+  //   ③ 参数按 zzh-lab 那份的技术重排：步频×步幅解耦、支撑占比、三段滚动、落地软化、
+  //      骨盆权威曲线、脚锁比例；试错期的内部量不再上桌面（值还在 props 里）。
+  //
+  // 根对象是 props 里那条 `motion`（{params, path}），[复制 JSON] 出结构与落盘逐字一致；
+  // at / yaw 在 props 顶层，schema 够不到，用 decorate 补上。
   if (QS.get('tune') === 'walk') {
-    const WALK_ID = QS.get('npc') || 'npc_walk_01';
-    const rec = (layout.items || []).find((r) => r.isRig && r.pr && r.pr.id === WALK_ID);
-    if (!rec) console.warn(`[tune=walk] props 里没有 ${WALK_ID}（或那一具不是蒙皮 NPC）`);
-    if (rec) {
-      const aimAtWalk = () => {
-        if (!look || !look.set || !view) return;
-        const o = rec.instance.origin, e = view.eye;
-        look.set(Math.atan2(o.x - e.x, o.z - e.z), -6 * Math.PI / 180);
-      };
-      // 默认机位是低头看碗的，她正好在画外 —— 不给个起点第一眼找不到在调谁
-      if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtWalk();
-      const [{ openTuner }, W] = await Promise.all([
-        importFresh('./tuner.js'), importFresh('./walk-tune.js'),
-      ]);
-      W.prepareWalk(rec);
-      window.__walkTuner = openTuner(rec.pr.motion, W.WALK_SCHEMA, {
-        title: 'WALK 步态',
+    const [{ openTuner }, W] = await Promise.all([
+      importFresh('./tuner.js'), importFresh('./walk-tune.js'),
+    ]);
+    const walkWidgetCtx = { layout, npcPlace, look, view };   // schema / applyWalk 要用到的全部
+    const ids = W.walkIds(walkWidgetCtx);
+    const remembered = () => { try { return localStorage.getItem('act2.walk.sel'); } catch { return null; } };
+    const want = QS.get('npc') || QS.get('npcsel') || remembered();
+    W.WALK_UI.sel = (want && ids.includes(want)) ? want
+      : (ids.includes('npc_leqian_01') ? 'npc_leqian_01' : (ids[0] || null));
+    const recOf = () => (layout.items || [])
+      .find((r) => r.isRig && r.pr && r.pr.id === W.WALK_UI.sel) || null;
+    const aimAtWalk = () => {
+      const r = recOf();
+      if (!r || !r.instance || !look || !look.set || !view) return;
+      const o = r.instance.origin, e = view.eye;
+      look.set(Math.atan2(o.x - e.x, o.z - e.z), -6 * Math.PI / 180);
+    };
+
+    let walkTuner = null;
+    const build = () => {
+      const rec = recOf();
+      if (!rec || !rec.instance) {
+        console.warn(`[tune=walk] 找不到 ${W.WALK_UI.sel}（或那一具不是蒙皮 NPC）`);
+        return;
+      }
+      W.prepareWalk(rec, walkWidgetCtx);
+      try { localStorage.setItem('act2.walk.sel', String(rec.pr.id)); } catch { /* 无痕 */ }
+      const schema = W.makeWalkSchema(walkWidgetCtx);
+      // 镜头那组插在「对象」后面（在最上面，但不抢"在调谁"的第一行）
+      if (viewDolly) schema.groups.splice(1, 0, viewDolly.group());
+      if (walkTuner) walkTuner.destroy();
+      walkTuner = openTuner(rec.pr.motion, schema, {
+        title: `WALK 步态 · ${W.walkLabel(rec.pr.id)}`,
         key: 'walk',
-        status: W.makeWalkStatus(rec),
-        onChange: (path) => W.applyWalk(rec, path),
+        status: () => W.makeWalkStatus(rec, walkWidgetCtx)() + dollyStatus(),
+        onChange: (path) => {
+          const p = String(path || '');
+          if (p === 'sel') { build(); return; }        // 换人：整套旋钮重挂
+          if (p === 'paused') { W.setWalkPaused(rec, W.WALK_UI.paused); return; }
+          if (W.applyWalk(rec, p, walkWidgetCtx)) walkTuner?.sync();
+        },
+        decorate: (out) => W.decorateWalk(out, rec),
         footerButtons: [
           { label: '对准这只 NPC', fn: () => aimAtWalk() },
           // 暂停放在面板最上面的勾选框（截图时也看得见）；这里只放步进。
           // 每次 ±1/64 圈 = 相位表一格；travel 保持不变，所以是原地换姿势（跑步机）。
-          { label: '◀ 单帧', fn: () => { W.stepWalkPhase(rec, -1); window.__walkTuner?.sync(); } },
-          { label: '单帧 ▶', fn: () => { W.stepWalkPhase(rec, +1); window.__walkTuner?.sync(); } },
-          { label: '重走一趟', fn: () => { W.setWalkPaused(rec, false); rec.instance.resetPath(); rec.instance.fade = 1; window.__walkTuner?.sync(); } },
+          { label: '◀ 单帧', fn: () => { W.stepWalkPhase(rec, -1); walkTuner?.sync(); } },
+          { label: '单帧 ▶', fn: () => { W.stepWalkPhase(rec, +1); walkTuner?.sync(); } },
+          { label: '重走一趟', fn: () => { W.setWalkPaused(rec, false); rec.instance.resetPath(); rec.instance.fade = 1; rec.instance.state = 'walk'; walkTuner?.sync(); } },
           { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
-        ],
+        ].concat(dollyFooter()),
       });
-      // P 键 = 暂停/继续。调步态时手都在滑条上，再回面板顶端点勾选框太远。
-      // 输入框里打字母时不抢（滑条本身是 range，不受影响）。
-      window.addEventListener('keydown', (e) => {
-        if (e.key !== 'p' && e.key !== 'P') return;
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-        const tag = e.target && e.target.tagName;
-        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-        W.setWalkPaused(rec, !rec.instance.paused);
-        window.__walkTuner?.sync();
-      });
-    }
+      window.__walkTuner = walkTuner;
+      window.__walk = { W, UI: W.WALK_UI, rec: () => recOf(), applyPath: () => W.applyPath(recOf(), walkWidgetCtx) };
+    };
+    // 默认机位是低头看碗的，人常常正好在画外 —— 不给个起点第一眼找不到在调谁
+    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtWalk();
+    build();
+    // P 键 = 暂停/继续。调步态时手都在滑条上，再回面板顶端点勾选框太远。
+    // 输入框里打字母时不抢（滑条本身是 range，不受影响）。
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'p' && e.key !== 'P') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const rec = recOf();
+      if (!rec || !rec.instance) return;
+      W.setWalkPaused(rec, !rec.instance.paused);
+      window.__walkTuner?.sync();
+    });
   }
   // ?tune=stage：**分阶段视角调参台**（S0 / S1 / S2S3 三选一 + 全套平滑/边界/阻尼滑条）。
   // 和 ?tune=1 的区别：那台改的是全局 CONFIG.look；这台改的是

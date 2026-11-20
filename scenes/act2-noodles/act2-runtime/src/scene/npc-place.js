@@ -145,5 +145,8 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
     return true;
   }
 
-  return { list, select, apply, info, rebase, aim, byId };
+  return { list, select, apply, info, rebase, aim, byId,
+    /** 场景的两条地面轴（u = 沿店面前排、v = 进深）。给别处复用同一套坐标，
+     *  免得"调参台的 u/v"和"这个文件的 u/v"各算一套。 */
+    axes: () => (axes && axes()) || null };
 }

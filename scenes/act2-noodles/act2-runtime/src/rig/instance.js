@@ -168,6 +168,15 @@ export class RigInstance {
     // 结果 travel 一直在涨、人却纹丝不动。
     // 放在 _gaze 之前：视野读的是"这一帧她在哪"，晚一帧会让减速和转头对不上位置。
     this.origin.copy(this.baseOrigin).addScaledVector(this.fwd, this.travel);
+    // 起点/终点高度不同时（path.dh ≠ 0）沿路径线性升降。
+    // 为什么不是"直接给两根端点"：fwd 已经投到 ⊥UP 的平面上了，所以**水平方向**天然贴着
+    // 地面走（地面本身就是 ⊥UP 的平面，见 gfx/lightrig 的 ground.n）；只有起点和终点
+    // 人为差一个高度时才需要这一段。dh 正 = 终点比起点高。
+    const P0 = this.path;
+    if (P0 && P0.dh) {
+      const L0 = Math.max(0.01, P0.length || 0.01);
+      this.origin.addScaledVector(UP, P0.dh * Math.min(1, Math.max(0, this.travel / L0)));
+    }
 
     // 视野：在 motion 摆完姿势之后、最终 FK 之前叠加转头 + 减速。
     if (this.gaze && !hold) this._gaze(dt);
