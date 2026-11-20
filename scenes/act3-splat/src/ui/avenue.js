@@ -1,5 +1,7 @@
 import { solveHomography } from '../gfx/screen.js';
 import { emit, AUDIO } from '../core/bus.js';
+import { composeCurb } from './curb.js';
+import { drawLeaf } from './leaf-print.js';
 
 const ns = 'http://www.w3.org/2000/svg';
 const glyphs = [
@@ -10,10 +12,10 @@ const glyphs = [
 ];
 const svgNode = tag => document.createElementNS(ns,tag);
 const unit = value => Math.min(1,Math.max(0,value));
-const road = (depth,height,offset=0) => [-2.53+.20*(depth-3.35)+offset,height,.796-depth+.20*offset];
-function pin(element,camera,width,height,points) {
+const smooth = value => {const t=unit(value);return t*t*(3-2*t);};
+function pin(element,camera,width,height,points,paperWidth,paperHeight) {
   const corners=points.map(point=>{const p=camera.project(point,width,height);return [p.x,p.y];});
-  const mat=solveHomography(480,160,corners);
+  const mat=solveHomography(paperWidth,paperHeight,corners);
   if(mat)element.style.transform='matrix3d('+[mat[0],mat[3],0,mat[6],mat[1],mat[4],0,mat[7],0,0,1,0,mat[2],mat[5],0,1].join(',')+')';
 }
 
@@ -21,10 +23,12 @@ export class Title {
   constructor(el) {
     this.el=el;
     this.paper=el.querySelector('#inscription');
-    this.glass=Array.from({length:6},()=>{
-      const face=document.createElement('div');face.className='glass-face';el.insertBefore(face,this.paper);return face;
-    });
-    const face=this.paper.querySelector('svg');
+    drawLeaf(el.querySelector('.leaf-print'));
+    this.credits=[...el.querySelector('.colophon').children];
+    this.folio=el.querySelector('.folio');
+    this.print=el.querySelector('#print-photo');
+    const face=this.face=this.paper.querySelector('svg');
+    this.footer=this.paper.querySelector('footer');
     this.strokes=[];
     let order=0;
     const defs=svgNode('defs');
@@ -48,20 +52,10 @@ export class Title {
       ink.setAttribute('x',50);ink.setAttribute('y',85);ink.setAttribute('text-anchor','middle');
       ink.textContent='市井烟火'[col];ink.setAttribute('mask','url(#'+id+')');
       const character=svgNode('g');
-      character.setAttribute('transform','translate('+col*109+',0)');
       character.append(ink);face.append(character);
-      this.characters.push({finish,delay:order*.078+col*.13+.52});
+      this.characters.push({character,finish,delay:order*.078+col*.13+.52});
     });
-    this.lines=[1.86,1.06,.95,.69,.62].map((height,index)=>{
-      const path=svgNode('path');
-      el.querySelector('#strings').append(path);
-      const samples=Array.from({length:85},(_,step)=> {
-        const depth=.51*Math.pow(100,step/84);
-        const bend=Math.max(0,1-(depth-.5)/3.0)**3;
-        return road(depth,height-1.43,bend*(2.9+index*.16));
-      });
-      return {path,samples,screen:[],hits:[]};
-    });
+    this.strings=el.querySelector('#strings');
     window.addEventListener('pointermove',event=>this.pluck(event));
   }
   pluck(event) {
@@ -70,9 +64,9 @@ export class Title {
     this.pointer=[event.clientX,event.clientY,now];
     if(!prev || now-prev[2]>160) return;
     const speed=Math.hypot(event.clientX-prev[0],event.clientY-prev[1])/Math.max(1,now-prev[2]);
-    for(const line of this.lines) {
+    for(const line of this.lines ?? []) {
       if(this.clock-(line.last??-10)<.16) continue;
-      for(let index=1;index<line.screen.length;index++) {
+      for(let index=1;index<line.count;index++) {
         const start=line.screen[index-1], end=line.screen[index];
         const dx=end.x-start.x,dy=end.y-start.y;
         const side=(x,y)=>dx*(y-start.y)-dy*(x-start.x);
@@ -81,51 +75,109 @@ export class Title {
         const alpha=oldSide/(oldSide-newSide);
         const along=((prev[0]+alpha*(event.clientX-prev[0])-start.x)*dx+(prev[1]+alpha*(event.clientY-prev[1])-start.y)*dy)/(dx*dx+dy*dy||1);
         if(along<0 || along>1) continue;
-        line.hits.push({index:index-1+along,time:this.clock,power:Math.min(9,1+speed*3)});
+        const s=start.s+along*(end.s-start.s);
+        line.hits.push({s,time:this.clock,power:Math.min(9,1+speed*3)});
         line.last=this.clock; break;
       }
     }
   }
-  show(time) {this.start=time;this.el.hidden=false;emit(AUDIO.TITLE,{});}
+  setPhoto(url) {
+    this.print.src=url;
+    this.print.parentElement.hidden=false;
+  }
+  show(time,reply,friend) {
+    this.start=time;this.el.hidden=false;
+    this.el.querySelector('#print-reply').textContent=reply;
+    this.footer.textContent=friend;
+    emit(AUDIO.TITLE,{});
+  }
+  layout(width,height) {
+    this.width=width;this.height=height;
+    this.vertical=width/height<=.82;
+    this.paper.classList.toggle('vertical',this.vertical);
+    this.face.setAttribute('viewBox',this.vertical?'0 0 206 202':'0 0 428 100');
+    const edges=[0,83,182,296,428];
+    this.characters.forEach(({character},i)=>{
+      const pose=this.vertical
+        ? `translate(${i<2?106:0},${i%2*102})`
+        : `translate(${edges[i]},0) scale(${(edges[i+1]-edges[i])*.0096},1)`;
+      character.setAttribute('transform',pose);
+    });
+    this.curb=composeCurb(width,height);
+    this.strings.replaceChildren();
+    this.lines=this.curb.paths.map(spec=>{
+      const path=svgNode('path'),glint=svgNode('path');
+      glint.classList.add('resonance');
+      this.strings.append(path,glint);
+      return {...spec,path,glint,screen:[],hits:[],count:0};
+    });
+  }
   update(camera,width,height,time) {
     this.clock=time;
     const age=time-this.start;
-    const float=Math.sin(age*.65)*.016;
-    const frame=Math.max(1,1.58*height/width);
-    const near=3.35*frame,far=12.8*frame;
-    const point=(along,y,side=0)=>road(near+(far-near)*along,y*frame+float,side+Math.sin(age*.4)*.012);
-    pin(this.paper,camera,width,height,[point(0,1.31),point(1,1.31),point(1,-.81),point(0,-.81)]);
-    const glass=(end,top,back)=>point(end ? .31 : .018,top ? .39 : -.48,back ? -.28 : -.06);
-    const front=[glass(0,1,0),glass(1,1,0),glass(1,0,0),glass(0,0,0)];
-    const back=[glass(0,1,1),glass(1,1,1),glass(1,0,1),glass(0,0,1)];
-    const faces=[back,[front[1],back[1],back[2],front[2]],[front[3],front[2],back[2],back[3]],[back[0],back[1],front[1],front[0]],[back[0],front[0],front[3],back[3]],front];
-    faces.forEach((face,index)=>pin(this.glass[index],camera,width,height,face));
-    this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-unit((age-.28-delay)/.46));
-    this.characters.forEach(({finish,delay})=>finish.style.opacity=unit((age-delay)/.28));
-    this.el.style.setProperty('--ink',unit(age*1.5));
-    this.el.querySelectorAll('.colophon>*').forEach((item,index)=>item.style.opacity=unit((age-3.6-index*.5)/.85));
-    const focal=camera.focal(height),basis=camera.basis();
-    this.lines.forEach((line,index)=>{
-      line.hits=line.hits.filter(hit=>time-hit.time<1.8);
-      line.screen=line.samples.map(point=>camera.project(point,width,height));
-      const count=1+Math.floor(unit((age-index*.07)/1.55)*(line.screen.length-1));
-      const upper=[],lower=[];
-      line.screen.slice(0,count).forEach((p,step)=>{
-        let offset=0;
-        for(const hit of line.hits){
-          const dt=time-hit.time,wave=Math.abs(step-hit.index)-dt*22;
-          offset+=.004*hit.power*Math.exp(-dt*2.2-wave*wave/35)*Math.sin(wave*.82);
-        }
-        const half=index===3 ? .009 : .006;
-        for(const [edge,dy] of [[upper,half],[lower,-half]]){
-          const lift=offset+dy,depth=p.z+lift*basis.fwd[1];
-          const x=width*.5+((p.x-width*.5)*p.z+focal*lift*basis.right[1])/depth;
-          const y=height*.5+((p.y-height*.5)*p.z-focal*lift*basis.up[1])/depth;
-          edge.push(x.toFixed(2)+' '+y.toFixed(2));
-        }
+    if(this.width!==width || this.height!==height)this.layout(width,height);
+    const float=Math.sin(age*.61)*.014;
+    const point=(u,y)=>this.curb.point(u,y+float,Math.sin(age*.41)*.012);
+    const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
+    pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
+      this.vertical?218:480,this.vertical?228:160);
+    this.glass={...this.curb.glass,amount:smooth((age-.44)/1.2),lift:float*this.curb.scale,age};
+    if(!this.settled) {
+      this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-smooth((age-.44-delay)/.49));
+      this.characters.forEach(({finish,delay})=>finish.style.opacity=smooth((age-.25-delay)/.37));
+      this.el.style.setProperty('--ink',smooth((age-.26)/.82));
+      this.footer.style.opacity=smooth((age-2.94)/1.12);
+      this.folio.style.opacity=smooth((age-2.6)/1.55);
+      this.folio.style.setProperty('--impress',(smooth((age-2.4)/1.6)*130-15)+'%');
+      this.el.style.setProperty('--develop',smooth((age-3.65)/1.55));
+      this.credits.forEach((item,index)=>{
+        const f=smooth((age-3.7-index*.46)/1.05);
+        item.style.opacity=f;item.style.transform=`translateY(${(1-f)*6}px)`;
       });
+      this.settled=age>5.8;
+    }
+    const focal=camera.focal(height),basis=camera.basis();
+    const eye=camera.pos;
+    const project=({p,s})=>{
+      const x=p[0]-eye[0],y=p[1]-eye[1],z=p[2]-eye[2];
+      const dot=v=>v[0]*x+v[1]*y+v[2]*z;
+      const depth=dot(basis.fwd);
+      return {x:width*.5+focal*dot(basis.right)/depth,y:height*.5-focal*dot(basis.up)/depth,z:depth,s};
+    };
+    this.lines.forEach((line,index)=>{
+      line.hits=line.hits.filter(hit=>time-hit.time<2.3);
+      line.screen=line.samples.map(project);
+      line.count=1+Math.floor(smooth((age-index*.075)/1.58)*(line.screen.length-1));
+      const upper=[],lower=[],lights=[];
+      let flashUpper=[],flashLower=[];
+      const finishFlash=()=>{
+        if(flashUpper.length>1)lights.push('M'+flashUpper.concat(flashLower.reverse()).join('L')+'Z');
+        flashUpper=[];flashLower=[];
+      };
+      for(let step=0;step<line.count;step++){
+        const p=line.screen[step];
+        let offset=0,shine=0;
+        for(const hit of line.hits){
+          const dt=time-hit.time, phase=Math.abs(p.s-hit.s)-dt*3.8;
+          const envelope=Math.exp(-1.65*dt-phase*phase/.48);
+          offset+=.010*hit.power*envelope*Math.cos(phase*6);
+          shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
+        }
+        const edge=dy=>{
+          const lift=offset+dy,depth=p.z+lift*basis.fwd[1];
+          const x=p.x+lift*(focal*basis.right[1]-(p.x-width*.5)*basis.fwd[1])/depth;
+          const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth;
+          return x.toFixed(1)+' '+y.toFixed(1);
+        };
+        const half=line.width*.5;
+        upper.push(edge(half));lower.push(edge(-half));
+        if(shine>.045){
+          flashUpper.push(edge(half*shine*1.6));flashLower.push(edge(-half*shine*1.6));
+        }else if(flashUpper.length)finishFlash();
+      }
+      finishFlash();line.glint.setAttribute('d',lights.join(''));
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      line.path.style.opacity=.48+.028*Math.sin(time*(3+index)+Math.sin(time*7.2+index));
+      line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
     });
   }
 }

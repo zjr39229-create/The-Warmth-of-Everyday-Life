@@ -270,8 +270,15 @@ function hideOrb() {
 function showTitle() {
   if (state.phase === 'title') return;
   state.phase = 'title';
-  // 世界先整体压暗（0.5s，与标题同步）：走 post exposure，而不是只降手机屏亮度
-  titleUi.show(state.t);
+  titleUi.show(state.t,state.sentText,TEXT.friend3);
+}
+
+async function receivePhoto(url) {
+  pendingPhoto=url;
+  if(!phoneScreen)return false;
+  const accepted=await phoneScreen.setPhoto(url);
+  if(accepted)titleUi.setPhoto(url);
+  return accepted;
 }
 
 
@@ -389,6 +396,7 @@ function renderFrame() {
     maxCoc: ch.maxCoc,
     raysTex,
     raysAmount: raysTex ? 1.0 : 0,
+    glass: state.phase==='title' ? titleUi.glass : null,
   });
 }
 
@@ -501,7 +509,9 @@ async function boot() {
   phoneScreen.setGrade(PHOTO.grade);
   phoneScreen.notice = phoneScreen.el.querySelector('.notice');
   phoneScreen.notice.onclick = openChat;
-  phoneScreen.setPhoto(pendingPhoto || './media/photo-placeholder.jpg');
+  titleUi = new Title($('coda'));
+  if(pendingPhoto)receivePhoto(pendingPhoto);
+  else phoneScreen.setPhoto('./media/photo-placeholder.jpg');
   phoneScreen.setCaption('刚刚 · 夜市');
   // 屏内键盘点按 → 写回真输入框（与物理键盘共用 input 事件链）
   phoneScreen.onKey = (k) => {
@@ -539,7 +549,6 @@ async function boot() {
   $('replyHint').textContent = TEXT.hint;
   $('reply').placeholder = TEXT.replyPlaceholder;
 
-  titleUi = new Title($('coda'));
   hud = new Hud($('hud'));
   document.body.classList.toggle('hud', DEBUG.hud);
 
@@ -612,7 +621,7 @@ function handleMessage(type, payload) {
       // 第二幕相机页拍的照片：{ dataURL } | { url } | { blobUrl } | { src }
       if (payload) {
         const photo = payload.dataURL || payload.url || payload.blobUrl || payload.src;
-        if (photo) { pendingPhoto = photo; phoneScreen?.setPhoto(photo); }
+        if (photo) receivePhoto(photo);
       }
       break;
     case 'mute':
@@ -640,7 +649,7 @@ window.__act3 = {
   advanceTo,
   sendText: (t) => doSend(t),
   click: () => putPhoneDown(),
-  setPhoto: (url) => phoneScreen.setPhoto(url),
+  setPhoto: receivePhoto,
   jump(name) {
     state.auto = true;
     startShow();
