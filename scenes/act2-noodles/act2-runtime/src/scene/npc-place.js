@@ -42,7 +42,12 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
     return true;
   }
 
-  /** 把 at/yaw 同时写进 props 数据与运行期副本 */
+  /** 把 at/yaw 同时写进 props 数据与运行期副本（**绝对**坐标）。
+   *
+   *  ★ 2026-11-21：这个函数以前忘了放进下面 return 的对象里，于是
+   *    `?tune=walk` 里那句 `if (place && place.place) place.place(...)` 永远走 else 分支：
+   *    props 的 at/yaw 改了、画面里的 baseOrigin 没改 —— 人站在老起点、被新朝向推着斜走。
+   *    凡是"对外承诺能摆位"的函数，必须出现在 return 里，别让调用方静默降级。 */
   function place(id, at, yawDeg) {
     const r = byId(id);
     if (!r) return null;
@@ -145,7 +150,7 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
     return true;
   }
 
-  return { list, select, apply, info, rebase, aim, byId,
+  return { list, select, apply, place, info, rebase, aim, byId,
     /** 场景的两条地面轴（u = 沿店面前排、v = 进深）。给别处复用同一套坐标，
      *  免得"调参台的 u/v"和"这个文件的 u/v"各算一套。 */
     axes: () => (axes && axes()) || null };

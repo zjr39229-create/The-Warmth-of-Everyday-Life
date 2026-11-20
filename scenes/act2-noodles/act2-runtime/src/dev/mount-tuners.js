@@ -38,7 +38,7 @@ export async function mountTuners(ctx) {
   // ★ 它不写 CONFIG、也不在任何 schema 路径上，所以 [复制 JSON] 里没有它（用户要的正是这个）。
   let viewDolly = null;
   const TUNE0 = QS.get('tune');
-  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook', 'walk'];
+  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook'];
   if (DOLLY_TUNES.includes(TUNE0)) {
     const D = await importFresh('./view-dolly.js');
     // 把 view 传进去：W 的方向每帧要读 view.yaw（"视角中央"，由 look.update() 写）
@@ -469,15 +469,15 @@ export async function mountTuners(ctx) {
   // ?tune=walk[&npc=<props id>]：街上走路 NPC 的步态调参台（2026-11-21 重做）。
   //
   // 三条是这一版的骨架：
-  //   ① 面板最上面就能**换人 / 挪镜头 / 定起终点**：走路的不止一个人了，换人整块重建，
-  //      镜头 dolly 和摆位台共用同一份偏移（见上面 viewDolly 的注释）。
+  //   ① 面板最上面就能**换人 / 定起终点**：走路的不止一个人了，换人整块重建。
+  //      这台**不挂观察镜头 dolly**（W/A/S/D/Q/E）—— 用户说那里只有文字没有功能，不要了。
   //   ② 起终点用**绝对坐标 (u,v,z)**，z = 脚底离地 —— 地面是 ⊥UP 的一个平面，
   //      只要起点 z=0 就整条路贴地（"人陷进地里"就是 z 抄错了，见 walk-tune.js 头注释）。
   //   ③ 参数按 zzh-lab 那份的技术重排：步频×步幅解耦、支撑占比、三段滚动、落地软化、
   //      骨盆权威曲线、脚锁比例；试错期的内部量不再上桌面（值还在 props 里）。
   //
   // 根对象是 props 里那条 `motion`（{params, path}），[复制 JSON] 出结构与落盘逐字一致；
-  // at / yaw 在 props 顶层，schema 够不到，用 decorate 补上。
+  // at / yaw / path.length / path.dh 在 props 顶层或算出来的，schema 够不到，用 decorate 补上。
   if (QS.get('tune') === 'walk') {
     const [{ openTuner }, W] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./walk-tune.js'),
@@ -507,13 +507,15 @@ export async function mountTuners(ctx) {
       W.prepareWalk(rec, walkWidgetCtx);
       try { localStorage.setItem('act2.walk.sel', String(rec.pr.id)); } catch { /* 无痕 */ }
       const schema = W.makeWalkSchema(walkWidgetCtx);
-      // 镜头那组插在「对象」后面（在最上面，但不抢"在调谁"的第一行）
-      if (viewDolly) schema.groups.splice(1, 0, viewDolly.group());
       if (walkTuner) walkTuner.destroy();
       walkTuner = openTuner(rec.pr.motion, schema, {
         title: `WALK 步态 · ${W.walkLabel(rec.pr.id)}`,
         key: 'walk',
-        status: () => W.makeWalkStatus(rec, walkWidgetCtx)() + dollyStatus(),
+        // ★ 2026-11-21：这台**不挂观察镜头（W/A/S/D/Q/E）**。用户原话：
+        //   「把调参台上面写的 wasdqe 相关信息删掉，只有文字没有功能，不需要」。
+        //   所以这里既不加 dolly 的说明组，也不加状态行尾巴和「镜头归零」按钮 ——
+        //   免得面板上写着能走、按下去没反应。要摆机位就用底部「对准这只 NPC」。
+        status: () => W.makeWalkStatus(rec, walkWidgetCtx)(),
         onChange: (path) => {
           const p = String(path || '');
           if (p === 'sel') { build(); return; }        // 换人：整套旋钮重挂
@@ -523,13 +525,21 @@ export async function mountTuners(ctx) {
         decorate: (out) => W.decorateWalk(out, rec),
         footerButtons: [
           { label: '对准这只 NPC', fn: () => aimAtWalk() },
+          // 反向走 = 把起点和终点对调。不引入新参数，也不碰任何步态量：
+          // 朝向和路径长度都由这两个点算出来，所以"改方向"就只有这一下。
+          { label: '⇄ 反向（交换起终点）', fn: () => {
+              const a = W.WALK_UI.start, b = W.WALK_UI.end;
+              W.WALK_UI.start = b;
+              W.WALK_UI.end = a;
+              W.applyPath(rec, walkWidgetCtx);
+            } },
           // 暂停放在面板最上面的勾选框（截图时也看得见）；这里只放步进。
           // 每次 ±1/64 圈 = 相位表一格；travel 保持不变，所以是原地换姿势（跑步机）。
           { label: '◀ 单帧', fn: () => { W.stepWalkPhase(rec, -1); walkTuner?.sync(); } },
           { label: '单帧 ▶', fn: () => { W.stepWalkPhase(rec, +1); walkTuner?.sync(); } },
           { label: '重走一趟', fn: () => { W.setWalkPaused(rec, false); rec.instance.resetPath(); rec.instance.fade = 1; rec.instance.state = 'walk'; walkTuner?.sync(); } },
           { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
-        ].concat(dollyFooter()),
+        ],
       });
       window.__walkTuner = walkTuner;
       window.__walk = { W, UI: W.WALK_UI, rec: () => recOf(), applyPath: () => W.applyPath(recOf(), walkWidgetCtx) };

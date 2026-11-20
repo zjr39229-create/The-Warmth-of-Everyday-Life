@@ -17,6 +17,14 @@
 //   走路的位移方向 fwd 已经投到 ⊥UP 的平面上 ⇒ 只要**起点在地面上**，整条路天然贴地。
 //   旧版把新角色的 at.y 抄了老角色的值，但 (x,z) 换了地方 —— 地面在那边更低，人就被埋了。
 //   所以这里的 z 一律按"离地高度"算，0 = 贴地，再不会被抄错。
+//
+// ★ 2026-11-21 修的两个真 bug（用户报「拖起点人不动、终点却被挪了」）：
+//   ① applyPath 只认 `ctx.npcPlace.place()`，而 scene/npc-place.js 忘了把这个函数放进
+//      返回对象 ⇒ 每次都静悄悄走了"只写 props"的 else 分支：pr.at 改了，instance.baseOrigin
+//      没改，于是人站在原地、被**新朝向**推着往斜里走（layout 每帧从 pr.yaw 重算 fwd）。
+//      现在：正路优先 + 本地兜底（writeOwn），任何一路断了画面里那一具都必须动。
+//   ② [复制 JSON] 里没有 path.length / path.dh（它们不在任何滑条上），抄回 props.json
+//      等于没改位置。现在 decorateWalk 一定补齐这两项。
 import * as THREE from 'three';
 import { WALK_DEFAULTS } from '../rig/motions/walk.js';
 import { RIG } from '../gfx/lightrig.js';
@@ -82,14 +90,20 @@ export function yawOfDir(f) {
 
 const cadenceOf = (p) => (p && p.stride > 1e-3 ? (p.speed || 0) * 120 / p.stride : 0);
 
-/** 可以调的走路 NPC。默认只列 `_preview: true` 的那两个新人；
+/** 面板默认只列这两个新人。为什么写死一份名单：props 里的 `_preview` 标记
+ *  别的会话扫 props.json 时会被顺手带走（11-21 就没了），而"选择框里只该有这两个
+ *  走路的人"是用户点名的需求 —— 名单在代码里，别人扫不到。 */
+const WALK_FAV = ['npc_leqian_01', 'npc_blackblue_01'];
+
+/** 可以调的走路 NPC。优先 `_preview: true` 的那几个，其次 WALK_FAV，
  *  一条都没有时退回"所有带 rig 和路径的 walker"，不至于面板空着。 */
 export function walkIds(ctx) {
   const items = (ctx && ctx.layout && ctx.layout.items) || [];
   const all = items.filter((r) => r.isRig && r.pr && r.pr.rig
     && r.pr.motion && r.pr.motion.name === 'walk' && r.pr.motion.path);
   const prev = all.filter((r) => r.pr._preview === true);
-  return (prev.length ? prev : all).map((r) => r.pr.id);
+  const fav = all.filter((r) => WALK_FAV.includes(r.pr.id));
+  return (prev.length ? prev : (fav.length ? fav : all)).map((r) => r.pr.id);
 }
 
 /** 面板打开 / 换人时：补默认值、把 (u,v,h) 从 props 的 at/yaw/length 反推出来 */
@@ -107,7 +121,7 @@ export function prepareWalk(rec, ctx) {
   syncEnds(rec);
 }
 
-/** 从 props 的 at / yaw / path.length 反推起点和终点（打开面板、或外面改了 props 之后调） */
+/** 从 props 的 at / yaw / path.length / path.dh 反推起点和终点（打开面板、或外面改了 props 之后调） */
 export function syncEnds(rec) {
   const at = new THREE.Vector3().fromArray((rec && rec.pr && rec.pr.at) || [0, 0, 0]);
   const path = (rec && rec.pr && rec.pr.motion && rec.pr.motion.path) || {};
@@ -115,26 +129,58 @@ export function syncEnds(rec) {
   const { f } = basisFromYaw(Number(rec.pr && rec.pr.yaw) || 0, UP);
   const len = Math.max(0.02, Number(path.length) || 1);
   WALK_UI.end = uvhOf(at.clone().addScaledVector(f, len));
+  // ★ f 已经投到 ⊥UP 的平面上 ⇒ 沿它走高度不变，所以上面反推出来的 end.h 恒等于 start.h。
+  //   带坡的那条路（path.dh ≠ 0）必须靠 dh 补回来，否则一开面板坡度就被读成 0、再拖一下就没了。
+  WALK_UI.end.h = WALK_UI.start.h + (Number(path.dh) || 0);
 }
 
-/** 终点−起点 → 写回 props(at / yaw / path.length / path.dh) + 运行期（baseOrigin / fwd）。 */
+/** 兜底：把 (at, yaw) 直接写进**运行期**（props + 骨架矩阵 + 实例的基准点/前向）。
+ *  为什么需要它：2026-11-21 之前 applyPath 只认 `npcPlace.place()`，而 npc-place.js
+ *  根本没导出 place ⇒ 每次都走了一个"只改 props"的 else 分支，人钉在老起点不动。
+ *  现在正路优先、兜底必备：不管摆位台那一路是否可用，画面里的这一具都必须动。 */
+function writeOwn(rec, at, yaw) {
+  const pr = rec.pr;
+  pr.at = [at.x, at.y, at.z];
+  pr.yaw = yaw;
+  const { r: right, f } = basisFromYaw(yaw, UP);
+  const u = rec.mat && rec.mat.uniforms;
+  if (u && u.uOrigin) u.uOrigin.value.copy(at);
+  if (u && u.uBasis) {
+    u.uBasis.value.set(
+      right.x, -f.x, UP.x,
+      right.y, -f.y, UP.y,
+      right.z, -f.z, UP.z);
+  }
+  if (rec.instance) {
+    rec.instance.baseOrigin.copy(at);
+    rec.instance.origin.copy(at);
+    rec.instance.fwd.copy(f);
+  }
+}
+
+/** 终点−起点 → 写回 props(at / yaw / path.length / path.dh) + 运行期（baseOrigin / fwd / uBasis）。 */
 export function applyPath(rec, ctx) {
   if (!rec || !rec.pr || !rec.pr.motion) return false;
+  axesOf(ctx);                        // ★ atOf/uvhOf 用的是这一对轴，别指望"上次调用"替我们留住
   const at0 = atOf(WALK_UI.start.u, WALK_UI.start.v, WALK_UI.start.h);
   const at1 = atOf(WALK_UI.end.u, WALK_UI.end.v, WALK_UI.end.h);
   _P.copy(at1).sub(at0);
   const flat = _P.clone().addScaledVector(UP, -_P.dot(UP));
   const len = Math.max(0.02, flat.length());
+  // 起点终点重合时没有方向可言：保住原朝向，别把 yaw 算成 0（人会瞬间转向镜头）
   const yaw = flat.lengthSq() > 1e-8 ? yawOfDir(flat) : (Number(rec.pr.yaw) || 0);
   const path = rec.pr.motion.path || (rec.pr.motion.path = {});
   path.length = +len.toFixed(3);
   path.dh = +(WALK_UI.end.h - WALK_UI.start.h).toFixed(4);   // 正 = 终点更高
-  const place = ctx && ctx.npcPlace;
-  if (place && place.place) {
-    place.place(rec.pr.id, at0, yaw);        // pr.at / pr.yaw / uOrigin / uBasis / inst.fwd
+  const pl = ctx && ctx.npcPlace;
+  const placed = (pl && pl.place) ? pl.place(rec.pr.id, at0, yaw) : null;
+  if (placed) {
+    // 摆位台的基准点是"滑条从哪量起"，walk 把这一具挪走了它就得跟上，
+    // 否则下次开 ?tune=npcplace 拖第一下，人会跳回这里之前的旧位置。
+    if (pl.rebase) pl.rebase(rec.pr.id);
   } else {
-    rec.pr.at = [at0.x, at0.y, at0.z];
-    rec.pr.yaw = yaw;
+    console.warn('[tune=walk] npcPlace.place 不可用，改用本地写入（位置仍会生效，但摆位台基准点没跟上）');
+    writeOwn(rec, at0, yaw);
   }
   const inst = rec.instance;
   if (inst) {
@@ -178,13 +224,14 @@ export function applyWalk(rec, changedPath, ctx) {
   const params = rec.pr.motion.params;
 
   // ① 起点 / 终点：整条路径重算（at / yaw / length / dh / 坡度）
-  if (p.startsWith('start.') || p.startsWith('end.')) {
-    applyPath(rec, ctx);
-    return false;
-  }
+  //    '*' = [恢复快照] / [重置默认]：位置那几格也在快照里，所以路径同样要重算，
+  //    重算完继续往下同步动作参数（以前 '*' 什么都不做 ⇒ 恢复快照后人不挪窝）。
+  const isPath = p.startsWith('start.') || p.startsWith('end.');
+  if (isPath || p === '*') applyPath(rec, ctx);
+  if (isPath) return false;
 
   // ② 步频 / 步幅 / 速度三向锁定（zzh-lab 的「速度 = 步频/60 × 步幅」，单位：步/分、米/步）
-  let needSync = false;
+  let needSync = (p === '*');
   if (WALK_UI.decouple) {
     if (p === 'cadence' || p === 'params.stride') {
       params.speed = +(params.stride * WALK_UI.cadence / 120).toFixed(3);
@@ -221,7 +268,6 @@ export function makeWalkSchema(ctx) {
   const rec = (ctx && ctx.layout && ctx.layout.items || [])
     .find((r) => r.isRig && r.pr && r.pr.id === sel);
   const p = (rec && rec.pr && rec.pr.motion && rec.pr.motion.params) || {};
-  const path = (rec && rec.pr && rec.pr.motion && rec.pr.motion.path) || {};
   const cad = +cadenceOf(p).toFixed(1);
   const ds = +(2 * (p.duty ?? 0.62) - 1).toFixed(2);
 
@@ -236,7 +282,7 @@ export function makeWalkSchema(ctx) {
                 + `下面每一个旋钮都只作用在这一个人身上；换人会整块重建面板。` },
           { type: 'select', root: WALK_UI, path: 'sel', label: '走路的谁',
             options: () => ids.map((id) => ({ value: id, label: walkLabel(id) })),
-            hint: '只有场景里真在走路、且带骨架的 NPC 会出现在这里' },
+            hint: '名单只有街上这两位新人（撑伞那位仍是老参数，没有进这份名单）' },
         ],
       },
       // ── 2. 起点 / 终点（绝对坐标）────────────────────────────
@@ -244,9 +290,10 @@ export function makeWalkSchema(ctx) {
         name: '起点 / 终点（绝对坐标）',
         items: [
           { type: 'note',
-            text: 'u = 沿店面前排、v = 进深（米，和 ?tune=npcplace 同一套轴，**从世界原点量起**）；\n'
-                + 'z = 脚底离地：0 = 踩在地上（这条最重要 —— 人陷进地里就是把 z 抄错了）。\n'
-                + '改任意一个都会重算 朝向 / 路径长度 / 坡度，并让人从起点重走一遍。' },
+            text: 'u = 沿店面前排、v = 进深（米，和 ?tune=npcplace 同一套轴，从世界原点量起）；\n'
+                + 'z = 脚底离地：0 = 踩在地上（人陷进地里就是把 z 抄错了）。\n'
+                + '两个点都是**绝对**坐标：拖起点时终点钉在原地不动，所以朝向和路径长度会跟着变；\n'
+                + '人立刻搬到新起点、从那里重走一遍。改完 [复制 JSON]，at / yaw / length / dh 都在里面。' },
           P('start.u', '起点 u', -30, 30, 0.01, 2, 'm', '沿店面前排'),
           P('start.v', '起点 v', -30, 30, 0.01, 2, 'm', '进深'),
           P('start.h', '起点 z（离地）', -1.5, 1.5, 0.005, 3, 'm', '0 = 贴地'),
@@ -255,9 +302,7 @@ export function makeWalkSchema(ctx) {
           P('end.h', '终点 z（离地）', -1.5, 1.5, 0.005, 3, 'm',
             '和起点不同 = 带坡走（沿路径线性升降）'),
           { type: 'note',
-            text: `当前路径：长 ${(path.length ?? 0).toFixed(2)} m　朝向 ${(rec && rec.pr.yaw || 0).toFixed(1)}°\n`
-                + `起点离地 ${(WALK_UI.start.h >= 0 ? '+' : '')}${WALK_UI.start.h.toFixed(3)} m\n`
-                + `终点离地 ${(WALK_UI.end.h >= 0 ? '+' : '')}${WALK_UI.end.h.toFixed(3)} m` },
+            text: '想让人反向走：底部「⇄ 反向（交换起终点）」——它只是把上面两行对调，不引入新参数。' },
         ],
       },
       // ── 3. 步伐（速度 = 步频 × 步幅）──────────────────────────
@@ -398,17 +443,23 @@ export function makeWalkStatus(rec, ctx) {
     const p = (m && m.p) || {};
     const st = inst.hipStat || (m && m._hipStat);
     const len = (inst.path && inst.path.length) || 0;
-    const hNow = inst.origin.dot(UP) - GD;
-    const hBad = Math.abs(hNow) > 0.005;
+    const dh = (inst.path && inst.path.dh) || 0;
+    // ★ 离地高度量的是**起点**（baseOrigin）。带坡的路径 origin 本来就该随 travel 升高，
+    //   拿 origin 去比 0 会全程报 ⚠ —— 那是 dh 在正常工作，不是人浮起来了。
+    const h0 = inst.baseOrigin.dot(UP) - GD;
+    const hBad = Math.abs(h0) > 0.005;
     const lip = m && Number.isFinite(m._hipZ) ? m._hipZ.toFixed(3) : '—';
     const cad = cadenceOf(p);
     const ds = 2 * (p.duty ?? 0.62) - 1;
     const over = (inst.reachOver || 0) * 1000;
+    const sgn = (n) => (n >= 0 ? '+' : '') + n.toFixed(3);
     const lines = [
       `<b>${walkLabel(rec.pr.id)}</b>　状态 <b>${inst.paused ? '⏸ 暂停' : inst.state}</b>`
         + `　走位 ${inst.travel.toFixed(2)} / ${len.toFixed(2)} m　相位 ${inst.phase.toFixed(2)}`,
-      `脚底离地 <b>${(hNow >= 0 ? '+' : '')}${hNow.toFixed(3)}</b> m`
-        + (hBad ? '　⚠ 不是 0 ⇒ 会陷进地里 / 浮起来（调上面「起点 / 终点」的 z）' : '　✓ 贴地'),
+      `起点离地 <b>${sgn(h0)}</b> m`
+        + (hBad ? '　⚠ 不是 0 ⇒ 会陷进地里 / 浮起来（拖「起点 z」）' : '　✓ 贴地')
+        + `　朝向 <b>${(Number(rec.pr.yaw) || 0).toFixed(1)}</b>°`
+        + (Math.abs(dh) > 1e-4 ? `　坡度 ${dh >= 0 ? '+' : ''}${dh.toFixed(2)} m` : ''),
       `髋高 ${lip}　够不着 <b>${over.toFixed(1)}</b> mm`
         + (over > 1 ? '　⚠ 腿不够长，脚被拉到极限' : ''),
       st ? `骨盆曲线 bob <b>${(st.bob * 1000).toFixed(1)}</b> mm　峰速 ${st.vmax.toFixed(2)} m/s`
@@ -420,11 +471,24 @@ export function makeWalkStatus(rec, ctx) {
   };
 }
 
-/** 导出补丁：把 at / yaw 也带上（它们在 props 顶层，不在 motion 里，schema 够不到） */
+/** 导出补丁：把 at / yaw / path.length / path.dh 也带上。
+ *  前三项在 props 顶层（schema 够不到）；length / dh 是**算出来的**、不在任何滑条上
+ *  ——不在这里补，[复制 JSON] 出来的 path 就只剩淡入淡出，抄回 props.json 等于没改位置。 */
 export function decorateWalk(out, rec) {
   if (!rec || !rec.pr) return out;
   const pr = rec.pr;
   out.at = (pr.at || []).map((v) => +Number(v).toFixed(4));
   out.yaw = +(Number(pr.yaw) || 0).toFixed(2);
+  const p = (pr.motion && pr.motion.path) || {};
+  out.path = Object.assign({}, out.path || {}, {
+    length: +Number(p.length || 0).toFixed(3),
+    dh: +Number(p.dh || 0).toFixed(4),
+  });
+  // ★ 无损：schema 只覆盖"该调的"那几格，试错期的内部量（hipBlend / hipSmooth / hipClear /
+  //   stepWidth / alignHips / pocket / steadyHand …）留在 props 里、没上桌面。
+  //   不合并的话，[复制 JSON] 抄回 props.json 会把这些 key **丢掉**、让它们回到
+  //   WALK_DEFAULTS（hipSmooth 3.5 / hipDip 6 / hipClear 0.002 ≠ 现在调好的 2.5 / 4 / 0.001），
+  //   下次载入步态就悄悄换了一个人。这里"活的 params 打底、面板值覆盖"。
+  out.params = Object.assign({}, (pr.motion && pr.motion.params) || {}, out.params || {});
   return out;
 }
