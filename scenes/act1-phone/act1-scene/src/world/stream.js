@@ -495,6 +495,41 @@ export class World {
     return res;
   }
 
+  sweepOrb(ax, ay, az, bx, by, bz, radius, hit) {
+    const firstChunk = Math.floor((Math.min(ax, bx) - radius) / CFG.chunk);
+    const lastChunk = Math.floor((Math.max(ax, bx) + radius) / CFG.chunk);
+    const firstFloor = Math.floor((Math.min(ay, by) - radius) / CFG.floorH) - 1;
+    const lastFloor = Math.min(ROOF, Math.floor((Math.max(ay, by) + radius) / CFG.floorH) + 1);
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    hit.fraction = 1;
+    hit.axis = '';
+    for (let chunk = firstChunk; chunk <= lastChunk; chunk++) {
+      for (let floor = firstFloor; floor <= lastFloor; floor++) {
+        const rec = this.chunks.get(this.key(chunk, 0, floor));
+        if (!rec) continue;
+        for (const box of rec.colliders) {
+          if (!box.solid && !box.walk) continue;
+          const minX = box.minX - radius, maxX = box.maxX + radius;
+          const minY = box.minY - radius, maxY = box.maxY + radius;
+          const minZ = box.minZ - radius, maxZ = box.maxZ + radius;
+          if ((dx === 0 && (ax <= minX || ax >= maxX)) || (dy === 0 && (ay <= minY || ay >= maxY))
+            || (dz === 0 && (az <= minZ || az >= maxZ))) continue;
+          const enterX = dx ? ((dx > 0 ? minX : maxX) - ax) / dx : -Infinity;
+          const enterY = dy ? ((dy > 0 ? minY : maxY) - ay) / dy : -Infinity;
+          const enterZ = dz ? ((dz > 0 ? minZ : maxZ) - az) / dz : -Infinity;
+          const enter = Math.max(enterX, enterY, enterZ);
+          const exit = Math.min(dx ? ((dx > 0 ? maxX : minX) - ax) / dx : Infinity,
+            dy ? ((dy > 0 ? maxY : minY) - ay) / dy : Infinity,
+            dz ? ((dz > 0 ? maxZ : minZ) - az) / dz : Infinity);
+          if (enter < -1e-5 || exit <= 0 || exit < enter || enter >= hit.fraction) continue;
+          hit.fraction = Math.max(0, enter - 0.001 / Math.max(0.001, Math.hypot(dx, dy, dz)));
+          hit.axis = enter === enterX ? 'x' : enter === enterY ? 'y' : 'z';
+        }
+      }
+    }
+    return !!hit.axis;
+  }
+
   /** true when a solid collider blocks the segment a->b (cheap AABB slab test) */
   segmentBlocked(ax, ay, az, bx, by, bz) {
     const CH = CFG.chunk, FH = CFG.floorH;

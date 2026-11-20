@@ -35,6 +35,7 @@ export const ST = Object.freeze({
   RETURN: 'RETURN',
 });
 export const WAIT_STATES = Object.freeze([ST.IDLE_WAIT, ST.WAIT_SEEN, ST.LOOK_BACK, ST.PATIENT]);
+export const ORB_RADIUS = 0.125;
 
 export const ORB_TUNE = Object.freeze({
   // 被看见判据
@@ -307,6 +308,8 @@ export class OrbCore {
     this.fovDeg = opts.fovDeg ?? CFG.fov;
     this.aspect = opts.aspect ?? 16 / 9;
     this.eyeHeight = opts.eyeHeight ?? CFG.eyeHeight;
+    this.world = opts.world ?? null;
+    this._collision = { fraction: 1, axis: '' };
     this.cursor = null;
     this.dir = 0;
     this.dirAnchorX = 0;
@@ -446,11 +449,10 @@ export class OrbCore {
     if (this._inRoom(player)) {
       const cx = Math.floor(player.pos.x / CHUNK);
       const ox = (cx + 0.5) * CHUNK;
-      const node = corridorNode(cx, f);
-      const next = corridorNode(cx + dir, f);
       const doorXs = [ox - 4, ox + 4].sort((a, b) => Math.abs(a - player.pos.x) - Math.abs(b - player.pos.x));
-      const denom = next.x - node.x;
-      const t = Math.abs(denom) > 1 ? clamp((doorXs[0] - node.x) / denom, 0.05, 0.95) : 0.1;
+      const start = (doorXs[0] - ox) * dir >= 0 ? cx : cx - dir;
+      const node = corridorNode(start, f), next = corridorNode(start + dir, f);
+      const t = (doorXs[0] - node.x) / (next.x - node.x);
       return { node, next, skip: false, nextSkip: false, t };
     }
     const n0 = nearestNode({ x: player.pos.x, z: player.pos.z, feet: player.feet });
@@ -460,9 +462,9 @@ export class OrbCore {
   }
 
   /** 正规入口：在玩家前方出现（点「进入」后的 10s 过场 cue 调用） */
-  spawnAhead(player) {
+  spawnAhead(player, opening = false) {
     if (!player) return false;
-    if (this.spawned && this.cursor) { this.visible = true; return true; }
+    if (this.spawned && this.cursor && (!opening || this.visible)) { this.visible = true; return true; }
     this.dir = this._initialDir(player);
     this.dirAnchorX = player.pos.x;
     this.dirLockUntil = this.elapsed + 3;
@@ -472,7 +474,7 @@ export class OrbCore {
     this._resetMotion();
     this.spawned = true;
     this.visible = true;
-    this.fade = Math.min(this.fade, 1e-3);
+    this.fade = opening ? 0.86 : Math.min(this.fade, 1e-3);
     this.presence = createPresence(this.seed);
     this.serial = 0;
     this.routeKey = '';
@@ -918,12 +920,25 @@ export class OrbCore {
         pos.x = startX + dxf * f; pos.y = startY + dyf * f; pos.z = startZ + dzf * f;
       }
     }
+    this._slide(startX, startY, startZ, pos, vel);
     this._prevGhost.x = this.ghost.x; this._prevGhost.y = this.ghost.y; this._prevGhost.z = this.ghost.z;
     this._prevGhost.valid = true;
     this.speed = Math.hypot(vel.x, vel.y, vel.z);
     if (this.speed > this.stats.maxSpeed) this.stats.maxSpeed = this.speed;
     this._lastAccel = Math.hypot(dvxActual, dvyActual, dvzActual) / dSafe;
     if (this._lastAccel > this.stats.maxAccel) this.stats.maxAccel = this._lastAccel;
+  }
+
+  _slide(fromX, fromY, fromZ, target, velocity = null) {
+    const hit = this._collision;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!this.world?.sweepOrb?.(fromX, fromY, fromZ, target.x, target.y, target.z, ORB_RADIUS + 0.012, hit)) break;
+      fromX += (target.x - fromX) * hit.fraction;
+      fromY += (target.y - fromY) * hit.fraction;
+      fromZ += (target.z - fromZ) * hit.fraction;
+      target[hit.axis] = hit.axis === 'x' ? fromX : hit.axis === 'y' ? fromY : fromZ;
+      if (velocity) velocity[hit.axis] = 0;
+    }
   }
 
   /**

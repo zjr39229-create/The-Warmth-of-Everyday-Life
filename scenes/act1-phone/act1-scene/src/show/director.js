@@ -44,6 +44,7 @@ export class Director {
     this.started = true;
     this.phase = 'run';
     this.clock.start();
+    this.parts.orb?.spawnAhead?.(this.parts.player, true);
     this._envPost(0);
     this._log('begin', 0);
   }
@@ -235,11 +236,11 @@ export class Director {
     const ped = this.parts.pedestrians;
     if (ped && typeof ped.setSpawnEnabled === 'function') ped.setSpawnEnabled(!this._pedOff);
 
-    // 光球：t≥第一段过场时应当已出现
-    if (t >= (cutscenes[0] ? cutscenes[0].at : Infinity)) {
+    // 光球在入场时已经出现，跳时回看同样从当前玩家位置初始化。
+    {
       const orb = this.parts.orb;
       if (orb && typeof orb.spawnAhead === 'function' && typeof orb.isVisible === 'function' && !orb.isVisible()) {
-        try { orb.spawnAhead(this.parts.player); } catch (e) { /* 调试路径降级 */ }
+        try { orb.spawnAhead(this.parts.player, true); } catch (e) { /* 调试路径降级 */ }
       }
     }
 

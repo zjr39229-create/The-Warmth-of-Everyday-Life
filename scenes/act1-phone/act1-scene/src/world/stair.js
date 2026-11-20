@@ -24,6 +24,7 @@ const Z_START = 3.45;         // landing north edge / flight A start (local z)
 const Z_MID0 = 6.57;          // mid landing south edge
 const Z_MID1 = 7.90;          // mid landing north edge
 const Z_N = 8.60;             // stairwell north wall inner face
+export const STAIR_FALL_SLOT = Object.freeze({ near: Z_MID1, far: Z_N });
 const STEP_W = BAY + 0.06;    // tread half-width: reaches into the bay walls
 const NOSE = 0.10;            // width of the centre slot between the flights
 

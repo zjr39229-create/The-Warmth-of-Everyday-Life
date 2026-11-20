@@ -573,7 +573,7 @@ export class App {
 > 本轮用户明确：全部改动在离电 5W 笔记本进行、时间/电量极紧、不做验收与性能测量；只要求最小检测通过后用户直接开 index 检查。因此本轮**只保留纯 node 门禁（43/43）**，浏览器 e2e/perf 整体 retired（`ACT1_R4_BROWSER=1` 可短冒烟）。
 
 ### 18.1 手机交互（control.js）
-- **滚轮驱动**：window WheelEvent 唯一写者；`deltaMode` 归一（0=px / 1=行×16 / 2=页×100），`<0.5px` 丢弃；上滚抬起 / 下滚放下；平地满抬 260px，**楼梯 ×1.7≈442px（低头保护保持）**；抬起后保持、不自动回落；pitch 不再驱动 phoneIn。对外只读 `wheelDeltaPx/wheelFullAmount/wheelTargetAmount`、`snapshot().wheel`。`seek()` 清滚轮量→phoneIn=0。
+- **滚轮驱动**：window WheelEvent 唯一写者；`deltaMode` 归一（0=px / 1=行×16 / 2=页×100），`<0.5px` 丢弃；下滚抬起 / 上滚放下；平地满抬 260px，**楼梯 ×1.7≈442px（低头保护保持）**；抬起后保持、不自动回落；pitch 不再驱动 phoneIn。对外只读 `wheelDeltaPx/wheelFullAmount/wheelTargetAmount`、`snapshot().wheel`。`seek()` 清滚轮量→phoneIn=0。
 - **消息到达**：task/story 消息 → 0.65s 平滑下压 6.5°，随后未读未看期间 **1.0°/s 持续缓慢下压**（上限 -14°、鼠标可抵抗、7s/手机抬起/看过后停）——"小幅停顿 + 忍不住要看"，不再完全低头。
 
 ### 18.2 消息逻辑 / UI

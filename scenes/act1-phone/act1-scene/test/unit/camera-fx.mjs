@@ -205,6 +205,21 @@ test('bump 方向对称：法线反号 → 相机位移反号（撞左墙/右墙
   ok(a < 0 && b > 0, `法线反号 → 位移反号（${(a * 100).toFixed(1)}cm / ${(b * 100).toFixed(1)}cm）`);
 });
 
+test('贴墙转头跨过法线时，侧滚力平滑换向', () => {
+  const rig = makeBumpRig(0);
+  const dt = 1 / 120;
+  let rollBefore = 0;
+  for (let index = 0; index < 40; index++) {
+    rig.fx.contact(1, { x: 1, z: 0 });
+    rollBefore = frame(rig, dt).rz;
+  }
+  rig.fx.player.yaw = Math.PI;
+  rig.fx.contact(1, { x: 1, z: 0 });
+  const rollAfter = frame(rig, dt).rz;
+  ok(rollBefore > 0.004, '转向前接触摇晃已到可见幅度');
+  ok(rollAfter > 0 && Math.abs(rollAfter - rollBefore) < 0.002, '刷新接触时未直接反转镜头');
+});
+
 test('contact rumble：round3 柔和版（0.9Hz / 幅度减半 / 起停渐变；QA std≥0.002 仍过）', () => {
   const r = makeBumpRig(0);
   const dt = 1 / 120;

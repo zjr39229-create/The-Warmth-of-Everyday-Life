@@ -48,8 +48,8 @@ export class PhoneScreen {
     this.el = document.createElement('div');
     this.el.id = 'screen';
     this.el.innerHTML = `
-      <img id="screenPhoto" class="photo-main" alt="">
-      <img id="screenPhotoGlow" class="photo-glow" alt="" aria-hidden="true">
+      <img id="screenPhoto" class="photo-main" src="./media/photo-placeholder.jpg" alt="">
+      <img id="screenPhotoGlow" class="photo-glow" src="./media/photo-placeholder.jpg" alt="" aria-hidden="true">
       <div class="photo-vignette"></div>
       <div class="photo-grain"></div>
       <div class="screen-bar"><span id="screenTime">16:42</span><span>5G&nbsp;&nbsp;▮</span></div>

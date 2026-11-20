@@ -81,6 +81,7 @@ export class AudioEngine {
     this._lastX = null;
     this._lastZ = null;
     this._stepAcc = 0;
+    this._lastHeel = null;
     this._stepIndex = 0;
     this._speedSmooth = 0;
     this.footstepCount = 0;
@@ -227,6 +228,9 @@ export class AudioEngine {
   _updateSteps(dt, ctx) {
     const player = ctx.player;
     if (!player || !player.pos) return;
+    const heel = player.camCurves && Number.isInteger(player.stepStrikes) ? player.stepStrikes : null;
+    const struck = heel !== null && this._lastHeel !== null && heel > this._lastHeel;
+    this._lastHeel = heel;
     const x = Number(player.pos.x);
     const z = Number(player.pos.z);
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
@@ -252,10 +256,14 @@ export class AudioEngine {
       this._stepAcc = Math.min(this._stepAcc, 0.3);
       return;
     }
-    this._stepAcc += dist;
-    const stride = 0.62 + Math.min(0.4, this._speedSmooth * 0.07);
-    if (this._stepAcc < stride) return;
-    this._stepAcc -= stride; // 保相位，不丢余量
+    if (heel !== null) {
+      if (!struck || dist < 0.001) return;
+    } else {
+      this._stepAcc += dist;
+      const stride = 0.62 + Math.min(0.4, this._speedSmooth * 0.07);
+      if (this._stepAcc < stride) return;
+      this._stepAcc -= stride;
+    }
     const mat = this._materialAt(ctx, x, z, player);
     this.footstepCount++;
     this.footstepMaterials[mat] = (this.footstepMaterials[mat] || 0) + 1;

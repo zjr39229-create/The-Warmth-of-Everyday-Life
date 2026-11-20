@@ -125,23 +125,23 @@ if (!fs.existsSync(CONTROL)) {
       numbers.noWheel = { phoneIn: noWheel.phoneIn, wheel: noWheel.wheel && noWheel.wheel.amount };
       check(finiteIn(noWheel.phoneIn) && noWheel.phoneIn < 0.05, 'C0. pitch 不再驱动 phoneIn（无滚轮即使低头 -60° 也不抬起）', String(noWheel.phoneIn));
 
-      // C1：滚轮向上累计到满量 → phoneIn 抬起到 >0.9
+      // C1：滚轮向下累计到满量 → phoneIn 抬起到 >0.9
       const full = (noWheel.wheel && Number(noWheel.wheel.fullCurrent)) || 260;
-      const w1 = ctl.onWheelDelta(-full * 1.2); // 向上滚=负=抬起
+      const w1 = ctl.onWheelDelta(full * 1.2); // 向下滚=正=抬起
       const down = drive(ctl, 60);
       numbers.phoneInDown = down.phoneIn;
       numbers.wheelDown = down.wheel && down.wheel.amount;
-      check(w1 !== false && finiteIn(down.phoneIn) && down.phoneIn > 0.9, 'C1. 滚轮上滚到满量 → phoneIn >0.9（手机居中）', JSON.stringify({ phoneIn: down.phoneIn, amount: numbers.wheelDown }));
+      check(w1 !== false && finiteIn(down.phoneIn) && down.phoneIn > 0.9, 'C1. 滚轮下滚到满量 → phoneIn >0.9（手机居中）', JSON.stringify({ phoneIn: down.phoneIn, amount: numbers.wheelDown }));
 
       // C2：滚轮向下 → phoneIn <0.1
-      ctl.onWheelDelta(full * 1.2); // 向下滚=正=放下
+      ctl.onWheelDelta(-full * 1.2); // 向上滚=负=放下
       const up = drive(ctl, 60);
       numbers.phoneInUp = up.phoneIn;
       numbers.wheelUp = up.wheel && up.wheel.amount;
-      check(finiteIn(up.phoneIn) && up.phoneIn < 0.1, 'C2. 滚轮下滚回 0 → phoneIn <0.1', JSON.stringify({ phoneIn: up.phoneIn, amount: numbers.wheelUp }));
+      check(finiteIn(up.phoneIn) && up.phoneIn < 0.1, 'C2. 滚轮上滚回 0 → phoneIn <0.1', JSON.stringify({ phoneIn: up.phoneIn, amount: numbers.wheelUp }));
 
       // C3：半量滚轮 → phoneIn 单调中值（0.05..0.95，且贴近目标 0.5）
-      ctl.onWheelDelta(-full * 0.5); // 半量上滚
+      ctl.onWheelDelta(full * 0.5); // 半量下滚
       const mid = drive(ctl, 60);
       numbers.phoneInMid = mid.phoneIn;
       numbers.wheelMid = mid.wheel && mid.wheel.amount;
@@ -154,11 +154,11 @@ if (!fs.existsSync(CONTROL)) {
       const ctlS = new PhoneControl(stubsS.opts);
       stubsS.input.enabled = true;
       drive(ctlS, 120); // 先让 stairsMix 收敛到 1（wheelFullAmount 用当前 stairsMix）
-      ctlS.onWheelDelta(-full * 1.2); // 平地满量在楼梯上不足（×1.7）
+      ctlS.onWheelDelta(full * 1.2); // 平地满量在楼梯上不足（×1.7）
       const stairsPart = drive(ctlS, 60);
       numbers.stairsWheelPart = { phoneIn: stairsPart.phoneIn, amount: stairsPart.wheel && stairsPart.wheel.amount, fullCurrent: stairsPart.wheel && stairsPart.wheel.fullCurrent };
       check(finiteIn(stairsPart.phoneIn) && stairsPart.phoneIn < 0.95, 'C4. 楼梯上下文同样滚轮量抬得更少（低头保护）', JSON.stringify(numbers.stairsWheelPart));
-      ctlS.onWheelDelta(-full * 1.2); // 补足楼梯满量
+      ctlS.onWheelDelta(full * 1.2); // 补足楼梯满量
       const stairsFull = drive(ctlS, 60);
       numbers.stairsWheelFull = stairsFull.phoneIn;
       check(finiteIn(stairsFull.phoneIn) && stairsFull.phoneIn > 0.9, 'C5. 楼梯上下文补足滚轮量 → 仍能完全抬起（不卡死）', String(stairsFull.phoneIn));

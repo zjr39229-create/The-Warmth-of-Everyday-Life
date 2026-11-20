@@ -1,8 +1,62 @@
 import * as THREE from 'three';
 import { CFG } from '../../config.js';
-import { createShadowFallback } from '../shadowFallback.js';
 
 const ROW = 512;
+const SPLIT_BINS = 8;
+
+function emptyBounds() {
+  return { low: [Infinity, Infinity, Infinity], high: [-Infinity, -Infinity, -Infinity], count: 0 };
+}
+
+function extendBounds(bounds, other, count = 1) {
+  for (let axis = 0; axis < 3; axis++) {
+    bounds.low[axis] = Math.min(bounds.low[axis], other.low[axis]);
+    bounds.high[axis] = Math.max(bounds.high[axis], other.high[axis]);
+  }
+  bounds.count += count;
+}
+
+function areaCost({ low, high, count }) {
+  if (!count) return 0;
+  const width = high[0] - low[0], height = high[1] - low[1], depth = high[2] - low[2];
+  return count * (width * height + width * depth + height * depth);
+}
+
+function splitGeometry(items, minCenter, span) {
+  let bestCost = Infinity, bestAxis = -1, bestBin = -1;
+  const binOf = (item, axis) => Math.min(SPLIT_BINS - 1,
+    Math.floor((item.center[axis] - minCenter[axis]) * SPLIT_BINS / span[axis]));
+  for (let axis = 0; axis < 3; axis++) {
+    if (span[axis] < 1e-8) continue;
+    const bins = Array.from({ length: SPLIT_BINS }, emptyBounds);
+    for (const item of items) extendBounds(bins[binOf(item, axis)], item);
+    const suffix = emptyBounds(), rightCost = new Float64Array(SPLIT_BINS);
+    for (let bin = SPLIT_BINS - 1; bin > 0; bin--) {
+      extendBounds(suffix, bins[bin], bins[bin].count);
+      rightCost[bin] = areaCost(suffix);
+    }
+    const prefix = emptyBounds();
+    for (let bin = 0; bin < SPLIT_BINS - 1; bin++) {
+      extendBounds(prefix, bins[bin], bins[bin].count);
+      if (Math.min(prefix.count, items.length - prefix.count) < Math.max(1, items.length / 16)) continue;
+      const cost = areaCost(prefix) + rightCost[bin + 1];
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestAxis = axis;
+        bestBin = bin;
+      }
+    }
+  }
+  if (bestAxis >= 0) {
+    const left = [], right = [];
+    for (const item of items) (binOf(item, bestAxis) <= bestBin ? left : right).push(item);
+    return [left, right];
+  }
+  const axis = span.indexOf(Math.max(...span));
+  items.sort((first, second) => first.center[axis] - second.center[axis]);
+  const middle = items.length >> 1;
+  return [items.slice(0, middle), items.slice(middle)];
+}
 
 export function packLightGeometry(geometry) {
   const primitives = geometry.map(([x, y, z, hx, hy, hz, yaw, emission]) => {
@@ -38,11 +92,9 @@ export function packLightGeometry(geometry) {
       data.set([...center, c, ...size, s], offset + 8);
     } else {
       const span = maxCenter.map((value, axis) => value - minCenter[axis]);
-      const axis = span.indexOf(Math.max(...span));
-      items.sort((first, second) => first.center[axis] - second.center[axis]);
-      const mid = items.length >> 1;
-      write(items.slice(0, mid));
-      write(items.slice(mid));
+      const [left, right] = splitGeometry(items, minCenter, span);
+      write(left);
+      write(right);
     }
     data[offset + 3] = count;
   };
@@ -50,22 +102,44 @@ export function packLightGeometry(geometry) {
   return { data, height, count };
 }
 
+
 const VERT = /* glsl */`
 varying vec2 vUv;
-void main(){vUv = uv; gl_Position = vec4(position.xy,0.,1.);}
+void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }
 `;
 
-const FRAG = /* glsl */`
+const SURFACE = /* glsl */`
+uniform sampler2D tDepth;
+uniform mat4 uInvViewProj, uViewProj;
+uniform vec3 uEye;
+uniform vec2 uPixel;
+vec3 pointAt(vec2 uv,float depth) {
+  vec4 world=uInvViewProj*vec4(uv*2.-1.,depth*2.-1.,1.);
+  return world.xyz/world.w;
+}
+vec3 positionAt(vec2 uv) { return pointAt(uv,textureLod(tDepth,uv,0.).r); }
+vec3 surfaceNormal(vec2 uv,vec3 p) {
+  vec3 l=p-positionAt(uv-vec2(uPixel.x,0.)),r=positionAt(uv+vec2(uPixel.x,0.))-p;
+  vec3 b=p-positionAt(uv-vec2(0.,uPixel.y)),t=positionAt(uv+vec2(0.,uPixel.y))-p;
+  vec3 n=cross(dot(l,l)<dot(r,r)?l:r,dot(b,b)<dot(t,t)?b:t);
+  if(dot(n,n)<1e-16) return normalize(uEye-p);
+  return normalize(dot(n,uEye-p)<0.? -n:n);
+}
+float viewDepth(vec3 point) {
+  return (uViewProj*vec4(point,1.)).w;
+}
+`;
+
+const TRACE = /* glsl */`
 precision highp float;
 varying vec2 vUv;
-uniform sampler2D tDepth, tBoxes;
-uniform highp sampler2DShadow tShadow;
-uniform mat4 uInvViewProj, uShadow;
-uniform vec3 uEye, uSun, uSunColor, uSky;
-uniform vec2 uPixel;
+layout(location=0) out vec4 diffuse;
+layout(location=1) out vec4 surface;
+${SURFACE}
+uniform sampler2D tBoxes;
+uniform vec3 uSun, uSunColor, uSky, uOrbPosition, uOrbColor;
 uniform int uNodes, uSamples;
-uniform float uRadius, uIntensity, uAO, uHasShadow, uNight;
-
+uniform float uRadius, uIntensity, uAO, uNight, uSequence;
 vec4 nodeData(int node, int slot) {
   int index = node * 4 + slot;
   return texelFetch(tBoxes, ivec2(index % 512, index / 512), 0);
@@ -81,8 +155,8 @@ vec2 interval(vec3 p, vec3 inv, vec3 low, vec3 high) {
 vec3 localDir(vec3 dir, float c, float s) {
   return vec3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z);
 }
-bool trace(vec3 pos, vec3 dir, bool anyHit, out float best, out vec3 normal, out float emitter) {
-  best = uRadius;
+bool trace(vec3 pos, vec3 dir, float limit, bool anyHit, out float best, out vec3 normal, out float emitter) {
+  best = limit;
   normal = vec3(0.0);
   emitter = 0.0;
   vec3 inv = safeInv(dir);
@@ -96,6 +170,8 @@ bool trace(vec3 pos, vec3 dir, bool anyHit, out float best, out vec3 normal, out
       node = int(low.w);
       continue;
     }
+    // Window panes emit and transmit light; solid geometry casts the shadows.
+    if (anyHit && abs(high.w) > 2.5) { node++; continue; }
     if (high.w < 0.) {
       best = max(0.,span.x);
       if (anyHit || span.x <= 0.) return span.x > 0.;
@@ -130,224 +206,318 @@ bool trace(vec3 pos, vec3 dir, bool anyHit, out float best, out vec3 normal, out
     best = 0.0;
     return false;
   }
-  return best < uRadius;
+  return best < limit;
 }
-vec3 worldPoint(vec2 uv, float depth) {
-  vec4 world = uInvViewProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-  return world.xyz / world.w;
+
+float rotation(vec2 pixel) {
+  return fract(52.9829189 * fract(dot(pixel,vec2(.06711056,.00583715))) + uSequence*.61803399);
 }
-vec3 pointAt(vec2 uv) { return worldPoint(uv, texture2D(tDepth,uv).r); }
-float sampleRotation(vec2 pixel) {
-  return 6.2831853 * fract(52.9829189 * fract(dot(pixel,vec2(.06711056,.00583715))));
-}
-float visibility(vec3 point) {
-  if (uHasShadow < 0.5) return 0.0;
-  vec3 uvz = (uShadow * vec4(point, 1.0)).xyz;
-  if (any(lessThan(uvz, vec3(0.0))) || any(greaterThan(uvz,vec3(1.0)))) return 0.0;
-  return texture(tShadow, uvz);
-}
-void main(){
-  float depth = texture2D(tDepth, vUv).r;
-  if (depth >= 0.999999 || uNodes == 0) {gl_FragColor=vec4(0.,0.,0.,1.);return;}
-  vec3 P = worldPoint(vUv,depth);
-  float coverage = 1.0 - smoothstep(16.0,23.0,length(uEye-P));
-  if (coverage <= 0.0) {gl_FragColor=vec4(0.,0.,0.,1.);return;}
-  vec3 right = pointAt(vUv + vec2(uPixel.x,0.)) - P, left = P - pointAt(vUv - vec2(uPixel.x,0.));
-  vec3 top = pointAt(vUv + vec2(0.,uPixel.y)) - P, bottom = P - pointAt(vUv - vec2(0.,uPixel.y));
-  vec3 n = cross(dot(right,right) < dot(left,left) ? right : left, dot(top,top) < dot(bottom,bottom) ? top : bottom);
-  float nn = length(n);
-  if (nn < 1e-10) {gl_FragColor=vec4(0.,0.,0.,1.);return;}
-  n /= nn;
-  n *= dot(n,uEye-P) < 0.0 ? -1.0 : 1.0;
-  vec3 tangent = normalize(cross(abs(n.y) < .96 ? vec3(0.,1.,0.) : vec3(1.,0.,0.),n));
-  vec3 bitangent = cross(n,tangent);
-  vec3 result = vec3(0.0);
-  float ambientOcclusion = 0.0;
-  for (int sampleIndex = 0; sampleIndex < 16; sampleIndex++) {
-    if (sampleIndex >= uSamples) break;
-    float r = (float(sampleIndex) + .5) / float(uSamples);
-    float angle = float(sampleIndex) * 2.39996323 + sampleRotation(gl_FragCoord.xy);
-    vec3 ray = sqrt(r) * (tangent * cos(angle) + bitangent * sin(angle)) + n * sqrt(1.0-r);
-    float distanceToHit, emitter;
+void main() {
+  diffuse=vec4(0.,0.,0.,1.);
+  surface=vec4(0.);
+  float depth=texture2D(tDepth,vUv).r;
+  if (depth>=.999999 || uNodes==0) return;
+  vec3 p=pointAt(vUv,depth);
+  float coverage=1.-smoothstep(16.,23.,length(uEye-p));
+  if (coverage<=0.) return;
+
+  vec3 n=surfaceNormal(vUv,p);
+  surface=vec4(n,viewDepth(p));
+  vec3 tangent=normalize(cross(abs(n.y)<.96? vec3(0.,1.,0.):vec3(1.,0.,0.),n));
+  vec3 bitangent=cross(n,tangent);
+  vec3 irradiance=vec3(0.);
+  float occlusion=0.;
+  float u=rotation(gl_FragCoord.xy);
+  float theta=u*6.2831853;
+  vec3 origin=p+.018*n;
+  for (int i=0;i<8;i++) {
+    if (i>=uSamples) break;
+    float r=(float(i)+.14+.72*u)/float(uSamples);
+    float angle=float(i)*2.39996323+theta;
+    vec3 ray=sqrt(r)*(tangent*cos(angle)+bitangent*sin(angle))+n*sqrt(1.-r);
+    float distance, emitter;
     vec3 hitNormal;
-    vec3 origin = P + .003 * n;
-    if (trace(origin, ray, false, distanceToHit, hitNormal, emitter)) {
-      vec3 hit = origin + ray * distanceToHit + hitNormal * .01;
-      float lit = max(dot(hitNormal,uSun),0.0);
-      vec3 energy = uSky * .012;
-      if (lit > .001) {
-        float vis = visibility(hit);
-        if (vis > 0.0) {
-          float shadowDistance, shadowEmitter;
-          vec3 shadowNormal;
-          trace(hit, uSun, true, shadowDistance, shadowNormal, shadowEmitter);
-          if (shadowDistance >= uRadius) energy += uSunColor * (lit * vis * .14);
-        }
-      }
-      if (emitter > 1.5) energy += mix(uSunColor * .56 + uSky * .36, uSky * .15,uNight);
-      else if (emitter > .5) energy += vec3(.26,.24,.20);
-      result += energy * (1.0 - smoothstep(uRadius * .23, uRadius, distanceToHit));
-      ambientOcclusion += 1.0 - smoothstep(.06,1.22,distanceToHit);
+    if (!trace(origin,ray,uRadius,false,distance,hitNormal,emitter)) continue;
+    vec3 hit=origin+ray*distance+hitNormal*.018;
+    float facingSun=max(0.,dot(hitNormal,uSun));
+    vec3 energy=uSky*.012;
+    float blockedAt, shadowEmitter;
+    vec3 shadowNormal;
+    if (facingSun > .001) {
+      trace(hit,uSun,15.,true,blockedAt,shadowNormal,shadowEmitter);
+      if (blockedAt>=15.) energy+=uSunColor*(facingSun*.13);
     }
+    if (emitter>1.5) energy+=mix(uSunColor*.56+uSky*.36,uSky*.15,uNight);
+    else if (emitter>.5) energy+=vec3(.26,.24,.20);
+    vec3 orbDelta=uOrbPosition-hit;
+    float orbDistance=length(orbDelta);
+    if (orbDistance>.22 && orbDistance<7. && dot(uOrbColor,uOrbColor)>.00001) {
+      vec3 direction=orbDelta/orbDistance;
+      float facing=max(0.,dot(hitNormal,direction));
+      if (facing>.02) {
+        float reach=orbDistance-.14;
+        trace(hit,direction,reach,true,blockedAt,shadowNormal,shadowEmitter);
+        if (blockedAt>=reach) energy+=uOrbColor*facing*(1.-smoothstep(4.5,7.,orbDistance))/(1.+orbDistance*orbDistance);
+      }
+    }
+    irradiance+=energy*(1.-smoothstep(uRadius*.23,uRadius,distance));
+    occlusion+=1.-smoothstep(.06,1.22,distance);
   }
-  gl_FragColor = vec4(result * (coverage * uIntensity / float(uSamples)), 1.0 - coverage * ambientOcclusion * uAO / float(uSamples));
+  float scale=coverage/float(uSamples);
+  diffuse=vec4(irradiance*scale*uIntensity,1.-occlusion*scale*uAO);
+}
+`;
+
+const ACCUMULATE = /* glsl */`
+precision highp float;
+varying vec2 vUv;
+${SURFACE}
+uniform sampler2D tCurrent, tSurface, tPrevSurface, tHistory;
+uniform mat4 uPrevViewProj, uPrevInvViewProj;
+uniform vec2 uTracePixel;
+uniform vec2 uDepthProjection;
+uniform float uHistory;
+void main() {
+  vec4 sampleNow=texture2D(tCurrent,vUv);
+  gl_FragColor=sampleNow;
+  vec4 geometry=texture2D(tSurface,vUv);
+  if (uHistory<=0. || geometry.w<=0.) return;
+  vec3 point=positionAt(vUv);
+  vec4 previous=uPrevViewProj*vec4(point,1.);
+  if (previous.w<=0.) return;
+  vec2 uv=previous.xy/previous.w*.5+.5;
+  if (any(lessThan(uv,uTracePixel*.5)) || any(greaterThan(uv,1.-uTracePixel*.5))) return;
+  uv=(floor(uv/uTracePixel)+.5)*uTracePixel;
+  vec4 old=texture2D(tPrevSurface,uv);
+  if (old.w<=0.) return;
+  float oldNdcZ=uDepthProjection.x-uDepthProjection.y/old.w;
+  vec4 oldWorld=uPrevInvViewProj*vec4(uv*2.-1.,oldNdcZ,1.);
+  vec3 difference=oldWorld.xyz/oldWorld.w-point;
+  // A matching floor or wall can span unequal eye depths at a grazing angle.
+  // Reject against its plane and then bound how far that sample can travel.
+  float samePlane=1.-smoothstep(.015,.041,abs(dot(difference,geometry.xyz)));
+  float tolerance=.027+.005*previous.w;
+  float proximity=1.-smoothstep(.085+.015*previous.w,.15+.036*previous.w,length(difference));
+  float sameNormal=smoothstep(.91,.992,dot(old.xyz,geometry.xyz));
+  float agreement=samePlane*proximity*sameNormal;
+  if (agreement<=0.) return;
+
+  vec4 low=sampleNow, high=sampleNow;
+  for (int i=0;i<4;i++) {
+    vec2 stepUv=i<2? vec2(i==0?1.:-1.,0.):vec2(0.,i==2?1.:-1.);
+    vec2 tap=vUv+stepUv*uTracePixel;
+    vec4 s=textureLod(tSurface,tap,0.);
+    if (abs(s.w-geometry.w)>tolerance*2. || dot(s.xyz,geometry.xyz)<.92) continue;
+    vec4 value=textureLod(tCurrent,tap,0.);
+    low=min(low,value); high=max(high,value);
+  }
+  vec4 range=.32*(high-low)+vec4(.009,.009,.009,.032);
+  vec4 accumulated=clamp(texture2D(tHistory,uv),low-range,high+range);
+  gl_FragColor=mix(sampleNow,accumulated,uHistory*agreement);
 }
 `;
 
 const RESOLVE = /* glsl */`
 precision highp float;
 varying vec2 vUv;
-uniform sampler2D tDepth,tRaw;
-uniform mat4 uInvViewProj;
-uniform vec2 uPixel;
-uniform float uStride;
-vec3 pointAt(vec2 uv) {
-  float d = texture2D(tDepth,uv).r;
-  vec4 world=uInvViewProj*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
-  return world.xyz/world.w;
-}
+${SURFACE}
+uniform sampler2D tLight,tSurface;
+uniform vec2 uTraceSize;
 void main() {
-  vec3 point = pointAt(vUv);
-  vec3 left=point-pointAt(vUv-vec2(uPixel.x,0.)),right=pointAt(vUv+vec2(uPixel.x,0.))-point;
-  vec3 down=point-pointAt(vUv-vec2(0.,uPixel.y)),up=pointAt(vUv+vec2(0.,uPixel.y))-point;
-  vec3 n=cross(dot(left,left)<dot(right,right)?left:right,dot(down,down)<dot(up,up)?down:up);
-  float magnitude=length(n);
-  vec4 sum=texture2D(tRaw,vUv);
-  float weight=1.;
-  if (magnitude > 1e-8) {
-    n /= magnitude;
-    for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
-      if (x==0 && y==0) continue;
-      vec2 tap=vec2(float(x),float(y));
-      vec2 uv=vUv+tap*uPixel*uStride;
-      vec3 offset=pointAt(uv)-point;
-      float sq=dot(offset,offset);
-      float plane=abs(dot(offset,n));
-      float w=(1.-smoothstep(.012,.035,plane))*(1.-smoothstep(.008,.035,sq)) * exp(-dot(tap,tap)*.16);
-      sum += texture2D(tRaw,uv)*w;
-      weight += w;
+  gl_FragColor=vec4(0.,0.,0.,1.);
+  float depth=texture2D(tDepth,vUv).r;
+  if (depth>=.999999) return;
+  vec3 p=pointAt(vUv,depth);
+  if (dot(p-uEye,p-uEye)>529.) return;
+  vec3 n=surfaceNormal(vUv,p);
+  float z=viewDepth(p);
+  vec2 center=vUv*uTraceSize-.5;
+  vec4 sum=vec4(0.);
+  float weight=0.;
+  // Nearest valid half-res texel, used only when every tap is rejected (see below).
+  vec4 fallback=vec4(0.);
+  float fallbackDelta=1e9;
+  for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) {
+    vec2 pixel=floor(center+.5)+vec2(float(x),float(y));
+    vec2 uv=(pixel+.5)/uTraceSize;
+    vec4 other=textureLod(tSurface,uv,0.);
+    if (other.w>0.) {
+      float depthDelta=abs(other.w-z);
+      if (depthDelta<fallbackDelta) { fallbackDelta=depthDelta; fallback=textureLod(tLight,uv,0.); }
     }
+    float sameNormal=smoothstep(.87,.99,dot(n,other.xyz));
+    if (other.w<=0. || sameNormal<=0.) continue;
+    vec3 delta=positionAt(uv)-p;
+    float plane=abs(dot(delta,n));
+    float samePlane=1.-smoothstep(.012,.033,plane);
+    float sameDepth=1.-smoothstep(.06+.013*z,.16+.048*z,abs(other.w-z));
+    vec2 k=pixel-center;
+    float w=exp(-dot(k,k)*.75)*sameNormal*samePlane*sameDepth;
+    sum+=textureLod(tLight,uv,0.)*w;
+    weight+=w;
   }
-  gl_FragColor=sum/weight;
+  // A half-resolution texel is missing on the other side of a silhouette or across a thin
+  // trim; the plane/normal/depth checks then reject every tap. The old fade-to-zero turned
+  // such pixels into "no AO / no indirect light", which punched a dotted hole along every
+  // thin edge (the bright dashes that read as speckles on door frames, props and wall
+  // grooves). Use the normalised average of the taps that do agree, and fall back to the
+  // nearest valid texel when none agree, so contact occlusion stays continuous.
+  gl_FragColor = weight>1e-5 ? sum/weight : fallback;
 }
 `;
 
 export class GIPass {
   constructor(renderer) {
-    this.renderer = renderer;
-    this.intensity = 1;
-    this.radius = 4.5;
-    this.aoStrength = 0.55;
-    this.samples = 16;
-    this.chunks = [];
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0,0,2,0,0,2],2));
-    this.fallback = createShadowFallback(renderer);
-    this.emptyShadow = this.fallback.depthTexture;
-    const uniform = (value) => ({ value });
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: VERT, fragmentShader: FRAG, depthTest: false, depthWrite: false,
-      uniforms: {
-        tDepth: uniform(null), tBoxes: uniform(null), tShadow: uniform(this.emptyShadow),
-        uInvViewProj: uniform(new THREE.Matrix4()), uShadow: uniform(new THREE.Matrix4()),
-        uEye: uniform(new THREE.Vector3()), uSun: uniform(new THREE.Vector3()), uSunColor: uniform(new THREE.Color()),
-        uSky: uniform(new THREE.Color()), uPixel: uniform(new THREE.Vector2()), uNodes: uniform(0),
-        uSamples: uniform(16), uRadius: uniform(4.5), uIntensity: uniform(1), uAO: uniform(.55),
-        uHasShadow: uniform(0), uNight: uniform(0),
+    this.renderer=renderer;
+    this.intensity=1;
+    this.radius=4.5;
+    this.aoStrength=.55;
+    this.samples=8;
+    this.chunks=[];
+    this.scene=new THREE.Scene();
+    this.camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,3,-1,0,-1,3,0],3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,2,0,0,2],2));
+    const uniform=(value)=>({value});
+    this.surface={
+      tDepth:uniform(null),uInvViewProj:uniform(new THREE.Matrix4()),uViewProj:uniform(new THREE.Matrix4()),
+      uEye:uniform(new THREE.Vector3()),uPixel:uniform(new THREE.Vector2()),
+    };
+    this.trace=new THREE.ShaderMaterial({
+      vertexShader:VERT,fragmentShader:TRACE,depthTest:false,depthWrite:false,glslVersion:THREE.GLSL3,
+      uniforms:{
+        ...this.surface,tBoxes:uniform(null),uNodes:uniform(0),uSamples:uniform(8),
+        uSun:uniform(new THREE.Vector3()),uSunColor:uniform(new THREE.Color()),uSky:uniform(new THREE.Color()),
+        uOrbPosition:uniform(new THREE.Vector3()),uOrbColor:uniform(new THREE.Color(0,0,0)),
+        uRadius:uniform(4.5),uIntensity:uniform(1),uAO:uniform(.55),uNight:uniform(0),uSequence:uniform(0),
       },
     });
-    this.mesh = new THREE.Mesh(geo, this.material);
-    this.filter = new THREE.ShaderMaterial({
-      vertexShader: VERT, fragmentShader: RESOLVE, depthTest: false, depthWrite: false,
-      uniforms: {
-        tRaw: uniform(null), tDepth: this.material.uniforms.tDepth,
-        uInvViewProj: this.material.uniforms.uInvViewProj, uPixel: this.material.uniforms.uPixel, uStride: uniform(1),
+    this.accumulate=new THREE.ShaderMaterial({
+      vertexShader:VERT,fragmentShader:ACCUMULATE,depthTest:false,depthWrite:false,
+      uniforms:{
+        ...this.surface,tCurrent:uniform(null),tSurface:uniform(null),tPrevSurface:uniform(null),
+        tHistory:uniform(null),uPrevViewProj:uniform(new THREE.Matrix4()),uPrevInvViewProj:uniform(new THREE.Matrix4()),
+        uDepthProjection:uniform(new THREE.Vector2()),uTracePixel:uniform(new THREE.Vector2()),uHistory:uniform(0),
       },
     });
-    this.mesh.frustumCulled = false;
+    this.resolve=new THREE.ShaderMaterial({
+      vertexShader:VERT,fragmentShader:RESOLVE,depthTest:false,depthWrite:false,
+      uniforms:{...this.surface,tLight:uniform(null),tSurface:uniform(null),uTraceSize:uniform(new THREE.Vector2())},
+    });
+    this.mesh=new THREE.Mesh(geometry,this.trace);
+    this.mesh.frustumCulled=false;
     this.scene.add(this.mesh);
+    this._prevEye=new THREE.Vector3();
+    this._prevSun=new THREE.Vector3();
     this.resize(2,2);
   }
 
   resize(width,height) {
-    this.rt?.dispose();
-    this.raw?.dispose();
-    this.spatial?.dispose();
-    const target = () => new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+    const w=Math.max(1,Math.ceil(width*.5)),h=Math.max(1,Math.ceil(height*.5));
+    this.disposeTargets();
+    const target=(x,y,count=1)=>new THREE.WebGLRenderTarget(x,y,{
+      count,type:THREE.HalfFloatType,depthBuffer:false,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,
     });
-    this.raw = target();
-    this.spatial = target();
-    this.rt = target();
-    this.material.uniforms.uPixel.value.set(1 / width, 1 / height);
+    this.capture=[target(w,h,2),target(w,h,2)];
+    this.history=[target(w,h),target(w,h)];
+    this.rt=target(width,height);
+    this.surface.uPixel.value.set(1/width,1/height);
+    this.accumulate.uniforms.uTracePixel.value.set(1/w,1/h);
+    this.resolve.uniforms.uTraceSize.value.set(w,h);
+    this._frame=0;
+    this._valid=false;
   }
 
   updateGeometry(eye) {
-    const column = Math.floor(eye.x / CFG.chunk);
-    const floor = Math.floor(eye.y / CFG.floorH);
-    const chunks = [];
-    for (let x = column - 1; x <= column + 1; x++) {
-      for (let y = floor - 2; y <= floor + 2; y++) {
-        const record = this.world?.chunks.get(this.world.key(x, 0, y));
+    const column=Math.floor(eye.x/CFG.chunk),floor=Math.floor(eye.y/CFG.floorH);
+    const chunks=[];
+    for (let x=column-1;x<=column+1;x++) {
+      for (let y=floor-2;y<=floor+2;y++) {
+        const record=this.world?.chunks.get(this.world.key(x,0,y));
         if (record?.lightGeometry?.length) chunks.push(record);
       }
     }
-    if (this.dataTexture && chunks.length === this.chunks.length && chunks.every((chunk, index) => chunk === this.chunks[index])) return;
-    const { data, height, count } = packLightGeometry(chunks.flatMap((record) => record.lightGeometry));
+    if (this.dataTexture && chunks.length===this.chunks.length && chunks.every((chunk,i)=>chunk===this.chunks[i])) return;
+    const {data,height,count}=packLightGeometry(chunks.flatMap((record)=>record.lightGeometry));
     this.dataTexture?.dispose();
-    this.dataTexture = new THREE.DataTexture(data, ROW, height, THREE.RGBAFormat, THREE.FloatType);
-    this.dataTexture.needsUpdate = true;
-    this.material.uniforms.tBoxes.value = this.dataTexture;
-    this.material.uniforms.uNodes.value = count;
-    this.chunks = chunks;
+    this.dataTexture=new THREE.DataTexture(data,ROW,height,THREE.RGBAFormat,THREE.FloatType);
+    this.dataTexture.needsUpdate=true;
+    this.trace.uniforms.tBoxes.value=this.dataTexture;
+    this.trace.uniforms.uNodes.value=count;
+    this.chunks=chunks;
+    this._valid=false;
   }
 
-  render(sceneRT, camera, state, engine) {
-    const u = this.material.uniforms;
-    u.uEye.value.setFromMatrixPosition(camera.matrixWorld);
-    this.updateGeometry(u.uEye.value);
-    u.tDepth.value = sceneRT.depthTexture;
-    u.uInvViewProj.value.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
-    const light = engine && (engine.sun.castShadow ? engine.sun : engine.moon);
-    const shadow = light?.shadow.map?.depthTexture;
-    u.tShadow.value = shadow || this.emptyShadow;
-    if (shadow) u.uShadow.value.copy(light.shadow.matrix);
-    u.uHasShadow.value = Number(!!shadow);
+  render(sceneRT,camera,state,orb) {
+    const surface=this.surface, u=this.trace.uniforms, a=this.accumulate.uniforms, r=this.resolve.uniforms;
+    const eye=surface.uEye.value.setFromMatrixPosition(camera.matrixWorld);
+    this.updateGeometry(eye);
+    surface.tDepth.value=sceneRT.depthTexture;
+    surface.uInvViewProj.value.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
+    surface.uViewProj.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     u.uSun.value.copy(state.dir.dir);
     u.uSunColor.value.copy(state.dir.color).multiplyScalar(state.dir.directionalIntensity);
     u.uSky.value.copy(state.fogGlow);
-    u.uNight.value = state.night;
-    u.uRadius.value = this.radius;
-    u.uSamples.value = this.samples;
-    u.uIntensity.value = this.intensity;
-    u.uAO.value = this.aoStrength;
-    this.mesh.material = this.material;
-    this.renderer.setRenderTarget(this.raw);
-    this.renderer.render(this.scene,this.camera);
-    this.mesh.material = this.filter;
-    this.filter.uniforms.tRaw.value = this.raw.texture;
-    this.filter.uniforms.uStride.value = 1;
-    this.renderer.setRenderTarget(this.spatial);
-    this.renderer.render(this.scene,this.camera);
-    this.filter.uniforms.tRaw.value = this.spatial.texture;
-    this.filter.uniforms.uStride.value = 3;
-    this.renderer.setRenderTarget(this.rt);
+    u.uNight.value=state.night;
+    u.uRadius.value=this.radius;
+    u.uSamples.value=this.samples;
+    u.uIntensity.value=this.intensity;
+    u.uAO.value=this.aoStrength;
+    u.uSequence.value=this._frame%32;
+    if (orb?.intensity>.02) {
+      orb.getWorldPosition(u.uOrbPosition.value);
+      u.uOrbColor.value.copy(orb.color).multiplyScalar(Math.min(.9,orb.intensity*.042));
+    } else {
+      u.uOrbColor.value.setRGB(0,0,0);
+    }
+
+    const current=this._frame%2, prev=1-current;
+    const target=this.capture[current], history=this.history[current];
+    this.draw(this.trace,target);
+    a.tCurrent.value=target.textures[0];
+    a.tSurface.value=target.textures[1];
+    a.tPrevSurface.value=this.capture[prev].textures[1];
+    a.tHistory.value=this.history[prev].texture;
+    const continuous=this._valid && eye.distanceToSquared(this._prevEye)<2.25
+      && this._prevSun.dot(u.uSun.value)>.9996 && Math.abs(this._prevNight-state.night)<.08;
+    a.uHistory.value=continuous? .86:0;
+    this.draw(this.accumulate,history);
+    r.tLight.value=history.texture;
+    r.tSurface.value=target.textures[1];
+    this.draw(this.resolve,this.rt);
+
+    a.uPrevViewProj.value.copy(surface.uViewProj.value);
+    a.uPrevInvViewProj.value.copy(surface.uInvViewProj.value);
+    const { near, far }=camera;
+    a.uDepthProjection.value.set((far+near)/(far-near),2*far*near/(far-near));
+    this._prevEye.copy(eye);
+    this._prevSun.copy(u.uSun.value);
+    this._prevNight=state.night;
+    this._valid=true;
+    this._frame++;
+  }
+
+  draw(material,target) {
+    this.mesh.material=material;
+    this.renderer.setRenderTarget(target);
     this.renderer.render(this.scene,this.camera);
   }
 
   get texture() { return this.rt.texture; }
 
+  disposeTargets() {
+    this.rt?.dispose();
+    this.capture?.forEach(target=>target.dispose());
+    this.history?.forEach(target=>target.dispose());
+  }
+
   dispose() {
-    this.rt.dispose();
-    this.raw.dispose();
-    this.spatial.dispose();
-    this.filter.dispose();
-    this.material.dispose();
+    this.disposeTargets();
+    this.trace.dispose();
+    this.resolve.dispose();
+    this.accumulate.dispose();
     this.mesh.geometry.dispose();
     this.dataTexture?.dispose();
-    this.fallback.dispose();
   }
 }

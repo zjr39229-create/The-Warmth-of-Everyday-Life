@@ -93,8 +93,8 @@ function step(rig, { dt = DT, dx = 0, dy = 0 } = {}) {
   rig.ctl.postUpdate(dt, rig.player);
 }
 function settle(rig, n = 60, dt = DT) { for (let i = 0; i < n; i++) step(rig, { dt }); }
-/** 滚轮：向上（抬起）喂正累计量；px 为"抬起量"（正=上滚） */
-function wheel(rig, px) { return rig.ctl.onWheelDelta(-px); }
+/** 滚轮：向下（抬起）喂正累计量；px 为"抬起量"（正=下滚） */
+function wheel(rig, px) { return rig.ctl.onWheelDelta(px); }
 function setPitch(rig, degVal) { rig.player.pitch = deg(degVal); rig.player.targetPitch = deg(degVal); }
 function snapshot(rig) { return rig.ctl.snapshot(); }
 function nearby(a, b, label, eps = 1e-9) { return near(a, b, eps, label); }
@@ -193,10 +193,10 @@ test('滚轮下=放下；抬起后保持（3s 不自动回落，pitch 自由变�
   // 滚轮向下 → 放下
   wheel(rig, -130);
   settle(rig, 60);
-  between(rig.ctl.phoneIn, 0.35, 0.65, `下滚 130px → phoneIn=${rig.ctl.phoneIn.toFixed(3)}（半放）`);
+  between(rig.ctl.phoneIn, 0.35, 0.65, `上滚 130px → phoneIn=${rig.ctl.phoneIn.toFixed(3)}（半放）`);
   wheel(rig, -200);
   settle(rig, 60);
-  ok(rig.ctl.phoneIn < 0.01, '继续下滚 → 完全放下');
+  ok(rig.ctl.phoneIn < 0.01, '继续上滚 → 完全放下');
   ok(snapshot(rig).wheel.amount <= 0, 'snapshot.wheel.amount 被 clamp 到 0');
 });
 
@@ -205,7 +205,7 @@ test('小 delta 噪声丢弃（<0.5px）+ 抬满前后 clamp', () => {
   eq(rig.ctl.onWheelDelta(0.3), false, '0.3px 噪声丢弃');
   eq(rig.ctl.onWheelDelta(-0.2), false, '-0.2px 噪声丢弃');
   eq(rig.ctl.onWheelDelta(0.5), true, '0.5px 计为有效（阈值边界）');
-  rig.ctl.onWheelDelta(-100000);
+  rig.ctl.onWheelDelta(100000);
   eq(rig.ctl.wheelAmount, 1, '累计量上限 clamp 到 1（多滚不溢出）');
   settle(rig, 60);
   ok(rig.ctl.phoneIn > 0.99, '超量滚动 → 完全抬起');
@@ -279,22 +279,22 @@ test('Round5【6】手头配合：滚轮抬起叠加低头增量 player.extraPit
 
 test('楼梯上下文：同样抬起需要更多滚轮量（×1.7）；抬起后保持不回落', () => {
   const flat = makeRig({ onStairs: false });
-  flat.ctl.onWheelDelta(-260);
+  flat.ctl.onWheelDelta(260);
   settle(flat, 60);
   ok(flat.ctl.phoneIn > 0.99, '平地 260px → 完全抬起');
   const stair = makeRig({ onStairs: true });
   settle(stair, 60);                          // stairsMix→1
   near(stair.ctl.wheelAmount, 0, 1e-9, '初始累计量 0');
-  stair.ctl.onWheelDelta(-260);
+  stair.ctl.onWheelDelta(260);
   settle(stair, 60);
   between(stair.ctl.phoneIn, 0.55, 0.62, `楼梯 260px → phoneIn≈0.588（1.7× 才满）`);
   near(snapshot(stair).wheel.fullCurrent, 442, 0.5, '楼梯完全抬起量≈442px');
-  stair.ctl.onWheelDelta(-182);               // 补到 ≈442
+  stair.ctl.onWheelDelta(182);               // 补到 ≈442
   settle(stair, 60);
   ok(stair.ctl.phoneIn > 0.99, '楼梯补足 442px → 完全抬起');
   // 从平地抬满后走上楼梯：累计量保持 → 手机保持抬起（不自动回落）
   const walk = makeRig({ onStairs: false });
-  walk.ctl.onWheelDelta(-260);
+  walk.ctl.onWheelDelta(260);
   settle(walk, 60);
   walk.world.on = true;
   settle(walk, 120);
@@ -310,23 +310,23 @@ test('WheelEvent 桥：window 监听、preventDefault、deltaMode 归一、ctrlK
   ok(!!onWheel && onWheel.opts && onWheel.opts.passive === false, 'window 上注册 wheel（passive:false 才能 preventDefault）');
   let prevented = 0;
   const ev = (patch) => ({
-    deltaY: -100, deltaMode: 0, ctrlKey: false,
+    deltaY: 100, deltaMode: 0, ctrlKey: false,
     preventDefault() { prevented++; },
     ...patch,
   });
   onWheel.fn(ev({}));
   eq(prevented, 1, '滚轮 preventDefault（禁页面滚动）');
-  near(rig.ctl.wheelAmount, 100 / 260, 1e-9, 'mode0 -100px 计入 100/260');
-  onWheel.fn(ev({ deltaY: -3, deltaMode: 1 }));
+  near(rig.ctl.wheelAmount, 100 / 260, 1e-9, 'mode0 +100px 计入 100/260');
+  onWheel.fn(ev({ deltaY: 3, deltaMode: 1 }));
   near(rig.ctl.wheelAmount, (100 + 48) / 260, 1e-9, 'mode1 3 行 = 48px');
   const beforePinch = rig.ctl.wheelAmount;
-  onWheel.fn(ev({ deltaY: -100, deltaMode: 0, ctrlKey: true }));
+  onWheel.fn(ev({ deltaY: 100, deltaMode: 0, ctrlKey: true }));
   eq(rig.ctl.wheelAmount, beforePinch, 'ctrlKey（触控板捏合缩放）不升降手机');
   eq(prevented, 3, '捏合仍 preventDefault（禁浏览器缩放）');
   // 开局前（input.enabled=false）不响应升降
   rig.input.enabled = false;
   const beforeGated = rig.ctl.wheelAmount;
-  onWheel.fn(ev({ deltaY: -100 }));
+  onWheel.fn(ev({ deltaY: 100 }));
   eq(rig.ctl.wheelAmount, beforeGated, '启动层阶段不响应滚轮升降');
 });
 
@@ -555,6 +555,27 @@ test('NaN / seek：滚轮累计量确定性清零；重复 seek 同快照', () =
   }
   ok(allFinite, 'NaN/Infinity 输入后输出全字段有限');
   ok(Number.isFinite(s.wheel.amount) && Number.isFinite(s.attention.elapsed), 'wheel/attention 快照有限');
+});
+
+test('电影握持：反转滚轮保留抬放速度，进入阅读范围才低头换焦', () => {
+  const rig = makeRig({ pitchDeg: 0 });
+  rig.player.cinematicMotion = true;
+  rig.ctl.wheelAmount = 1;
+  step(rig, { dt: 0.05 });
+  ok(rig.ctl.phoneIn > 0.25 && rig.ctl.phoneIn < 0.35, '抬手先起动');
+  near(rig.ctl.dofStrength, 0.005, 1e-10, '抬起初段仍对焦环境');
+  const previous = rig.ctl.phoneIn;
+  const velocity = rig.ctl._raiseVelocity;
+  rig.ctl.wheelAmount = 0;
+  step(rig, { dt: 0.001 });
+  near((rig.ctl.phoneIn - previous) / 0.001, velocity, 0.35, '滚轮掉头时位置和速度连续');
+  settle(rig, 50);
+  near(rig.ctl.phoneIn, 0, 1e-3, '放下后回到休息姿态');
+  rig.ctl.wheelAmount = 1;
+  settle(rig, 55);
+  ok(rig.ctl.dofStrength > 0.020, '稳定阅读时换近焦');
+  near(rig.player.extraPitch, deg(-8), 1e-3, '读屏时低头角到位');
+  near(rig.player.targetPitch, 0, 1e-9, '手头配合与鼠标视角目标独立');
 });
 
 // ===========================================================================

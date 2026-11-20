@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
+import { PhoneGrip } from '../../src/phone/grip.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCENE = path.resolve(HERE, '..', '..');
@@ -75,6 +76,32 @@ for (const pose of Object.values(PHONE_POSES)) {
 }
 
 // ---------------------------------------------------------------- rig 语义：刚性 + 仅高频防抖
+{
+  const device = Object.assign(Object.create(mod.PhoneDevice.prototype), {
+    ready:true, camera:new THREE.PerspectiveCamera(), rig:new THREE.Group(), pivot:new THREE.Group(),
+    _fallAim:new THREE.Quaternion(), _fallEuler:new THREE.Euler(0,0,0,'YXZ'), _fallOffset:new THREE.Vector3(),
+  });
+  device.camera.rotation.set(-0.8,0.2,0.3,'YXZ');
+  device.camera.position.set(0,18,12);
+  device.rig.add(device.pivot);
+  device.rig.position.copy(device.camera.position);
+  device.pivot.position.set(0.03,-0.02,-0.24).applyQuaternion(device.camera.quaternion);
+  const initial = device.pivot.getWorldPosition(new THREE.Vector3());
+  device.setTripHold(true,0.76);
+  device._syncRig();
+  near(device.rig.position.distanceTo(initial),0,1e-8,'落井演出从当前握姿无跳变脱手');
+  near(device._release.velocity.length(),0,1e-9,'静止松手没有抛掷速度');
+  const drops = [];
+  for (const elapsed of [0.80,1.65,3.5]) {
+    device.camera.position.y = 18 - (elapsed - 0.76) ** 2 * 8;
+    device.setReleaseTime(elapsed);
+    device._syncRig();
+    drops.push(device.camera.position.y - device.rig.position.y);
+  }
+  ok(drops[2] > drops[1] && drops[1] > drops[0] && drops[2] < 1.35,
+    '手机跟随主坠落位移，并以较小相对速度渐远', drops);
+}
+
 ok(RIG_LIMITS.RIGID === true, '① rig 刚性跟随（RIGID=true）', RIG_LIMITS.RIGID);
 ok(RIG_LIMITS.POS_RATE === undefined && RIG_LIMITS.ROT_RATE === undefined,
   '① 已删除速度/角度限幅参数（无 POS_RATE/ROT_RATE/ROT_MAX_DEG）',
@@ -207,6 +234,33 @@ ok(RIG_LIMITS.HP_SUPPRESS >= 0.8 && RIG_LIMITS.HP_TAU > 0, '① 高频抑制参�
     '⑦ 曝光曲线生效（屏幕 DOM 不在 filter 内 → 仍可读）');
   ok(phoneGradeCss({ exposureMul: 1.1, satMul: 0.9, darkK: 1 }) === 'brightness(1.100) saturate(0.900)',
     '⑦ 看手机段（exposureMul≈1.1）亮度不降，屏可读');
+}
+
+{
+  const grip = new PhoneGrip();
+  const body = { origin: new THREE.Vector3(6, 18, 12), eyeShift: new THREE.Vector3(), wristSway: new THREE.Vector3(),
+    torsoYaw: 0, headYaw: 0, headPitch: 0, revision: 0, roll: 0 };
+  const impulse = { x: 0, y: 0, roll: 0 };
+  grip.update(body, 0, 0, 1 / 120, impulse);
+  const rest = grip.position.clone();
+  body.headYaw = 0.42;
+  body.headPitch = -0.17;
+  grip.update(body, 0, 0, 1 / 120, impulse);
+  near(grip.position.distanceTo(rest), 0, 1e-9, '放下时只转头不会牵动握持位置');
+  const shoulder = new THREE.Vector3(0.17, -0.205, 0.045);
+  for (const amount of [0, 0.34, 0.7, 1]) {
+    grip.update(body, amount, 1, 1 / 120, impulse);
+    near(grip.elbow.distanceTo(shoulder), 0.285, 1e-9, '抬放保持上臂长度');
+    near(grip.elbow.distanceTo(grip.wrist), 0.245, 1e-9, '抬放保持前臂长度');
+  }
+  const sight = new THREE.Vector3(0, 0, -1).applyQuaternion(q(body.headPitch, body.headYaw, 0));
+  ok(grip.position.clone().normalize().dot(sight) > 0.96, '读屏位置进入视线前方');
+  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(grip.rotation);
+  ok(normal.dot(grip.position.clone().normalize().negate()) > 0.93, '屏幕朝向眼位');
+  body.origin.x += 40;
+  body.revision++;
+  grip.update(body, 1, 0, 1 / 120, impulse);
+  near(grip.velocity.length(), 0, 1e-9, '重置机位不会留下脱手冲量');
 }
 
 console.log(`\n${n} assertions ${fails ? 'FAILED(' + fails + ')' : 'PASS'}`);

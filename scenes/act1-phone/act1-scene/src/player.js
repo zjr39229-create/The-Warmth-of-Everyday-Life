@@ -74,17 +74,17 @@ export const TURN = Object.freeze({
  * 目标：camera bob 竖直峰峰 ~8–10mm；落地 eye dip 峰值 ≤12mm 且 0.5s 内收敛。
  */
 export const GAIT = Object.freeze({
-  bobH: 0.0054,        // 上下半幅（m）：峰峰 ~10.8mm（R5：慢而大，不再碎）
-  bobX: 0.0028,        // 左右半幅（m）：峰峰 ~5.6mm（R5 同频慢摆）
-  bobRoll: 0.0028,     // 步态滚转（rad ≈0.16°，同频慢摆；R5 去掉半频碎抖）
+  bobH: 0.0074,
+  bobX: 0.0036,
+  bobRoll: 0.0046,
   stepHz: 1.05,        // 步频基准（Hz）：R5 1.9→1.05（~1.05Hz 慢重步子，bob≈1.0-1.1Hz）
   walkRampIn: 4.5,     // 起步振幅缓入（1/s）：R5 更慢进入（重量感）
   walkRampOut: 7,      // 停止振幅缓出（1/s）：R5 慢收（"难停下"）
-  heelDip: 0.12,       // 脚跟冲量（m/s）R5：0.22→0.12，且改为 0.16s 宽包络（不砸）
+  heelDip: 0.17,
   // 脚跟着地的滚转冲量（rad/s；R3：0.40 → 0.18 → **0.05**）。0.18 会在单步产生 ~0.16rad 的
   // rollTarget 台阶，按 rollSmooth=7 在 60fps 下单帧滚转 ~0.8°（QA round3-phone-stability 实测），
   // 用户读作"生硬"。0.05 时单帧 ≤0.26°，保留轻微落脚质感但不再有台阶。
-  heelRollKick: 0.03,  // R5：0.05→0.03（低频摇晃来自 bob，不靠落脚高频）
+  heelRollKick: 0.038,
   heelPulseDur: 0.16,  // R5：落脚冲量包络宽度（s）——慢而宽，消除单帧高频抖
   // R5：竖直身体弹簧参数迁到 PHYS（bodyK/bodyC，低频高阻尼）
   dipLandScale: 0.80,  // 落地强度 → 下沉速度冲量（m/s；1.2m 落 ≈ -7.6mm，2m 落 ≈ -8.9mm）
@@ -109,9 +109,18 @@ export const PHYS = Object.freeze({
   maxBodyOffset: 0.12,
   arm1K: 90, arm1C: 22,          // R5 段1：肩→肘 ωn≈9.5，ζ≈1.16（慢而沉）
   arm2K: 36, arm2C: 14,          // R5 段2：肘→手 ωn=6.0，ζ≈1.17（大滞后、难停）
-  armMaxLag: 0.10,               // R5：55→100mm 滞后上限（摆得开）
+  armMaxLag: 0.10,
+  arm1Inertia: 0.18,
+  arm2Inertia: 0.18,
+  armAccelRate: 18,
+  armMaxStep: 1 / 240,
+  shoulderCarry: 0.4,
+  verticalSwayGain: 0.90,
+  neckK: 156, neckC: 26, neckInertia: 0.12,
+  eyeLever: 0.032,
   rotK: 28, rotC: 18, rotMax: 0.05,   // R5 旋转臂：ωn≈5.3，ζ≈1.70，摆幅≈2.9°
   stabHz: 4.5,                   // R5：4.5Hz 低通（20° 跟随 t90≈80ms，低延迟）
+  lookResponse: 0.0165,
   stabRotResidual: 0.08,         // R5：旋转高频残余 8%（30Hz 残余≈22%，≥60Hz≈15%；不再读作"颤抖"）
   stabPosResidual: 0.80,         // 位移高频残余 80%（位置不抖，慢摆全保留）
 });
@@ -127,6 +136,16 @@ export const BUMP = Object.freeze({
 });
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+function stepArm(arm, target, acceleration, inertia, stiffness, damping, dt) {
+  const inv = 1 / (1 + damping * dt);
+  arm.vx = (arm.vx + (stiffness * (target.x - arm.x) + damping * target.vx - inertia * acceleration.x) * dt) * inv;
+  arm.vy = (arm.vy + (stiffness * (target.y - arm.y) + damping * target.vy) * dt) * inv;
+  arm.vz = (arm.vz + (stiffness * (target.z - arm.z) + damping * target.vz - inertia * acceleration.z) * dt) * inv;
+  arm.x += arm.vx * dt;
+  arm.y += arm.vy * dt;
+  arm.z += arm.vz * dt;
+}
 
 function smoothNoise(t, seed = 0) {
   return (
@@ -221,6 +240,14 @@ export class Player {
     this.armRot = { yaw: 0, pitch: 0, roll: 0, vyaw: 0, vpitch: 0, vroll: 0 };
     this.stab = { yaw: 0, pitch: 0, roll: 0, px: 0, py: 0, pz: 0, init: false };
     this._armLag = 0;
+    this._shoulder = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+    this._neck = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+    this.cinematicMotion = typeof location === 'undefined'
+      || new URLSearchParams(location.search).get('motion') !== 'legacy';
+    this.bodyMotion = this.cinematicMotion ? {
+      origin: new THREE.Vector3(), eyeShift: new THREE.Vector3(), wristSway: new THREE.Vector3(),
+      torsoYaw: s.yaw, headYaw: s.yaw, headPitch: s.pitch, roll: 0, revision: 0,
+    } : null;
     this._bodyAcc = { x: 0, z: 0 };
     this._physValid = false;
     this.heelPulse = 0;            // R5：落脚冲量包络剩余时间（s）
@@ -253,7 +280,7 @@ export class Player {
     this._bumpLast = { wall: -1e9, ledge: -1e9, stepUp: -1e9, land: -1e9, stepDown: -1e9, scrape: -1e9 };
     this._bumpCounts = { wall: 0, ledge: 0, stepUp: 0, land: 0, stepDown: 0, scrape: 0 };
     this.lastBump = null;
-    this._moveFlags = { blockedX: 0, blockedZ: 0, ledge: 0 };  // 复用对象（热路径零分配）
+    this._moveFlags = { blockedX: 0, blockedZ: 0, intoX: 0, intoZ: 0, ledge: 0 };
     this._grounded = true;
     this._airStartFeet = this.feet;
     this._vyBefore = 0;
@@ -273,6 +300,7 @@ export class Player {
     this.pitchVel = 0;
     this.roll = 0;
     this.vel.set(0, 0, 0);
+    this._moveFlags.blockedX = this._moveFlags.blockedZ = this._moveFlags.ledge = 0;
     this.vy = 0;
     this.dip = 0;
     this.dipVel = 0;
@@ -282,8 +310,10 @@ export class Player {
     this.stab = { yaw: 0, pitch: 0, roll: 0, px: 0, py: 0, pz: 0, init: false };
     this._armImpX = 0; this._armImpZ = 0;
     this._armLag = 0;
+    this._prevVelX = 0; this._prevVelZ = 0;
     this._bodyAcc = { x: 0, z: 0 };
     this._physValid = false;
+    if (this.bodyMotion) this.bodyMotion.revision++;
     this.heelPulse = 0;
     this.extraPitch = 0;
     this.walkAmount = 0;
@@ -362,8 +392,13 @@ export class Player {
     const accel = len > 0 ? 9.0 : 9.0;
     // R4：撞墙/撞边后身体速度不瞬时清零，按 PHYS.wallDecel 指数阻尼慢慢停（迟缓的碰撞）；
     // 被挡轴不再把速度加回墙里。
-    const blockedX = this._moveFlags.blockedX === 1 || this._moveFlags.ledge === 1;
-    const blockedZ = this._moveFlags.blockedZ === 1 || this._moveFlags.ledge === 1;
+    const flags = this._moveFlags;
+    const releaseX = (flags.blockedX && flags.intoX * wx < 0) || (flags.ledge && this.vel.x * wx < 0);
+    const releaseZ = (flags.blockedZ && flags.intoZ * wz < 0) || (flags.ledge && this.vel.z * wz < 0);
+    if (releaseX) this.vel.x = 0;
+    if (releaseZ) this.vel.z = 0;
+    const blockedX = !releaseX && (flags.blockedX || flags.ledge);
+    const blockedZ = !releaseZ && (flags.blockedZ || flags.ledge);
     if (blockedX) this.vel.x *= Math.exp(-PHYS.wallDecel * dt);
     else this.vel.x += (wx - this.vel.x) * Math.min(1, accel * dt);
     if (blockedZ) this.vel.z *= Math.exp(-PHYS.wallDecel * dt);
@@ -466,7 +501,7 @@ export class Player {
       this.viewFeet += this.viewFeetVel * dt;
     }
 
-    this.updateCamera(dt);
+    this.updateCamera(dt, dtRaw, input.locked && !this.lookOverride ? mx : 0, input.locked && !this.lookOverride ? my : 0);
   }
 
   // ============================================================ 碰撞（只加事件，不改结果）
@@ -479,7 +514,8 @@ export class Player {
     const yLow = this.feet + 0.30, yHigh = this.feet + 1.55;
     const flags = this._moveFlags;
 
-    const testX = (x, z, feet) => {
+    const obstructed = (x, z, axis) => {
+      const feet = this.feet;
       for (let i = 0; i < solids.length; i++) {
         const c = solids[i];
         if (!c.solid) continue;
@@ -490,6 +526,12 @@ export class Player {
         if (topAbove <= 0.36 && c.maxY - c.minY < 0.8) continue;
         if (x + r <= c.minX || x - r >= c.maxX) continue;
         if (z + r <= c.minZ || z - r >= c.maxZ) continue;
+        const lower = axis === 'x' ? c.minX - r : c.minZ - r;
+        const upper = axis === 'x' ? c.maxX + r : c.maxZ + r;
+        const from = this.pos[axis];
+        const to = axis === 'x' ? x : z;
+        if (from > lower && from < upper
+          && Math.min(to - lower, upper - to) < Math.min(from - lower, upper - from)) continue;
         return true;
       }
       return false;
@@ -503,17 +545,19 @@ export class Player {
     const dirX = Math.sign(vx0 !== 0 ? vx0 : this._wantX) || 1;
     const dirZ = Math.sign(vz0 !== 0 ? vz0 : this._wantZ) || 1;
     let nx = this.pos.x + this.vel.x * dt;
-    if (testX(nx, this.pos.z, this.feet)) {
+    if (nx !== this.pos.x && obstructed(nx, this.pos.z, 'x')) {
       // try smaller step
       nx = this.pos.x;
       flags.blockedX = 1;   // 位置被挡；速度交给身体阻尼
+      flags.intoX = dirX;
       // 撞墙事件：法线 = 运动反方向；强度 = 撞击时的水平速度（不达标不出事件）
       if (cx >= BUMP.minSpeed) this._emitBump('wall', clamp(cx * BUMP.wallScale, 0.15, 1), -dirX, 0);
     }
     let nz = this.pos.z + this.vel.z * dt;
-    if (testX(nx, nz, this.feet)) {
+    if (nz !== this.pos.z && obstructed(nx, nz, 'z')) {
       nz = this.pos.z;
       flags.blockedZ = 1;   // 位置被挡；速度交给身体阻尼
+      flags.intoZ = dirZ;
       if (cz >= BUMP.minSpeed) this._emitBump('wall', clamp(cz * BUMP.wallScale, 0.15, 1), 0, -dirZ);
     }
     // also prevent moving into a floor that is too tall to step onto
@@ -534,7 +578,8 @@ export class Player {
 
     // 持续贴墙（推着墙走）：低频接触震动事件（同一冷却闸门，强度很轻）
     if ((flags.blockedX || flags.blockedZ) && this._pressing) {
-      this._emitBump('scrape', 0.10 + clamp(cx * 0.12 + cz * 0.05, 0, 0.22), -dirX, 0);
+      this._emitBump('scrape', 0.10 + clamp(cx * 0.12 + cz * 0.05, 0, 0.22),
+        flags.blockedX ? -dirX : 0, flags.blockedZ ? -dirZ : 0);
     }
   }
 
@@ -641,7 +686,7 @@ export class Player {
     return this.findFloorAt(this.pos.x, this.pos.z, this.feet + 0.05);
   }
 
-  updateCamera(dt) {
+  updateCamera(dt, lookDt = dt, mouseX = 0, mouseY = 0) {
     const speed2 = Math.hypot(this.vel.x, this.vel.z);
     // 起步/停止的振幅缓入缓出：slow-in / fast-out。低速死区让"停下"时 bob 不拖尾巴。
     const wantWalk = this.camCurves
@@ -703,6 +748,12 @@ export class Player {
 
     // ① R4 身体竖直弹簧（脚步/台阶/落地冲量都在这里；ζ≈0.99 临界阻尼 → 0.5s 收敛无回弹）
     const dtc = Math.min(dt, 0.05);
+    const bodyMotion = this.bodyMotion;
+    if (bodyMotion) {
+      if (!this._physValid) bodyMotion.torsoYaw = this.yaw;
+      const turn = Math.atan2(Math.sin(this.yaw - bodyMotion.torsoYaw), Math.cos(this.yaw - bodyMotion.torsoYaw));
+      bodyMotion.torsoYaw += turn * -Math.expm1(-(5 + 5 * w) * dtc);
+    }
     let rem = dtc;
     const SUB = 1 / 120;
     while (rem > 1e-6) {
@@ -726,57 +777,73 @@ export class Player {
     // 转身滚转（质量感）：∝ 偏航角速度；R3 两段低通（目标 → turnRoll 状态 → roll），
     // 幅度降到 ~1.0°，起停更柔（不再"硬甩一下"），但仍与转身同步 = 保留"重"。
     // ② 身体滚转（转身滚转 + 侧向 lean）——身体姿态，最终交给相机臂/防抖
-    const lean = THREE.MathUtils.clamp(-(this.vel.x * Math.cos(this.yaw) - this.vel.z * Math.sin(this.yaw)) * 0.006, -0.02, 0.02);
+    const torsoYaw = bodyMotion?.torsoYaw ?? this.yaw;
+    const lean = THREE.MathUtils.clamp(-(this.vel.x * Math.cos(torsoYaw) - this.vel.z * Math.sin(torsoYaw)) * 0.006, -0.02, 0.02);
     const rollTarget = bobRoll + lean + this.stepRollKick;
     const rollStepMax = TURN.rollRateMax * dt;
     const nextRoll = this.roll + (rollTarget - this.roll) * (1 - Math.exp(-TURN.rollSmooth * dt));
     this.roll = clamp(nextRoll, this.roll - rollStepMax, this.roll + rollStepMax);
 
-    // ③ 身体基准（眼睛）位置：步态 bob + 呼吸 + 身体竖直弹簧 + 脚跟冲量
-    const bodyBase = {
-      x: this.pos.x + bobX + breatheX,
-      y: this.viewFeet + this.eyeHeight + bobY + breatheY + this.dip + (this.fallOffset || 0),
-      z: this.pos.z,
-    };
-    // 身体水平加速度（驱动手臂被动摆动；撞墙冲量也走这里）
+    // ③ 弹簧相对随身体平移的参考点积分。起停和转弯通过惯性力驱动手臂。
+    const shoulder = this._shoulder;
+    const shoulderSide = bobX + breatheX;
+    const shoulderX = bodyMotion ? shoulderSide * Math.cos(torsoYaw) : shoulderSide;
+    const shoulderZ = bodyMotion ? -shoulderSide * Math.sin(torsoYaw) : 0;
+    const shoulderY = bobY + breatheY + this.dip;
     if (dtc > 1e-6) {
-      const ax = (this.vel.x - this._prevVelX) / dtc;
-      const az = (this.vel.z - this._prevVelZ) / dtc;
-      this._bodyAcc.x += (ax - this._bodyAcc.x) * Math.min(1, dtc * 8);
-      this._bodyAcc.z += (az - this._bodyAcc.z) * Math.min(1, dtc * 8);
+      const blend = -Math.expm1(-PHYS.armAccelRate * dtc);
+      this._bodyAcc.x += ((this.vel.x - this._prevVelX) / dtc - this._bodyAcc.x) * blend;
+      this._bodyAcc.z += ((this.vel.z - this._prevVelZ) / dtc - this._bodyAcc.z) * blend;
     }
     this._prevVelX = this.vel.x; this._prevVelZ = this.vel.z;
 
-    // ④ 肩→肘→手：两段串联阻尼弹簧（绝对位置；隐式阻尼 20–144fps 稳定）
+    // ④ 肩→肘→手：按子步推进两段弹簧，阻尼取相邻节点的相对速度。
+    const arm1 = this.arm1, arm2 = this.arm2, neck = this._neck;
     if (!this._physValid) {
-      this.arm1.x = bodyBase.x; this.arm1.y = bodyBase.y; this.arm1.z = bodyBase.z;
-      this.arm2.x = bodyBase.x; this.arm2.y = bodyBase.y; this.arm2.z = bodyBase.z;
-      this.arm1.vx = this.arm1.vy = this.arm1.vz = 0;
-      this.arm2.vx = this.arm2.vy = this.arm2.vz = 0;
-      this.stab.yaw = this.yaw; this.stab.pitch = this.pitch; this.stab.roll = this.roll;
-      this.stab.px = bodyBase.x; this.stab.py = bodyBase.y; this.stab.pz = bodyBase.z;
+      shoulder.x = arm1.x = arm2.x = shoulderX;
+      shoulder.y = arm1.y = arm2.y = shoulderY;
+      shoulder.z = arm1.z = arm2.z = shoulderZ;
+      arm1.vx = arm1.vy = arm1.vz = arm2.vx = arm2.vy = arm2.vz = 0;
+      if (bodyMotion) {
+        neck.x = shoulderX;
+        neck.y = shoulderY;
+        neck.z = shoulderZ;
+        neck.vx = neck.vy = neck.vz = 0;
+      }
+      this.stab.yaw = this._prevAimYaw = this.yaw;
+      this.stab.pitch = this._prevAimPitch = this.pitch + (this.extraPitch || 0);
+      this.stab.roll = this.roll;
+      this.stab.px = shoulderX + nX; this.stab.py = shoulderY + nY; this.stab.pz = shoulderZ;
       this.stab.init = true;
       this._physValid = true;
     }
     this.arm1.vx += this._armImpX * 0.5; this.arm1.vz += this._armImpZ * 0.5;
     this.arm2.vx += this._armImpX; this.arm2.vz += this._armImpZ;
     this._armImpX = 0; this._armImpZ = 0;
-    const seg = (o, tx, ty, tz, K, C) => {
-      const inv = 1 / (1 + C * dtc);
-      o.vx = (o.vx + K * (tx - o.x) * dtc) * inv;
-      o.vy = (o.vy + K * (ty - o.y) * dtc) * inv;
-      o.vz = (o.vz + K * (tz - o.z) * dtc) * inv;
-      o.x += o.vx * dtc; o.y += o.vy * dtc; o.z += o.vz * dtc;
-    };
-    seg(this.arm1, bodyBase.x, bodyBase.y + 0.02, bodyBase.z, PHYS.arm1K, PHYS.arm1C);
-    seg(this.arm2, this.arm1.x, this.arm1.y, this.arm1.z, PHYS.arm2K, PHYS.arm2C);
-    const lagX = clamp(this.arm2.x - bodyBase.x, -PHYS.armMaxLag, PHYS.armMaxLag);
-    const lagY = clamp(this.arm2.y - bodyBase.y, -PHYS.armMaxLag, PHYS.armMaxLag);
-    const lagZ = clamp(this.arm2.z - bodyBase.z, -PHYS.armMaxLag, PHYS.armMaxLag);
+    if (dtc > 0) {
+      const steps = Math.ceil(dtc / PHYS.armMaxStep), step = dtc / steps;
+      shoulder.vx = (shoulderX - shoulder.x) / dtc;
+      shoulder.vy = (shoulderY - shoulder.y) / dtc;
+      shoulder.vz = (shoulderZ - shoulder.z) / dtc;
+      for (let index = 0; index < steps; index++) {
+        shoulder.x += shoulder.vx * step;
+        shoulder.y += shoulder.vy * step;
+        shoulder.z += shoulder.vz * step;
+        stepArm(arm1, shoulder, this._bodyAcc, PHYS.arm1Inertia, PHYS.arm1K, PHYS.arm1C, step);
+        stepArm(arm2, arm1, this._bodyAcc, PHYS.arm2Inertia, PHYS.arm2K, PHYS.arm2C, step);
+        if (bodyMotion) stepArm(neck, shoulder, this._bodyAcc, PHYS.neckInertia, PHYS.neckK, PHYS.neckC, step);
+      }
+      shoulder.x = shoulderX;
+      shoulder.y = shoulderY;
+      shoulder.z = shoulderZ;
+    }
+    const handX = arm2.x - shoulderX, handY = arm2.y - shoulderY, handZ = arm2.z - shoulderZ;
+    const lagScale = (1 - PHYS.shoulderCarry) / Math.hypot(1, Math.hypot(handX, handY, handZ) / PHYS.armMaxLag);
+    const lagX = handX * lagScale, lagY = handY * lagScale, lagZ = handZ * lagScale;
     this._armLag = Math.hypot(lagX, lagY, lagZ);
-    const camWorldX = bodyBase.x + lagX + nX;
-    const camWorldY = bodyBase.y + lagY + nY;
-    const camWorldZ = bodyBase.z + lagZ;
+    const offsetX = (bodyMotion ? neck.x : shoulderX + lagX) + nX;
+    const offsetY = (bodyMotion ? neck.y : shoulderY + lagY) + nY;
+    const offsetZ = bodyMotion ? neck.z : lagZ;
 
     // 鼠标朝向直接驱动视线。手持运动留在身体位移和步态滚转。
     const extraPitch = clamp(Number.isFinite(this.extraPitch) ? this.extraPitch : 0, -0.7, 0.7);
@@ -784,19 +851,46 @@ export class Player {
     const rawPitch = this.pitch + extraPitch;
     const rawRoll = this.roll;
 
-    // ⑥ 简单数字防抖：只抵消高频一部分（旋转残余 45% / 位移残余 70%）
+    // ⑥ 数字防抖只处理手持残差与滚转，身体平移在输出端直接合成。
     const kR = 1 - Math.exp(-2 * Math.PI * PHYS.stabHz * dtc);
     const kP = 1 - Math.exp(-2 * Math.PI * PHYS.stabHz * 0.6 * dtc);
     this.stab.roll += (rawRoll - this.stab.roll) * kR;
-    this.stab.px += (camWorldX - this.stab.px) * kP;
-    this.stab.py += (camWorldY - this.stab.py) * kP;
-    this.stab.pz += (camWorldZ - this.stab.pz) * kP;
-    const outYaw = rawYaw;
-    const outPitch = rawPitch;
+    this.stab.px += (offsetX - this.stab.px) * kP;
+    this.stab.py += (offsetY - this.stab.py) * kP;
+    this.stab.pz += (offsetZ - this.stab.pz) * kP;
+    if (this.camCurves && lookDt > 0) {
+      // Mouse deltas describe motion across an interval. Integrate the line
+      // between aim samples so alternating short/long frames don't pump yaw.
+      const blend = -Math.expm1(-lookDt / PHYS.lookResponse);
+      const ramp = 1 - blend * PHYS.lookResponse / lookDt;
+      this.stab.yaw += (this._prevAimYaw - this.stab.yaw) * blend + (rawYaw - this._prevAimYaw) * (mouseX ? ramp : blend);
+      this.stab.pitch += (this._prevAimPitch - this.stab.pitch) * blend + (rawPitch - this._prevAimPitch) * (mouseY ? ramp : blend);
+    } else {
+      this.stab.yaw = rawYaw;
+      this.stab.pitch = rawPitch;
+    }
+    this._prevAimYaw = rawYaw;
+    this._prevAimPitch = rawPitch;
+    const outYaw = this.stab.yaw;
+    const outPitch = this.stab.pitch;
     const outRoll = this.stab.roll + PHYS.stabRotResidual * (rawRoll - this.stab.roll);
-    const outX = this.stab.px + PHYS.stabPosResidual * (camWorldX - this.stab.px);
-    const outY = this.stab.py + PHYS.stabPosResidual * (camWorldY - this.stab.py);
-    const outZ = this.stab.pz + PHYS.stabPosResidual * (camWorldZ - this.stab.pz);
+    const outX = this.pos.x + this.stab.px + PHYS.stabPosResidual * (offsetX - this.stab.px);
+    const outY = this.viewFeet + this.eyeHeight + (this.fallOffset || 0) + 0.02
+      + PHYS.verticalSwayGain * (this.stab.py + PHYS.stabPosResidual * (offsetY - this.stab.py));
+    const outZ = this.pos.z + this.stab.pz + PHYS.stabPosResidual * (offsetZ - this.stab.pz);
+    let neckX = 0, neckY = 0, neckZ = 0;
+    if (bodyMotion) {
+      bodyMotion.headYaw = outYaw;
+      bodyMotion.headPitch = outPitch;
+      bodyMotion.roll = this.roll;
+      bodyMotion.origin.set(this.pos.x, this.viewFeet + this.eyeHeight + (this.fallOffset || 0) + 0.02, this.pos.z);
+      bodyMotion.wristSway.set(shoulderX + lagX, shoulderY + lagY, shoulderZ + lagZ);
+      const pitchCos = Math.cos(outPitch);
+      neckX = PHYS.eyeLever * (Math.sin(bodyMotion.torsoYaw) - Math.sin(outYaw) * pitchCos);
+      neckY = PHYS.eyeLever * Math.sin(outPitch);
+      neckZ = PHYS.eyeLever * (Math.cos(bodyMotion.torsoYaw) - Math.cos(outYaw) * pitchCos);
+      bodyMotion.eyeShift.set(neckX, neckY, neckZ);
+    }
 
     this._debugBob = { x: bobX, y: bobY, roll: bobRoll, breatheY, breatheX, step: this.stepImpulse, walk: w };
     this._phys = {
@@ -805,7 +899,7 @@ export class Player {
       stabResidual: PHYS.stabRotResidual,
       bodyVelX: this.vel.x, bodyVelZ: this.vel.z,
     };
-    this.camera.position.set(outX, outY, outZ);
+    this.camera.position.set(outX + neckX, outY + neckY, outZ + neckZ);
     this.camera.rotation.set(outPitch, outYaw, outRoll);
   }
 }

@@ -496,7 +496,7 @@ export class StandaloneBackend {
   _footstep(opts, now) {
     const material = opts.material === 'stairs' ? 'stairs' : opts.material === 'carpet' || opts.material === 'classroom' ? 'carpet' : 'corridor';
     const spd = clamp(num(opts.speed, 1.6), 0.3, 6);
-    const v = 0.55 + 0.45 * clamp01(spd / 3.2);
+    const v = 0.64 + 0.49 * clamp01(spd / 3.2);
     const pan = clamp(num(opts.pan, this._stepPan || 0), -1, 1);
     this._stepPan = pan;
     if (material === 'stairs') {

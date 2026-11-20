@@ -98,7 +98,7 @@ const CUES = [
   // ---- 世界 / 演出 ---------------------------------------------------------
   {
     key: 'footstep',
-    embed: { id: 'act1_footsteps', gain: 0.45, fade: 8 },
+    embed: { id: 'act1_footsteps', gain: 0.53, fade: 8 },
     standalone: 'footstep',
     priority: 1,
     desc: '脚步（走廊硬地 / 教室地毯 / 楼梯金属；随速度与材质变化）',

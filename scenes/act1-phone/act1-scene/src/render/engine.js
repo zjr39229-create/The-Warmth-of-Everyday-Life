@@ -5,10 +5,12 @@ import { env } from '../env.js';
 import { MAT_WINDOW, MAT_WINDOW_SOFT } from '../world/kit.js';
 import { assignLampSlots, lampTargetIntensity, smoothTo } from '../world/lampLogic.js';
 import { guideState } from '../world/guideState.js';
+import { installDirectionalPCF } from './directionalShadows.js';
 
 export class Engine {
   constructor(canvas) {
     this.canvas = canvas;
+    installDirectionalPCF();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: false,
@@ -22,8 +24,7 @@ export class Engine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
-    // BasicShadowMap keeps the shadow depth texture as a plain depth texture,
-    // which the custom volumetric fog shader samples as sampler2D.
+    // Compare samplers are shared with the volumetric and indirect-light passes.
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.autoClear = true;
@@ -43,8 +44,9 @@ export class Engine {
     this.sun.shadow.mapSize.set(4096, 4096);
     this.sun.shadow.bias = -0.000025;
     this.sun.shadow.normalBias = 0.006;
+    this.sun.shadow.radius = 2.15;
     const sc = this.sun.shadow.camera;
-    sc.left = -52; sc.right = 52; sc.top = 52; sc.bottom = -52;
+    sc.left = -28; sc.right = 28; sc.top = 28; sc.bottom = -28;
     sc.near = 1; sc.far = 190;
     this.scene.add(this.sun);
     this.sunTarget = new THREE.Object3D();
@@ -57,8 +59,9 @@ export class Engine {
     this.moon.shadow.mapSize.set(2048, 2048);
     this.moon.shadow.bias = -0.000025;
     this.moon.shadow.normalBias = 0.006;
+    this.moon.shadow.radius = 2.15;
     const mc = this.moon.shadow.camera;
-    mc.left = -52; mc.right = 52; mc.top = 52; mc.bottom = -52;
+    mc.left = -28; mc.right = 28; mc.top = 28; mc.bottom = -28;
     mc.near = 1; mc.far = 190;
     this.scene.add(this.moon);
     this.moonTarget = new THREE.Object3D();
@@ -105,6 +108,8 @@ export class Engine {
     // ---- shadow refresh bookkeeping --------------------------------------
     this._shadowKey = '';
     this._shadowCenter = new THREE.Vector3(1e9, 0, 0);
+    this._shadowRight = new THREE.Vector3();
+    this._shadowUp = new THREE.Vector3();
     this.shadowDirty = true;
     this._env = null;
 
@@ -207,12 +212,19 @@ export class Engine {
     const active = s.sunAbove ? this.sun : this.moon;
     const target = s.sunAbove ? this.sunTarget : this.moonTarget;
     const d = s.dir.dir;
-    target.position.copy(this._shadowCenter);
+    // Align the orthographic grid in light space across camera-region changes.
+    const texel = 56 / active.shadow.mapSize.x;
+    const right = this._shadowRight.set(d.z, 0, -d.x).normalize();
+    const up = this._shadowUp.crossVectors(d, right);
+    const x = this._shadowCenter.dot(right), y = this._shadowCenter.dot(up);
+    target.position.copy(this._shadowCenter)
+      .addScaledVector(right, Math.round(x / texel) * texel - x)
+      .addScaledVector(up, Math.round(y / texel) * texel - y);
     target.updateMatrixWorld();
     active.position.set(
-      this._shadowCenter.x + d.x * 95,
-      this._shadowCenter.y + d.y * 95,
-      this._shadowCenter.z + d.z * 95
+      target.position.x + d.x * 95,
+      target.position.y + d.y * 95,
+      target.position.z + d.z * 95
     );
     if (s.sunAbove) { this.moon.castShadow = false; this.sun.castShadow = true; }
     else { this.sun.castShadow = false; this.moon.castShadow = true; }
