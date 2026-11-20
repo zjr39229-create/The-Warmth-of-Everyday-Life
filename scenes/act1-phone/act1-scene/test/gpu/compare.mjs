@@ -185,6 +185,20 @@ async function compareInPage(payload) {
     if (withHeat) {
       out.blockSsim = { grid: G, cells: Array.from({ length: G * G }, (_, i) => +((bsum[i] / Math.max(1, bcnt[i]))).toFixed(4)) };
       out.blockSsimEdgeMasked = { grid: G, cells: Array.from({ length: G * G }, (_, i) => (becnt[i] ? +(besum[i] / becnt[i]).toFixed(4) : null)) };
+      // 每块的平均绝对亮度差（定位「差异最大的块」最直接的口径），同时在边缘像素/非边缘像素上分开统计
+      const dsum = new Float64Array(G * G), dcnt = new Float64Array(G * G);
+      const ndsum = new Float64Array(G * G), ndcnt = new Float64Array(G * G);
+      for (let y = 0; y < hh; y++) {
+        for (let x = 0; x < ww; x++) {
+          const i = y * ww + x;
+          const bi = Math.min(G - 1, Math.floor((y * G) / hh)) * G + Math.min(G - 1, Math.floor((x * G) / ww));
+          const d = Math.abs(LA[i] - LB[i]);
+          dsum[bi] += d; dcnt[bi]++;
+          if (!(gA[i] < edgeThr && gB[i] < edgeThr)) { ndsum[bi] += d; ndcnt[bi]++; }
+        }
+      }
+      out.blockMeanAbsDiff = { grid: G, cells: Array.from({ length: G * G }, (_, i) => +(dsum[i] / Math.max(1, dcnt[i])).toFixed(5)) };
+      out.blockEdgeAbsDiff = { grid: G, cells: Array.from({ length: G * G }, (_, i) => (ndcnt[i] ? +(ndsum[i] / ndcnt[i]).toFixed(5) : 0)) };
     }
     return out;
   };
@@ -203,6 +217,19 @@ async function compareInPage(payload) {
   };
 
   const ssimFull = ssimAt(A.lum, B.lum, w, h, true);
+  // 全局：差异在「边缘像素」vs「非边缘像素」上的分布（回答「变化是否集中在明暗交界上」）
+  {
+    let dEdge = 0, nEd = 0, dNon = 0, nNon = 0;
+    const gA = gradAt(A.lum, w, h), gB = gradAt(B.lum, w, h);
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs(A.lum[i] - B.lum[i]);
+      if (gA[i] < edgeThr && gB[i] < edgeThr) { dNon += d; nNon++; } else { dEdge += d; nEd++; }
+    }
+    ssimFull.meanAbsDiffEdge = nEd ? +(dEdge / nEd).toFixed(6) : null;
+    ssimFull.meanAbsDiffNonEdge = nNon ? +(dNon / nNon).toFixed(6) : null;
+    ssimFull.edgeShareOfTotalDiff = (dEdge + dNon) > 0 ? +((dEdge / (dEdge + dNon)) * 100).toFixed(2) : null;
+    ssimFull.edgePixelFraction = +((nEd / n) * 100).toFixed(2);
+  }
   const d2A = boxDown(A.lum, w, h, 2), d2B = boxDown(B.lum, w, h, 2);
   const d4A = boxDown(A.lum, w, h, 4), d4B = boxDown(B.lum, w, h, 4);
   const ssim2 = ssimAt(d2A.lum, d2B.lum, d2A.w, d2A.h, false);
@@ -225,6 +252,12 @@ async function compareInPage(payload) {
     ssimDown4EdgeMasked: ssim4.edgeMasked,
     blockSsim: ssimFull.blockSsim,
     blockSsimEdgeMasked: ssimFull.blockSsimEdgeMasked,
+    blockMeanAbsDiff: ssimFull.blockMeanAbsDiff,
+    blockEdgeAbsDiff: ssimFull.blockEdgeAbsDiff,
+    meanAbsDiffEdge: ssimFull.meanAbsDiffEdge,
+    meanAbsDiffNonEdge: ssimFull.meanAbsDiffNonEdge,
+    edgeShareOfTotalDiff: ssimFull.edgeShareOfTotalDiff,
+    edgePixelFraction: ssimFull.edgePixelFraction,
   };
 }
 
@@ -339,13 +372,14 @@ L.push('');
 L.push(`- before 构建 md5：${out.before.entryMd5 || '?'}（dpr=${out.before.dpr}, quality=${out.before.quality}, fog=${out.before.fog}）`);
 L.push(`- after  构建 md5：${out.after.entryMd5 || '?'}（dpr=${out.after.dpr}, quality=${out.after.quality}, fog=${out.after.fog}）`);
 L.push('');
-L.push('| t | beads before→after | dash before→after | meanLum before→after | Δmean % | SSIM 1x 全局 | SSIM 1x 去边缘 | SSIM 2x | SSIM 4x | fps p50 before→after |');
-L.push('|---|---|---|---|---|---|---|---|---|---|');
+L.push('| t | beads before→after | dash before→after | meanLum before→after | Δmean % | SSIM 1x 全局 | SSIM 1x 去边缘 | SSIM 2x | SSIM 4x | 边缘像素平均差 | 非边缘平均差 | 边缘占总差异 | fps p50 before→after |');
+L.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const p of out.pairs) {
   L.push(
     `| ${p.t} | ${p.before.beads} → ${p.after.beads} | ${p.before.dash} → ${p.after.dash} | ` +
     `${f(p.before.meanLum)} → ${f(p.after.meanLum)} | ${f(p.image.meanDiffPct, 3)} | ${f(p.image.ssimGlobal, 5)} | ` +
-    `${f(p.image.ssimEdgeMasked, 5)} | ${f(p.image.ssimDown2, 5)} | ${f(p.image.ssimDown4, 5)} | ${f(p.before.fps.p50, 1)} → ${f(p.after.fps.p50, 1)} |`
+    `${f(p.image.ssimEdgeMasked, 5)} | ${f(p.image.ssimDown2, 5)} | ${f(p.image.ssimDown4, 5)} | ` +
+    `${f(p.image.meanAbsDiffEdge, 5)} | ${f(p.image.meanAbsDiffNonEdge, 5)} | ${f(p.image.edgeShareOfTotalDiff, 1)}% | ${f(p.before.fps.p50, 1)} → ${f(p.after.fps.p50, 1)} |`
   );
 }
 L.push('');
@@ -374,6 +408,28 @@ L.push(`- 相对噪声地板的 SSIM 2x：**${out.verdict.ssim2xAboveNoiseFloorA
 L.push('');
 L.push(`beads 合计 ${out.aggregate.beadsBefore} → ${out.aggregate.beadsAfter}；relaxed ${out.aggregate.beadsRelaxedBefore} → ${out.aggregate.beadsRelaxedAfter}；dash ${out.aggregate.dashBefore} → ${out.aggregate.dashAfter}`);
 L.push('');
+L.push('## 差异最大的块（16×16 网格，定位「变化落在画面哪里」）');
+L.push('');
+L.push('`meanAbsDiff` = 该块平均绝对亮度差（0..1）；`SSIM` = 该块结构相似度；`边占比` = 该块中「两图梯度都高」的像素占比，用来判断差异是否贴着明暗交界。');
+L.push('');
+for (const p of out.pairs) {
+  const cells = p.image.blockMeanAbsDiff ? p.image.blockMeanAbsDiff.cells : null;
+  const bs = p.image.blockSsim ? p.image.blockSsim.cells : null;
+  const G = p.image.blockSsim ? p.image.blockSsim.grid : 16;
+  if (!cells) continue;
+  const idx = cells.map((v, i) => ({ v, i })).sort((a, b) => b.v - a.v).slice(0, 6);
+  L.push(`### t=${p.t}s`);
+  L.push('');
+  L.push('| 排名 | 块 (row,col) | meanAbsDiff | 该块 SSIM | 画面位置 |');
+  L.push('|---|---|---|---|---|');
+  idx.forEach((it, k) => {
+    const row = Math.floor(it.i / G), col = it.i % G;
+    const rx = ((col + 0.5) / G * 100).toFixed(0), ry = ((row + 0.5) / G * 100).toFixed(0);
+    const where = `${rx}% 宽 / ${ry}% 高`;
+    L.push(`| ${k + 1} | (${row},${col}) | ${it.v.toFixed(5)} | ${bs ? bs[it.i].toFixed(4) : '—'} | ${where} |`);
+  });
+  L.push('');
+}
 if (out.warnings.length) { L.push('## 警告'); for (const w of out.warnings) L.push(`- ${w}`); L.push(''); }
 const mdFile = outFile.replace(/\.json$/, '.md');
 fs.writeFileSync(mdFile, L.join('\n'));
