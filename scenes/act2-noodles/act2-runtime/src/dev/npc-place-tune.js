@@ -110,7 +110,10 @@ export function makeNpcPlaceSchema(idsFn, motion = null, opts = {}) {
         items: [
           { type: 'note',
             text: 'u = 沿店面前排方向，v = 往柜台/远离玩家的方向（正 = 更远）。\n' +
-                  '滑条是「相对基准」的增量：换人归零、不会把上一个人的位移带过来。' },
+                  '滑条是「相对基准」的增量：换人归零、不会把上一个人的位移带过来。\n' +
+                  '⚠ 这里的两条轴是**桌子**的轴（桌面 yaw 44.5°）：站着的 NPC 摆位够用，' +
+                  '但**走路的那几具请用 ?tune=walk** —— 它的 u/v 是走廊自己的轴（138.5°），' +
+                  '两者差 86°，在这台里拖 u 等于把人往墙上推。' },
           { path: 'npcPlace.u', label: '沿店 u', min: -6, max: 6, step: 0.005, fmt: 3, unit: 'm' },
           { path: 'npcPlace.v', label: '进深 v', min: -6, max: 6, step: 0.005, fmt: 3, unit: 'm' },
           { path: 'npcPlace.z', label: '高度 Z', min: -0.6, max: 0.6, step: 0.005, fmt: 3, unit: 'm',

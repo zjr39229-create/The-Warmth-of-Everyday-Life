@@ -34,8 +34,8 @@ const UP = new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]).normalize();
 const GD = RIG.ground ? RIG.ground.d : -1.1194034432406412;   // 地面：UP·P = GD
 
 const _U = new THREE.Vector3(), _V = new THREE.Vector3();
-/** 街道轴的朝向（度，u 的方向），只给面板显示用。 */
-let _streetYaw = 0;
+/** 街道轴的朝向（度，u 的方向）与"两具起点相距"，只给面板显示用。 */
+let _streetYaw = 0, _streetSpan = 0;
 
 /**
  * ★ 2026-11-21 修：u/v 必须是**街道的**两条轴，不是摆位台（npcPlace）的那两条。
@@ -74,7 +74,8 @@ function streetInto(ctx) {
   }
   _V.crossVectors(_U, UP).normalize();
   _streetYaw = ((Math.atan2(_U.x, _U.z) * 180 / Math.PI) + 360) % 360;
-  return { u: _U, v: _V, yaw: _streetYaw, span: Math.max(0, bestLen) };
+  _streetSpan = Math.max(0, bestLen);
+  return { u: _U, v: _V, yaw: _streetYaw, span: _streetSpan };
 }
 
 /** 世界点 → 贴地高度（米，0 = 脚在地面上）。 */
@@ -294,7 +295,7 @@ export function mountWalkTune(ctx) {
     button('⇄ 反向', () => swapEnds(), row);
     button('对准这具', () => aim(), row);
     button('归零', () => { S.start = { u: 0, v: 0, h: 0 }; S.end = { u: 0, v: 0, h: 0 }; applyPath(); sync(); }, row);
-    button('重算街道轴', () => { refreshAxesNote(streetInto(ctx)); reframe(); sync(); }, row);
+    button('重算街道轴', () => { streetInto(ctx); reframe(); refreshAxesNote(); sync(); }, row);
   }
 
   // ---------------------------------------------------------------- ⑤ 步态
@@ -309,13 +310,43 @@ export function mountWalkTune(ctx) {
     get: () => (P('speed') | 0),
     set: (v, commit) => { setParam('speed', v, commit); },
     fmt: (v) => (v <= 0 ? '自动' : v.toFixed(2) + ' m/s'),
-    title: '0 = 自动：用"这具骨架实测的支撑脚速度"，只有它才不打滑。>0 是手动覆盖（会滑，调参用）。',
+    title: '0 = 自动：用"这具骨架实测的支撑脚速度"（步幅最大、最像真人）。'
+         + '>0 是手动值：相位速率会跟着根速度一起变（effRate = speed/自动），所以**不会打滑**，'
+         + '只是步频被拉快拉慢。',
   }));
   syncers.push(slider(body, {
     label: '播放倍率', min: 0.4, max: 1.6, step: 0.01,
     get: () => P('rate', 1), set: (v, c) => setParam('rate', v, c),
     fmt: (v) => '×' + v.toFixed(2),
+    title: '乘在速度上的第二个倍率（sp = 速度 × rate）。日常调速度请用上面那一条，这条留着做对比。',
   }));
+  {
+    // 「路程 ÷ 时间」：把速度配成"正好在这个窗口里走完"。
+    // 注意方向：**不是**运行期拿 speed 去反推，而是这一刻算出目标速度写进 speed —— 
+    // 之后仍由 gait 的 sp/effRate 保证脚不打滑。所以它只是"替你算一下，省得手调"。
+    const row = document.createElement('div'); body.appendChild(row);
+    button('按窗口配速', () => {
+      const r = rec(); if (!r) return;
+      const P0 = r.pr.motion.path;
+      const winLen = Array.isArray(P0.win) ? P0.win[1] - P0.win[0] : (P0.cycle || 0);
+      const T = Math.max(0.5, winLen - (P0.fadeOut ?? 1.2));
+      const v = Math.round(((P0.length || 0) / T) * 100) / 100;
+      setParam('speed', v, true);
+      sync();
+    }, row);
+    button('回到自动速度', () => { setParam('speed', 0, true); sync(); }, row);
+    const cd = document.createElement('span');
+    cd.className = 'note';
+    row.appendChild(cd);
+    syncers.push({ sync: () => {
+      const i = inst(), r = rec();
+      if (!i || !r) return;
+      const s = i.speed || 0;
+      const clip = gaitPack() && gaitPack().clips && gaitPack().clips[P('clip', '')];
+      const cad = clip && clip.cadence && s > 0 ? (clip.cadence * s / Math.max(0.05, (clip.naturalSpeed || s))) : 0;
+      cd.textContent = cad ? `→ ${cad.toFixed(0)} 步/分` : '';
+    } });
+  }
   syncers.push(slider(body, {
     label: '步幅偏好', min: 0.6, max: 1.6, step: 0.01,
     get: () => P('strideBias', 1), set: (v, c) => setParam('strideBias', v, c),
@@ -423,6 +454,7 @@ export function mountWalkTune(ctx) {
     r.pr.motion.path.length = +len.toFixed(4);
     r.pr.motion.path.dh = +dh.toFixed(4);
     if (r.instance) { r.instance.resetPath(); if (r.instance.state === 'wait') r.instance.fade = 0; }
+    refreshAxesNote();      // 拖完顺手更新"这条路是不是还沿街"
     return r;
   }
 
@@ -575,11 +607,24 @@ export function mountWalkTune(ctx) {
       }
       const s = i.speed || 0;
       const spd = s > 0 ? s.toFixed(2) + ' m/s' : '—';
+      // 时间账：他走完这条路要多久、窗口给的时间够不够。
+      // 速度**不是**由路程/窗口反算的（见文末"速度从哪来"），所以这两个数经常对不上 ——
+      // 对不上就会出现"提前站定等窗口"或"走到一半被窗口掐掉"，这里直接把差值写出来。
+      const winLen = Array.isArray(P0.win) ? P0.win[1] - P0.win[0] : (P0.cycle || 0);
+      const walkT = s > 0.02 ? (P0.length || 0) / s : 0;
+      const slack = winLen - walkT - (P0.fadeOut ?? 1.2);
+      const budget = walkT > 0
+        ? `\n走完 <b>${walkT.toFixed(2)}</b> s / 窗口 ${winLen.toFixed(2)} s　` +
+          (slack >= 0
+            ? `空街 <b>${slack.toFixed(2)}</b> s`
+            : `<span class="warn">⚠ 窗口差 ${(-slack).toFixed(2)} s（会被掐断）</span>`)
+        : '';
       stat.innerHTML =
         `<b>${i.state}</b>　fade <b>${(i.fade).toFixed(2)}</b>　速度 <b>${spd}</b>\n` +
         `行程 <b>${(i.travel).toFixed(2)}</b> / ${num(P0.length, 2)} m　` +
         `离地 <b>${num(hOf(i.origin), 3)}</b> m\n` +
         `at [${i.baseOrigin.toArray().map((v) => v.toFixed(3)).join(', ')}]　yaw ${num(S.base ? yawOfDir(i.fwd) : 0, 1)}°` +
+        budget +
         (i.paused ? '\n<span class="warn">已暂停（P 继续）</span>' : '');
     }
     fpsN++;
@@ -589,11 +634,21 @@ export function mountWalkTune(ctx) {
     rafId = requestAnimationFrame(tick);
   };
 
-  /** 街道轴的说明行（轴本身只在建台 / 点「重算街道轴」时定，见 streetInto）。 */
-  function refreshAxesNote(st) {
+  /** 街道轴的说明行 + 这条路跟街道的偏差（轴本身只在建台 / 点「重算街道轴」时定，见 streetInto）。 */
+  function refreshAxesNote() {
+    if (!axesNote) return;
+    // 这条路是不是"沿街"：路径方向与街道轴的夹角，取到 0° / 180° 的最小偏差。
+    // >12° 就是"斜着穿墙走"，一眼能看出来，不用等画面。
+    let warn = '';
+    const r = rec();
+    if (r && r.instance) {
+      const d = yawOfDir(r.instance.fwd);
+      const dev = Math.abs(((d - _streetYaw + 540) % 360) - 180);
+      if (dev > 12) warn = `　⚠ 路径偏离街道 ${dev.toFixed(0)}°（斜穿）`;
+    }
     axesNote.textContent =
-      `街道轴：u = ${st.yaw.toFixed(1)}°（沿走廊，两具起点相距 ${st.span.toFixed(2)} m）· ` +
-      `v = ${((st.yaw + 90) % 360).toFixed(1)}°（横向右）`;
+      `街道轴：u = ${_streetYaw.toFixed(1)}°（沿走廊，两具起点相距 ${_streetSpan.toFixed(2)} m）· ` +
+      `v = ${((_streetYaw + 90) % 360).toFixed(1)}°（横向右）` + warn;
   }
 
   function reframe() {
@@ -696,7 +751,8 @@ export function mountWalkTune(ctx) {
     || (() => { try { return localStorage.getItem('act2.walk.sel'); } catch { return null; } })();
   // ★ 强行统一轮长：两具的窗口是同一轮里的区间，轮长不同迟早同时在线。
   //   取**最大值**（最少破坏：别人已经把窗口拖到 28 s 了，不该被压回 22）。
-  refreshAxesNote(streetInto(ctx));
+  streetInto(ctx);
+  refreshAxesNote();
   setSharedCycle(sharedCycle());
   select(want || null);
   if (!ctx.qs || !ctx.qs.has('yaw')) aim();
