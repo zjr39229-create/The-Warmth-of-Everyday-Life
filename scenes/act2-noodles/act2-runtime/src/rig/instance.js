@@ -43,6 +43,9 @@ export class RigInstance {
     this.state = this.path ? 'walk' : 'idle';   // 没有路径的（坐着 / 站着）不该显示成 walk
     this.fade = 1;
     this.timer = 0;
+    // 本轮（cycle 的第几个窗口）有没有起过步。**没起过 = undefined**，所以窗口一开就会走；
+    // 走过一趟之后置成 wid，本轮剩下的时间不再起第二步（见 _pathStep 的 ready）。
+    this._startedWin = undefined;
 
     // 视野（props.gaze）：目标点 + 阈值，**全部运行时按她自己的朝向算**，不写死"走了几米"。
     // 换路径、挪摊位、加第二具 NPC 都不用改代码。
@@ -57,6 +60,36 @@ export class RigInstance {
     // 环视"用（cook.js）。**可能一直是 null**（离线烘焙、探针脚本走 updateFrames(0) 时），
     // 所以每个用到它的 motion 都必须有"没有镜头"的退路，不能拿它当必须项。
     this.eye = null;
+
+    // ★ 2026-11-21：开机状态由**时间窗**决定，不能一律 'walk'。
+    //   以前这里恒为 'walk' + fade=1，于是窗口在 [11,22) 的那具一加载就以**全亮**状态
+    //   站在出生点，站 1.2 s 才淡掉 —— 用户看到的就是"NPC 原地待命 / 粒子没消干净"。
+    //   窗口里 = 从 fade=0 淡入开始走（是"出现"，不是"罚站"）；窗口外 = 直接隐身等。
+    if (this.path && this.path.cycle > 0) this.initWindow();
+  }
+
+  /** 当前时间落在本轮（cycle）的哪个窗口里。t = 本轮内的时间（秒），wid = 第几轮。 */
+  winInfo(time = this.time) {
+    const P = this.path;
+    const cyc = P && P.cycle > 0 ? P.cycle : 0;
+    if (!cyc) return { cyc: 0, t: 0, wid: 0, win: true };
+    const t = ((time % cyc) + cyc) % cyc;
+    const a = Array.isArray(P.win) ? P.win[0] : 0;
+    const b = Array.isArray(P.win) ? P.win[1] : cyc * 0.5;
+    return { cyc, t, wid: Math.floor(time / cyc), win: t >= a && t < b, a, b };
+  }
+
+  /** 开机对齐到时间窗（见构造函数末尾）。只在 time=0 时有意义。 */
+  initWindow() {
+    const w = this.winInfo(0);
+    this.fade = 0;
+    if (w.win) {
+      this.state = 'in';               // 窗口里：淡入 → 走
+      this._startedWin = w.wid;        // 记成"这一轮已经在走了"，走完不会在同一窗口再走一趟
+    } else {
+      this.state = 'wait';             // 窗口外：完全不出现（fade=0 + 不提交绘制）
+    }
+    return this;
   }
 
   setMotion(m, opts = {}) {
@@ -79,15 +112,8 @@ export class RigInstance {
     const P = this.path;
     if (!P) return;
     const fo = P.fadeOut ?? 0.4, pa = P.pause ?? 3.0, fi = P.fadeIn ?? 0.5;
-    const cyc = P.cycle > 0 ? P.cycle : 0;
-    let wid = 0, win = true;
-    if (cyc) {
-      const t = ((this.time % cyc) + cyc) % cyc;
-      const a = Array.isArray(P.win) ? P.win[0] : 0;
-      const b = Array.isArray(P.win) ? P.win[1] : cyc * 0.5;
-      wid = Math.floor(this.time / cyc);
-      win = t >= a && t < b;
-    }
+    const w = this.winInfo();
+    const cyc = w.cyc, win = w.win, wid = w.wid;
     if (this.state === 'walk') {
       this.fade = 1;
       // 有 cycle：窗一关就走"淡出"，哪怕还没走到终点（保证不会拖进别人的窗口）

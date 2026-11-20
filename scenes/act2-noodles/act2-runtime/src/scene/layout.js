@@ -582,6 +582,12 @@ export class Layout {
         //   写一次就够：补点层与描边 mask 都是**共享同一个 uniforms 对象**（见 makeFillMaterial /
         //   OutlinePass 的注释），所以这几层一起淡，不用逐个遍历。
         if (it.mat.uniforms.uFade) it.mat.uniforms.uFade.value = it.instance.fade;
+        // ★★ 2026-11-21 第二层保险：fade=0 的 NPC **从绘制列表里拿掉**。
+        //   着色器里那条逐点丢弃已经改成 `>=`（uFade=0 一个点都不留），但"没上场"是
+        //   二值状态、不是过渡 —— 没必要为了"看不见"每帧提交 8 层 × 1.5 万点。
+        //   这一条同时保证：将来谁再动 fade 的数学，也不可能在出生点漏下几颗点。
+        const visRig = it.instance.fade > 0.002;
+        it.pts.visible = visRig && it.pts.userData.wantVisible !== false;
 
         // 手里的小挂件：位置/朝向直接从"这一帧的手骨"取，权重由 motion 给
         // （loiter 掏手机时 phoneW 从 0 淡到 1；别的 motion 没有这个字段，就恒为 1）。
@@ -740,7 +746,7 @@ export class Layout {
     for (const id of want) this.hidden.add(id);
     for (const it of this.items) {
       if (!it.pts) continue;
-      if (want.has(it.pr && it.pr.id)) it.pts.visible = false;
+      if (want.has(it.pr && it.pr.id)) { it.pts.visible = false; it.pts.userData.wantVisible = false; }
     }
     return [...this.hidden];
   }
@@ -762,9 +768,13 @@ export class Layout {
         continue;
       }
       if (it.pr.visible === false) continue;      // 显隐交给剧情状态机（C 的手机）
-      if (this.hidden.has(it.pr && it.pr.id)) { it.pts.visible = false; continue; }  // ?hide 优先
+      if (this.hidden.has(it.pr && it.pr.id)) { it.pts.visible = false; it.pts.userData.wantVisible = false; continue; }  // ?hide 优先
       const th = it.pr.visibleFromClarity ?? 0;
-      it.pts.visible = c + 1e-6 >= th;
+      // wantVisible = "这一层**该不该**由可见性系统点亮"；真正画不画还要 AND 上 fade
+      // （蒙皮 NPC 没上场时 fade=0，见 updateFrames 里那道门）。分开存的原因：
+      // 世界清晰度一变这里就会重写 visible，如果它同时管 fade，两边会互相打架。
+      it.pts.userData.wantVisible = c + 1e-6 >= th;
+      it.pts.visible = it.pts.userData.wantVisible;
     }
   }
 }
