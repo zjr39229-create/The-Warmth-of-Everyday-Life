@@ -33,6 +33,8 @@ const DEFAULTS = {
   headDown: 0,                 // 低头（度）
   toeOut: 0,                   // 外八（度）
   groundRef: 1,                // 1 = 逐帧贴地（关掉就完全信片段的竖直曲线）
+  groundSmooth: 0.05,          // 贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
+  groundMaxStep: 0.003,       // 贴地修正每帧最多变多少米（兜底，避免残留台阶）
   blend: 0.3,                  // 起步/淡入时从 rest 混到步态的时长（秒）
   // ---- 脚锁（见 rig/footlock.js）----
   // ★ 2026-11-21 **默认关**。开了之后每只脚触地的瞬间身体会"顿一下"（用户当场发现），
@@ -90,13 +92,19 @@ export class GaitMotion {
     const ankleZ = sk.rig && Number.isFinite(sk.rig.ankleZ) ? sk.rig.ankleZ : 0.1;
     const hipsZ = hips >= 0 ? sk.pos(hips, new THREE.Vector3()).z : 1;
     const legLen = Math.max(0.3, hipsZ - ankleZ);
-    // 脚底基准：rest 里"最低的那个脚骨"的高度。贴地就是把它压回这个值。
+    // 脚底基准：rest 里"最低的那个脚骨"的高度。
+    // ★ 2026-11-21：另外记下**每根脚骨各自的 rest 高度**（feetRest）。贴地不能用
+    //   `min(原始 z) - 单一 groundRef` —— 那个 min 几乎永远落在**趾关节**上，而趾关节是
+    //   "踝高 − 0.14·sin(足部俯仰)"，俯仰一摆它就快速上下，于是身体被逼着跟着抽。
+    //   正确的量是"每根骨比自己 rest 低了多少"，取最深的那一根（= 最深穿透）。
     const feet = ['Foot.L', 'Foot.R', 'Toe.L', 'Toe.R'].map((n) => sk.bone(n)).filter((i) => i >= 0);
     let groundRef = 0;
+    let feetRest = [];
     if (feet.length) {
       let mn = Infinity;
       for (const i of feet) mn = Math.min(mn, sk.pos(i, new THREE.Vector3()).z);
       groundRef = mn;
+      feetRest = feet.map((i) => sk.pos(i, new THREE.Vector3()).z);
     }
     // 手臂段用"方向"驱动（见 tools/retarget_cmu_act2.py 里 ARMS 的注释）：
     // 目标骨架的 rest 上臂方向和片段的 rest 差 60° 以上，四元数增量会把手转飞。
@@ -124,7 +132,7 @@ export class GaitMotion {
     // 直接继承父骨的局部 rest，避免又转飞一次。
     const inherit = new Uint8Array(sk.n);
     for (const n of ['Hand.L', 'Hand.R']) { const i = sk.bone(n); if (i >= 0) inherit[i] = 1; }
-    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, arm, restDir, restLocal, inherit, B: names.length };
+    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, feetRest, arm, restDir, restLocal, inherit, B: names.length };
     return sk.__gait;
   }
 
@@ -304,7 +312,7 @@ export class GaitMotion {
     const g = this._prep(sk);
     if (!pack || !g) return;                       // 片段没加载：保持 rest（不动，但不崩）
     const p = this.p;
-    if (inst._justReset) { inst._justReset = false; this._w = 0; this._lockReset = true; }   // 每次重走都从 rest 混入
+    if (inst._justReset) { inst._justReset = false; this._w = 0; this._lockReset = true; this._gz = null; }   // 每次重走都从 rest 混入
     const clip = pickClip(pack, p.clip, p.speed);
     if (!clip) return;
 
@@ -442,14 +450,36 @@ export class GaitMotion {
     }
 
     // ⑤ 贴地：把最低的脚压回 rest 高度，多出来的量从骨盆 z 里扣（= 支撑腿的膝盖角决定起伏）
-    const grounded = () => {
+    //
+    // ★ 2026-11-21：修正量必须**平滑**。原始做法是 `p.z -= (mn - groundRef)`，而 mn 是
+    //   四个骨（Foot/Toe × 左右）的最小值 —— 落地/离地那一下它会突变，于是**骨盆逐帧跳**
+    //   （实测 p95 10 mm、最大 24 mm；平滑的骨盆起伏一秒才 40 mm，也就是 0.7 mm/帧）。
+    //   画面上就是"走路一顿一顿"：不是脚在滑，是整个身体在上下抽。
+    //   这里用一阶低通（τ = groundSmooth）+ 每帧 3 mm 限幅：骨盆的起伏还在，但不会抽。
+    const grounded = (dtSec) => {
       if (!(p.groundRef && hips >= 0 && g.feet.length)) return;
       sk.update();
-      let mn = Infinity;
-      for (const i of g.feet) mn = Math.min(mn, sk.pos(i, _v).z);
-      if (Number.isFinite(mn)) sk.p[hips].z -= (mn - g.groundRef);
+      // 每根脚骨"比自己 rest 低了多少"，取最深的那根 —— 这就是这一帧该抬起来的量。
+      let drop = -Infinity;
+      for (let k = 0; k < g.feet.length; k++) {
+        const d = (g.feetRest[k] ?? g.groundRef) - sk.pos(g.feet[k], _v).z;
+        if (d > drop) drop = d;
+      }
+      if (!Number.isFinite(drop)) return;
+      const want = -drop;                                  // 负 = 要抬高（和原来的符号约定一致）
+      const tau = Math.max(0, p.groundSmooth ?? 0.05);
+      if (tau > 1e-4 && dtSec > 0) {
+        const k = Math.min(1, dtSec / tau);
+        if (this._gz == null) this._gz = want;
+        const step = (want - this._gz) * k;
+        const cap = Math.max(0, p.groundMaxStep ?? 0.003);
+        this._gz += cap > 0 ? Math.max(-cap, Math.min(cap, step)) : step;
+      } else {
+        this._gz = want;
+      }
+      sk.p[hips].z -= this._gz;
     };
-    grounded();
+    grounded(dt);
 
     // ⑥ 脚锁：支撑脚的水平位置钉在世界里（见 rig/footlock.js）。
     //   不是解腿 IK，而是**用行程吸收残差**：支撑脚在世界里 = −(模型空间 y) + travel，
