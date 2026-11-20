@@ -411,20 +411,26 @@ export const CONFIG = {
   //     · 倾斜时充电宝任何一角不穿桌面（riseH 会被"升起预算"自动顶上去）
   //     · 最后一拍 'auto' 让手机远端**正好**落在桌面（解 asin，不是常数）
   chargeChoreo: {
-    align: 'parallel',   // 'parallel' = 手机长边贴充电宝长边；'perpendicular' = 贴短边
+    // 贴哪条边（导演 2026-11-21 更正："上部下部我指的是宽而不是长"）：
+    //   'width'  = 手机的**短边（宽）**贴充电宝的**短边（宽）**，两件接龙、长轴共线 ← 默认
+    //   'length' = 长边贴长边（并排；第一版做错的那种，留作对照）
+    //   'cross'  = 手机长边贴充电宝短边（两件长轴垂直）
+    align: 'width',
     gap: 0.002,          // 手机边 → 充电宝边（米）。0 会让两片点云在接缝处打架
     along: 0,            // 沿共享边再错开多少（米，正 = 往 +axis）
     hover: 0.0008,       // 手机底面离充电宝上表面（米）：躲开共面 z-fighting
     riseH: 0.012,        // 一起升起多高（米）
-    maxRiseH: 0.026,     // 升起**预算**（米）：倾斜角要更高就得抬得更高，超预算自动收小角度
+    // 升起**预算**（米）。接龙摆法下充电宝整个长度都在轴的一侧，倾角对升起的"要价"更高：
+    //   8° → 需要 ~21 mm；10° → ~26 mm；15° → ~39 mm（超预算会被自动收小）
+    maxRiseH: 0.026,
     clearMargin: 0.003,  // 升起高度至少留这么多余量（米）
     flyArc: 0.02,        // 手机飞行途中的额外抬升（米，抛物线顶点）
     riseSec: 0.9,        // 各拍时长（秒）
-    tiltSec: 0.7, tiltDeg: 15,
+    tiltSec: 0.7, tiltDeg: 8,
     seatSec: 0.6, seatIn: 0.008,   // 手机沿平面往充电宝里挪多少（米）= "下部与上部接触"
     untiltSec: 0.7,
     landSec: 1.1,
-    tipSec: 0.9, tipDeg: 'auto',   // 'auto' = 正好让远端落到桌面；也可以给一个数（度）
+    tipSec: 0.9, tipAuto: true, tipDeg: 8,   // 'auto' = 正好让上部落到桌面；关掉才用 tipDeg
     ease: 'smooth',                // 'smooth' | 'in' | 'out' | 'linear'
   },
   // 吃完之后的"凝视"阶段

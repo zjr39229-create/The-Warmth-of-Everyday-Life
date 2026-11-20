@@ -21,11 +21,15 @@ export const CHARGE_SCHEMA = {
       items: [
         { type: 'note',
           text: '手机先飞到"与充电宝上表面共面、边界线平行"的位置（这一段是刚性参数化的，\n'
-              + '所以全程共面、长边恒平行 —— 画面里贴不齐只能靠下面三个数）。' },
+              + '所以全程共面、边界线恒平行 —— 画面里贴不齐只能靠下面三个数）。\n'
+              + '★ 贴哪条边 = "上部/下部"在哪：导演口径是**短边（宽）贴短边**，两件接龙、\n'
+              + '  顺着**长轴**倒下去，只倒 8°（"轻微"）。第一版做成长边贴长边（倒 19°）是错的。' },
         { path: 'chargeChoreo.align', label: '贴哪条边', type: 'select',
-          options: [{ value: 'parallel', label: '平行（长边贴长边）' },
-                    { value: 'perpendicular', label: '垂直（长边贴短边）' }],
-          hint: 'parallel：手机长边贴在充电宝长边上（默认）。perpendicular 转 90°。' },
+          options: [{ value: 'width', label: '短边贴短边（接龙，默认）' },
+                    { value: 'length', label: '长边贴长边（并排，旧版）' },
+                    { value: 'cross', label: '长边贴短边（互相垂直）' }],
+          hint: 'width：手机短边（宽）贴充电宝短边，长轴共线、倒下去的是长。'
+              + 'length：长边贴长边，并排躺着、倒下去的是宽（第一版）。' },
         { path: 'chargeChoreo.gap', label: '边到边间隙', min: 0, max: 0.02, step: 0.001, fmt: 3, scale: 1,
           hint: '米。0 会让两片点云在接缝处深度打架，留 1~3 mm。' },
         { path: 'chargeChoreo.along', label: '沿边错位', min: -0.05, max: 0.05, step: 0.002, fmt: 3,
@@ -124,7 +128,8 @@ export function makeChargeStatus(getCharge) {
     lines.push(`升起 <b>${mm(m.riseH)} mm</b> = max(配方 ${mm(C.cfg.riseH)}，需要 ${mm(m.riseNeed)} + 余量)`
       + `　预算 ${mm(m.riseBudget)} mm`);
     lines.push(`倾斜 <b>${m.tiltDeg}°</b>（想要 ${m.tiltDegWant}°）`
-      + `　手机行程 <b>${mm(m.phoneTravel)} mm</b>　贴边 ${m.align}`);
+      + `　手机行程 <b>${mm(m.phoneTravel)} mm</b>`
+      + `　贴边 ${m.align}（手机${m.phoneEdge === 'short' ? '短' : '长'}边 / 充电宝${m.powerEdge === 'short' ? '短' : '长'}边${m.endToEnd > 0.9 ? '，接龙' : '，并排'}）`);
     lines.push(`最终：远端离桌 <b>${mm(m.farEdgeH)} mm</b>`
       + `　近端 <b>${mm(m.nearEdgeH)} mm</b>`
       + `　（充电宝厚 ${mm(m.topH)} mm，所以近端就该停在这附近）`);

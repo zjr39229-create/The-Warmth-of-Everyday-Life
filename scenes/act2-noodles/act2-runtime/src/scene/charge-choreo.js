@@ -24,29 +24,68 @@
 //   3 seat   手机沿（已倾斜的）平面朝充电宝里挪 seatIn："手机下部与充电宝上部接触"
 //   4 untilt 绕同一条轴**反向**转回去
 //   5 land   一起缓缓落到桌面（充电宝底面着桌）
-//   6 tip    手机比桌面还高一点点；以"接触处"那条线为轴轻轻下转，让远端落到桌面上
+//   6 tip    手机比桌面还高一点点；以"接触处"那条线为轴轻轻下转，让**手机上部**落到桌面上
 //            角度默认 'auto' = 正好落地所需的角度（不是拍脑袋的常数）
+//
+// ★★ 上/下是哪条边（2026-11-21 导演更正，这一段最容易搞错，先看它）：
+//   导演原话："上部下部我指的是手机充电宝的**宽**而不是长"。
+//   也就是：两件东西是**接龙式**摆的 —— 手机的**短边（宽）**贴着充电宝的**短边（宽）**，
+//   两者长轴**共线**。于是"手机下部（靠充电宝那头的短边）与充电宝上部（靠手机那头的
+//   短边）接触"，最后"手机上部（远端短边那一头）落在桌面上" —— 手机是**顺着长轴**倒下去的。
+//
+//   第一版我错在：拿手机的**长边**去贴充电宝的**长边**（并排躺着），于是"上/下"变成了
+//   宽度方向、最后是宽边着地。肉眼看两版都是"两块白板贴在一起"，但动作完全不一样：
+//     · 长边贴长边：倒下去的是**宽**（78 mm 杠杆），倒 19°
+//     · 短边贴短边（现在的默认）：倒下去的是**长**（163 mm 杠杆），只倒 8° —— 而导演的原话
+//       是"以接触部分为轴**轻微**向下旋转"，8° 才是"轻微"。
+//   `align` 三个值（都保证共面 + 边界线平行或垂直，只是贴哪条边不同）：
+//     'width'  = 短边贴短边（默认，接龙；导演口径）
+//     'length' = 长边贴长边（并排，第一版）
+//     'cross'  = 手机长边贴充电宝短边（两件互相垂直那一档）
 //
 // 全程只有**两个**自由度在动：锚点 A（共享边中点的世界位置）与转角 θ；手机在"座"里
 // 再叠一个平面内位移 glue。所以两件东西在 1~5 拍里是**刚体**，永远共面、边永远平行 ——
 // 这不是靠数值凑出来的，是靠参数化保证的。
 
+/**
+ * 贴边方式的对照表。三件东西定死一种摆法：
+ *   axisIdx  用充电宝的哪根局部轴当共享边（0 = 长轴 x，1 = 短轴 y）
+ *   xPh      手机局部 x 对准谁：+1 = 对准 axis；0 = 对准 −d（"朝充电宝"）
+ *   yPh      手机局部 y 对准谁：+1 = 对准 axis；0 = 对准 +d（"背离充电宝"）
+ *   ext      手机沿 d 的半宽（决定"离接缝多远""倒下去的杠杆多长"）
+ *   phone/pwr 贴的是长边还是短边（只用于读数/文档，代码不依赖）
+ */
+const ALIGN_SPECS = {
+  // 短边贴短边：手机局部 x（宽，78 mm）∥ 共享边；局部 y（长，163 mm）背离充电宝 ⇒ 倒下去的是长
+  width:  { axisIdx: 1, xPh: +1, yPh: 0, ext: 'hy', phone: 'short', pwr: 'short' },
+  // 长边贴长边：手机局部 y（长）∥ 共享边；倒下去的是宽
+  length: { axisIdx: 0, xPh: 0, yPh: +1, ext: 'hx', phone: 'long', pwr: 'long' },
+  // 手机长边贴充电宝短边（两件长轴互相垂直）
+  cross:  { axisIdx: 1, xPh: 0, yPh: +1, ext: 'hx', phone: 'long', pwr: 'short' },
+};
+
+/** 旧名字兼容：第一版叫 parallel / perpendicular */
+const ALIGN_ALIAS = { parallel: 'length', perpendicular: 'cross' };
+
 /** 默认配方（CONFIG.charge.choreo 的出厂值）。单位：米 / 度 / 秒。 */
 export const CHARGE_CHOREO_DEFAULTS = {
-  align: 'parallel',   // 'parallel' = 手机长边贴充电宝长边；'perpendicular' = 贴短边
+  align: 'width',      // 贴哪条边：'width'（短边贴短边，默认）/ 'length' / 'cross'
   gap: 0.002,          // 手机边 → 充电宝边（米）。0 会让两片点云在接缝处打架
   along: 0,            // 沿共享边再错开多少（米，正 = 往 +axis）
   hover: 0.0008,       // 手机底面离充电宝上表面（米）：躲开共面 z-fighting
   riseH: 0.012,        // 一起升起多高（米）。不够时会被"升起预算"顶上去
-  maxRiseH: 0.026,     // 升起**预算**（米）：倾斜角要更高就得抬得更高，超预算就收小角度
+  // 升起**预算**（米）：倾斜角要更高就得抬得更高，超预算就把角度收小。
+  //   短边接龙时充电宝整个**长度**（150 mm）都在轴的一侧，所以倾角对升起的"要价"比以前高：
+  //     8° → 需要 ~21 mm；10° → ~26 mm；15° → ~39 mm（会被预算砍到 ~9°）
+  maxRiseH: 0.026,
   clearMargin: 0.003,  // 升起高度至少留这么多余量（米），防止倾斜时充电宝角穿桌面
   flyArc: 0.02,        // 手机飞行途中的额外抬升（米，抛物线顶点）
   riseSec: 0.9,
-  tiltSec: 0.7, tiltDeg: 15,
+  tiltSec: 0.7, tiltDeg: 8,
   seatSec: 0.6, seatIn: 0.008,
   untiltSec: 0.7,
   landSec: 1.1,
-  tipSec: 0.9, tipAuto: true, tipDeg: 15,   // tipAuto = 解到"远端正好落地"；关掉才用 tipDeg
+  tipSec: 0.9, tipAuto: true, tipDeg: 8,   // tipAuto = 解到"远端正好落地"；关掉才用 tipDeg
   ease: 'smooth',                // 'smooth' | 'in' | 'out' | 'linear'
 };
 
@@ -205,8 +244,12 @@ export class ChargeChoreo {
     const P = this.power, Q = this.phone;
     const pb = boxInfo(P.bbox), qb = boxInfo(Q.bbox);
 
-    // ① 共享边的方向：平行 = 充电宝长边（局部 x 轴），垂直 = 短边（局部 y 轴）
-    const axis0 = cfg.align === 'perpendicular' ? col(P.basis, 1) : col(P.basis, 0);
+    // ① 贴哪条边（'width' / 'length' / 'cross'，见文件头 ALIGN_SPECS 的注释）。
+    //    共享边的方向由它决定：宽度档用充电宝的**短**轴，长边档用**长**轴。
+    const alignKey = ALIGN_ALIAS[cfg.align] || cfg.align || 'width';
+    const spec = ALIGN_SPECS[alignKey] || ALIGN_SPECS.width;
+    const axis0 = col(P.basis, spec.axisIdx);
+    const extPhone = spec.ext === 'hy' ? qb.hy : qb.hx;   // 手机沿 d 的半宽
 
     // ② 充电宝上表面中心（世界）—— 后面所有 "共面" 都以这个平面为基准；
     //    再算一个"桌面平面"上的中心（= 盒子底面中心），所有高度都相对它量 ——
@@ -215,7 +258,13 @@ export class ChargeChoreo {
     const botC = add(P.origin, m3MulV(P.basis, [pb.cx, pb.cy, pb.z0]));
     const drop = dot(sub(topC, botC), up);      // 上表面离桌面多高（米）
 
-    // ③ axis 的**符号**有两个候选（手机落在充电宝两侧），取"手机行程更短"的那个。
+    // ③ 手机目标朝向（与符号无关的部分先定下来，用于挑符号）：
+    //    xPh=+1 → 手机局部 x 对准共享边（短边贴边）；否则局部 x 对准 −d（朝充电宝）
+    const phoneBasisFor = (axis, d) => (spec.xPh === 1
+      ? m3cols(axis, d, up)              // x = axis, y = d ⇒ x×y = axis×d = up ✓
+      : m3cols(mul(d, -1), axis, up));   // x = −d,  y = axis ⇒ (−d)×axis = up ✓
+
+    // ④ axis 的**符号**有两个候选（手机落在共享边两侧），取"手机行程更短"的那个。
     //    这不是审美选择：符号反了手机会横穿充电宝飞过去，而且会绕 180° 转一圈。
     const qRestY = col(Q.basis, 1);      // 手机自己的长轴（世界）
     let best = null;
@@ -226,25 +275,23 @@ export class ChargeChoreo {
       const dp = Math.abs(dot(d, col(P.basis, 0))) * pb.hx
                + Math.abs(dot(d, col(P.basis, 1))) * pb.hy;
       const travel = cfg.along || 0;
-      const target = add(add(topC, mul(d, dp + cfg.gap + qb.hx)), mul(axis, travel));
+      const target = add(add(topC, mul(d, dp + cfg.gap + extPhone)), mul(axis, travel));
+      const Bq = phoneBasisFor(axis, d);
       // 分数：行程为主；朝向差 180° 再加一点（同样的行程下宁可别转半圈）
-      const score = len(sub(target, Q.origin)) + 0.02 * (1 - dot(axis, qRestY));
+      const score = len(sub(target, Q.origin)) + 0.02 * (1 - dot(col(Bq, 1), qRestY));
       if (!best || score < best.score) {
-        best = { axis, d, dp, target, score, a };
+        best = { axis, d, dp, target, score, a, Bq };
       }
     }
     const { axis, d, dp } = best;
     const qTarget = best.target;
 
-    // ④ 共享边中点（= 虚拟水平轴所在的那条线）与"手机在座里的固定偏移"
+    // ⑤ 共享边中点（= 虚拟水平轴所在的那条线）与"手机在座里的固定偏移"
     const seam0 = add(topC, mul(d, dp + cfg.gap));
     const glue0 = add(sub(qTarget, seam0), mul(up, cfg.hover));
 
-    // ⑤ 手机目标朝向：局部 y ∥ axis（长边贴边），局部 z = up，
-    //    局部 x = y × up —— 右手系自动给出"朝充电宝"的那一侧，不用试。
-    const yq = axis;
-    const xq = cross(yq, up);
-    const Bq = m3cols(norm(xq), norm(yq), up);
+    // ⑥ 手机目标朝向（③ 里已经算好，跟着符号走）
+    const Bq = best.Bq;
 
     // ⑥ 手机从原朝向 → 目标朝向的旋转（轴角形式，插值时按角度线性走，是测地线）
     const rel = m3Mul(Bq, transpose(Q.basis));
@@ -286,14 +333,18 @@ export class ChargeChoreo {
     //    平面内：绕 (0,0) 转 φ 后，远端 (u0, h0) 的高度是 u0 sinφ + h0 cosφ，
     //    要求它等于 −drop（桌面在锚点下方 drop 处）。解一次 asin 即可。
     const tip = resolveTip(cfg.tipAuto === false ? cfg.tipDeg : 'auto', {
-      u: 2 * qb.hx - (cfg.seatIn || 0),    // 远端到共享边的平面内距离（含 seatIn 的挪动）
+      u: 2 * extPhone - (cfg.seatIn || 0),  // 远端到共享边的平面内距离（含 seatIn 的挪动）
       h: cfg.hover || 0,                    // 远端相对锚点的高度（锚点在充电宝上表面）
       drop,                                 // 锚点离桌面多高
     });
 
     this.plan = {
       pb, qb, axis, d, dp, topC, botC, drop, seam0, glue0, qTarget, Bq, relRot, riseH, tip, need,
-      tiltDegUsed: usedDeg, tiltDegWant: wantDeg, side: best.a,
+      tiltDegUsed: usedDeg, tiltDegWant: wantDeg, side: best.a, spec, alignKey,
+      // 手机底面「靠充电宝那条棱」与「远端那条棱」在手机局部坐标里的位置。
+      // 两个数值的位置随 align 变：短边贴边时是 ±hy，长边贴边时是 ±hx。
+      nearLocal: spec.xPh === 1 ? [0, -qb.hy, qb.z0] : [qb.hx, 0, qb.z0],
+      farLocal: spec.xPh === 1 ? [0, qb.hy, qb.z0] : [-qb.hx, 0, qb.z0],
     };
 
     // ⑨ 节拍表（时间单位：秒）。id 同时是 at() 的返回值，调参台状态栏也读它。
@@ -460,7 +511,13 @@ export class ChargeChoreo {
     const hAboveTable = (p) => dot(sub(p, pl.botC), this.up);
     return {
       totalSec: +this.totalSec.toFixed(2),
-      align: cfg.align,
+      align: pl.alignKey,
+      phoneEdge: pl.spec.phone,                   // 手机贴的是长边还是短边
+      powerEdge: pl.spec.pwr,                     // 充电宝贴的是长边还是短边
+      // 两件是"接龙"（沿长轴分开）还是"并排"（沿宽分开）：
+      //   1 = d 与充电宝长轴平行 ⇒ 接龙；0 = 沿宽分开 ⇒ 并排
+      endToEnd: +Math.abs(dot(pl.d, col(this.power.basis, 0))).toFixed(3),
+      longAxisDot: +Math.abs(dot(col(pl.Bq, 1), col(this.power.basis, 0))).toFixed(3),
       axis: pl.axis.map((v) => +v.toFixed(4)),
       d: pl.d.map((v) => +v.toFixed(4)),
       edgeGap: +cfg.gap.toFixed(4),
@@ -482,18 +539,15 @@ export class ChargeChoreo {
     };
   }
 
-  /** 手机"远端"底边中点（离充电宝远的那条边），世界坐标 */
+  /** 手机"远端"底边中点（离充电宝远的那条棱），世界坐标 */
   farEdge(pose) {
     const p = pose || this.at(this.totalSec, null);
-    const qb = this.plan.qb;
-    // 局部 x = -hx 是远端（局部 x = +hx 是贴充电宝的近端）
-    return add(p.phone.o, m3MulV(p.phone.b, [-qb.hx, 0, qb.z0]));
+    return add(p.phone.o, m3MulV(p.phone.b, this.plan.farLocal));
   }
-  /** 手机"近端"底边中点（贴着充电宝那条边），世界坐标 */
+  /** 手机"近端"底边中点（贴着充电宝那条棱），世界坐标 */
   nearEdge(pose) {
     const p = pose || this.at(this.totalSec, null);
-    const qb = this.plan.qb;
-    return add(p.phone.o, m3MulV(p.phone.b, [qb.hx, 0, qb.z0]));
+    return add(p.phone.o, m3MulV(p.phone.b, this.plan.nearLocal));
   }
 }
 

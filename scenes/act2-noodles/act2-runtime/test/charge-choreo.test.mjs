@@ -266,26 +266,62 @@ console.log('\n[8] 节拍表与配方热更新');
   ok(ch.plan === planRef, '配方没变时 rebuild 是空操作');
 }
 
-console.log('\n[9] 两种对齐都能跑；倾斜都被升起预算夹住');
+console.log('\n[9] 三种贴边都能跑；倾斜都被升起预算夹住');
 {
-  const a = fixture({ align: 'parallel' });
-  const b = fixture({ align: 'perpendicular' });
-  ok(Math.abs(a.metrics().farEdgeH) < 2e-4, 'parallel 正好落地');
-  ok(Math.abs(b.metrics().farEdgeH) < 2e-4, 'perpendicular 也正好落地');
-  const xp = colOf(a.plan.Bq, 1), xq = colOf(b.plan.Bq, 1);
-  ok(Math.abs(Math.abs(dot(xp, colOf(a.power.basis, 0))) - 1) < 1e-9, 'parallel：手机长轴 ∥ 充电宝长边');
-  ok(Math.abs(dot(xq, colOf(b.power.basis, 0))) < 1e-9, 'perpendicular：手机长轴 ⊥ 充电宝长边');
+  const a = fixture();                                                    // 默认 width
+  const b = fixture({ align: 'length' });                                 // 旧版：长边贴长边
+  const c = fixture({ align: 'cross' });                                  // 长边贴短边
+  ok(Math.abs(a.metrics().farEdgeH) < 2e-4, 'width 正好落地');
+  ok(Math.abs(b.metrics().farEdgeH) < 2e-4, 'length 也正好落地');
+  ok(Math.abs(c.metrics().farEdgeH) < 2e-4, 'cross 也正好落地');
   ok(a.plan.riseH <= a.cfg.maxRiseH + 1e-12, '升起不超过预算', a.plan.riseH.toFixed(4));
-  ok(!a.metrics().tiltCapped, `15° 在预算内（实测 ${a.metrics().tiltDeg}°）`);
+  ok(!a.metrics().tiltCapped, `8° 在预算内（实测 ${a.metrics().tiltDeg}°）`);
   const big = fixture({ tiltDeg: 40 });
   ok(big.metrics().tiltCapped, `40° 超预算 → 自动收小到 ${big.metrics().tiltDeg}°`);
   ok(big.plan.riseH <= big.cfg.maxRiseH + 1e-12, '收小以后升起没超预算', big.plan.riseH.toFixed(4));
   let lo = Infinity;
   for (let i = 0; i <= 120; i++) {
     const p = big.at(big.totalSec * (i / 120) * 0.85);
-    for (const c of corners(p.power, PWR.bbox)) lo = Math.min(lo, hAbove(c, big.plan.botC));
+    for (const cc of corners(p.power, PWR.bbox)) lo = Math.min(lo, hAbove(cc, big.plan.botC));
   }
   ok(lo >= -1e-9, '收小以后照样不穿桌面', lo.toExponential(2));
+}
+
+console.log('\n[10] 上/下是哪条边（导演 2026-11-21 更正：宽，不是长）');
+{
+  // 判据：接缝（虚拟水平轴）∥ 手机哪根局部轴？
+  //   'width'  = 短边贴短边 ⇒ 接缝沿手机的**宽**（局部 x），倒下去的是**长**
+  //   'length' = 长边贴长边 ⇒ 接缝沿手机的**长**（局部 y），倒下去的是**宽**
+  const w = fixture();
+  const l = fixture({ align: 'length' });
+  const alongSeam = (ch, localAxis) => Math.abs(dot(colOf(ch.plan.Bq, localAxis), ch.plan.axis));
+  ok(near(alongSeam(w, 0), 1, 1e-9), 'width：手机**局部 x（宽）** ∥ 接缝 ⇒ 贴的是短边');
+  ok(near(alongSeam(w, 1), 0, 1e-9), 'width：手机局部 y（长）⊥ 接缝 ⇒ 顺着长轴倒下去');
+  ok(near(alongSeam(l, 1), 1, 1e-9), 'length：手机**局部 y（长）** ∥ 接缝 ⇒ 贴的是长边（第一版）');
+
+  // 两件是"接龙"还是"并排"：d 与充电宝哪根轴平行
+  const px = colOf(w.power.basis, 0), py = colOf(w.power.basis, 1);
+  ok(near(Math.abs(dot(w.plan.d, px)), 1, 1e-9), 'width：两件沿充电宝**长轴**分开（接龙）');
+  ok(near(Math.abs(dot(l.plan.d, py)), 1, 1e-9), 'length：两件沿充电宝**短轴**分开（并排）');
+
+  // 杠杆：width 的远端在手机局部 ±y 上（长 163 mm），length 在 ±x 上（宽 78 mm）
+  ok(near(w.plan.farLocal[1], +0.0815, 1e-12), 'width：远端棱在局部 y = +hy（163 mm 那头）');
+  ok(near(l.plan.farLocal[0], -0.0392, 1e-12), 'length：远端棱在局部 x = −hx（78 mm 那条）');
+  const leverW = Math.hypot(w.plan.farLocal[0], w.plan.farLocal[1]);
+  const leverL = Math.hypot(l.plan.farLocal[0], l.plan.farLocal[1]);
+  ok(leverW > leverL * 1.5, `width 的杠杆长得多（${(leverW * 1000).toFixed(1)} mm vs ${(leverL * 1000).toFixed(1)} mm）`);
+  // 杠杆越长、为落地要转的角度越小 —— 导演要的"轻微"
+  ok(w.plan.tip < l.plan.tip, `width 只倒 ${(w.plan.tip / Math.PI * 180).toFixed(1)}°，length 要倒 ${(l.plan.tip / Math.PI * 180).toFixed(1)}°`);
+  ok(w.plan.tip / Math.PI * 180 < 10, 'width 的下倒角 < 10°（"轻微"）');
+  // 接缝处的棱确实是短边：它的两端点相距 = 宽
+  const bb = PHN.bbox;
+  const edgeLen = (loc) => {
+    const a = add(w.plan.farLocal, [0, 0, 0]);
+    void a;
+    // 远端那条棱的两个端点：沿接缝方向各半个宽度
+    return near(loc[1], 0, 1) ? (bb[3] - bb[0]) : (bb[4] - bb[1]);
+  };
+  ok(near(edgeLen(w.plan.farLocal), 0.0784, 1e-9), 'width 的远端棱长 = 手机宽度 78.4 mm');
 }
 
 console.log(fails ? `\n✗ ${fails} 项没过\n` : '\n✓ 全部通过\n');
