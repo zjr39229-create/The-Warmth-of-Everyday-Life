@@ -123,6 +123,11 @@ export const SEAT_DEFAULTS = {
   leanUpDelay: 0,     // 回正延后多少秒开始
   leanDownSmooth: 0,  // 下倾用多少秒渐变（0 = 退回 sequenceBlend）
   leanDownDelay: 0,   // 下倾延后多少秒开始
+  // ── 低头（说话结束、掏出手机）那一下的时间轴
+  //   和上面同一套路，但**只管低头一个方向**（抬头仍跟着换段插值走）。
+  //   0 = 不启用，退回 sequenceBlend（0.6 s）。数值是**绝对总时长**，不是"在 0.6 s 上加"。
+  headLowSmooth: 0,   // 低头用多少秒（从这一段目标低头角到下一段那个）
+  headLowDelay: 0,    // 低头延后多少秒开始（从段边界算）
   // ── 序列轮播：每一项 = [变体名, 秒]
   sequence: [['idle', 14], ['phone', 12], ['gaze', 18]],
   sequenceBlend: 0.6, // 换段插值时长（秒）
@@ -238,6 +243,7 @@ export class SeatMotion {
     this._prevHead.turn = 0; this._prevHead.pitch = 0; this._prevHead.down = 0; this._prevHead.twist = 0;
     this._prevHead.lean = this.p.lean;      // ⚠ 必须给初值：否则第一次换段 lerp(undefined) → NaN 姿势
     this._lastHead.turn = 0; this._lastHead.pitch = 0; this._lastHead.down = 0; this._lastHead.twist = 0;
+    this._lastHead.lean = this.p.lean;
     this._lastHand.set(0, 0, 0);
     this._lastLeft.set(0, 0, 0);
     this._aimNow.yaw = 0;
@@ -335,6 +341,38 @@ export class SeatMotion {
     let v = this._leanWalk(last, this._seqTotal);
     v = this._leanWalk(v, this._seqTotal);
     return this._leanWalk(v, clamp(tc, 0, this._seqTotal));
+  }
+
+  /** 某一段该有的**低头角**（只用来算低头那一下的过渡起点/终点，不是最终姿势本身）。 */
+  _downOf(variant) {
+    return variant === 'phone' ? this.p.phoneDown : this.p.headDown;
+  }
+
+  /** 低头（说话结束、掏手机）那一下的独立时间轴；返回 null = 这一帧不归它管。
+   *
+   *  用户 2026-11-20 的原话：「结束交谈之后，低头的时间是完全同步的」——
+   *  低头以前也是搭在换段插值（sequenceBlend 0.6 s）上，两具一起低下去。
+   *  这里给「低头」补一对 `headLowSmooth` / `headLowDelay`（和躯干那对同一个套路）。
+   *
+   *  ⚠ 只管**低头**这一个方向（目标比上一段更深）。抬头（phone → gaze）仍旧走老的换段插值：
+   *    那一下本来就是跟着躯干直起来一起发生的，拖慢它反而怪。
+   *  返回值是绝对角度，所以段一开始就把它当姿势用，不需要"上一帧值"做插值起点。 */
+  _headLowEnvelope(tc) {
+    const p = this.p;
+    const seq = this._seq;
+    if (!seq || !seq.length) return null;
+    const dur = Math.max(0, Number(p.headLowSmooth) || 0);
+    if (!(dur > 0)) return null;                  // 没开 → 完全退回旧行为
+    let i = 0;
+    while (i < seq.length - 1 && tc >= seq[i].end) i++;
+    const s = seq[i];
+    const to = this._downOf(s.variant);
+    const prevSeg = i > 0 ? seq[i - 1] : seq[seq.length - 1];
+    const from = this._downOf(prevSeg.variant);
+    if (!(to > from + 1e-6)) return null;         // 抬头 / 没变化 → 不归它管
+    const delay = Math.max(0, Number(p.headLowDelay) || 0);
+    const u = clamp((tc - s.start - delay) / Math.max(1e-3, dur), 0, 1);
+    return lerp(from, to, smooth(u));
   }
 
   /** 张望：把 gazeKeys 铺满 [0, span) 秒，返回这一帧该转到哪个角（度）。 */
@@ -539,7 +577,9 @@ export class SeatMotion {
       lean = env !== null ? env : lerp(this._prevHead.lean || lean, lean, k);
       twist = lerp(this._prevHead.twist, twist, k);
       turn = lerp(this._prevHead.turn, turn, k);
-      down = lerp(this._prevHead.down, down, k);
+      // 低头那一下：有独立时间轴就按它走（同样绕开换段插值），否则跟着 blend。
+      const envDown = this._headLowEnvelope(seg.tc);
+      down = envDown !== null ? envDown : lerp(this._prevHead.down, down, k);
       pitch = lerp(this._prevHead.pitch, pitch, k);
     }
 
@@ -641,7 +681,8 @@ export class SeatMotion {
     this._lastHead.pitch = pitch;
     this._lastHead.down = down;
     this._lastHead.twist = twist;
-    this._prevHead.lean = lean;
+    this._lastHead.lean = lean;      // ⚠ 这个只给 debugState / 事后对表用；
+    this._prevHead.lean = lean;      //   换段插值的起点仍是 _prevHead（那一个只在换段时冻结）
 
     // ⑧ 这一帧姿势定了，量一次"头 → 眼睛"——下一帧 intent 用它做过渡起点
     const aim = this._aimAtEye(sk, inst);
@@ -697,9 +738,12 @@ export class SeatMotion {
       segments: this._seq ? this._seq.map((s) => ({ variant: s.variant, sec: s.sec })) : null,
       blend: this._blend,
       seqOn: !!this._seq,
-      // 这一帧实际施加的前倾角（回正/下倾过渡曲线可以从这里逐帧对表）
-      lean: +(+this._prevHead.lean || 0).toFixed(2),
+      // 这一帧实际施加的前倾角 / 低头角（回正·下倾·低头那几条过渡曲线可以逐帧对表）
+      //   ⚠ 读 _lastHead（每帧写），不要读 _prevHead —— 那一个只在换段时冻结，是插值起点。
+      lean: +(+this._lastHead.lean || 0).toFixed(2),
+      down: +(+this._lastHead.down || 0).toFixed(2),
       leanOn: (Number(this.p.leanUpSmooth) > 0 || Number(this.p.leanDownSmooth) > 0),
+      headLowOn: Number(this.p.headLowSmooth) > 0,
       lookW: this._it.lookW,
       aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
       phoneW: +this.phoneW.toFixed(3),
