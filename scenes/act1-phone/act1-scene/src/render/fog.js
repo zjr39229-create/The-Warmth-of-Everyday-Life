@@ -244,7 +244,12 @@ export class FogPass {
     if (orbShadow && orb.intensity > .03) {
       u.tOrbShadow.value = orbShadow;
       orb.getWorldPosition(u.uOrbPosition.value);
-      u.uOrbShadowOrigin.value.setFromMatrixPosition(orb.shadow.matrix).negate();
+      // The orb is a PointLight: its shadow is a 6-face cube whose "origin" is the light
+      // itself. PointLightShadow never writes `shadow.matrix` (it stays identity), so the
+      // old read always yielded (0,0,0) and the cube lookup was done from the world origin —
+      // the volumetric glow then ignored real occlusion (bright patches where the orb is
+      // blocked). Use the light's world position, exactly like uOrbPosition.
+      u.uOrbShadowOrigin.value.copy(u.uOrbPosition.value);
       u.uOrbColor.value.copy(orb.color).multiplyScalar(Math.min(orb.userData.volumeLimit ?? .92, orb.intensity * .096));
       u.uOrbClip.value.set(orb.shadow.camera.near, orb.shadow.camera.far);
       u.uOrbShadowBias.value = orb.shadow.bias;

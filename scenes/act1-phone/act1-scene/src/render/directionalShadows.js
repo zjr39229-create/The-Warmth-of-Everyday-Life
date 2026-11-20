@@ -19,7 +19,10 @@ float getShadow(sampler2DShadow map, vec2 mapSize, float intensity, float bias, 
 
   vec2 border=min(p.xy,1.-p.xy);
   float coverage=smoothstep(0.,.055,min(border.x,border.y));
-  if (coverage<=0. || p.z>=1.) return 1.-intensity;
+  // Outside the shadow map (or behind its far plane) three reports "fully lit".
+  // Returning 1-intensity — i.e. fully shadowed when intensity is 1 — put a hard dark
+  // band at the frustum border where there is no occluder to justify it.
+  if (coverage<=0. || p.z>=1.) return 1.;
   vec2 texel = 1. / mapSize;
   #ifdef USE_REVERSED_DEPTH_BUFFER
     p.z -= bias;
@@ -37,7 +40,9 @@ float getShadow(sampler2DShadow map, vec2 mapSize, float intensity, float bias, 
     float reference=p.z+clamp(dot(slope,tap-p.xy),-.0007,.0007);
     visibility+=texture(map,vec3(tap,reference))*wx[x]*wy[y];
   }
-  return mix(1.,visibility*coverage,intensity);
+  // Fade the same way at the border: known-shadow inside, "lit" outside, so a moving
+  // shadow camera cannot stamp a visible dark fringe onto the scene.
+  return mix(1., mix(1., visibility, intensity), coverage);
 }
 `;
 
