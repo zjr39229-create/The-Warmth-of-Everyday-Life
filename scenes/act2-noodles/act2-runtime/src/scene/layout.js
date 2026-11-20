@@ -240,6 +240,7 @@ export class Layout {
   /** @param {(name:string, payload?:any)=>void} [emit] 事件出口（clip:end 等）；不传则静默 */
   constructor(stage, up, emit) {
     this.stage = stage; this.up = up; this.items = []; this.data = null;
+    this.failed = [];          // 载入失败的物件 [{ id, error }]（不渲染，但保留占位记录）
     this.emit = typeof emit === 'function' ? emit : () => {};
     this.schemaVersion = 1;
     this.clarity = 1;
@@ -294,6 +295,13 @@ export class Layout {
 
     // ② 建：仍按原顺序 await —— 请求已经在飞，这里是"边到边建"，
     //    内存里最多压着 concurrency 份字节，不会把 46 MB 全收完才开始解析。
+    //
+    //    ⚠ 单件失败**不再炸掉整场**（2026-11-20）：一个蒙皮 NPC 的 bin 没烘出来、
+    //    或者正好在烘（线上复现过：data/rig/npc_blackblue_01.bin 404，整页黑屏 +
+    //    "载入失败"），不该让第二幕直接打不开。这里给它留一个占位记录
+    //    （pts=null，和 props.pending 完全一样：不渲染、但 getRec() 仍查得到），
+    //    然后继续建下一件。缺哪个文件照样喊到控制台，藏不住。
+    //    唯一的例外是 scene（房间本身）—— 没有它就没有场景可言，仍然致命。
     for (const pr of all) {
       if (pr._scene) {
         const rec = await this.add(pr, this._bufs);
@@ -301,7 +309,19 @@ export class Layout {
         this.scenePoints = rec.pts.geometry.getAttribute('position').count;
         continue;
       }
-      await this.add(pr, this._bufs);
+      try {
+        await this.add(pr, this._bufs);
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        this.failed.push({ id: pr.id, error: msg });
+        this.items.push({ pr, pts: null, failed: true });
+        console.error(`[layout] 物件「${pr.id}」载入失败，已跳过（场景其余部分照常）：${msg}`);
+      }
+    }
+    if (this.failed.length) {
+      console.warn(`[layout] 共 ${this.failed.length} 件物件载入失败：`
+        + this.failed.map((f) => f.id).join('、')
+        + '　—— 蒙皮 NPC 缺 bin/rig/skin 时跑 tools/bake_rig.py 重烘一次即可');
     }
     for (const pr of this.data.pending || []) this.items.push({ pr, pts: null });  // 占位，不渲染
 
