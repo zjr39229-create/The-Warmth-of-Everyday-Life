@@ -325,6 +325,17 @@ export function motionSnapshot(motion) {
     if (typeof v === 'number') out[it.path] = +v.toFixed(4);
     else if (typeof v === 'boolean') out[it.path] = v;
   }
+  // 不是旋钮、但**是这一具的身份**的字段：字符串 / 小对象。
+  // 以前这些被静默丢掉，于是"把导出的 JSON 贴回 props"会悄悄抹掉两个机制：
+  //   蓝袄小伙的 syncTo（和黄袄姑娘严格同相）与 talkNpc（说话段朝她）——
+  //   贴回去之后人还是坐在那儿，只是各演各的、说话也不看人，面板上完全看不出来。
+  // 现在照原样带出去，导出的 JSON 才是**可以整块替换**的。
+  for (const k of PASSTHROUGH_KEYS) {
+    const v = motion.p[k];
+    if (v === undefined) continue;
+    if (typeof v === 'string' && !v) continue;   // 空串 = 没设，别往 props 里写噪音
+    out[k] = v;
+  }
   if (spec.sequence) {
     // 导出这一具**自己**的 sequence（不是注册表那份）：段名、段数、顺序逐字带回去。
     const list = motion.p.sequence;
@@ -334,6 +345,9 @@ export function motionSnapshot(motion) {
   }
   return out;
 }
+
+/** 导出时一起带出去的"身份字段"（没有滑条：字符串或小对象）。加新的一位就加一行。 */
+const PASSTHROUGH_KEYS = ['variant', 'lookNpc', 'talkNpc', 'syncTo', 'segLabels'];
 
 /** 状态行用：把 variant 翻成中文（没有登记的就原样显示）。
  *  优先级（后者覆盖前者）：
