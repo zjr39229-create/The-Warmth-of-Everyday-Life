@@ -65,6 +65,22 @@ export const SEAT_DEFAULTS = {
   phoneFwd: 0.30,
   phoneSide: 0.07,    // 正 = 朝他的左手边（手机举在左前方）
   phoneUp: -0.12,
+  // ── 语音输入段（voice）：手机举到**脸边**、头不低、眼睛看前方（灰外套小伙的第一个状态）
+  //    和 phone 段共用同一条"左手举手机"链路（phoneW / 换段插值 / 肘弯 / 手翻全都共用），
+  //    只是这三个偏移和低头角换成上面那一套"看手机"的值以外的东西。
+  //    为什么不用另一套手部代码：状态 1 和状态 2 之间只有**目标点**不同，
+  //    用户要的就是"手抬上去 / 放下来"这两下，共用链路才能让换段插值把手机端着移动。
+  voicePhoneFwd: 0.26,
+  voicePhoneSide: 0.09,
+  voicePhoneUp: 0.20,   // 相对胸腔往上：脸大概在胸口上方 0.3 m，0.20 + 手骨自身高度正好到下巴
+  voiceHeadDown: 2,     // 目视前方：几乎不低头（负 = 微微抬）
+  voiceHeadTurn: 0,
+  voiceLean: 12,        // 比看手机时略直一点（"略微前倾"）
+  // 说话时手和头的微小起伏（0 = 完全静止）。语音输入读起来是"在讲话"，
+  // 完全不动会像举着块石头；幅度要小，大了就变成抖。
+  voiceSpeakAmp: 0.006, // 手上下起伏（米）
+  voiceSpeakHz: 1.6,    // 起伏频率（Hz）
+  voiceNod: 1.2,        // 说话时点头幅度（度）
   // ── 右手**跟上来**一起拿手机（黄袄姑娘的"双手打字"；厚袄小伙是 0 = 右手留在腿上）
   phoneBothW: 0,      // 0..1：右手往手机上凑多少
   phoneBothDelay: 0.35, // 左手举起后多久右手才动（秒）—— 同时抬会像机械臂
@@ -299,9 +315,11 @@ export class SeatMotion {
     return out;
   }
 
-  /** 某一段该有的前倾角：gaze 段回正，其余（idle / phone）都前倾。 */
+  /** 某一段该有的前倾角：gaze 段回正、voice 段略直，其余（idle / phone）都前倾。 */
   _leanOf(variant) {
-    return variant === 'gaze' ? this.p.leanUp : this.p.lean;
+    if (variant === 'gaze') return this.p.leanUp;
+    if (variant === 'voice') return this.p.voiceLean;
+    return this.p.lean;
   }
 
   /** 从"圈起点时的前倾角 v"沿着各段的过渡走到 tEnd，返回那一刻的角度。
@@ -467,10 +485,28 @@ export class SeatMotion {
     it.pitch = 0;
     it.lookW = 0;
     it.phone = 0;
+    // 手机目标点默认用「看手机」那一套；voice 段会换成"脸边"那一套。
+    //   放进 it 而不是直接读 p，是因为两段的手机高度不同 —— 而它们共用同一段手部代码。
+    it.pFwd = p.phoneFwd;
+    it.pSide = p.phoneSide;
+    it.pUp = p.phoneUp;
+    it.speak = 0;
 
     if (variant === 'phone') {
       it.headDown = p.phoneDown;
       it.phone = 1;
+      return it;
+    }
+    if (variant === 'voice') {
+      // 语音输入：手机举到脸边，头不低、目视前方；手和目标点共用 phone 那条链路。
+      it.lean = p.voiceLean;
+      it.headDown = p.voiceHeadDown + p.voiceNod * Math.sin(2 * Math.PI * vt * Math.max(0.01, p.voiceSpeakHz));
+      it.headTurn = p.voiceHeadTurn;
+      it.phone = 1;
+      it.pFwd = p.voicePhoneFwd;
+      it.pSide = p.voicePhoneSide;
+      it.pUp = p.voicePhoneUp;
+      it.speak = 1;
       return it;
     }
     if (variant === 'idle') {
@@ -641,9 +677,9 @@ export class SeatMotion {
     this.phoneW2 = this._phoneW2;
 
     this._phoneT.copy(chest)
-      .addScaledVector(FWD, p.phoneFwd)
-      .addScaledVector(RIGHT, p.phoneSide)
-      .addScaledVector(UPL, p.phoneUp);
+      .addScaledVector(FWD, it.pFwd)
+      .addScaledVector(RIGHT, it.pSide)
+      .addScaledVector(UPL, it.pUp);
     // 右手的目标 = 手机中心再朝**她的右手边**挪一点（两只手夹着同一块屏幕）
     this._phoneT2.copy(this._phoneT)
       .addScaledVector(RIGHT, -p.phoneR2Side)
@@ -658,6 +694,11 @@ export class SeatMotion {
     if (tapR) rawR.addScaledVector(UPL, -tapR);
     const rawL = this._vD.copy(restL).lerp(this._phoneT, this._phoneW);
     if (tapL) rawL.addScaledVector(UPL, -tapL);
+    // 语音输入：说话时手有一点点上下起伏（voiceSpeakAmp = 0 就完全静止）
+    if (it.speak && p.voiceSpeakAmp) {
+      rawL.addScaledVector(UPL, p.voiceSpeakAmp
+        * Math.sin(2 * Math.PI * vt * Math.max(0.01, p.voiceSpeakHz)));
+    }
 
     const tgtR = this._tgt;
     if (seg) tgtR.copy(this._prevHand).lerp(rawR, k); else tgtR.copy(rawR);

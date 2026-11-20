@@ -101,7 +101,7 @@ export const MOTION_TUNE = {
           'talkMode=0 时最后一段转头看镜头（每帧拿当前眼位算），=1 时朝 talkNpc 那个人（每帧现算）。\n' +
           '下面所有旋钮都只写当前这具的 motion.p —— 换人时面板整套换掉。',
     sequence: ['idle', 'phone', 'gaze'],
-    segLabels: { idle: '前倾发呆', phone: '玩手机', gaze: '张望/看你' },
+    segLabels: { idle: '前倾发呆', phone: '玩手机', gaze: '张望/看你', voice: '语音输入' },
     items: [
       { type: 'note', text: '── 腿 ──' },
       { path: 'seatH', label: '腿·坐高（髋）', min: 0.24, max: 0.55, step: 0.005, fmt: 3, unit: 'm',
@@ -177,6 +177,26 @@ export const MOTION_TUNE = {
         hint: '正 = 朝他的左手边（手机举在左前方，右手才留在腿上）' },
       { path: 'phoneUp', label: '手机·上下', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
         hint: '负 = 往下（他前倾+低头时脸会降到胸口高度，手放太高会顶到嘴）' },
+      { type: 'note',
+        text: '── 语音输入段（voice）：手机举到脸边、不低头、目视前方 ──\n' +
+              '只有 sequence 里排了 voice 的那具才用得到（灰外套小伙的第 1 段）。\n' +
+              '它和上面「手机」那三行是**两套目标点**：voice 段用下面这三行、看手机段用上面那三行，\n' +
+              '换段时手会端着手机在两套之间移动 —— 所以"举到脸边 / 放回胸前"只在这六根里调。' },
+      { path: 'voicePhoneFwd', label: '语音·手机往前', min: 0, max: 0.45, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'voicePhoneSide', label: '语音·手机往外', min: -0.10, max: 0.25, step: 0.005, fmt: 3, unit: 'm',
+        hint: '正 = 朝他的左手边' },
+      { path: 'voicePhoneUp', label: '语音·手机高低', min: -0.10, max: 0.45, step: 0.005, fmt: 3, unit: 'm',
+        hint: '正 = 相对胸腔往上。0.20 大约到下巴；想贴到脸/眼睛就 0.26–0.30' },
+      { path: 'voiceHeadDown', label: '语音·低头', min: -15, max: 25, step: 0.5, fmt: 1, unit: '°',
+        hint: '目视前方 = 0～3；负 = 微微抬。手机顶到嘴就把它调大一点' },
+      { path: 'voiceHeadTurn', label: '语音·偏头', min: -30, max: 30, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'voiceLean', label: '语音·前倾', min: 0, max: 35, step: 0.5, fmt: 1, unit: '°',
+        hint: '和「上身·前倾」分开：语音段通常比低头看手机时直一点' },
+      { path: 'voiceSpeakAmp', label: '语音·手部起伏', min: 0, max: 0.03, step: 0.001, fmt: 3, unit: 'm',
+        hint: '说话时手上下小幅动。0 = 完全静止（会像举着块石头）' },
+      { path: 'voiceSpeakHz', label: '语音·起伏频率', min: 0.2, max: 5, step: 0.1, fmt: 1, unit: 'Hz' },
+      { path: 'voiceNod', label: '语音·点头幅度', min: 0, max: 8, step: 0.1, fmt: 1, unit: '°',
+        hint: '和手同频的小点头，读起来是"在讲话"' },
       { type: 'note',
         text: '── 转向谁（张望那一段的最后）──\n' +
               '这几根管的是"转过去、停住、再转回来"，**目标是谁由 talkMode 决定**：\n' +

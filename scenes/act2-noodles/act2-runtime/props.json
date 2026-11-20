@@ -476,43 +476,6 @@
       "note": "米色圆凳 B（0.30 m）。按用户俯视图三个紫块的世界坐标放置。2026-11-20 用户从 ?tune=place 导出（S02_B 上 u 0.05 / v 0.3）定到 [3.4667, 0.9854, 1.3075]；黄袄姑娘靠 \"seat\" 引用它，凳子一动她跟着一整套走。"
     },
     {
-      "id": "npc_sit_01",
-      "space": "local",
-      "at": [
-        4.9568,
-        1.1558,
-        0.0299
-      ],
-      "yaw": 15,
-      "dotPx": 9,
-      "darken": 0.85,
-      "role": "npc",
-      "rig": "./data/rig/npc_sit_01.rig.json",
-      "bin": "./data/rig/npc_sit_01.bin",
-      "skin": "./data/rig/npc_sit_01.skin.bin",
-      "motion": {
-        "name": "sit",
-        "params": {
-          "variant": "eat",
-          "headDown": 16,
-          "headTurn": -4,
-          "handFwd": 0.16,
-          "handSide": 0.06,
-          "handUp": -0.02,
-          "leftFwd": 0.02,
-          "leftUp": 0.05,
-          "bowlSide": -0.1,
-          "bowlUp": -0.04
-        }
-      },
-      "note": "坐 S02_C 米凳，程序化坐姿（吃面）。at/yaw 沿用旧摆位：脚底 = 凳心 + f×0.28；腿 IK 钉地，上身微动，右手在碗和嘴之间循环。⚠ 和 S02_C 是**刚性的**：凳子挪多少，这里的 at 就加同一个位移（2026-11-19 已同步 −0.5152 / +0.0245 / −0.2201）。",
-      "warmTint": [
-        1.06,
-        1,
-        0.92
-      ]
-    },
-    {
       "id": "S02_C",
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
@@ -522,16 +485,16 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        4.8848,
-        1.1894,
-        -0.2401
+        4.6935,
+        1.1768,
+        -0.1499
       ],
       "yaw": 0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 C（0.30 m）。按用户俯视图三个紫块的世界坐标放置。2026-11-19 用 ?tune=pink 挪到 u +0.52 / v +0.21。⚠ 上面坐着 npc_sit_01：这条的 at 一动，npc_sit_01 的 at 必须加同一个位移，否则人会和凳子脱开。"
+      "note": "米色圆凳 C（0.30 m）。★ 2026-11-20 用户从 ?tune=place 导出定稿（u 0.07 / v 0.2）：at 就是导出值 [4.6935, 1.1768, −0.1499]。**这把凳子上现在坐的是灰外套小伙（npc_zhou）**：他的 at = 凳心 + 朝前 × 0.36，所以凳子一动、他那条 at 必须加同一个位移，否则人会和凳子脱开。原来那具粗糙的 npc_sit_01 已从这里撤掉。"
     },
     {
       "id": "S02_D",
@@ -880,11 +843,16 @@
       "id": "npc_zhou",
       "space": "local",
       "at": [
-        6.9,
-        1.134,
-        0.3
+        4.3668,
+        1.1937,
+        -0.3001
       ],
-      "yaw": 200,
+      "yaw": 245,
+      "seat": {
+        "id": "S02_C",
+        "back": 0.36,
+        "side": 0
+      },
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "npc",
@@ -892,7 +860,91 @@
       "bin": "./data/rig/npc_zhou_lit.bin",
       "skin": "./data/rig/npc_zhou_lit.skin.bin",
       "lit": "runtime",
-      "note": "灰外套小伙（周，1.68 m / 20 骨 / 受光轨 / 10 mm ≈ 8,300 点）。★ 2026-11-20 刚接入，**位置和动作都还没定**：at/yaw 是占位（卫衣小伙右手边 1 m），用 ?tune=npcplace&npc=npc_zhou 拖好再把 at/yaw 抄回来。现在故意**不写 motion** —— 他站在绑定姿势上不动，调参台也就只出 u/v/z/朝向 这些基础参数（用户要先看明暗，再决定要不要给他走路）。比例是烘焙时修的：交付的 GLB 髋/身高 = 46.7%（卫衣 51%），腿偏短读成「壮」；bake_rig.py 的 --leg-stretch 1.12（过渡带 37%..51% 身高）把腿拔长 12%、躯干整体上移、脚底不动，再 --height 1.68 收口 → 髋 ≈ 49%、踝 ≈ 0.100 m。资产来源 zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表，他本身就是低 A-pose）。他上身是低反差灰白绒面，**背对灯火会只剩轮廓**，摆位时优先让他面向柜台（yaw 200 附近）。"
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "seat",
+        "params": {
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": -0.05,
+          "footOut": 0.2,
+          "kneeOut": 0.3,
+          "ankleZ": 0.105,
+          "lean": 16,
+          "leanUp": 5,
+          "headDown": 18,
+          "headTurn": 0,
+          "phoneDown": 32,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -15,
+          "elbowBend": 18,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "voicePhoneFwd": 0.26,
+          "voicePhoneSide": 0.09,
+          "voicePhoneUp": 0.2,
+          "voiceHeadDown": 2,
+          "voiceHeadTurn": 0,
+          "voiceLean": 12,
+          "voiceSpeakAmp": 0.006,
+          "voiceSpeakHz": 1.6,
+          "voiceNod": 1.2,
+          "headLowSmooth": 1.2,
+          "headLowDelay": 1,
+          "headUpSmooth": 0.8,
+          "lookHold": 9.4,
+          "lookIn": 0.9,
+          "lookOut": 1.4,
+          "lookW": 1,
+          "lookYawMax": 85,
+          "gazeTwist": 0.4,
+          "gazeTwistMax": 30,
+          "phoneBothW": 0,
+          "phoneBothDelay": 0.35,
+          "phoneR2Side": 0.07,
+          "phoneR2Up": -0.02,
+          "phoneTypeAmp": 0,
+          "phoneTypeHz": 3.4,
+          "talkMode": 1,
+          "talkYaw": -78,
+          "talkPitch": -2,
+          "talkNpcUp": 0.08,
+          "lookNpcW": 1,
+          "lookNpcUp": 0.1,
+          "segLabels": {
+            "voice": "语音输入",
+            "phone": "低头看手机"
+          },
+          "sequence": [
+            [
+              "voice",
+              16
+            ],
+            [
+              "phone",
+              16
+            ]
+          ]
+        }
+      },
+      "note": "灰外套小伙（周，1.68 m / 20 骨 / 受光轨 / 10 mm ≈ 22,600 点）。★ 2026-11-20 坐到 S02_C 那把米色凳上（原来那具粗糙的 npc_sit_01 已从这里撤掉）。yaw 245 = **面向桌子/玩家这一侧**（蓝袄那一排是 52、面朝灶台；这把凳子在桌子近侧，背对镜头就看不见他在演什么）。**两个状态**（用户口述）：① 略前倾、左手把手机举到**脸边**、目视前方（语音输入）、右手搭腿 —— seat 的 `voice` 段；② 略前倾、左手把手机放低到**胸前**、缓缓低头看屏幕、右手搭腿 —— 就是 `phone` 段。两段之间手是端着手机移动的（同一套手部链路，只有目标点不同）；低头/抬头各有自己的时间轴：进 phone 段后 1.0 s 才开始低头、用 1.2 s 低下去（「手机到位了才低头」），回 voice 段 0.8 s 抬起来。at 的来历：= S02_C 凳心 + 朝前 × 0.36（凳心 [4.6935, 1.1768, −0.1499]、yaw 245、h≈0），凳子一挪就要加同一个位移。腿部参数按用户要求「参考蓝袄小伙」抄的（seatH/footY/footOut/kneeOut 同一套），只有 ankleZ 用他自己的 0.105（= 他绑定的踝高；蓝袄那双鞋是 0.065，直接抄会让脚陷进地里）。膝盖外张与脚外张在面板上是**两根独立的滑条**（腿·双脚外张 / 腿·膝盖外张），没有合并。资产来源 zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb，烘焙用随附 neutral_rest.json；比例在烘焙时用 --leg-stretch 1.12 / --height 1.68 修过（髋 46.7% → 49%）。"
     },
     {
       "id": "npc_winter_jacket",
