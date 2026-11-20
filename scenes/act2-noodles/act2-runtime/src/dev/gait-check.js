@@ -98,27 +98,32 @@ export function mountGaitCheck({ layout, QS }) {
       const ua = ['UpperArm.L', 'UpperArm.R'].map((n) => sk.bone(n));
       const la = ['LowerArm.L', 'LowerArm.R'].map((n) => sk.bone(n));
       const ul = ['UpperLeg.L', 'UpperLeg.R'].map((n) => sk.bone(n));
+      const sh = ['Shoulder.L', 'Shoulder.R'].map((n) => sk.bone(n));
       const ll = ['LowerLeg.L', 'LowerLeg.R'].map((n) => sk.bone(n));
       const fr = {
         t: now,
         contact: { L: !!(dbg.contact && dbg.contact.L), R: !!(dbg.contact && dbg.contact.R) },
         footW: { L: new THREE.Vector3(), R: new THREE.Vector3() },
-        hips: new THREE.Vector3(), chestYaw: 0, hipYaw: 0,
+        hips: new THREE.Vector3(), hipAz: NaN, shAz: NaN,
         arms: [0, 0], knees: [0, 0], travel: inst.travel || 0, speed: inst.speed || 0,
       };
       if (fL >= 0) this.toWorld(fr.footW.L, sk.pos(fL, _p), u);
       if (fR >= 0) this.toWorld(fr.footW.R, sk.pos(fR, _p), u);
       if (hips >= 0) sk.pos(hips, fr.hips);
-      // 髋/胸各自绕模型 up(z) 的转角：模型空间是固定的（行进方向不变），所以直接比
-      const yawOf = (bi) => {
-        if (bi < 0) return 0;
-        sk.worldQuat(bi, _q);
-        _m.makeRotationFromQuaternion(_q);
-        const e = _m.elements;
-        return Math.atan2(e[1], e[0]) * 180 / Math.PI;   // x 轴在 xy 平面里的方位
+      // 髋线 / 肩线的方位角。
+      // ⚠ 不要用"骨的 x 轴方位"（第一版）：骨骼的 x 轴带 roll/pitch，投影到水平面会被别轴污染，
+      //   量出来 18°（人 6–12°）。髋肩扭转的定义是**两条线在水平面上的夹角**：
+      //     · 髋线 = UpperLeg.L → UpperLeg.R（髋关节位置）
+      //     · 肩线 = Shoulder.L → Shoulder.R（肩关节位置）
+      //   位置只受父链平移+旋转影响，没有"轴朝向"的歧义。
+      //   模型空间：x = 右、y = 后、z = 上 → 水平面就是 (x, y)。
+      const azim = (ia, ib) => {
+        if (ia < 0 || ib < 0) return NaN;
+        _v1.copy(sk.pos(ia, _p)).sub(sk.pos(ib, _v2));
+        return Math.atan2(_v1.y, _v1.x) * 180 / Math.PI;
       };
-      fr.hipYaw = yawOf(hips);
-      fr.chestYaw = yawOf(chest);
+      fr.hipAz = azim(ul[0], ul[1]);
+      fr.shAz = azim(sh[0], sh[1]);
       // 上臂前后摆角：肩→肘方向在 (y=后, z=上) 平面里的角
       for (let s = 0; s < 2; s++) {
         if (ua[s] < 0 || la[s] < 0) continue;
@@ -187,7 +192,10 @@ export function mountGaitCheck({ layout, QS }) {
       const jitter = jn ? Math.sqrt(js / jn) : 0;
       const hz = p2p((f) => f.hips.z);
       const hx = p2p((f) => f.hips.x);
-      const twist = p2p((f) => f.chestYaw - f.hipYaw);
+      // 扭转 = 髋线方位 − 肩线方位。先减去首帧当基准，避免 ±180° 回绕把 p2p 撑爆。
+      const wrap180 = (d) => { let x = d; while (x > 180) x -= 360; while (x < -180) x += 360; return x; };
+      const bHip = F[0].hipAz, bSh = F[0].shAz;
+      const twist = p2p((f) => wrap180((f.hipAz - bHip) - (f.shAz - bSh)));
       const arm = Math.max(p2p((f) => f.arms[0]), p2p((f) => f.arms[1]));
       // 膝关节：**触地瞬间**（接触上升沿）取一次；摆动相取最大
       let kc = 0, nkc = 0, ks = 0;

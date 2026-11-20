@@ -116,12 +116,44 @@ def qangle(q):
     return 2.0 * np.degrees(np.arccos(w))
 
 
+def yaw_z(q):
+    """四元数绕 **act2 的 +z（世界上方向）** 的扭转角（弧度）。
+
+    swing-twist 分解：把 q 拆成"绕 z 的扭转"×"剩下的 swing"。扭转那一段就是
+    归一化后的 (0, 0, qz, qw)，角度 = 2·atan2(z, w)。
+    为什么不用"骨骼 x 轴的方位角"：x 轴带着 roll/pitch，投到水平面会被别轴污染 ——
+    实测同一个姿势能差 6°（见 README §脚锁与指标探针里那段口径说明）。
+    """
+    z = q[..., 2]
+    w = q[..., 3]
+    n = np.maximum(np.hypot(z, w), 1e-9)
+    ang = 2.0 * np.arctan2(z / n, w / n)
+    return np.where(ang > np.pi, ang - 2.0 * np.pi, ang)
+
+
+def rot_z(ang):
+    """绕 act2 +z 的四元数（ang 弧度，可为数组）。"""
+    h = 0.5 * ang
+    z = np.zeros(ang.shape) if isinstance(ang, np.ndarray) else 0.0
+    return np.stack([z, z, np.sin(h), np.cos(h)], axis=-1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--src', default=r'D:\Users\Lenovo\GitHub\zzh-lab')
     ap.add_argument('--out', default=os.path.join(os.path.dirname(__file__), '..', 'data', 'clips'))
     ap.add_argument('--band', type=float, default=0.035, help='触地判定带（米）')
     ap.add_argument('--only', default='')
+    # ---- 髋 yaw 分配（2026-11-21，为了让"横向滑步 / 像赶路"一起下去）----
+    # 运行时的语义：每根骨的**世界朝向**是独立给定的（w_target = d · w_rest），
+    # 所以改一根骨的 d 只影响它自己的世界朝向 + 它子孙的**位置**（位置来自父链 FK）。
+    #   · 压 Hips 的 yaw → 髋关节不再被骨盆甩来甩去 → 支撑脚的横向滑移变小；
+    #   · 把去掉的那一份加到 Spine 上（预乘同角度的逆） → 肩线/胸廓位置原地不动，
+    #     也就是"支点从胯上移到腰"，上半身的观感不变；
+    #   · chestYaw 是第二道：直接把胸廓的 yaw 也按比例收一点，用来把"髋肩扭转"压进人区间。
+    ap.add_argument('--hip-yaw', type=float, default=0.5, help='Hips 的 yaw 保留比例（1 = 原样）')
+    ap.add_argument('--spine-keep', type=float, default=1.0, help='去掉的髋 yaw 有多少补到 Spine（1 = 上半身不动）')
+    ap.add_argument('--chest-yaw', type=float, default=1.0, help='Chest 的 yaw 保留比例')
     args = ap.parse_args()
 
     man = json.load(open(os.path.join(args.src, 'assets', 'dist', 'MANIFEST.json'), encoding='utf-8'))
@@ -209,6 +241,24 @@ def main():
         qout = np.zeros((nF, len(MAP), 4), dtype=np.float32)
         for k, (dst, _) in enumerate(MAP):
             qout[:, k] = deltas[dst]
+
+        # ---- 髋 yaw 重分配（见 --hip-yaw 的注释）----
+        # 顺序很关键：先看原样 d_hips 的 yaw，再决定要拿掉多少；拿掉的量按比例补到 Spine。
+        # 全部是**世界系预乘**（Rz · d），所以和现有 swing（俯仰/侧倾）互不干扰。
+        kH = [d for d, _ in MAP].index('Hips')
+        kS = [d for d, _ in MAP].index('Spine')
+        kC = [d for d, _ in MAP].index('Chest')
+        dH = qout[:, kH].astype(np.float64)
+        yawH = yaw_z(dH)
+        cut = (1.0 - args.hip_yaw) * yawH                 # 拿掉的 yaw（弧度）
+        qout[:, kH] = (qmul(rot_z(-cut), dH)).astype(np.float32)
+        if args.spine_keep:
+            dS = qout[:, kS].astype(np.float64)
+            qout[:, kS] = (qmul(rot_z(cut * args.spine_keep), dS)).astype(np.float32)
+        if args.chest_yaw != 1.0:
+            dC = qout[:, kC].astype(np.float64)
+            yawC = yaw_z(dC)
+            qout[:, kC] = (qmul(rot_z((args.chest_yaw - 1.0) * yawC), dC)).astype(np.float32)
 
         # 手臂用**方向**而不是四元数增量：xbot 的绑定姿势是 T-pose（上臂水平），
         # 我们各具 rig 的 rest 是低 A-pose（上臂离竖直只差 14°）。实测 delta 中位 80.5°，
