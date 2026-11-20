@@ -34,17 +34,47 @@ const UP = new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]).normalize();
 const GD = RIG.ground ? RIG.ground.d : -1.1194034432406412;   // 地面：UP·P = GD
 
 const _U = new THREE.Vector3(), _V = new THREE.Vector3();
+/** 街道轴的朝向（度，u 的方向），只给面板显示用。 */
+let _streetYaw = 0;
 
-/** 场景两条地面轴（没有 npcPlace 时退回 RIG.right）；只在建台和算坐标时用。 */
-function axesInto(ctx) {
-  const a = ctx && ctx.npcPlace && ctx.npcPlace.axes ? ctx.npcPlace.axes() : null;
-  if (a && a.u && a.u.lengthSq() > 1e-6) {
-    _U.copy(a.u).normalize();
-    _V.copy(a.v).normalize();
+/**
+ * ★ 2026-11-21 修：u/v 必须是**街道的**两条轴，不是摆位台（npcPlace）的那两条。
+ *
+ *   摆位台的 u/v 是**桌子**的轴（main.js 里 `_shiftDirW/_shiftFwdW`，桌面 yaw 44.5°），
+ *   实测它和这条走廊的夹角是 **86°** —— 也就是说"u"基本是**横穿街道**的方向，
+ *   拖 u 等于把人往墙上推（用户报的「乐骞那边的 uv 像是 xy 坐标」就是这个）。
+ *   地面是个无限平面，所以推出去的人**依然贴地**，看起来就更像"坐标算错了"。
+ *
+ *   这里改成走廊自己的轴：
+ *     u = 沿街（两具走路 NPC 起点连线 = 那条走廊的方向，+u 是 A→B）
+ *     v = 横向右（cross(u, UP)，和 layout 里 right = cross(fwd, UP) 同一个顺序）
+ *     h = 离地
+ *   两具共用同一套（所以"拖 u"在两个人身上都表示"沿街挪"，与是谁无关）。
+ */
+function streetInto(ctx) {
+  const recs = (ctx.layout.items || [])
+    .filter((r) => r.isRig && r.pts && r.pr && r.pr.motion && r.pr.motion.path && r.instance);
+  // ① 走廊 = 最远的一对起点（现在就是乐骞 ↔ 黑蓝）
+  let best = null, bestLen = -1;
+  for (let i = 0; i < recs.length; i++) {
+    for (let j = i + 1; j < recs.length; j++) {
+      const d = recs[j].instance.baseOrigin.clone().sub(recs[i].instance.baseOrigin);
+      d.addScaledVector(UP, -d.dot(UP));
+      if (d.length() > bestLen) { bestLen = d.length(); best = d; }
+    }
+  }
+  if (best && bestLen > 0.5) {
+    _U.copy(best).normalize();
+  } else if (recs.length) {
+    // ② 只有一具：用它自己的前进方向（`instance.fwd` 已经投到 ⊥UP 平面上）
+    _U.copy(recs[0].instance.fwd);
+    _U.addScaledVector(UP, -_U.dot(UP)).normalize();
   } else {
     _U.fromArray(RIG.right || [1, 0, 0]).normalize();
-    _V.crossVectors(UP, _U).normalize();
   }
+  _V.crossVectors(_U, UP).normalize();
+  _streetYaw = ((Math.atan2(_U.x, _U.z) * 180 / Math.PI) + 360) % 360;
+  return { u: _U, v: _V, yaw: _streetYaw, span: Math.max(0, bestLen) };
 }
 
 /** 世界点 → 贴地高度（米，0 = 脚在地面上）。 */
@@ -135,11 +165,12 @@ export function mountWalkTune(ctx) {
   const { layout, look, view } = ctx;
   if (typeof document === 'undefined' || !layout) return null;
 
-  axesInto(ctx);
-
   /** 走路的 NPC（有骨架 + 有 path）：只有这些才有"走到哪"的概念 */
   const walkRecs = () => (layout.items || [])
     .filter((r) => r.isRig && r.pts && r.pr && r.pr.motion && r.pr.motion.path);
+
+  // 街道轴要在 walkRecs 之后才能算（它读的是两具 NPC 的起点）—— 见 streetInto 的头注释
+  streetInto(ctx);
 
   const S = {
     sel: null,
@@ -190,13 +221,18 @@ export function mountWalkTune(ctx) {
   const timeInfo = document.createElement('div'); timeInfo.className = 'note';
   body.appendChild(timeInfo);
 
+  // ★ 周期是**全局**的：两具走路 NPC 必须同一个 cycle，否则"时间错位"这个前提就不成立
+  //   （各自的窗口是同一轮里的区间，轮长不同 = 两者的绝对时间会缓慢错开，迟早同时在线）。
+  //   所以这一条没有"分人"的版本：拖一次改所有人，拖完把窗口夹进新的轮长。
   syncers.push(slider(body, {
-    label: '周期 cycle', min: 4, max: 60, step: 0.5,
-    get: () => (path() && path().cycle) || 22,
-    set: (v, commit) => { const P = path(); if (P) { P.cycle = v; if (commit) refreshExport(); } },
+    label: '共用周期', min: 4, max: 90, step: 0.5,
+    get: () => sharedCycle(),
+    set: (v, commit) => { setSharedCycle(v); if (commit) refreshExport(); },
     fmt: (v) => v.toFixed(1) + ' s',
-    title: '一轮总长（秒）。两具人靠"时间错位"共用一条走廊，所以这个数要 ≥ 两人窗口之和。',
+    title: '所有走路 NPC 共用的轮长。两具靠"时间错位"共用一条走廊，轮长不一致就迟早撞上。',
   }));
+  const winNote = document.createElement('div'); winNote.className = 'note';
+  body.appendChild(winNote);
   syncers.push(slider(body, {
     label: '窗口起 a', min: 0, max: 60, step: 0.5,
     get: () => (Array.isArray(path() && path().win) ? path().win[0] : 0),
@@ -231,9 +267,11 @@ export function mountWalkTune(ctx) {
   }
 
   // ---------------------------------------------------------------- ③ 起终点
-  sec('起点 / 终点（世界坐标，拖完自动反解 yaw / 长度 / 落差）');
-  note('u = 沿店面前排，v = 进深，h = 离地高度。起点决定"从哪儿开始走"，终点决定"朝哪走、走多远"，' +
-       '两个端点都由路径定义，所以拖终点 = 同时改朝向和长度。');
+  sec('起点 / 终点（街道 u/v，拖完反解 yaw / 长度 / 落差）');
+  const axesNote = note('');
+  note('u = 沿街（+ 是走廊 A→B 那一头），v = 街道横向（+ 是右边），h = 离地高度。' +
+       '起点决定"从哪儿开始走"，终点决定"朝哪走、走多远"，所以拖终点 = 同时改朝向和长度。' +
+       '两具共用同一套街道轴 —— 和世界 x/y 无关，拖 u 就是沿街走。');
   const startRow = document.createElement('div'); body.appendChild(startRow);
   const endRow = document.createElement('div'); body.appendChild(endRow);
   const mk = (parent, which, k, label, min, max, step) =>
@@ -256,6 +294,7 @@ export function mountWalkTune(ctx) {
     button('⇄ 反向', () => swapEnds(), row);
     button('对准这具', () => aim(), row);
     button('归零', () => { S.start = { u: 0, v: 0, h: 0 }; S.end = { u: 0, v: 0, h: 0 }; applyPath(); sync(); }, row);
+    button('重算街道轴', () => { refreshAxesNote(streetInto(ctx)); reframe(); sync(); }, row);
   }
 
   // ---------------------------------------------------------------- ⑤ 步态
@@ -365,8 +404,9 @@ export function mountWalkTune(ctx) {
   /** 两个端点 → 路径（yaw / length / dh）并落到画面上。 */
   function applyPath() {
     const r = rec(); if (!r || !S.base) return;
-    const A = (ctx.npcPlace && ctx.npcPlace.axes) ? ctx.npcPlace.axes() : null;
-    if (A && A.u) { _U.copy(A.u).normalize(); _V.copy(A.v).normalize(); }
+    // ★ 这里**不能**再读 npcPlace.axes()：那是桌子的轴（和走廊差 86°，见 streetInto），
+    //   以前每次调用都把它抄回 _U/_V，等于把街道轴又覆盖掉了 —— 用户看到的"像 xy 坐标"
+    //   就是这一行。街道轴只在建台 / reframe 时由 streetInto() 定一次。
     const s = atOf(S.base.start.u + S.start.u, S.base.start.v + S.start.v, S.base.start.h + S.start.h);
     const e = atOf(S.base.end.u + S.end.u, S.base.end.v + S.end.v, S.base.end.h + S.end.h);
     const d = e.clone().sub(s);
@@ -386,6 +426,69 @@ export function mountWalkTune(ctx) {
     return r;
   }
 
+  /** 所有走路 NPC 里最大的轮长（换台/开机时用它统一，免得把别人已经调好的窗口截短）。 */
+  function sharedCycle() {
+    let v = 0;
+    for (const r of walkRecs()) v = Math.max(v, Number(r.pr.motion.path.cycle) || 0);
+    return v || 22;
+  }
+
+  /** 强行把所有走路 NPC 的轮长设成同一个值，并把窗口夹进 [0, cycle]。
+   *  理由：两具的窗口是**同一轮里的区间**，轮长不同 = 绝对时间会缓慢错开，
+   *  迟早出现"两人同时在线上"——那正是这条走廊唯一约束不了的事（宽 0.6 m）。 */
+  function setSharedCycle(v) {
+    const cyc = Math.max(1, v);
+    let changed = false;
+    for (const r of walkRecs()) {
+      const P = r.pr.motion.path;
+      if (Math.abs((Number(P.cycle) || 0) - cyc) > 1e-9) changed = true;
+      P.cycle = cyc;
+      if (Array.isArray(P.win)) {
+        const a = Math.max(0, Math.min(P.win[0], cyc - 0.5));
+        const b = Math.max(a + 0.5, Math.min(P.win[1], cyc));
+        if (Math.abs(a - P.win[0]) > 1e-9 || Math.abs(b - P.win[1]) > 1e-9) changed = true;
+        P.win = [+a.toFixed(2), +b.toFixed(2)];
+      }
+    }
+    // 轮长真的变了才重新对齐时间轴（没变就别打断正在跑的相位）
+    if (changed) for (const r of walkRecs()) realign(r.instance);
+    refreshWinNote();
+    return cyc;
+  }
+
+  /** 把一具的时间轴归到本轮 t=0（和开机时同一套初始化，见 instance.initWindow）。 */
+  function realign(i) {
+    if (!i) return;
+    i.time = 0;
+    i.timer = 0;
+    i._startedWin = undefined;
+    i.state = 'wait';
+    i.fade = 0;
+    i.resetPath();
+    if (i.initWindow) i.initWindow();
+  }
+
+  /** 窗口体检：重叠 / 空档，直接写在面板上（这是唯一会让人"撞上"或"街空着"的地方）。 */
+  function refreshWinNote() {
+    const list = walkRecs().map((r) => ({
+      id: r.pr.id,
+      win: Array.isArray(r.pr.motion.path.win) ? r.pr.motion.path.win : [0, 0],
+    })).sort((a, b) => a.win[0] - b.win[0]);
+    const cyc = sharedCycle();
+    const parts = list.map((o) => `${o.id.replace(/^npc_|_01$/g, '')} [${o.win[0]}, ${o.win[1]})`);
+    let bad = '';
+    for (let k = 1; k < list.length; k++) {
+      const prev = list[k - 1].win, cur = list[k].win;
+      if (cur[0] < prev[1] - 1e-6) bad += `　⚠ ${list[k - 1].id} 与 ${list[k].id} 窗口重叠（会撞上）`;
+      else if (cur[0] - prev[1] > 1.0) bad += `　· 空档 ${(cur[0] - prev[1]).toFixed(1)} s（街上没人）`;
+    }
+    if (list.length) {
+      const last = list[list.length - 1].win;
+      if (cyc - last[1] > 1.0) bad += `　· 尾部空档 ${(cyc - last[1]).toFixed(1)} s`;
+    }
+    winNote.textContent = `轮长 ${cyc.toFixed(1)} s（全体共用）　${parts.join('　')}` + bad;
+  }
+
   /** 两个端点对调（反向走）：先按当前世界端点算好，再把基准换成它们。 */
   function swapEnds() {
     const r = rec(); if (!r) return;
@@ -401,18 +504,17 @@ export function mountWalkTune(ctx) {
     return atOf(b.u + S[which].u, b.v + S[which].v, b.h + S[which].h);
   }
 
-  /** 本轮回到 t=0 并重新对齐窗口（和开机时同一套初始化，见 instance.initWindow）。 */
+  /** 本轮回到 t=0 并重新对齐窗口。**所有人一起归零** —— 两具的相位是同一轮里的相对关系，
+   *  只归零一具等于把它们错到同一个窗口里去。 */
   function restartCycle(reset) {
-    const i = inst(); if (!i) return;
-    i.time = 0;
-    i.timer = 0;
-    i._startedWin = undefined;
-    i.state = 'wait';
-    i.fade = 0;
-    i.resetPath();
-    i.paused = S.paused;
-    if (i.initWindow) i.initWindow();
-    if (reset) { i.paused = false; S.paused = false; }
+    for (const r of walkRecs()) {
+      realign(r.instance);
+      if (r.instance) r.instance.paused = S.paused;
+    }
+    if (reset) {
+      S.paused = false;
+      for (const r of walkRecs()) if (r.instance) r.instance.paused = false;
+    }
     sync(); refreshExport();
   }
 
@@ -487,10 +589,17 @@ export function mountWalkTune(ctx) {
     rafId = requestAnimationFrame(tick);
   };
 
+  /** 街道轴的说明行（轴本身只在建台 / 点「重算街道轴」时定，见 streetInto）。 */
+  function refreshAxesNote(st) {
+    axesNote.textContent =
+      `街道轴：u = ${st.yaw.toFixed(1)}°（沿走廊，两具起点相距 ${st.span.toFixed(2)} m）· ` +
+      `v = ${((st.yaw + 90) % 360).toFixed(1)}°（横向右）`;
+  }
+
   function reframe() {
     const r = rec(); if (!r) return;
     const i = r.instance;
-    // 基准 = 当前两个端点（世界坐标，拆成 u/v/h），滑条从 0 开始
+    // 基准 = 当前两个端点（世界坐标，拆成街道 u/v/h），滑条从 0 开始
     const s = i.baseOrigin.clone();
     const len = r.pr.motion.path.length ?? 4;
     const dh = r.pr.motion.path.dh ?? 0;
@@ -520,6 +629,7 @@ export function mountWalkTune(ctx) {
     try { localStorage.setItem('act2.walk.sel', S.sel); } catch { /* 无痕 */ }
     reframe();
     clipOptions();
+    refreshWinNote();
     sync();
     refreshExport();
   }
@@ -584,6 +694,10 @@ export function mountWalkTune(ctx) {
   // 初始对象：?npc= > localStorage > 第一具
   const want = (ctx.qs && ctx.qs.get && (ctx.qs.get('npc') || ctx.qs.get('npcsel')))
     || (() => { try { return localStorage.getItem('act2.walk.sel'); } catch { return null; } })();
+  // ★ 强行统一轮长：两具的窗口是同一轮里的区间，轮长不同迟早同时在线。
+  //   取**最大值**（最少破坏：别人已经把窗口拖到 28 s 了，不该被压回 22）。
+  refreshAxesNote(streetInto(ctx));
+  setSharedCycle(sharedCycle());
   select(want || null);
   if (!ctx.qs || !ctx.qs.has('yaw')) aim();
   rafId = requestAnimationFrame(tick);
