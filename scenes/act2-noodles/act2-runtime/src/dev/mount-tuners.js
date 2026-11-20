@@ -471,8 +471,9 @@ export async function mountTuners(ctx) {
   // 三条是这一版的骨架：
   //   ① 面板最上面就能**换人 / 定起终点**：走路的不止一个人了，换人整块重建。
   //      观察镜头 dolly（W/A/S/D/Q/E）**能用但不上桌面** —— 见下面那处注释。
-  //   ② 起终点用**绝对坐标 (u,v,z)**，z = 脚底离地 —— 地面是 ⊥UP 的一个平面，
-  //      只要起点 z=0 就整条路贴地（"人陷进地里"就是 z 抄错了，见 walk-tune.js 头注释）。
+  //   ② 起终点是**相对基准的偏移** (u,v,z)，和 npcplace 同一套算法（base + u·U + v·V + z·UP）：
+  //      打开时三对都是 0，拖多少挪多少。地面是 ⊥UP 的一个平面，z 沿世界 UP 抬降
+  //      （"人陷进地里"就是把 z 抄错了，见 walk-tune.js 头注释）。
   //   ③ 参数按 zzh-lab 那份的技术重排：步频×步幅解耦、支撑占比、三段滚动、落地软化、
   //      骨盆权威曲线、脚锁比例；试错期的内部量不再上桌面（值还在 props 里）。
   //
@@ -527,12 +528,8 @@ export async function mountTuners(ctx) {
           { label: '对准这只 NPC', fn: () => aimAtWalk() },
           // 反向走 = 把起点和终点对调。不引入新参数，也不碰任何步态量：
           // 朝向和路径长度都由这两个点算出来，所以"改方向"就只有这一下。
-          { label: '⇄ 反向（交换起终点）', fn: () => {
-              const a = W.WALK_UI.start, b = W.WALK_UI.end;
-              W.WALK_UI.start = b;
-              W.WALK_UI.end = a;
-              W.applyPath(rec, walkWidgetCtx);
-            } },
+          // swapEnds 内部会交换基准点 + 把滑条归零，之后拖滑条仍从新的起点量起。
+          { label: '⇄ 反向（交换起终点）', fn: () => { W.swapEnds(rec, walkWidgetCtx); } },
           // 暂停放在面板最上面的勾选框（截图时也看得见）；这里只放步进。
           // 每次 ±1/64 圈 = 相位表一格；travel 保持不变，所以是原地换姿势（跑步机）。
           { label: '◀ 单帧', fn: () => { W.stepWalkPhase(rec, -1); walkTuner?.sync(); } },

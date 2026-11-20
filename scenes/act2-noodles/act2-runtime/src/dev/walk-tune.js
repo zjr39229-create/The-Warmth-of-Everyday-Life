@@ -3,8 +3,12 @@
 // 这一版和旧版的区别（三条都是用户提的）：
 //   ① **最上面就能换人 / 挪镜头 / 定起终点**，不用再改 URL 刷新：
 //      · 对象：走路的那几个人（下拉框，换人整块面板重建，只显示这个人真有的旋钮）
-//      · 镜头：W/A/S/D 平移 + Q/E 升降（复用 dev/view-dolly.js，和摆位台同一套）
-//      · 起点 / 终点：**绝对坐标 u v z**，u/v 沿场景那两条地面轴、z 是**脚底离地**
+//      · 镜头：W/A/S/D 平移 + Q/E 升降（复用 dev/view-dolly.js，和摆位台同一套；
+//        面板上不写一个字，功能在）
+//      · 起点 / 终点：**相对「打开面板那一刻的位置」的偏移** u v z，和 ?tune=npcplace
+//        的 u/v/z 完全同一种算法（base + u·U + v·V + z·UP，打开时读 0）—— 见 WALK_UI 的注释。
+//        落盘的绝对值（at / yaw / length / dh）由 applyPath 算好放进 [复制 JSON]，
+//        两个端点的世界坐标也一直印在状态行上。
 //   ② 参数按"重要程度"重排，并补上 zzh-lab（队友那份）里被证明重要的几条：
 //      步频×步幅解耦（速度 = 步频/60 × 步幅）、支撑占比、脚掌三段滚动、落地/离地软化、
 //      骨盆权威曲线、脚锁的腿长使用比例。试错期用的内部量（hipBlend / hipSmooth /
@@ -25,6 +29,11 @@
 //      现在：正路优先 + 本地兜底（writeOwn），任何一路断了画面里那一具都必须动。
 //   ② [复制 JSON] 里没有 path.length / path.dh（它们不在任何滑条上），抄回 props.json
 //      等于没改位置。现在 decorateWalk 一定补齐这两项。
+//
+// ★ 2026-11-21 第三次（用户：「起点终点的 uv 坐标实际上是世界的 xy 坐标」）：
+//   原来那六格是**绝对坐标**（沿两条地面轴从世界原点量起），所以数字是一串 -4.86 / 2.47
+//   这种"世界量"，和别处调参台的手感完全不同。现在改成和 npcplace / place / seat
+//   一样的"相对基准的偏移"：打开时全 0，拖多少挪多少。见 WALK_UI 的注释。
 import * as THREE from 'three';
 import { WALK_DEFAULTS } from '../rig/motions/walk.js';
 import { RIG } from '../gfx/lightrig.js';
@@ -37,13 +46,25 @@ const _V = new THREE.Vector3();
 const _P = new THREE.Vector3();
 
 /** 面板专用状态：**不进导出**（tuner 的 collect()/snapshot() 跳过带 root 的条目）。
- *  zzh-lab 的 D 候选就是这么分工的：手里的旋钮是真的，UI 状态不污染数据。 */
+ *  zzh-lab 的 D 候选就是这么分工的：手里的旋钮是真的，UI 状态不污染数据。
+ *
+ *  ★ 坐标语义（2026-11-21 第二次修，用户原话：「现在起点终点的 uv 坐标实际上是世界的
+ *    xy 坐标，纠正方法参考 NPCPLACE 调参台，把他们对坐标的调整复现过来」）：
+ *    u/v/h 是**相对基准的偏移**，不是世界坐标 —— 和 scene/placement.js:116
+ *    `u: s.u || 0, v: s.v || 0, z: s.z || 0 // 相对基准的偏移（就是滑条上的值）`
+ *    以及 ?tune=npcplace 的 npcPlace.u/v/z 完全同一种算法：
+ *      · base  = 打开面板（或换人、或点 ⇄ 反向）那一刻，两个端点的**世界坐标**
+ *      · 拖滑条 → at = base + u·U + v·V + h·UP   （U/V 就是 npcplace 那两条地面轴）
+ *      · 所以面板打开时三格都是 0；拖多少就是挪多少；改回来就是 0。
+ *    落盘要的绝对值仍然由 applyPath 算出来（at / yaw / length / dh 在 [复制 JSON] 里），
+ *    两个端点的世界坐标也一直印在状态行上，方便和 props.json 对账。 */
 export const WALK_UI = {
   sel: null,
   paused: false,
   decouple: true,
   cadence: 92,
-  start: { u: 0, v: 0, h: 0 },
+  base: { start: [0, 0, 0], end: [0, 0, 0] },   // 两个端点的世界坐标（基准）
+  start: { u: 0, v: 0, h: 0 },                  // 相对基准的偏移（滑条上的值）
   end: { u: 0, v: 0, h: 0 },
 };
 
@@ -67,7 +88,8 @@ function axesOf(ctx) {
   return { u: _U, v: _V };
 }
 
-/** 世界点 → (u, v, h)：u/v 是沿场景两条地面轴的绝对坐标，h 是**脚底离地**（0 = 贴地） */
+/** 世界点 → (u, v, h)：沿场景两条地面轴量出来的**绝对**坐标 + 脚底离地。
+ *  现在只有状态行（和需要绝对值的场合）用得到；滑条上是相对 base 的偏移。 */
 export function uvhOf(P) {
   return { u: P.dot(_U), v: P.dot(_V), h: P.dot(UP) - GD };
 }
@@ -76,6 +98,15 @@ export function uvhOf(P) {
 export function atOf(u, v, h) {
   return new THREE.Vector3()
     .addScaledVector(_U, u).addScaledVector(_V, v).addScaledVector(UP, GD + (h || 0));
+}
+
+/** 滑条上的 (u,v,h) + 基准点 → 世界点。和 npcPlace.apply() 的
+ *  `at = base + u·A.u + v·A.v + z·UP` 是同一行算法（z 沿世界 UP，不是世界 y）。 */
+export function atFromBase(base, o) {
+  return new THREE.Vector3().fromArray(base)
+    .addScaledVector(_U, o.u || 0)
+    .addScaledVector(_V, o.v || 0)
+    .addScaledVector(UP, o.h || 0);
 }
 
 /** 世界方向 → props 的 yaw（度）。反解 basisFromYaw：f = normalize(u0 − UP(u0·UP))，
@@ -125,13 +156,28 @@ export function prepareWalk(rec, ctx) {
 export function syncEnds(rec) {
   const at = new THREE.Vector3().fromArray((rec && rec.pr && rec.pr.at) || [0, 0, 0]);
   const path = (rec && rec.pr && rec.pr.motion && rec.pr.motion.path) || {};
-  WALK_UI.start = uvhOf(at);
   const { f } = basisFromYaw(Number(rec.pr && rec.pr.yaw) || 0, UP);
   const len = Math.max(0.02, Number(path.length) || 1);
-  WALK_UI.end = uvhOf(at.clone().addScaledVector(f, len));
-  // ★ f 已经投到 ⊥UP 的平面上 ⇒ 沿它走高度不变，所以上面反推出来的 end.h 恒等于 start.h。
-  //   带坡的那条路（path.dh ≠ 0）必须靠 dh 补回来，否则一开面板坡度就被读成 0、再拖一下就没了。
-  WALK_UI.end.h = WALK_UI.start.h + (Number(path.dh) || 0);
+  const dh = Number(path.dh) || 0;
+  // 基准 = 现在这两个端点的**世界坐标**；滑条上的三对数字一律归零（"0 = 一点没动"，
+  // 和 ?tune=npcplace 打开时 u/v/z 都是 0 完全一致）。
+  // 终点基准要把坡度算进去：f 已投到 ⊥UP 平面上，沿它走高度不变，dh 只能靠 UP 补。
+  WALK_UI.base = {
+    start: at.toArray().map((v) => +v.toFixed(6)),
+    end: at.clone().addScaledVector(f, len).addScaledVector(UP, dh)
+      .toArray().map((v) => +v.toFixed(6)),
+  };
+  WALK_UI.start = { u: 0, v: 0, h: 0 };
+  WALK_UI.end = { u: 0, v: 0, h: 0 };
+}
+
+/** 现在这条路径的两个端点（世界坐标）：基准 + 滑条上的偏移。 */
+export function endsOf() {
+  const b = WALK_UI.base || { start: [0, 0, 0], end: [0, 0, 0] };
+  return {
+    at0: atFromBase(b.start, WALK_UI.start),
+    at1: atFromBase(b.end, WALK_UI.end),
+  };
 }
 
 /** 兜底：把 (at, yaw) 直接写进**运行期**（props + 骨架矩阵 + 实例的基准点/前向）。
@@ -158,12 +204,12 @@ function writeOwn(rec, at, yaw) {
   }
 }
 
-/** 终点−起点 → 写回 props(at / yaw / path.length / path.dh) + 运行期（baseOrigin / fwd / uBasis）。 */
+/** 终点−起点 → 写回 props(at / yaw / path.length / path.dh) + 运行期（baseOrigin / fwd / uBasis）。
+ *  两个端点 = 基准 + 滑条偏移（见 WALK_UI 的注释），所以这里的入参是**算出来的绝对值**。 */
 export function applyPath(rec, ctx) {
   if (!rec || !rec.pr || !rec.pr.motion) return false;
-  axesOf(ctx);                        // ★ atOf/uvhOf 用的是这一对轴，别指望"上次调用"替我们留住
-  const at0 = atOf(WALK_UI.start.u, WALK_UI.start.v, WALK_UI.start.h);
-  const at1 = atOf(WALK_UI.end.u, WALK_UI.end.v, WALK_UI.end.h);
+  axesOf(ctx);                        // ★ endsOf/atOf 用的是这一对轴，别指望"上次调用"替我们留住
+  const { at0, at1 } = endsOf();
   _P.copy(at1).sub(at0);
   const flat = _P.clone().addScaledVector(UP, -_P.dot(UP));
   const len = Math.max(0.02, flat.length());
@@ -171,7 +217,8 @@ export function applyPath(rec, ctx) {
   const yaw = flat.lengthSq() > 1e-8 ? yawOfDir(flat) : (Number(rec.pr.yaw) || 0);
   const path = rec.pr.motion.path || (rec.pr.motion.path = {});
   path.length = +len.toFixed(3);
-  path.dh = +(WALK_UI.end.h - WALK_UI.start.h).toFixed(4);   // 正 = 终点更高
+  // 坡度用**两点的高差**算，不是滑条上的 h 之差 —— 基准点本身就可能不是一个高度
+  path.dh = +(_P.dot(UP)).toFixed(4);                        // 正 = 终点更高
   const pl = ctx && ctx.npcPlace;
   const placed = (pl && pl.place) ? pl.place(rec.pr.id, at0, yaw) : null;
   if (placed) {
@@ -190,6 +237,24 @@ export function applyPath(rec, ctx) {
     inst.state = 'walk';
     inst.timer = 0;
   }
+  return true;
+}
+
+/** ⇄ 反向：把两个端点对调（不是新参数，就是"从另一头走"）。
+ *  做法：交换基准点 + 滑条归零 + 重算 ⇒ 朝向自动 +180、坡度反号；
+ *  之后拖滑条仍然从**新的起点**量起，和刚打开面板时一模一样。 */
+export function swapEnds(rec, ctx) {
+  if (!rec || !rec.pr || !rec.pr.motion) return false;
+  axesOf(ctx);
+  const { at0, at1 } = endsOf();
+  WALK_UI.base = {
+    start: at1.toArray().map((v) => +v.toFixed(6)),
+    end: at0.toArray().map((v) => +v.toFixed(6)),
+  };
+  WALK_UI.start = { u: 0, v: 0, h: 0 };
+  WALK_UI.end = { u: 0, v: 0, h: 0 };
+  applyPath(rec, ctx);
+  syncEnds(rec);      // 从写回后的 props / 运行期重新取基准，保证滑条数字和画面一致
   return true;
 }
 
@@ -285,24 +350,27 @@ export function makeWalkSchema(ctx) {
             hint: '名单只有街上这两位新人（撑伞那位仍是老参数，没有进这份名单）' },
         ],
       },
-      // ── 2. 起点 / 终点（绝对坐标）────────────────────────────
+      // ── 2. 起点 / 终点（相对基准的偏移）──────────────────────
       {
-        name: '起点 / 终点（绝对坐标）',
+        name: '起点 / 终点（相对挪动）',
         items: [
           { type: 'note',
-            text: 'u = 沿店面前排、v = 进深（米，和 ?tune=npcplace 同一套轴，从世界原点量起）；\n'
-                + 'z = 脚底离地：0 = 踩在地上（人陷进地里就是把 z 抄错了）。\n'
-                + '两个点都是**绝对**坐标：拖起点时终点钉在原地不动，所以朝向和路径长度会跟着变；\n'
-                + '人立刻搬到新起点、从那里重走一遍。改完 [复制 JSON]，at / yaw / length / dh 都在里面。' },
-          P('start.u', '起点 u', -30, 30, 0.01, 2, 'm', '沿店面前排'),
-          P('start.v', '起点 v', -30, 30, 0.01, 2, 'm', '进深'),
-          P('start.h', '起点 z（离地）', -1.5, 1.5, 0.005, 3, 'm', '0 = 贴地'),
-          P('end.u', '终点 u', -30, 30, 0.01, 2, 'm'),
-          P('end.v', '终点 v', -30, 30, 0.01, 2, 'm'),
-          P('end.h', '终点 z（离地）', -1.5, 1.5, 0.005, 3, 'm',
+            text: '这六格是**相对「打开面板那一刻的位置」的偏移**，和 ?tune=npcplace 的 u/v/z 同一套算法：\n'
+                + '打开时全是 0；u = 沿店面前排、v = 进深、z = 沿世界上方向抬降（米）。\n'
+                + '拖起点时终点钉在原地不动，所以朝向 / 长度会跟着变；人立刻搬到新起点、从那里重走。\n'
+                + '状态行第二行印着两个端点的**世界坐标**，和 props.json 对账用；[复制 JSON] 里给的\n'
+                + '也是算好的 at / yaw / length / dh（绝对值）—— 滑条上的偏移不用抄。' },
+          P('start.u', '起点 沿店 u', -10, 10, 0.01, 2, 'm', '相对基准：正 = 往原来拼桌那一侧横着挪'),
+          P('start.v', '起点 进深 v', -10, 10, 0.01, 2, 'm', '相对基准：正 = 往柜台 / 远离碗'),
+          P('start.h', '起点 抬高 z', -1.5, 1.5, 0.005, 3, 'm',
+            '沿**世界 UP**（不是世界 y —— 地面有 7° 倾角）'),
+          P('end.u', '终点 沿店 u', -10, 10, 0.01, 2, 'm', '相对基准'),
+          P('end.v', '终点 进深 v', -10, 10, 0.01, 2, 'm', '相对基准'),
+          P('end.h', '终点 抬高 z', -1.5, 1.5, 0.005, 3, 'm',
             '和起点不同 = 带坡走（沿路径线性升降）'),
           { type: 'note',
-            text: '想让人反向走：底部「⇄ 反向（交换起终点）」——它只是把上面两行对调，不引入新参数。' },
+            text: '想让人反向走：底部「⇄ 反向（交换起终点）」—— 把两个端点对调，滑条归零，\n'
+                + '之后仍然从"新的起点"量起（朝向自动 +180、坡度反号）。' },
         ],
       },
       // ── 3. 步伐（速度 = 步频 × 步幅）──────────────────────────
@@ -452,14 +520,19 @@ export function makeWalkStatus(rec, ctx) {
     const cad = cadenceOf(p);
     const ds = 2 * (p.duty ?? 0.62) - 1;
     const over = (inst.reachOver || 0) * 1000;
-    const sgn = (n) => (n >= 0 ? '+' : '') + n.toFixed(3);
+    // -0.000 很丑：先抹掉浮点噪音再决定符号
+    const sgn = (n) => (Math.abs(n) < 5e-4 ? '0.000' : (n > 0 ? '+' : '') + n.toFixed(3));
+    // 端点的**世界坐标**（滑条上是相对基准的偏移，这里给绝对值，方便和 props.json 对账）
+    const ends = endsOf();
+    const f3 = (v) => `(${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)})`;
     const lines = [
       `<b>${walkLabel(rec.pr.id)}</b>　状态 <b>${inst.paused ? '⏸ 暂停' : inst.state}</b>`
         + `　走位 ${inst.travel.toFixed(2)} / ${len.toFixed(2)} m　相位 ${inst.phase.toFixed(2)}`,
       `起点离地 <b>${sgn(h0)}</b> m`
-        + (hBad ? '　⚠ 不是 0 ⇒ 会陷进地里 / 浮起来（拖「起点 z」）' : '　✓ 贴地')
+        + (hBad ? '　⚠ 不是 0 ⇒ 会陷进地里 / 浮起来（拖「起点 抬高 z」）' : '　✓ 贴地')
         + `　朝向 <b>${(Number(rec.pr.yaw) || 0).toFixed(1)}</b>°`
         + (Math.abs(dh) > 1e-4 ? `　坡度 ${dh >= 0 ? '+' : ''}${dh.toFixed(2)} m` : ''),
+      `起点 ${f3(ends.at0)} → 终点 ${f3(ends.at1)}　世界坐标`,
       `髋高 ${lip}　够不着 <b>${over.toFixed(1)}</b> mm`
         + (over > 1 ? '　⚠ 腿不够长，脚被拉到极限' : ''),
       st ? `骨盆曲线 bob <b>${(st.bob * 1000).toFixed(1)}</b> mm　峰速 ${st.vmax.toFixed(2)} m/s`
