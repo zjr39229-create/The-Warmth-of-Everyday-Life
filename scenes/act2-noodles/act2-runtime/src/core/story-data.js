@@ -221,7 +221,7 @@ export const STORY = {
       { id: 'boss-2',  npc: 'npc_boss',     audio: './audio/listen_boss_2.ogg' },
       { id: 'child-1', npc: 'child_01',     audio: './audio/listen_child_1.ogg' },
       { id: 'guest-1', npc: 'npc_sit_01',   audio: './audio/listen_guest_1.ogg' },
-      { id: 'guest-2', npc: 'npc_phone_01', audio: './audio/listen_guest_2.ogg' },
+      { id: 'guest-2', npc: 'npc_blue_hoodie', audio: './audio/listen_guest_2.ogg' },
     ],
     // 可选：某一轮想晚点才可听，给这一槽加 when（语法同 gates）
     roundGate: null,

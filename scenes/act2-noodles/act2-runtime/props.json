@@ -333,51 +333,110 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        2.5214,
-        0.9014,
-        1.9268
+        2.7131,
+        0.9255,
+        1.7454
       ],
-      "yaw": 0,
+      "yaw": 156,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 A（0.30 m）。按用户俯视图三个紫块的世界坐标放置。2026-11-19 用 ?tune=pink 挪到 u +0.42 / v −0.01（桌宽/桌深两轴）。⚠ 上面坐着 npc_phone_01：这条的 at 一动，npc_phone_01 的 at 必须加同一个位移，否则人会和凳子脱开。"
+      "note": "米色圆凳 A（座面 0.30 m）。2026-11-20 用 ?tune=pink 挪到 u −0.005 / v −0.265 导出（at 就是导出值；yaw 0 → 156，凳面是圆的、看不出差别）。⚠ 上面坐着 npc_blue_hoodie，**不是刚性的**：人用 seat:{id:S02_A} 由这把凳子的 at 反推自己的位置，凳子一动人跟着动，别手改那具的 at。"
     },
     {
-      "id": "npc_phone_01",
+      "id": "npc_blue_hoodie",
       "space": "local",
+      "seat": {
+        "id": "S02_A",
+        "back": 0.36,
+        "side": 0
+      },
       "at": [
-        2.7014,
-        0.8756,
-        2.1408
+        2.9977,
+        0.8997,
+        1.9644
       ],
-      "yaw": 40,
+      "yaw": 52,
       "dotPx": 9,
-      "darken": 0.85,
+      "dotRatio": 1.3,
       "role": "npc",
-      "rig": "./data/rig/npc_phone_01.rig.json",
-      "bin": "./data/rig/npc_phone_01.bin",
-      "skin": "./data/rig/npc_phone_01.skin.bin",
+      "rig": "./data/rig/npc_blue_hoodie_lit.rig.json",
+      "bin": "./data/rig/npc_blue_hoodie_lit.bin",
+      "skin": "./data/rig/npc_blue_hoodie_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
       "motion": {
-        "name": "sit",
+        "name": "seat",
         "params": {
-          "variant": "phone",
-          "headDown": 26,
-          "headTurn": 3,
-          "handFwd": 0.2,
-          "handSide": 0.04,
-          "handUp": 0.05,
-          "leftFwd": 0,
-          "leftUp": 0.04
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": -0.085,
+          "footOut": 0.2,
+          "kneeOut": 0.01,
+          "ankleZ": 0.065,
+          "lean": 16,
+          "leanUp": 5,
+          "headDown": 18,
+          "headTurn": 0,
+          "phoneDown": 32,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -15,
+          "elbowBend": 18,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "phoneBothW": 0,
+          "talkMode": 1,
+          "talkNpc": "npc_yellow_jacket",
+          "talkNpcUp": 0.08,
+          "talkYaw": -78,
+          "talkPitch": -2,
+          "gazeTwist": 0.4,
+          "gazeTwistMax": 30,
+          "lookIn": 0.9,
+          "lookHold": 9.4,
+          "lookOut": 1.4,
+          "lookW": 1,
+          "lookYawMax": 85,
+          "syncTo": "npc_yellow_jacket",
+          "segLabels": {
+            "phone": "玩手机",
+            "gaze": "和黄袄姑娘说话"
+          },
+          "sequence": [
+            [
+              "phone",
+              14
+            ],
+            [
+              "gaze",
+              12
+            ],
+            [
+              "phone",
+              18
+            ]
+          ]
         }
       },
-      "note": "坐 S02_A 米凳，程序化坐姿（看手机）。prop_phone 100% 绑 Hand.R，随右手一起抬到胸前；腿 IK 钉地。⚠ 和 S02_A 是**刚性的**：凳子挪多少，这里的 at 就加同一个位移（2026-11-19 已同步 −0.2886 / +0.0364 / −0.3032）。",
-      "warmTint": [
-        1.06,
-        1,
-        0.92
-      ]
+      "note": "蓝袄小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 14,612 点）。**坐在 S02_A 那把米色凳上**（原来那具粗糙的 npc_phone_01 已从这里撤掉），yaw 52 = 和旁边两位同向、面朝灶台。三段轮播按用户的口述：「前倾、左手举手机玩、右手搭腿」14 s → 「略前倾、转头朝右侧的黄袄姑娘做交谈状」12 s → 又回到玩手机 18 s。★★ 两处机制（都写进 motion-tune 的「动作：坐」那一组说明里）：① **syncTo=npc_yellow_jacket** —— 段相位直接读她的 inst.time，不是各自从 0 数秒，所以「我的第 2 段」和「她的第 2 段（玩手机 14–26 s）」是同一个时间窗，任何一边被 pause/重建都不会错开（周期不一致控制台会警告）；② **talkNpc=npc_yellow_jacket** —— 说话段朝她**每帧现算**（取她的头骨位置），不写死角度，她挪位/换凳都跟得上。★ at 由椅子推导（layout._applySeatRef）：at = 凳心 + 朝前 × back；back 0.36 = hipBack 0.35 + 10 mm（屁股落在凳心），别手改 at。★ 资产：blue_hoodie_character_work/delivery/act2_blue_hoodie/blue_hoodie_act2_color0_v004.glb（COLOR_0 = u16 VEC4，79,007 顶点 / 158,054 三角 / 单一网格+20 骨），烘焙**必须**用随附的 neutral_rest.json（空表；GLB 自带低 A-pose，用成人那份 neutral.json 会把手臂再转 74°）。"
     },
     {
       "id": "S02_B",

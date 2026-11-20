@@ -6,7 +6,7 @@
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
-import { setEyeSource, setLookTargetSource } from './rig/eye.js';
+import { setEyeSource, setLookTargetSource, setInstanceSource } from './rig/eye.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
@@ -89,6 +89,12 @@ setLookTargetSource((id) => {
     y: inst.origin.y + _lookRight.y * p.x - inst.fwd.y * p.y + UP.y * p.z,
     z: inst.origin.z + _lookRight.z * p.x - inst.fwd.z * p.y + UP.z * p.z,
   };
+});
+// 「和另一个人对上时间轴」的注入点（见 rig/eye.js / motions/seat.js 的 syncTo）：
+// 蓝袄小伙那三段必须和黄袄姑娘的周期严格同相，读的是**对方实例的 time**，不是各自从 0 数。
+setInstanceSource((id) => {
+  const r = layout.getRec(id);
+  return (r && r.instance) || null;
 });
 
 // 后期 / bloom 调试参数（A/B 用）：

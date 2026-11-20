@@ -27,7 +27,7 @@
 import * as THREE from 'three';
 import { solveLeg, solveArm } from '../ik.js';
 import { UP as WORLD_UP } from '../../core/config.js';
-import { currentEye, lookTarget } from '../eye.js';
+import { currentEye, lookTarget, instanceById } from '../eye.js';
 
 export const SEAT_DEFAULTS = {
   // ── 坐姿几何（凳面 0.30 m；seatH 是**髋关节**高度 = 凳面 + 髋半径）
@@ -88,8 +88,18 @@ export const SEAT_DEFAULTS = {
   //    为什么不写成"看向某个世界点"：旁边的 NPC 自己也会动，而且交互后面才做；
   //    先给一个稳定的角度关系，等真做交互时再换成对准那个人的头。
   talkMode: 0,        // 0 = 看镜头（厚袄小伙的旧行为，逐字不变），1 = 朝 talkYaw 说话
-  talkYaw: 28,        // 度，+ = 她的左手边
+  talkYaw: 28,        // 度，+ = 她的左手边（talkNpc 为空时用这个固定角）
   talkPitch: -4,      // 度，+ = 抬头
+  // 交谈对象**按 id 现算**（比 talkYaw 好：那个人挪位/换动作/换人都不用手填角度）。
+  // 和 lookNpc 是同一套机制，只是用的段不同：lookNpc 管"发呆"段，talkNpc 管"说话"段。
+  talkNpc: '',        // 另一个 NPC 的 props id；空 = 退回 talkYaw 那个固定角
+  talkNpcUp: 0.08,    // 瞄那个人的头骨根部再往上多少米（≈ 脸）
+  // ── 和另一个人**严格配对**的时间轴
+  //   「蓝袄小伙的第二段必须和黄袄姑娘的第二段同时发生」这种要求，不能靠"两个实例都从 0 开始数秒"
+  //   这种巧合：任何一边先创建、被 pause、被冻结，两段就会慢慢错开，而且越跑越明显。
+  //   给了 syncTo 之后，本具的**段相位**直接读那一具实例的 time（呼吸/摇摆仍用自己的时间，
+  //   免得两个人连呼吸都同步）。周期不一致会在控制台警告一次。
+  syncTo: '',         // 另一个 NPC 的 props id；空 = 用自己的 inst.time（原有行为）
   // ── 发呆时望着谁（黄袄姑娘：煮面阿姨）
   //    不写死抬头角：每帧按 id 取那具 NPC 的**头**在世界里的位置（rig/eye.js 的 lookTarget），
   //    再换算成"头 → 那个人"的 yaw/pitch。阿姨挪位、换人、动作都不影响它自己找得着。
@@ -142,6 +152,9 @@ export class SeatMotion {
     this._aimNow = { yaw: 0, pitch: 0 };   // 上一帧实测的"看镜头"角度（intent 用它，差一帧看不出来）
     this._aimNpc = { yaw: 0, pitch: 0 };   // 上一帧实测的"看某个 NPC 的头"角度（发呆段用）
     this._aimNpcT = new THREE.Vector3();   // 那个头的世界坐标（+ 抬高）
+    this._aimTalk = { yaw: 0, pitch: 0 };  // 上一帧实测的"朝交谈对象"角度（说话段用）
+    this._aimTalkT = new THREE.Vector3();
+    this._syncWarned = false;
     this._it = { lean: 0, twist: 0, headTurn: 0, headDown: 0, pitch: 0, lookW: 0, phone: 0 };
     this._seg = { index: 0, variant: 'idle', t: 0 };
 
@@ -309,10 +322,28 @@ export class SeatMotion {
         this._solveAim(this._aimNpcT, this._aimNpc, sk, inst);
       }
     }
-    // ② 张望/交谈段：说话模式走固定角，否则看镜头（厚袄小伙的旧行为，逐字不变）
+    // ② 张望/交谈段：说话模式朝**人**（现算）或朝固定角，否则看镜头（厚袄小伙的旧行为，逐字不变）
     if (p.talkMode) {
-      this._aimNow.yaw = clamp(p.talkYaw, -p.lookYawMax, p.lookYawMax);
-      this._aimNow.pitch = clamp(p.talkPitch, -p.lookPitchMax, p.lookPitchMax);
+      // talkNpc 优先：每帧拿那个人的头现算 yaw/pitch —— 他挪位、换动作、换人都不用手填角度。
+      // 拿不到（id 不在场 / 还没建出来）才退回 talkYaw 那个固定角，不会因为查不到就发呆。
+      let ok = false;
+      if (p.talkNpc) {
+        const t = lookTarget(p.talkNpc);
+        if (t) {
+          this._aimTalkT.set(
+            t.x + WORLD_UP.x * p.talkNpcUp,
+            t.y + WORLD_UP.y * p.talkNpcUp,
+            t.z + WORLD_UP.z * p.talkNpcUp);
+          this._solveAim(this._aimTalkT, this._aimTalk, sk, inst);
+          this._aimNow.yaw = this._aimTalk.yaw;
+          this._aimNow.pitch = this._aimTalk.pitch;
+          ok = true;
+        }
+      }
+      if (!ok) {
+        this._aimNow.yaw = clamp(p.talkYaw, -p.lookYawMax, p.lookYawMax);
+        this._aimNow.pitch = clamp(p.talkPitch, -p.lookPitchMax, p.lookPitchMax);
+      }
     } else {
       const eye = currentEye();
       if (eye) this._solveAim(eye, this._aimNow, sk, inst);
@@ -390,13 +421,31 @@ export class SeatMotion {
     return out;
   }
 
+  /** 段相位用哪个时间：默认自己的 inst.time；写了 syncTo 就跟那一具走（严格配对）。 */
+  _seqTime(inst) {
+    const id = this.p.syncTo;
+    if (!id) return inst.time;
+    const o = instanceById(id);
+    if (!o || typeof o.time !== 'number') return inst.time;
+    if (!this._syncWarned && this._seqTotal > 0) {
+      const other = o.motion && o.motion._seqTotal;
+      if (other > 0 && Math.abs(other - this._seqTotal) > 0.01) {
+        this._syncWarned = true;
+        console.warn(`[seat] syncTo=${id} 的周期 ${other}s 和本具 ${this._seqTotal}s 不一致，` +
+                     '只会同起点、不会同段位 —— 要么把两边的 sequence 秒数改成一样');
+      }
+    }
+    return o.time;
+  }
+
   apply(sk, inst, dt) {
     const p = this.p;
-    const t = inst.time;
+    const t = inst.time;                    // 自己的时间：呼吸 / 摇摆 / 打字相位
+    const tSeq = this._seqTime(inst);       // 段相位：配对的那一具给了就用它的
     const ph = (t * p.swayHz) % 1;
     const br = (t * p.breathHz) % 1;
 
-    const seg = this._stepSequence(t, dt);
+    const seg = this._stepSequence(tSeq, dt);
     const variant = seg ? seg.variant : this.variant;
     const vt = seg ? seg.t : t;
     const dur = seg ? seg.dur : 0;
@@ -573,7 +622,10 @@ export class SeatMotion {
       phoneW2: +this.phoneW2.toFixed(3),
       talk: !!this.p.talkMode,
       lookNpc: this.p.lookNpc || '',
+      talkNpc: this.p.talkNpc || '',
+      syncTo: this.p.syncTo || '',
       aimNpc: { yaw: +this._aimNpc.yaw.toFixed(1), pitch: +this._aimNpc.pitch.toFixed(1) },
+      aimTalk: { yaw: +this._aimTalk.yaw.toFixed(1), pitch: +this._aimTalk.pitch.toFixed(1) },
       // 这一具自己的段名（props 的 motion.params.segLabels）：面板/状态行照它印
       segLabels: this.p.segLabels || null,
       headIdx: this._headIdx,

@@ -96,9 +96,10 @@ export const MOTION_TUNE = {
     title: '动作：坐·发呆 / 玩手机 / 张望',
     note: '前三个是坐姿几何：凳面 0.30 m，seatH 是**髋关节**高度（≈ 凳面 + 髋半径 0.08）。\n' +
           '凳子挪了就靠「骨盆后退」把屁股对回凳心，别去动 at。\n' +
-          '这一组是**两具在共用**（厚袄小伙单手看、黄袄姑娘双手打字 + 转头说话）：\n' +
+          '这一组是**三具在共用**（厚袄小伙 / 黄袄姑娘 / 蓝袄小伙）：\n' +
           '「双手」整段是 0 时就是厚袄小伙的旧行为，逐帧不变；\n' +
-          'talkMode=0 时最后一段转头看镜头（每帧拿当前眼位算），=1 时朝固定的 talkYaw 说话。',
+          'talkMode=0 时最后一段转头看镜头（每帧拿当前眼位算），=1 时朝 talkNpc 那个人（每帧现算）。\n' +
+          '下面所有旋钮都只写当前这具的 motion.p —— 换人时面板整套换掉。',
     sequence: ['idle', 'phone', 'gaze'],
     segLabels: { idle: '前倾发呆', phone: '玩手机', gaze: '张望/看你' },
     items: [
@@ -150,10 +151,18 @@ export const MOTION_TUNE = {
               '  talkMode=1 → 朝下面「交谈·朝哪边」那个固定角（黄袄姑娘：跟左边的客人说话）\n' +
               '所以标签写「看向」而不是「看你」—— 同一个滑条在两个人身上指的是不同的人。' },
       { path: 'lookHold', label: '看向·停多久', min: 0, max: 8, step: 0.1, fmt: 1, unit: 's' },
+      { path: 'lookIn', label: '看向·转过去用多久', min: 0.1, max: 3, step: 0.05, fmt: 2, unit: 's',
+        hint: '张望 → 目标的过渡时长。太小会"啪"地扭头' },
+      { path: 'lookOut', label: '看向·转回来用多久', min: 0.1, max: 3, step: 0.05, fmt: 2, unit: 's' },
       { path: 'lookW', label: '看向·强度', min: 0, max: 1, step: 0.01, fmt: 2,
         hint: '0 = 不转向（只张望）；1 = 完全转过去对准那个目标' },
       { path: 'lookYawMax', label: '看向·最多转', min: 0, max: 110, step: 1, fmt: 0, unit: '°',
         hint: '单帧最大转角，超过就像脖子断了。他坐在你侧面，一般 60–90 够用' },
+      { path: 'gazeTwist', label: '看向·身体跟着转的比例', min: 0, max: 1, step: 0.05, fmt: 2,
+        hint: '转头的角度有多少分给躯干。0 = 只有脖子在动（看不到侧面就会像拧脖子）' },
+      { path: 'gazeTwistMax', label: '看向·身体最多转', min: 0, max: 60, step: 1, fmt: 0, unit: '°',
+        hint: '躯干跟随的上限。旁边的人离得越"侧"（越接近 90°），这个值越要大 —— ' +
+              '蓝袄小伙转头跟黄袄姑娘说话时，她在他侧面 80° 上下，靠它把一部分转给上半身' },
       { type: 'note', text: '── 双手拿手机（黄袄姑娘；厚袄小伙这组全是 0）──' },
       { path: 'phoneBothW', label: '双手·右手跟上', min: 0, max: 1, step: 0.01, fmt: 2,
         hint: '0 = 右手留在腿上（旧的单手看）；1 = 两只手一起捧着手机打字' },
@@ -167,22 +176,32 @@ export const MOTION_TUNE = {
       { path: 'phoneTypeHz', label: '双手·打字频率', min: 0, max: 8, step: 0.1, fmt: 1, unit: 'Hz' },
       { type: 'note', text: '── 交谈（talkMode=1：最后一段朝旁边的人说，不看镜头）──' },
       { path: 'talkMode', label: '交谈·模式(0看镜头/1说话)', min: 0, max: 1, step: 1, fmt: 0,
-        hint: '0 = 旧行为（转头看镜头）；1 = 朝 talkYaw 那个方向说话' },
+        hint: '0 = 旧行为（转头看镜头）；1 = 朝交谈对象 / talkYaw 那个方向说话' },
       { path: 'talkYaw', label: '交谈·朝哪边', min: -90, max: 90, step: 1, fmt: 0, unit: '°',
-        hint: '正 = 她的左手边。黄袄姑娘的左边是 npc_phone_01，28° 左右正对' },
+        hint: '正 = 她的左手边。只在「交谈·对象」为空时生效；写了对象就每帧现算，不用填角度' },
       { path: 'talkPitch', label: '交谈·抬头', min: -30, max: 30, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'talkNpcUp', label: '交谈·瞄多高', min: -0.20, max: 0.50, step: 0.01, fmt: 3, unit: 'm',
+        hint: '相对交谈对象的头骨根部再往上多少（0.08 ≈ 眉心）。看着像在盯她脑门就调大' },
+      { type: 'note',
+        text: '── 两个只有 props 里才有的字段（不是滑条）──\n' +
+              'talkNpc  = 交谈对象那具 NPC 的 id（如 npc_yellow_jacket）：说话段朝**那个人**，角度每帧现算；\n' +
+              '           留空则退回上面的「交谈·朝哪边」固定角。\n' +
+              'syncTo   = 时间轴配对的对象 id：段相位直接跟着那一具的 time 走。\n' +
+              '           要"我的第二段和她第二段同时发生"，就把两边的 sequence 秒数写成一样的，' +
+              '再让对方当 syncTo。周期不一致会在控制台警告。\n' +
+              'segLabels = 这一具自己的段名（面板和状态行照它印）。' },
       { type: 'note',
         text: '── 发呆时望着谁（lookNpc，写的是 props 里那个 NPC 的 id）──\n' +
               '这一项的**角度每帧现算**：取那个人的头骨位置，再换算成「她的头 → 那个人」的 yaw/pitch。\n' +
               '所以那个人挪位、换动作、换人，她下一帧自己就跟上，不需要在这里填角度。\n' +
-              '要换个人就把 props 的 lookNpc 改成别的 id（比如 npc_noodle_cook / npc_phone_01）。\n' +
+              '要换个人就把 props 的 lookNpc 改成别的 id（比如 npc_noodle_cook / npc_yellow_jacket）。\n' +
               '下面两个是微调：强度 0 = 完全不看（退回「头·发呆低头」那个固定角），抬高 = 瞄头骨往上多少。' },
       { path: 'lookNpcW', label: '望着·强度', min: 0, max: 1, step: 0.01, fmt: 2 },
       { path: 'lookNpcUp', label: '望着·抬高', min: -0.20, max: 0.50, step: 0.01, fmt: 3, unit: 'm',
         hint: '相对那具 NPC 的头骨根部再往上多少（0.10 ≈ 眉心）。看着像在盯她脑门就调大' },
     ],
   },
-  // 坐姿（npc_sit_01 / npc_phone_01 / child_01 那三具用的 sit.js）。
+  // 坐姿（npc_sit_01 / npc_sit_02 / child_01 那几具用的 sit.js）。
   // 只开放**腿**这一组：那三具的上半身（吃面 / 看手机 / 吃手指）是各自的既有行为，
   // 还没整理成一张能安全暴露的旋钮表；腿是这次用户点名要「和膝盖拆开调」的地方，
   // 而以前 sit 在这块面板里连一行都没有（显示「这个动作没有开放参数」）。
@@ -231,13 +250,19 @@ export function makeMotionGroups(motion) {
       ...spec.items.map((it) => ({ ...it, root: motion.p })),
     ],
   }];
-  // 序列时长：动作自己声明有哪几段，这里按 'seqSec0..N' 渲染，再由 applyMotionSequence() 拼回去。
-  if (spec.sequence && spec.sequence.length) {
-    const items = spec.sequence.map((seg, i) => ({
+  // 序列时长：**按这一具自己的 p.sequence** 出滑块 —— 不同人可以有不同段数、不同段名，
+  // 甚至同一个名字出现两次（蓝袄小伙是 phone / gaze / phone：玩手机 → 跟她说话 → 又玩手机）。
+  // 注册表里的 spec.sequence 只在实例没写 sequence 时兜底。
+  const instSeq = Array.isArray(motion.p.sequence)
+    ? motion.p.sequence.filter((s) => Array.isArray(s) && typeof s[0] === 'string').map((s) => s[0])
+    : null;
+  const seqNames = (instSeq && instSeq.length) ? instSeq : (spec.sequence || null);
+  if (seqNames && seqNames.length) {
+    const items = seqNames.map((seg, i) => ({
       path: `seqSec${i}`,
       label: `${segLabel(seg, motion.name, motion.p && motion.p.talkMode, motion.p && motion.p.segLabels)} 时长`,
       min: 0, max: 40, step: 0.5, fmt: 1, unit: 's',
-      root: seqProxy(motion, spec.sequence),
+      root: seqProxy(motion, seqNames),
     }));
     groups.push({ name: '轮播节奏', items: [
       { type: 'note', text: '每段几秒（0 = 跳过该段）。改完立刻重建轮播表，不用重启。' },
@@ -259,10 +284,14 @@ const SEG_LABEL = {
 function seqProxy(motion, names) {
   if (motion.__seqProxy && motion.__seqProxy.__names === names.join(',')) return motion.__seqProxy;
   const cur = () => {
-    const list = (motion.p && motion.p.sequence) || [];
-    return names.map((n) => {
+    const list = (motion.p && Array.isArray(motion.p.sequence)) ? motion.p.sequence : [];
+    return names.map((n, i) => {
+      // **位置优先**：同一个人可能把同一段用两次（phone / gaze / phone），按名字找会两次都读到第一段。
+      // 名字对不上（round 1 的旧 props 顺序不同）才退回按名字找。
+      const here = list[i];
+      if (Array.isArray(here) && here[0] === n) return +here[1] || 0;
       const hit = list.find((s) => Array.isArray(s) && s[0] === n);
-      return hit ? +hit[1] : 0;
+      return hit ? (+hit[1] || 0) : 0;
     });
   };
   const proxy = {};
@@ -297,11 +326,11 @@ export function motionSnapshot(motion) {
     else if (typeof v === 'boolean') out[it.path] = v;
   }
   if (spec.sequence) {
-    const list = motion.p.sequence || [];
-    out.sequence = spec.sequence.map((n) => {
-      const hit = list.find((s) => Array.isArray(s) && s[0] === n);
-      return [n, hit ? +hit[1] : 0];
-    });
+    // 导出这一具**自己**的 sequence（不是注册表那份）：段名、段数、顺序逐字带回去。
+    const list = motion.p.sequence;
+    out.sequence = Array.isArray(list)
+      ? list.filter((s) => Array.isArray(s)).map((s) => [s[0], +s[1] || 0])
+      : spec.sequence.map((n) => [n, 0]);
   }
   return out;
 }

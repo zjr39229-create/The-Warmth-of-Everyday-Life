@@ -22,8 +22,8 @@ export const NPC_LABEL = {
   npc_noodle_cook: '煮面阿姨',
   npc_winter_jacket: '厚袄小伙',
   npc_yellow_jacket: '黄袄姑娘',
+  npc_blue_hoodie: '蓝袄小伙',
   npc_walk_01: '走路的女孩',
-  npc_phone_01: '玩手机的客人',
   npc_sit_01: '坐着的客人',
   child_01: '孩子',
 };

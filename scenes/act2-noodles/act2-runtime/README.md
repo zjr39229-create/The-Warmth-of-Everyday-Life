@@ -576,7 +576,7 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=cook
 |---|---|---|
 | `idle` | 14 s | 前倾 16°、双手搭腿、**望着煮面阿姨**（角度每帧现算，见下） |
 | `phone` | 12 s | 前倾低头，**左手先掏出手机，右手 `phoneBothDelay` 0.35 s 后跟上**，双手捧手机打字 |
-| `gaze` | 18 s | 先左右张望，再转头**朝她左边的 `npc_phone_01`** 做交谈状，停 2 s |
+| `gaze` | 18 s | 先左右张望，再转头**朝她左边那个位置**（原来是 `npc_phone_01`，现在是蓝袄小伙）做交谈状，停 2 s；角度仍是固定的 `talkYaw`，要改成"对准那个人"就把 `talkNpc` 填成对方的 id（见下面蓝袄小伙那一节） |
 
 **「望着煮面阿姨」不是写死的抬头角。** `props` 里写 `"lookNpc": "npc_noodle_cook"`，
 `rig/eye.js` 多了一路 `lookTarget(id)`（main.js 注入：按 id 取那具 NPC 的**头骨**在世界里的位置，
@@ -626,6 +626,55 @@ yaw/pitch 再拆给 Spine/Neck/Head。阿姨挪位、换人、换动作，下一
 
 ```
 https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc_yellow_jacket
+```
+
+### 蓝袄小伙（`npc_blue_hoodie`）· 坐 S02_A，和她的时间轴**严格配对**
+
+1.70 m / 20 骨 / 13 mm = 14,612 点 / 受光轨。坐在 `S02_A` 那把米色凳上（**原来那具粗糙的
+`npc_phone_01` 从这里撤掉了**），`yaw 52` 和旁边两位同向、面朝灶台。
+
+三段轮播（按用户口述的动作，顺序是 **玩手机 → 说话 → 玩手机**，注意第一段和第三段同名）：
+
+| 段 | 默认 | 做什么 |
+|---|---|---|
+| `phone` | 14 s | 前倾 16°、**左手**举手机低头看，右手一直搭在腿上（`phoneBothW 0`） |
+| `gaze` | 12 s | 略回正（`leanUp` 5°）、转头**朝黄袄姑娘**做交谈状，停 9.4 s |
+| `phone` | 18 s | 同上，又把手机掏出来玩 |
+
+两处新机制（都只在 `props` 里填两个字段，不用改代码）：
+
+1. **`syncTo: "npc_yellow_jacket"` —— 时间轴配对。**
+   「我的第 2 段必须和她的第 2 段同时发生」这种要求，**不能**靠"两个实例都从 0 开始数秒"这种巧合：
+   任何一边先创建、被 pause、被冻结，两段就会慢慢错开，而且越跑越明显。
+   现在 `seat.js` 的 `_seqTime()` 在给了 `syncTo` 时**直接读那一具实例的 `time`** 当自己的段相位
+   （呼吸 / 摇摆 / 打字相位仍用各自的 `inst.time`，免得两个人连呼吸都同步）。
+   两边 `sequence` 的秒数必须一样（都是 44 s：14 / 12 / 18），周期不一致会在控制台警告一次。
+   实测：他 `segT` 2.176 / 5.195 / 12.92，她 2.184 / 5.202 / 12.927 —— 差 7 ms，正好一帧（他先更新、读她上一帧的时间），恒定不累积。
+   验收口径不是"看起来差不多"，而是**他的 `gaze` 段里她的 `variant` 一定是 `phone`**。
+2. **`talkNpc: "npc_yellow_jacket"` —— 说话段朝"那个人"，不写死角度。**
+   和 `lookNpc` 同一套：每帧取她的**头骨**世界位置（`rig/eye.js` 的 `lookTarget`），
+   换算成"他的头 → 她的脸"的 yaw/pitch，再按 `gazeTwist`(0.4) / `gazeTwistMax`(30°) 拆给躯干和脖子/头。
+   她低头玩手机时头会动，他的视线跟着动 —— 实测两次采样 `aimTalk.yaw` 从 −71.7° 变到 −82.9°（她低头/抬头）。
+   `talkNpc` 为空才退回固定角 `talkYaw`（她那具现在就是这么用的）。
+
+- **座位同样由椅子推导**：`"seat": { "id": "S02_A", "back": 0.36, "side": 0 }`，
+  `back − hipBack = 0.01 m` → 屁股几乎正落在凳心上（实测骨盆与凳面中心：水平 10 mm / 垂直 80 mm）。
+  凳子一动他跟着动，**别手改 `at`**。
+- 腿的参数直接沿用厚袄小伙那一套（`seatH 0.38 / hipBack 0.35 / footY −0.085 / footOut 0.2 / ankleZ 0.065`），
+  用户要求"简单参考现在的白袄子 NPC"，细调都在面板里。
+- 烘焙：`python tools/bake_rig.py --id npc_blue_hoodie --glb
+  …/blue_hoodie_character_work/delivery/act2_blue_hoodie/blue_hoodie_act2_color0_v004.glb
+  --neutral …/neutral_rest.json --spacing 0.013 --lit`
+  （`neutral_rest.json` 是**空表**：GLB 自带低 A-pose，用成人那份 `neutral.json` 会把手再转 74°）。
+- 撤掉 `npc_phone_01` 时顺手改了两处引用：`data/npc_dialogue.json` 的台词键、`story-data.js` 的
+  `listen.slots` 里的 `guest-2`，都指向 `npc_blue_hoodie` —— 台词和音频槽位没变，只是换了人。
+  音频文件 `listen_guest_2.ogg` 还是原来那条，要不要换声音由音频那边定。
+- 影子：`npc_phone_01` 走了、他进来，场上投 NPC 影子的仍是 **8 具**（正好 `MAX_SH_NPC`），没有溢出。
+
+调参台（他的旋钮全在「动作：坐·发呆 / 玩手机 / 张望」那一组，共 45 行，含三段时长）：
+
+```
+https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc_blue_hoodie
 ```
 
 ### NPC 台词的接口（只留口，不写词）
