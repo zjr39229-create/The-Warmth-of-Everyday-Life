@@ -67,14 +67,31 @@ export class RigInstance {
   }
 
   /** 路径状态机：walk → out（淡出）→ wait（隐身等待）→ in（淡入）→ walk。
-   *  淡出用现有的 uFade 通道（逐点丢弃），不引入半透明混合，不破坏"不透明点云"的渲染约定。 */
+   *  淡出用现有的 uFade 通道（逐点丢弃），不引入半透明混合，不破坏"不透明点云"的渲染约定。
+   *
+   *  ★ 2026-11-21 加了**时间窗**（path.cycle / path.win）：
+   *  街上那条走廊只有 0.6 m 宽，两具相向的人横向让不开，所以改成"同一时刻只有一具在线"：
+   *      path.cycle = 22        一轮总长（秒）
+   *      path.win   = [11, 22]  本轮里这具**该出现**的时间窗（剩下的时间隐身）
+   *  窗内只走**一趟**（不是无限循环），走完就淡出等到下一轮；窗外淡出并站在原地。
+   *  不写 cycle 的老 NPC 行为一个字都没变（还是 fadeOut → pause → fadeIn 无限循环）。 */
   _pathStep(dt) {
     const P = this.path;
     if (!P) return;
     const fo = P.fadeOut ?? 0.4, pa = P.pause ?? 3.0, fi = P.fadeIn ?? 0.5;
+    const cyc = P.cycle > 0 ? P.cycle : 0;
+    let wid = 0, win = true;
+    if (cyc) {
+      const t = ((this.time % cyc) + cyc) % cyc;
+      const a = Array.isArray(P.win) ? P.win[0] : 0;
+      const b = Array.isArray(P.win) ? P.win[1] : cyc * 0.5;
+      wid = Math.floor(this.time / cyc);
+      win = t >= a && t < b;
+    }
     if (this.state === 'walk') {
       this.fade = 1;
-      if (this.travel >= (P.length ?? 4)) { this.state = 'out'; this.timer = 0; }
+      // 有 cycle：窗一关就走"淡出"，哪怕还没走到终点（保证不会拖进别人的窗口）
+      if (this.travel >= (P.length ?? 4) || (cyc && !win)) { this.state = 'out'; this.timer = 0; }
     } else if (this.state === 'out') {
       this.timer += dt;
       this.fade = Math.max(0, 1 - this.timer / fo);
@@ -82,7 +99,9 @@ export class RigInstance {
     } else if (this.state === 'wait') {
       this.fade = 0;
       this.timer += dt;
-      if (this.timer >= pa) { this.state = 'in'; this.timer = 0; }
+      // 有 cycle：本轮还没起过步才放行（否则一趟走完会在同一个窗口里再走一趟）
+      const ready = cyc ? (win && this._startedWin !== wid) : (this.timer >= pa);
+      if (ready) { this.state = 'in'; this.timer = 0; this._startedWin = wid; }
     } else if (this.state === 'in') {
       this.timer += dt;
       this.fade = Math.min(1, this.timer / fi);

@@ -1,0 +1,255 @@
+// 走路（真人片段版）：`motion.name = "gait"`。
+//
+// 与 walk.js（正弦步态）的关系：**并存**，由 props 里的 name 决定用哪个；
+// `?gait=old` 可以把所有 NPC 强制切回旧实现做 A/B。旧的那个一个字节都没改。
+//
+// 数据流向（和 zzh-lab 的候选 B 同构，但换成我们的 22 骨 / 模型空间）：
+//   片段包（data/clips）里存的是**相对各自 rest 的模型空间旋转增量** Δ 和归一化髋位移；
+//   这里每帧做三件事：
+//     ① 按相位采样 Δ（帧间 slerp）→ w_target = Δ · w_rest → 局部 = w_parent⁻¹ · w_target
+//     ② 髋的水平位移按**本具骨架的腿长**缩放（所以矮的人步幅自动小、频率不变）
+//     ③ **逐帧贴地**：把"当前最低的脚（踝/趾）"压回它在 rest 里的高度 —— 竖直方向不抄片段的曲线，
+//        而是由支撑腿的膝盖角反推。这样骨盆起伏是"骨头算出来的"，不是另一条正弦。
+//
+// 为什么不直接用 walk.js 的 40 个参数：正弦步态在机制上到不了人的关节幅度
+// （摆臂 7–12° vs 人 25–40°、髋肩 3–4° vs 6–12°、膝范围 28° vs 55–70°），
+// 调参调不出来；这里全部来自 mocap（见 README §步态与真人片段）。
+import * as THREE from 'three';
+import { gaitPack, pickClip } from '../gaitdb.js';
+
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+
+const DEFAULTS = {
+  clip: 'cmu_slowwalk_16_33',  // 慢走 0.69 m/s / 87 步/分（最接近我们的 0.74）
+  speed: 0.74,                 // m/s，沿 path 推的速度
+  rate: null,                  // 播放倍率；null = speed / 片段自然速度
+  strideBias: 1.0,             // >1 步幅更大/步频更慢
+  lean: 0,                     // 上身前倾（度）
+  armSwingAmp: 1.0,            // 摆臂倍率（1 = 片段原样）
+  sway: 0,                     // 骨盆左右摆（度）
+  headDown: 0,                 // 低头（度）
+  toeOut: 0,                   // 外八（度）
+  groundRef: 1,                // 1 = 逐帧贴地（关掉就完全信片段的竖直曲线）
+  blend: 0.3,                  // 起步/淡入时从 rest 混到步态的时长（秒）
+};
+
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+const _qw = new THREE.Quaternion(), _lq = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _vA = new THREE.Vector3(), _vB = new THREE.Vector3();
+const IDENT = new THREE.Quaternion();
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+export class GaitMotion {
+  constructor(params = {}) {
+    this.name = 'gait';
+    this.p = { ...DEFAULTS, ...params };
+    this._w = 0;                 // 起停混合权重（0 = rest，1 = 全步态）
+  }
+
+  enter(sk, inst) {
+    this._prep(sk);
+    inst.phase = 0;
+    inst.speed = this.p.speed;
+    this._w = 0;
+  }
+
+  /** 每具骨架一份缓存：骨名→片段骨号、rest 世界朝向、腿长、脚底基准高度。 */
+  _prep(sk) {
+    const pack = gaitPack();
+    if (!pack) return null;
+    if (sk.__gait && sk.__gait.pack === pack) return sk.__gait;
+    const names = pack.boneNames;
+    const map = new Int16Array(sk.n).fill(-1);
+    for (let i = 0; i < sk.n; i++) {
+      const b = names.indexOf(sk.names[i]);
+      if (b >= 0) map[i] = b;
+    }
+    const restW = [];
+    for (let i = 0; i < sk.n; i++) restW.push(sk.restWorldQ[i] ? sk.restWorldQ[i].clone() : new THREE.Quaternion());
+    const hips = sk.bone('Hips');
+    const ankleZ = sk.rig && Number.isFinite(sk.rig.ankleZ) ? sk.rig.ankleZ : 0.1;
+    const hipsZ = hips >= 0 ? sk.pos(hips, new THREE.Vector3()).z : 1;
+    const legLen = Math.max(0.3, hipsZ - ankleZ);
+    // 脚底基准：rest 里"最低的那个脚骨"的高度。贴地就是把它压回这个值。
+    const feet = ['Foot.L', 'Foot.R', 'Toe.L', 'Toe.R'].map((n) => sk.bone(n)).filter((i) => i >= 0);
+    let groundRef = 0;
+    if (feet.length) {
+      let mn = Infinity;
+      for (const i of feet) mn = Math.min(mn, sk.pos(i, new THREE.Vector3()).z);
+      groundRef = mn;
+    }
+    // 手臂段用"方向"驱动（见 tools/retarget_cmu_act2.py 里 ARMS 的注释）：
+    // 目标骨架的 rest 上臂方向和片段的 rest 差 60° 以上，四元数增量会把手转飞。
+    const dirBones = pack.clips && Object.values(pack.clips)[0]
+      ? (Object.values(pack.clips)[0].dirBones || []) : [];
+    const arm = new Int16Array(sk.n).fill(-1);
+    const restDir = [], restLocal = [];
+    for (let i = 0; i < sk.n; i++) {
+      restDir.push(new THREE.Vector3(0, 0, -1));
+      restLocal.push(new THREE.Quaternion());
+      const pi = sk.parent[i];
+      if (pi >= 0) restLocal[i].copy(restW[pi]).invert().multiply(restW[i]);
+    }
+    for (let k = 0; k < dirBones.length; k++) {
+      const i = sk.bone(dirBones[k]);
+      if (i < 0) continue;
+      arm[i] = k;
+      // rest 方向 = 指向子骨（上臂→前臂、前臂→手）
+      const childName = dirBones[k].startsWith('UpperArm')
+        ? dirBones[k].replace('UpperArm', 'LowerArm') : dirBones[k].replace('LowerArm', 'Hand');
+      const c = sk.bone(childName);
+      if (c >= 0) restDir[i].copy(sk.pos(c, new THREE.Vector3())).sub(sk.pos(i, new THREE.Vector3())).normalize();
+    }
+    // 手：不在方向表里也不该用增量（T-pose 的手朝向是"顺着小臂"，我们的手也差不多），
+    // 直接继承父骨的局部 rest，避免又转飞一次。
+    const inherit = new Uint8Array(sk.n);
+    for (const n of ['Hand.L', 'Hand.R']) { const i = sk.bone(n); if (i >= 0) inherit[i] = 1; }
+    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, arm, restDir, restLocal, inherit };
+    return sk.__gait;
+  }
+
+  /** 风格微调：给某根骨在**模型空间**里再叠一个旋转。
+   *  ⚠ 必须**沿骨链累加**：这里的 w_target 是"世界朝向"，给 Spine 转了 6°，Chest/Neck/Head
+   *  也得跟着转，否则只是把 Chest 的局部角度抵掉、上身一点没动。
+   *  默认值全 0 / 1 → 这条路径完全空转，姿势就是 mocap 原样。 */
+  _styleInto(sk, phase) {
+    const p = this.p;
+    const st = this._st || (this._st = []);
+    for (let i = 0; i < sk.n; i++) st[i] = null;
+    const w = phase * Math.PI * 2;
+    const put = (name, axis, deg) => {
+      const i = sk.bone(name);
+      if (i < 0 || !deg) return;
+      const q = new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+      st[i] = st[i] ? st[i].multiply(q) : q;
+    };
+    if (p.lean) put('Spine', X, p.lean);
+    if (p.headDown) put('Neck', X, p.headDown * 0.55);
+    if (p.sway) put('Hips', Z, p.sway * Math.sin(w) * 0.5);
+    if (p.toeOut) { put('Foot.L', Z, p.toeOut); put('Foot.R', Z, -p.toeOut); }
+    if (p.armSwingAmp !== 1) {
+      const a = (p.armSwingAmp - 1) * 18 * Math.sin(w);
+      put('UpperArm.L', X, a);
+      put('UpperArm.R', X, -a);
+    }
+    return st;
+  }
+
+  apply(sk, inst, dt) {
+    const pack = gaitPack();
+    const g = this._prep(sk);
+    if (!pack || !g) return;                       // 片段没加载：保持 rest（不动，但不崩）
+    const p = this.p;
+    const clip = pickClip(pack, p.clip, p.speed);
+    if (!clip) return;
+
+    const nF = clip.nFrames;
+    const fps = clip.fps || pack.fps || 30;
+    const loopDur = Math.max(1 / fps, (nF - 1) / fps);
+    const nat = Math.max(0.2, clip.naturalSpeed || 0.9);
+
+    // ① 相位与根位移**同源**：两个都由 sp 推。不同源就是脚滑的根源（旧 walk.js 用位移推相位、
+    //    相位又折回位移，是"钉死踝换步真"的老办法；这里反过来：相位按时间 × 片段速率走，
+    //    位移按 sp 走，sp = 片段自然速度 × rate 时两者一致，脚自然不滑）。
+    const sp = p.speed * (inst.speedScale ?? 1);
+    const rate = Number.isFinite(p.rate) && p.rate > 0 ? p.rate : sp / nat;
+    const cyc = (1 / loopDur) * rate / Math.max(0.5, p.strideBias || 1);
+    inst.phase = ((inst.phase + dt * cyc) % 1 + 1) % 1;
+    inst.speed = sp;
+    inst.travel += sp * dt;
+
+    // ② 采样：帧间 slerp（相位 = 归一化时间；我们没有跨片段同步，所以不需要相位表）
+    const x = inst.phase * (nF - 1);
+    const i0 = Math.floor(x), i1 = Math.min(nF - 1, i0 + 1), u = x - i0;
+    const B = pack.boneNames.length;
+
+    // ③ 世界朝向：w = Δ · w_rest（模型空间），再逐骨反解局部
+    const st = this._styleInto(sk, inst.phase);
+    let styled = false;
+    for (let i = 0; i < sk.n; i++) if (st[i]) { styled = true; break; }
+    const cum = this._cum || (this._cum = []);
+    const wq = g.wq || (g.wq = []);
+    for (let i = 0; i < sk.n; i++) {
+      if (!wq[i]) wq[i] = new THREE.Quaternion();
+      if (styled && !cum[i]) cum[i] = new THREE.Quaternion();
+    }
+    for (let i = 0; i < sk.n; i++) {
+      const b = g.map[i];
+      const o0 = (i0 * B + b) * 4, o1 = (i1 * B + b) * 4;
+      const k = g.arm[i];
+      if (k >= 0 && clip.dir) {
+        // 手臂：按方向重定向（最短弧把"片段里这根骨指哪儿"搬到目标骨的 rest 上）
+        const d0 = (i0 * 4 + k) * 3, d1 = (i1 * 4 + k) * 3;
+        _vA.set(clip.dir[d0], clip.dir[d0 + 1], clip.dir[d0 + 2]);
+        if (i1 !== i0) {
+          _vB.set(clip.dir[d1], clip.dir[d1 + 1], clip.dir[d1 + 2]);
+          _vA.lerp(_vB, u);
+        }
+        if (_vA.lengthSq() < 1e-8) _vA.copy(g.restDir[i]);
+        _vA.normalize();
+        _qa.setFromUnitVectors(g.restDir[i], _vA);
+        _qw.copy(_qa).multiply(g.restW[i]);
+      } else if (g.inherit[i] && sk.parent[i] >= 0) {
+        // 手：跟着小臂走（保留 rest 里手相对前臂的姿态）
+        _qw.copy(wq[sk.parent[i]]).multiply(g.restLocal[i]);
+      } else if (b < 0) {
+        _qw.copy(g.restW[i]);
+      } else {
+        _qa.set(clip.q[o0], clip.q[o0 + 1], clip.q[o0 + 2], clip.q[o0 + 3]);
+        if (i1 !== i0) {
+          _qb.set(clip.q[o1], clip.q[o1 + 1], clip.q[o1 + 2], clip.q[o1 + 3]);
+          _qa.slerp(_qb, u);
+        }
+        _qw.copy(_qa).multiply(g.restW[i]);        // Δ · rest
+      }
+      wq[i].copy(_qw);
+      if (styled) {
+        // 风格旋转沿骨链累加（父的累加 × 自己的），默认全零时这条路径根本不进
+        const pi = sk.parent[i];
+        if (pi < 0) cum[i].copy(st[i] || IDENT);
+        else cum[i].copy(cum[pi]).multiply(st[i] || IDENT);
+        wq[i].premultiply(cum[i]);
+      }
+    }
+
+    // 局部 = 父⁻¹ · 自己（父一定在子前面，rig.json 的顺序就是拓扑序）
+    const w = this._w;
+    for (let i = 0; i < sk.n; i++) {
+      const pi = sk.parent[i];
+      if (pi < 0) _lq.copy(wq[i]);
+      else _lq.copy(wq[pi]).invert().multiply(wq[i]);
+      if (w < 0.999) {
+        // 起步/淡入：从 rest 局部 slerp 过来，避免第一帧"啪"一下站直
+        sk.q[i].copy(sk.restQ[i]).slerp(_lq, w);
+      } else {
+        sk.q[i].copy(_lq);
+      }
+    }
+    if (w < 0.999 && dt > 0) this._w = Math.min(1, w + dt / Math.max(0.05, p.blend || 0.3));
+
+    // ④ 髋：水平位移按本具腿长缩放；竖直交给贴地（不抄片段的曲线，避免和膝盖角打架）
+    const hips = g.hips;
+    if (hips >= 0) {
+      const hx = lerp(clip.hips[i0 * 3], clip.hips[i1 * 3], u) * g.legLen;
+      const hy = lerp(clip.hips[i0 * 3 + 1], clip.hips[i1 * 3 + 1], u) * g.legLen;
+      sk.p[hips].set(sk.restP[hips].x + hx, sk.restP[hips].y + hy, sk.restP[hips].z);
+    }
+
+    // ⑤ 贴地：把最低的脚压回 rest 高度，多出来的量从骨盆 z 里扣（= 支撑腿的膝盖角决定起伏）
+    if (p.groundRef && hips >= 0 && g.feet.length) {
+      sk.update();
+      let mn = Infinity;
+      for (const i of g.feet) mn = Math.min(mn, sk.pos(i, _v).z);
+      if (Number.isFinite(mn)) sk.p[hips].z -= (mn - g.groundRef);
+    }
+
+    // 供调参台/状态行读
+    inst.gaitDbg = {
+      clip: clip.name, phase: +inst.phase.toFixed(3), rate: +rate.toFixed(3),
+      cadence: Math.round((clip.cadence || 0) * rate), nat: +nat.toFixed(2),
+    };
+  }
+}

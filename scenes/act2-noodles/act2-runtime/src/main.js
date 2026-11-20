@@ -10,6 +10,8 @@ import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift 
 // 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
 import { StoryLayer } from './core/story.js';
 import { setEyeSource, setLookTargetSource, setInstanceSource } from './rig/eye.js';
+import { loadGaitPack } from './rig/gaitdb.js';
+import { setGaitForceOld } from './rig/motions/index.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
@@ -659,6 +661,10 @@ function startEat() {
 
 // ---------------------------------------------------------------- 启动
 async function boot() {
+  // 真人步态片段包（tools/retarget_cmu_act2.py 的产物）：走路 NPC 的姿势来源。  // 必须在 layout.load 之前 —— 建人的时候 createMotion 就要读它。
+  // 读不到不报错：gait.js 会停在 rest 姿势（不动，但整幕照常跑）。
+  await loadGaitPack('./data/clips/index.json');
+  setGaitForceOld(QS.get('gait') === 'old');   // A/B：?gait=old 把 gait 全打回正弦步态
   // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
   await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
 

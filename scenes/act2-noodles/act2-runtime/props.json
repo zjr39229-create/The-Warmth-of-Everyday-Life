@@ -1,7 +1,5 @@
 {
   "schemaVersion": 2,
-  "assetVersion": "2026-11-17a",
-  "_comment": "assetVersion 是缓存键的第二段（version = props 内容哈希 + assetVersion）。重烘了同名 bin（路径没变、内容变了）以后必须改它，否则 Cache API 会一直发旧文件。改这里等于「强制所有客户端重新下载」。",
   "assetVersion": "2026-11-20-cook-placed",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
@@ -11,7 +9,11 @@
       "ao": 1,
       "bin": "./data/T01_table_rt_ao.bin",
       "lit": "runtime",
-      "litAmb": [0.78, 0.78, 0.78],
+      "litAmb": [
+        0.78,
+        0.78,
+        0.78
+      ],
       "litDir": 0.55,
       "litSheen": 0.35,
       "at": [
@@ -77,261 +79,98 @@
       "role": "flat"
     },
     {
-      "id": "npc_walk_01",
+      "id": "npc_leqian_01",
       "space": "local",
       "at": [
-        8.5,
-        1.48427,
-        -2.4
-      ],
-      "yaw": 318.5,
-      "dotPx": 9,
-      "dotRatio": 1.35,
-      "npcStyle": { "fillLayers": 2, "scatter": 0.2 },
-      "note": "起点在店面右侧 (8.40,-2.70)，沿直线走到旧终点 (1.62,5.09)，全长 10.33 m —— 走过店面门口继续往前，不在门口淡出。",
-      "darken": 0.84,
-      "shadowScale": 0.977,
-      "shadowDisc": {
-        "bone": "Hand.R",
-        "r": 0.55,
-        "at": [0, -0.36, 0.67]
-      },
-      "role": "npc_street",
-      "rig": "./data/rig/npc_walk_01.rig.json",
-      "bin": "./data/rig/npc_walk_01.bin",
-      "skin": "./data/rig/npc_walk_01.skin.bin",
-      "motion": {
-        "name": "walk",
-        "clip": "./data/rig/npc_walk_01_slow_walk.json",
-        "params": {
-          "stride": 0.96,
-          "speed": 0.74,
-          "duty": 0.6,
-          "stepWidth": 0.15,
-          "stepH": 0.06,
-          "ankleZ": 0.1074,
-          "reach": 1,
-          "heelStrike": -10,
-          "toeOff": 22,
-          "heelBack": 0.07,
-          "ballFwd": 0.13,
-          "flatIn": 0.17,
-          "flatOut": 0.6,
-          "landSoft": 1,
-          "toeTrail": 1,
-          "swingDorsi": 8,
-          "hipBlend": 350,
-          "hipSmooth": 2.5,
-          "hipDip": 4,
-          "hipClear": 0.001,
-          "settle": 0.006,
-          "settleLag": 0.1,
-          "pelvisSway": 0.024,
-          "alignHips": 0.83,
-          "pelvisYaw": 4,
-          "pelvisRoll": 1.75,
-          "pelvisTilt": 2,
-          "bodyLag": 0.045,
-          "shoulderCounter": 0.95,
-          "lean": 1.6,
-          "chestBob": 0.9,
-          "headBob": 0.5,
-          "headStab": 0.7,
-          "armSwing": 12,
-          "armOut": 2,
-          "elbow": 1,
-          "elbowSwing": 12,
-          "steadySwing": 0.27,
-          "pocketIn": 22,
-          "pocketBack": 27,
-          "pocketElbow": -50,
-          "pocket": "L",
-          "steadyHand": "R",
-          "steadyK": 0.9
-        },
-        "path": {
-          "length": 10.33,
-          "fadeOut": 0.7,
-          "pause": 3,
-          "fadeIn": 0.7
-        }
-      },
-      "gaze": {
-        "target": { "id": "npc_boss", "bone": "Head", "offset": [0, -0.06, 0.08] },
-        "forward": [0.373, -0.928, 0],
-        "eyeOffset": [0.028, -0.07, 0.075],
-        "lockDeg": 20,
-        "releaseDeg": 50,
-        "nearM": 3.0,
-        "pitchMax": 18,
-        "acquireSec": 0.3,
-        "returnSec": 1.1,
-        "speedScale": 0.82
-      },
-      "lintRole": "npc_street",
-      "warmTint": [
-        1.06,
-        1,
-        0.92
-      ]
-    },
-    {
-        "id": "npc_leqian_01",
-        "space": "local",
-        "at": [
         1.66032,
         0.47179,
         5.29372
       ],
-        "yaw": 138.50,
-        "dotPx": 9,
-        "dotRatio": 1.35,
-        "npcStyle": {
-            "fillLayers": 2,
-            "scatter": 0.2
+      "yaw": 138.5,
+      "dotPx": 9,
+      "dotRatio": 1.35,
+      "npcStyle": {
+        "fillLayers": 2,
+        "scatter": 0.2
+      },
+      "note": "乐谦（蓝条纹衬衫 1.65 m）：**街上走路的预览条目**。运行期受光（*_lit.bin，20 B/点 = 反照率 + 八面体法线），和 npc_zhou 那批同一套材质：换 bin 时 rig / bin / skin 三个路径和 lit: runtime 必须一起改，只改 bin 会跑成烘色版。2026-11-21 在 ?tune=walk 里反向：yaw 318.5 → 138.5、起点搬到原终点，沿原线从另一头走过来（横向一格没动：实测这条走廊只有 ~0.6 m 宽）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB leqian_final.glb，身高 1.65，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_16_33，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [0, 11] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。",
+      "shadowScale": 1.0,
+      "role": "npc_street",
+      "rig": "./data/rig/npc_leqian_01_lit.rig.json",
+      "bin": "./data/rig/npc_leqian_01_lit.bin",
+      "skin": "./data/rig/npc_leqian_01_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "gait",
+        "params": {
+          "clip": "cmu_slowwalk_16_33",
+          "speed": 0.69,
+          "rate": 1,
+          "strideBias": 1.0,
+          "lean": 0,
+          "groundRef": 1,
+          "blend": 0.3
         },
-        "note": "乐谦（蓝条纹衬衫 1.65 m）：**街上走路的预览条目**。运行期受光（*_lit.bin，20 B/点 = 反照率 + 八面体法线），和 npc_zhou 那批同一套材质：换 bin 时 rig / bin / skin 三个路径和 lit: runtime 必须一起改，只改 bin 会跑成烘色版。2026-11-21 在 ?tune=walk 里反向：yaw 318.5 → 138.5、起点搬到原终点，沿原线从另一头走过来（横向一格没动：实测这条走廊只有 ~0.6 m 宽）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB leqian_final.glb，身高 1.65，neutral_apose。",
-        "shadowScale": 1.0,
-        "role": "npc_street",
-        "rig": "./data/rig/npc_leqian_01_lit.rig.json",
-        "bin": "./data/rig/npc_leqian_01_lit.bin",
-        "skin": "./data/rig/npc_leqian_01_lit.skin.bin",
-        "lit": "runtime",
-        "motion": {
-            "name": "walk",
-            "params": {
-                "stride": 0.96,
-                "speed": 0.74,
-                "duty": 0.6,
-                "stepWidth": 0.15,
-                "stepH": 0.06,
-                "ankleZ": 0.1089,
-                "reach": 1,
-                "heelStrike": -10,
-                "toeOff": 22,
-                "heelBack": 0.07,
-                "ballFwd": 0.13,
-                "flatIn": 0.17,
-                "flatOut": 0.6,
-                "landSoft": 1,
-                "toeTrail": 1,
-                "swingDorsi": 8,
-                "hipBlend": 350,
-                "hipSmooth": 2.5,
-                "hipDip": 4,
-                "hipClear": 0.001,
-                "settle": 0.006,
-                "settleLag": 0.1,
-                "pelvisSway": 0.024,
-                "alignHips": 0.83,
-                "pelvisYaw": 4,
-                "pelvisRoll": 1.75,
-                "pelvisTilt": 0,
-                "bodyLag": 0.045,
-                "shoulderCounter": 0.95,
-                "lean": 1.6,
-                "chestBob": 0.9,
-                "headBob": 0.5,
-                "headStab": 0.7,
-                "armSwing": 12,
-                "armOut": 2,
-                "elbow": 1,
-                "elbowSwing": 12,
-                "steadySwing": 0.27,
-                "pocketIn": 22,
-                "pocketBack": 27,
-                "pocketElbow": -50,
-                "pocket": "",
-                "steadyHand": "",
-                "steadyK": 0.9
-            },
-            "path": {
-                "length": 6.83,
-                "fadeOut": 0.7,
-                "pause": 3,
-                "fadeIn": 0.7
-            }
-        },
-        "lintRole": "npc_street"
+        "path": {
+          "length": 6.83,
+          "fadeOut": 0.7,
+          "pause": 3,
+          "fadeIn": 0.7,
+          "cycle": 24,
+          "win": [
+            0,
+            12
+          ]
+        }
+      },
+      "lintRole": "npc_street"
     },
     {
-        "id": "npc_blackblue_01",
-        "space": "local",
-        "at": [
+      "id": "npc_blackblue_01",
+      "space": "local",
+      "at": [
         4.8258,
         0.92939,
         1.8202
       ],
-        "yaw": 318.50,
-        "dotPx": 9,
-        "dotRatio": 1.35,
-        "npcStyle": {
-            "fillLayers": 2,
-            "scatter": 0.2
+      "yaw": 318.5,
+      "dotPx": 9,
+      "dotRatio": 1.35,
+      "npcStyle": {
+        "fillLayers": 2,
+        "scatter": 0.2
+      },
+      "note": "黑蓝外套（1.70 m）：**街上走路的预览条目**。运行期受光（*_lit.bin），同乐谦那条。2026-11-21 走向未动（从右向左）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_08_04，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [11, 22] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。",
+      "shadowScale": 1.0,
+      "role": "npc_street",
+      "rig": "./data/rig/npc_blackblue_01_lit.rig.json",
+      "bin": "./data/rig/npc_blackblue_01_lit.bin",
+      "skin": "./data/rig/npc_blackblue_01_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "gait",
+        "params": {
+          "clip": "cmu_slowwalk_08_04",
+          "speed": 1.0,
+          "rate": 1,
+          "strideBias": 1.0,
+          "lean": 0,
+          "groundRef": 1,
+          "blend": 0.3
         },
-        "note": "黑蓝外套（1.70 m）：**街上走路的预览条目**。运行期受光（*_lit.bin），同乐谦那条。2026-11-21 走向未动（从右向左）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。",
-        "shadowScale": 1.0,
-        "role": "npc_street",
-        "rig": "./data/rig/npc_blackblue_01_lit.rig.json",
-        "bin": "./data/rig/npc_blackblue_01_lit.bin",
-        "skin": "./data/rig/npc_blackblue_01_lit.skin.bin",
-        "lit": "runtime",
-        "motion": {
-            "name": "walk",
-            "params": {
-                "stride": 0.85,
-                "speed": 0.74,
-                "duty": 0.6,
-                "stepWidth": 0.15,
-                "stepH": 0.06,
-                "ankleZ": 0.0969,
-                "reach": 1,
-                "heelStrike": -10,
-                "toeOff": 22,
-                "heelBack": 0.07,
-                "ballFwd": 0.13,
-                "flatIn": 0.17,
-                "flatOut": 0.6,
-                "landSoft": 1,
-                "toeTrail": 1,
-                "swingDorsi": 8,
-                "hipBlend": 350,
-                "hipSmooth": 2.5,
-                "hipDip": 4,
-                "hipClear": 0.001,
-                "settle": 0.006,
-                "settleLag": 0.1,
-                "pelvisSway": 0.024,
-                "alignHips": 0.83,
-                "pelvisYaw": 4,
-                "pelvisRoll": 1.75,
-                "pelvisTilt": 0,
-                "bodyLag": 0.045,
-                "shoulderCounter": 0.95,
-                "lean": 1.6,
-                "chestBob": 0.9,
-                "headBob": 0.5,
-                "headStab": 0.7,
-                "armSwing": 12,
-                "armOut": 2,
-                "elbow": 1,
-                "elbowSwing": 12,
-                "steadySwing": 0.27,
-                "pocketIn": 22,
-                "pocketBack": 27,
-                "pocketElbow": -50,
-                "pocket": "",
-                "steadyHand": "",
-                "steadyK": 0.9
-            },
-            "path": {
-                "length": 4.73,
-                "fadeOut": 0.7,
-                "pause": 3,
-                "fadeIn": 0.7
-            }
-        },
-        "lintRole": "npc_street"
+        "path": {
+          "length": 4.73,
+          "fadeOut": 0.7,
+          "pause": 3,
+          "fadeIn": 0.7,
+          "cycle": 24,
+          "win": [
+            12,
+            24
+          ]
+        }
+      },
+      "lintRole": "npc_street"
     },
     {
       "id": "TISSUE",
@@ -473,7 +312,24 @@
           "lookYawMax": 82,
           "lookPitchMax": 12,
           "lookEase": 0.6,
-          "sequence": [["stir", 9], ["putDown", 1.2], ["wait", 2], ["look", 4.4]]
+          "sequence": [
+            [
+              "stir",
+              9
+            ],
+            [
+              "putDown",
+              1.2
+            ],
+            [
+              "wait",
+              2
+            ],
+            [
+              "look",
+              4.4
+            ]
+          ]
         }
       },
       "lintRole": "npc_upper",
@@ -486,7 +342,11 @@
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -617,7 +477,11 @@
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -638,7 +502,11 @@
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -659,7 +527,11 @@
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -680,7 +552,11 @@
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -701,7 +577,11 @@
       "ao": 1,
       "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -722,7 +602,11 @@
       "ao": 1,
       "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -743,7 +627,11 @@
       "ao": 1,
       "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -764,7 +652,11 @@
       "ao": 1,
       "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -785,7 +677,11 @@
       "ao": 1,
       "bin": "./data/dumpling_plate_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "litGain": 0.62,
@@ -807,7 +703,11 @@
       "ao": 1,
       "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -828,7 +728,11 @@
       "ao": 1,
       "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -849,7 +753,11 @@
       "ao": 1,
       "bin": "./data/bin_green_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -887,10 +795,22 @@
         "params": {
           "variant": "idle",
           "sequence": [
-            ["idle", 12],
-            ["finger", 9],
-            ["idle", 12],
-            ["gaze", 10]
+            [
+              "idle",
+              12
+            ],
+            [
+              "finger",
+              9
+            ],
+            [
+              "idle",
+              12
+            ],
+            [
+              "gaze",
+              10
+            ]
           ],
           "seatH": 0.36,
           "hipBack": 0.19,
@@ -918,7 +838,7 @@
           "elbowBend": 20,
           "leftOnKnee": 0,
           "leftFwd": 0.02,
-          "leftUp": 0.10
+          "leftUp": 0.1
         }
       },
       "note": "幼童（0.98 m / 22 骨 / 受光轨）。坐在 S02_D 米色圆凳上，yaw 27 = 侧身朝桌外（用户 2026-11-18 定稿）。★ 锚点是**骨盆**：applyChild() 把骨盆钉在座面正上方、再由它反推模型原点（脚底）写回 at/yaw，所以 at 只是落盘快照（at = 凳心 + 朝前方向 × hipBack），转朝向绕屁股转、脚动屁股不动。坐姿：seatH 0.36 = 凳面 0.30 + 髋 0.06；hipBack 0.19 = 脚往前伸；ankleZ 0.115 = 脚踝离地，幼童腿长 0.367 m > 凳高 0.30 m，所以脚是悬空的（由 IK 解膝弯，不硬掰）。手：fingerHand L = **左手吃手**，右手全程自然放置；leftRest + restThigh 让两只手在发呆/张望时都放大腿上（默认值等于旧行为，两具成人资产逐帧不变）。sequence：发呆 12s → 吃手指 9s → 发呆 12s → 四处张望 10s。光值 litGain 0.8 / dirK 0.9 / envAdd 0 / sheen 0 与 src/core/config.js 的 CONFIG.child 必须一致。资产来源 GPT_work/child_character_work/delivery/child_color0/child_poseable_v002.glb（COLOR_0 = u16 顶点色），烘焙用 neutral_child.json（空表，模型本来就是低 A-pose）。"
@@ -1024,7 +944,7 @@
       "at": [
         4.9012,
         1.1413,
-        0.1420
+        0.142
       ],
       "yaw": 35,
       "seat": {
