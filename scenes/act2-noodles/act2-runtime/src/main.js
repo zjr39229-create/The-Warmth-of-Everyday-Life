@@ -659,6 +659,8 @@ function startEat() {
   state.focus = null;
   if (interact) interact.clearFocus();
   if (story) story.onBiteStart();   // 情节层：从这里开始"吃满系数"和状态渐变（导演口径）
+  // 加料特效：吃一口 = 碗里的料**随机缓慢消失一半**（导演 2026-11-21）
+  if (saucerFx) saucerFx.eatAway(performance.now(), 5.2);
   director.play(eatSteps());
 }
 

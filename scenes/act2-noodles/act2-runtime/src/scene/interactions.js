@@ -79,6 +79,11 @@ export function registerTableInteractions({
     saucerFx = new SaucerFx();
     // 料碟是 local-space 道具（位置/朝向在材质 uniform 里），要把 rec 交给特效去做"抬碟/倾斜"
     saucerFx.bindSaucer(sauRec, UP);
+    // 光照：从场景里找**一份 lit 材质**当光源参考（表/静物都行），粒子每帧抄它的光照 uniform
+    const litRef = (layout.items.find((r) => r && r.mat && r.mat.uniforms && r.mat.uniforms.uLAmb) || {}).mat;
+    if (!saucerFx.bindLight(litRef)) {
+      console.warn('[fx] 找不到受光材质，加料粒子退回 lightrig 默认光照');
+    }
     stage.add(saucerFx.fly, 'prop');
     stage.add(saucerFx.persist, 'prop');
     window.__saucerUses = 0;
