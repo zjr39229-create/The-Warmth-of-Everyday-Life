@@ -72,3 +72,13 @@ Remove-Item -LiteralPath src/world/profiles.js
 
 - 只看旧演出：打开本机 `.tmp/act1-before-88fffc3.html`，它是旧 `index.html` 的逐字节备份（8,779,144 bytes，MD5 `A3CEDF7ED8F45038405EB2822D0FBA0B`）。
 - 撤回本轮第一幕改动：确认没有后续修改要保留后，在仓库根目录运行 `git restore --source=88fffc3b053bbad26e48d52532e1ef530d439220 --worktree -- scenes/act1-phone/act1-scene`。若要恢复精确的交接前文件集，再单独移除本轮新增的 `test/e2e/polish-review.mjs`；不需要清理其他目录。
+
+## 后期管线 v2（本轮重写，2026-11-21）
+
+- 说明文档：[docs/渲染管线-v2.md](docs/渲染管线-v2.md)（帧图、不变量 I1–I6、串珠为何不可能、真 GPU A/B 与性能数字）。
+- 新增 `src/render/pipeline/`：`graph.js`（HDR 目标池 / 权威开关 / 分辨率策略 / 消毒）、`composite.js`、`optical.js`、`pyramid.js`、`bokeh.js`、`final.js`。`src/render/post.js` 变薄为编排层，公开面与旧版逐项兼容。
+- 关键不变量：**单源取样**（final 只读一张已解算 HDR）、**显式降采样**（不依赖 RT 的隐式 mip）、**夹逼上采样**（½ 分辨率缓冲不得把暗像素顶亮）、**开关权威**（外部写过的 `post.dofEnabled` 等不再被 `setQualityTier` 覆盖）。
+- 证据工具：[test/gpu/README.md](test/gpu/README.md) —— `capture.mjs`（真 GPU 取证 + 串珠/虚线指标 + 帧率，命中 SwiftShader 直接退出 2）与 `compare.mjs`（before/after 配对判定）。
+- 验收口径：真 GPU（非 SwiftShader）+ 同姿态 + 同 tier + 确定性时钟。之前「验收在软件光栅化器上跑」的盲区已在 `test/_browser.mjs` 修掉。
+- 回滚：`git tag pre-pipeline-rewrite`；`git checkout pre-pipeline-rewrite -- scenes/act1-phone/act1-scene`。
+- 已知既有失败（与渲染无关，HEAD 上同样失败）：`test/e2e/phone.mjs` 的 `pitch=-66° → phoneIn>0.9`、`test/e2e/round2-trip-finale.mjs` 的 trip 触发。
