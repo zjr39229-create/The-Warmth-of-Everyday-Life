@@ -576,6 +576,12 @@ export class Layout {
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
         it.pts.userData.fade = it.instance.fade;
+        // ★ 2026-11-21：蒙皮 NPC 的 uFade 必须在这里**直接写**。
+        //   stage.frame() 只刷它自己台账里的 Points，rig 的点云不在那份台账里 →
+        //   uFade 永远是 1，于是"淡出"只改了逻辑值、人还直挺挺站在出生点（用户报的"罚站"）。
+        //   写一次就够：补点层与描边 mask 都是**共享同一个 uniforms 对象**（见 makeFillMaterial /
+        //   OutlinePass 的注释），所以这几层一起淡，不用逐个遍历。
+        if (it.mat.uniforms.uFade) it.mat.uniforms.uFade.value = it.instance.fade;
 
         // 手里的小挂件：位置/朝向直接从"这一帧的手骨"取，权重由 motion 给
         // （loiter 掏手机时 phoneW 从 0 淡到 1；别的 motion 没有这个字段，就恒为 1）。
@@ -606,9 +612,13 @@ export class Layout {
           const f = it.fills[li];
           const on = li < nLayer && it.pts.visible !== false;
           f.visible = on;
-          if (!on) continue;
+          // ★ 2026-11-21：userData.fade 必须**每一层都写**，包括这一帧不显示的那些。
+          //   补点层的 material.uniforms 和本体是**共享同一个对象**（makeFillMaterial 浅拷贝），
+          //   所以 stage.applyUniforms 遍历到任何一层都会把 uFade 覆写一次；被 `continue` 跳过的
+          //   那几层 userData.fade 停在旧值 1，最后一个写的人赢 —— 于是"淡出"失效、人站原地罚站。
           f.userData.fade = it.instance.fade;
           f.userData.scatter = it.pts.userData.scatter;
+          if (!on) continue;
           f.material.uniforms.uViewPush.value = (fc.dist ?? 0.05) * (li + 1) / Math.max(1, nLayer);
           f.material.uniforms.uFillJitter.value = (fc.jitter ?? 0.012) * (li % 2 ? -1 : 1);
         }

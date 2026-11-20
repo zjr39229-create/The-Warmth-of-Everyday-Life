@@ -94,8 +94,11 @@ export class RigInstance {
       if (this.travel >= (P.length ?? 4) || (cyc && !win)) { this.state = 'out'; this.timer = 0; }
     } else if (this.state === 'out') {
       this.timer += dt;
-      this.fade = Math.max(0, 1 - this.timer / fo);
-      if (this.timer >= fo) { this.state = 'wait'; this.timer = 0; this.resetPath(); }
+      // 缓出：smoothstep（两端导数为 0）比线性舒服得多；配合着色器里的**逐点丢弃**
+      // （uFade 和每点哈希比大小），看起来就是"粒子一颗颗散掉"，而不是整块变透明。
+      const k = Math.min(1, this.timer / fo);
+      this.fade = 1 - k * k * (3 - 2 * k);
+      if (this.timer >= fo) { this.state = 'wait'; this.fade = 0; this.timer = 0; this.resetPath(); }
     } else if (this.state === 'wait') {
       this.fade = 0;
       this.timer += dt;
@@ -104,7 +107,8 @@ export class RigInstance {
       if (ready) { this.state = 'in'; this.timer = 0; this._startedWin = wid; }
     } else if (this.state === 'in') {
       this.timer += dt;
-      this.fade = Math.min(1, this.timer / fi);
+      const k = Math.min(1, this.timer / fi);
+      this.fade = k * k * (3 - 2 * k);          // 缓入：同样 smoothstep
       if (this.timer >= fi) { this.state = 'walk'; this.fade = 1; }
     }
   }

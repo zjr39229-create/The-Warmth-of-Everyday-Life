@@ -113,9 +113,9 @@
         },
         "path": {
           "length": 6.83,
-          "fadeOut": 0.7,
+          "fadeOut": 1.2,
           "pause": 3,
-          "fadeIn": 0.7,
+          "fadeIn": 1.2,
           "cycle": 22,
           "win": [
             0,
@@ -129,18 +129,18 @@
       "id": "npc_blackblue_01",
       "space": "local",
       "at": [
-        4.8258,
-        0.92939,
-        1.8202
+        6.186,
+        1.1448,
+        0.1784
       ],
-      "yaw": 318.5,
+      "yaw": 319.08,
       "dotPx": 9,
       "dotRatio": 1.35,
       "npcStyle": {
         "fillLayers": 2,
         "scatter": 0.2
       },
-      "note": "黑蓝外套（1.70 m）：**街上走路的预览条目**。运行期受光（*_lit.bin），同乐谦那条。2026-11-21 走向未动（从右向左）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_08_04，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [11, 22] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。",
+      "note": "黑蓝外套（1.70 m）：**街上走路的预览条目**。运行期受光（*_lit.bin），同乐谦那条。2026-11-21 走向未动（从右向左）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_08_04，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [11, 22] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。 ★ 2026-11-21：起点搬到乐骞的终点 (6.186, 0.178)（原来 4.826,1.820 在乐骞路径中段），终点不动 ≈ (1.692, 5.363)；路径 6.861 m。淡入淡出 1.2 s + smoothstep。",
       "shadowScale": 1.0,
       "role": "npc_street",
       "rig": "./data/rig/npc_blackblue_01_lit.rig.json",
@@ -159,10 +159,10 @@
           "blend": 0.3
         },
         "path": {
-          "length": 4.73,
-          "fadeOut": 0.7,
+          "length": 6.861,
+          "fadeOut": 1.2,
           "pause": 3,
-          "fadeIn": 0.7,
+          "fadeIn": 1.2,
           "cycle": 22,
           "win": [
             11,
