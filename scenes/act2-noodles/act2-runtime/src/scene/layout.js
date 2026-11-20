@@ -512,16 +512,12 @@ export class Layout {
    *  切 clip 时做一次短交叉：旧帧逐点淡出、新帧逐点淡入（复用 uFade 的逐点丢弃，
    *  不引入半透明混合，所以不会破坏"不透明点云 + 写深度"的渲染约定）。
    *  时间用 wall clock（nowMs）而不是 dt 累加，所以切 clip / 挂起后不会漂。
-   *  @param eye 玩家镜头位置（世界坐标，视锥原点）。可选：给了就写进 instance.eye，
-   *             让"以镜头为中心的环视"（motions/cook.js）能现算方位；
-   *             不给（离线烘焙、探针）就保持 null，motion 自己退回固定角。
    */
-  updateFrames(nowMs, frozen = false, eye = null) {
+  updateFrames(nowMs, frozen = false) {
     const now = nowMs / 1000;
     const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
       if (it.isRig) {                                // 蒙皮 NPC：姿势由 motion 决定
-        it.instance.eye = eye;
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
         it.pts.userData.fade = it.instance.fade;

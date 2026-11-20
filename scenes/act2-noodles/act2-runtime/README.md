@@ -518,6 +518,53 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=auntie
 只改 uniform 下一帧就被打回原样。`src/scene/npc-place.js` 因此同时改**数据源**
 （`pr.at` / `pr.yaw`）和**运行期副本**（`instance.baseOrigin/fwd` + `uBasis`）。
 
+### 煮面阿姨（`npc_noodle_cook`）· `cook` 动作：煮面 / 放下勺子 / 等面 / 环视镜头
+
+接替老板的煮面位（老板 `visible:false` 留档，删掉那一行就回来）。1.76 m / 20 骨 /
+10 mm ≈ 27,766 点（含勺子 286 点），受光版。
+
+四段轮播，`props.json` 的 `motion.params.sequence` 或 `?tune=cook` 面板上改：
+
+| 段 | 默认 | 做什么 |
+|---|---|---|
+| `stir` | 9 s | 右手在锅上方画圈搅锅（和老板同一套算法）、左手撑台、前倾看锅 |
+| `putDown` | 1.2 s | 手从锅上收回柜台沿（"放下勺子"），勺子朝向松开 |
+| `wait` | 2 s | 发呆，手搭在柜台沿 |
+| `look` | 4.4 s | 转头**看玩家镜头**，绕镜头方位左右偏 ±18° |
+
+- 动作在 `src/rig/motions/cook.js`（注册名 `cook`）。轮播状态机和阿姨的 `stand` 共用
+  `motions/sequence.js`；"把勺尖指向锅心"和 `stir` 共用 `motions/ladle.js`。
+- **环视中心不是写死的方向**：`src/rig/look.js` 每帧用 `rig/eye.js` 的 `currentEye()`
+  （main.js 开机时 `setEyeSource(() => view.eye)`）算"镜头在她哪一侧"，绕这个方位左右偏。
+  玩家走到哪一侧她就看哪一侧；拿不到镜头（离线/探针）才退回固定角 `lookFallback`。
+  中心还会先夹到 `±(lookYawMax − lookSweep)`，保证"左右各偏"永远有地方摆、不会被上限削平。
+- **转头顺序是有讲究的**：先拧躯干（Chest 22%）→ 再解手臂 IK → 最后转脖子和头（34% / 44%）。
+  反过来的话，手会跟着胸腔一起甩出去，搭在柜台上的手会在台面上滑一段。
+- 锅心 `potZ = 0.98`（比老板的 0.78 高 20 cm）：她的勺只有 0.40 m，锅心压在 0.78 时
+  手腕会落到柜台台面（1.18）以下，画面上只剩一个"断在柜台沿上的手腕"。抬到 0.98 → 手腕
+  1.31，拳头和小臂都在台面之上。**勺子在柜台线以下看不见，这是已知且可接受的。**
+- 手画的圈默认 `radius 0.09`（18 cm 直径）：老板那套 0.033 在 4 m 外只有 10 px，看不出在搅。
+  前倾 13° 是为了给胳膊腾地方（她的肩到手全长只有 0.50 m，不前倾就只能画 3 cm）。
+  面板状态行会报「右手离地」和「够不着」——低于 1.18 或够不着时调 `potZ` / `lean`。
+- 烘焙：`tools/bake_rig.py --id npc_noodle_cook --glb …/noodle_cook/npc_noodle_cook.glb
+  --neutral data/rig/neutral_noodle_cook.json --lit`，其余（`spacing 0.01` / `baseScale 0.76` /
+  `occlusion 0.12` / `cutBelow 0` / 挂件勺子）都在 `data/npc_bake.json` 的条目里。
+  ⚠ `cutBelow` 必须是 0 —— 她的绑定姿势手在 z≈0.89，切到 1.12 会把**手和小臂一起切掉**
+  （老板当年就是这么切的，所以他没有手）；柜台遮挡交给运行时的 `cutBelowModel: 1.12`
+  （那个是**蒙皮之后**按姿势切的，手抬到 1.31 时不会被切）。
+  ⚠ 必须带 `--neutral …neutral_noodle_cook.json`（空表）：默认的 `neutral.json` 会把
+  已经 A-pose 的手臂再转 74°，直接穿进身体。
+
+摆位/动作一体调参台 **`?tune=cook`**（就是 `?tune=npcplace` 强制选中她）：
+
+```
+https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=cook
+```
+
+上半是摆位（u/v/Z/绝对朝向 + [对准它]），下半是 `cook` 自己的旋钮（锅心高度、手高、
+圈的半径/速度、前倾、放手位置、环视幅度/速度/上限）。调完 [复制 JSON] 抄回
+`props.json` 的 `npc_noodle_cook`。
+
 ### NPC 台词的接口（只留口，不写词）
 
 台词有三个入口，都是数据驱动，加 NPC **不用改 `main.js`**：

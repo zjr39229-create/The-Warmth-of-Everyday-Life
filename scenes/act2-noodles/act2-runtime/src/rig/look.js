@@ -12,6 +12,7 @@
 //     所以"往右看"一律取负角。本文件对外只说"yawRight 正 = 她的右手边"，内部负责取负。
 import * as THREE from 'three';
 import { RIG } from '../gfx/lightrig.js';
+import { currentEye } from './eye.js';
 
 const Z = new THREE.Vector3(0, 0, 1);
 const X = new THREE.Vector3(1, 0, 0);
@@ -45,9 +46,14 @@ export function angleToPoint(inst, point, eyeH = 1.62) {
   return { yawRight, pitchUp, dist };
 }
 
-/** 镜头相对她的方位（= 环视中心）。没传镜头就返回 null，调用方自己退回固定角。 */
+/**
+ * 镜头相对她的方位（= 环视中心）。
+ * 眼位从 rig/eye.js 的注入点取（main.js 开机时 setEyeSource(() => view.eye)）：
+ * motion 是数据驱动创建的，拿不到 main.js 里那个 view。
+ * 取不到（离线烘焙 / 还没 boot 完）就返回 null，调用方自己退回固定角。
+ */
 export function cameraAngleTo(inst, eye, eyeH = 1.62) {
-  return angleToPoint(inst, eye || inst.eye, eyeH);
+  return angleToPoint(inst, eye || currentEye(), eyeH);
 }
 
 /** 三段分摊。大角度转身**必须让躯干多担一点**：只拧脖子的话头会掉下来，

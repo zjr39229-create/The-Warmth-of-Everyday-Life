@@ -163,7 +163,7 @@ export class CookMotion {
     let yawRight = 0;
     let pitchDown = p.headDown * (1 - lw) + p.headDown * 0.35 * lw;
     if (lw > 0.001) {
-      const cam = cameraAngleTo(inst, inst.eye, p.eyeHeight);
+      const cam = cameraAngleTo(inst, null, p.eyeHeight);
       this.camYaw = cam ? cam.yawRight : null;
       // 环视中心 = 镜头相对她的方位（每帧现算，没有任何世界绝对方向）。
       // 中心先夹到 ±(上限−幅度)：这样"左右各偏 ±sweep"永远有地方摆，不会被上限削平。

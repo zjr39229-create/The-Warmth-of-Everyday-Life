@@ -1527,7 +1527,7 @@ function loop(now) {
 
   // 交互（B）：注册表每帧算焦点、驱动白 outline；光球/外壳通过 interact.anchors() 取落点。
   // 走路 NPC：A/B 两帧每 frameSec 交替（同一原点，只切 visible）
-  layout.updateFrames(performance.now(), FREEZE, view.eye);
+  layout.updateFrames(performance.now(), FREEZE);
   // 代理阴影要在骨架更新之后、渲染之前算：它读的是本帧的骨骼位置。
   // 注意：**不传相机**了 —— 谁在场景里谁就有影子，不看镜头（见 proxy-shadow.js 的头注释）。
   if (proxyShadow) proxyShadow.update(layout.items);
