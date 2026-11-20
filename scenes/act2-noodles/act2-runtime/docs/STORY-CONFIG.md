@@ -111,6 +111,10 @@
 | `guest-1` | 吃面客人 | `listen_guest_1.ogg` |
 | `guest-2` | 看手机客人 | `listen_guest_2.ogg` |
 
+> 场景里现在有 **7 具蒙皮 NPC**（含 2026-11-20 新加的 `npc_hoodie` 卫衣小伙、撑伞路人）。
+> 表里按你给的 5 段配置；若要加第 6/7 段，每槽电量会变成 18 ÷ 槽数（6 段 = 3%，7 段 ≈ 2.57%），
+> 加一段只需在 `slots` 里加一行。
+
 ---
 
 ## 5. 蒸汽 / 凝视
@@ -185,7 +189,7 @@
 | **P1** | 电量系统 | 新增 `core/battery.js`：累计（充电/吃面/加料/聆听）+ 曲线求值 + `battery:change` | `?debug=battery` 能看数值随事件上升；2 分钟≈30%+ |
 | **P2** | 状态机 + 过渡窗口 | 新增 `core/story.js`：`stateOf(bites)`、过渡插值、每帧下发四组参数 | 吃一口后 5.7 s 内参数平滑到位，无跳变 |
 | **P3** | 视角/景深/暗角下发 | `scene/look.js` 支持运行时 override；`post.setVignette` 加 pulse；`setDofParams` | 三态手感实测；`?tune=1` 与情节层互斥提示 |
-| **P4** | 闸门 | `core/story.js` 的 `evaluateGate()` + 每帧 `interact.setEnabled()` | 锁定时无白框、无提示；解锁后 1 帧内出现 |
+| **P4** | 闸门 | `core/story.js` 的 `evaluateGate()` + 每帧 `interact.setEnabled()`（注册表已拆到 `scene/interactions.js`，不在 main.js 了） | 锁定时无白框、无提示；解锁后 1 帧内出现 |
 | **P5** | 聆听 | 新增 `scene/listen.js`（槽位/音频/镜头/耗电） | 每具 NPC 多轮可听；听完不再亮 |
 | **P6** | 蒸汽表 | `main.js` 的蒸汽常驻逻辑改成读 `story.steam` | 10/30/100 三个台阶时间正确 |
 | **P7** | 亮度接管 | 把 `mood.keys` 的吃面驱动换成 `battery.curve × bitePulse` | 全流程 p50 单调上升；结尾仍是最亮 |
@@ -202,6 +206,8 @@
 3. **暗角双份**：shader 暗角与 DOM `#vig` 只能开一个；pulse 只能做在 shader 侧。
 4. **蒸汽两个驱动**：`gaze.steamIdle` / `ending` 的 ramp 与 `story.steam` 必须二选一。
 5. **聆听没有音频**：现在一个 ogg 都没有，落地时必须有静默占位，否则流程会卡在"等 ended"。
+6. **交互注册表刚被拆走**（`c84fc67`：`main.js` → `scene/interactions.js`）。闸门要改的是那三个工厂
+   （`registerTableInteractions` / `makeNpcTalk` / `registerChargeInteractions`），不是在 main.js 里加分支。
 
 ---
 
