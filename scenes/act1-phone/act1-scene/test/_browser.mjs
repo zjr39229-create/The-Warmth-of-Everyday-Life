@@ -4,7 +4,10 @@
 //   · 浏览器验证必须走 _work/tools/run-browser-test.ps1（串行锁 + chrome 钉 6 核）
 //   · 迭代用 640×360，1280×720 只出终版图
 //   · 测完必须 browser.close()
-//   · 启动后自检：UNMASKED_RENDERER_WEBGL 里没有 NVIDIA → 警告并回退 SwiftShader
+//   · 启动后自检：UNMASKED_RENDERER_WEBGL 是软件渲染（SwiftShader/llvmpipe）→ 警告并回退
+//     SwiftShader；任何厂商的硬件 GPU（AMD/Intel/Apple/NVIDIA）都直接使用。
+//     （旧规则要求 NVIDIA，结果在 AMD/Intel 机器上所有验收都静默跑在 SwiftShader 上，
+//     只在真实 GPU 出现的渲染缺陷因此全部漏检。）
 //
 // 本文件同时是 QA 侧的公共库（test/e2e/**、test/perf/** 只从这里取浏览器/证据/统计工具）：
 //   launchTestBrowser() / CHROME_PATH / REPO_ROOT / SCENE_ROOT
@@ -70,7 +73,7 @@ async function probeGpu(browser) {
 }
 
 /**
- * 启动测试浏览器（默认 dGPU；拿不到 NVIDIA 自动回退 SwiftShader 并警告）。
+ * 启动测试浏览器（默认硬件 dGPU；只有拿到软件渲染器时才回退 SwiftShader 并警告）。
  * @param {{forceGpu?: 'd3d11'|'swiftshader', args?: string[], env?: object}} [opts]
  */
 export async function launchTestBrowser(opts = {}) {
@@ -79,13 +82,16 @@ export async function launchTestBrowser(opts = {}) {
   const args = [...baseArgs, ...(opts.args || [])];
   let browser = await chromium.launch({ executablePath: CHROME, args, env: opts.env });
   let info = await probeGpu(browser);
-  const gpuOk = info && /NVIDIA/i.test(String(info.renderer));
-  if (!gpuOk && force !== 'swiftshader') {
-    console.warn('[browser] ⚠ 没拿到 NVIDIA 渲染器（可能是集显/软件渲染），回退 SwiftShader：', JSON.stringify(info));
+  // 任何硬件 GPU 都可以用；只有软件光栅化器（SwiftShader / llvmpipe / ANGLE software）
+  // 才回退。旧规则要求 NVIDIA：在 AMD/Intel 机器上每次都静默回退 SwiftShader，
+  // 使得只在真实 GPU 上出现的渲染缺陷（亮斑/串珠边）无法被验收发现。
+  const software = !info || /swiftshader|llvmpipe|software|basic render/i.test(String(info.renderer));
+  if (software && force !== 'swiftshader') {
+    console.warn('[browser] ⚠ 只拿到软件渲染器，回退 SwiftShader：', JSON.stringify(info));
     await browser.close();
     browser = await chromium.launch({ executablePath: CHROME, args: SW_ARGS, env: opts.env });
     info = await probeGpu(browser);
-  } else if (gpuOk) {
+  } else if (!software) {
     console.log('[browser] GPU:', info.renderer);
   }
   browser.__rendererInfo = info;
