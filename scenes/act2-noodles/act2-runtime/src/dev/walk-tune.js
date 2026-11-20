@@ -421,6 +421,66 @@ export function mountWalkTune(ctx) {
     button('重走一趟', () => { if (inst()) { inst().paused = false; S.paused = false; restartCycle(true); } }, row);
   }
 
+  // ---------------------------------------------------------------- 路过停顿
+  sec('路过停顿（走到某具 NPC 旁边停一下，停完接着走）');
+  const pauseNote = document.createElement('div'); pauseNote.className = 'note'; body.appendChild(pauseNote);
+  {
+    // 触发模式：随机（正常）/ 必停 / 不停 —— 后两个只改运行期，不写数据
+    const row = document.createElement('div'); body.appendChild(row);
+    const lab = document.createElement('label'); lab.textContent = '触发';
+    lab.style.cssText = 'flex:0 0 46px;color:#9aa8a5;font-size:11px';
+    const sel = document.createElement('select'); sel.style.cssText = 'flex:1;height:20px';
+    for (const [v, t] of [['', '随机（每趟掷骰）'], ['always', '必停（每一趟）'], ['never', '不停']]) {
+      const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => {
+      const i = inst(); if (!i) return;
+      i.pauseOverride = sel.value || undefined;
+      i.pauseArmed = i._rollPause(i.winInfo().wid);   // 立刻重掷，不用等下一轮
+      i.pauseDone = false;
+      sync();
+    });
+    row.append(lab, sel);
+    syncers.push({ sync: () => {
+      const i = inst();
+      if (document.activeElement !== sel) sel.value = i && i.pauseOverride ? i.pauseOverride : '';
+      const pc = rec() && rec().pr.motion.pause;
+      pauseNote.textContent = pc
+        ? `停点 ${pc.at != null ? pc.at.toFixed(2) + ' m' : '（未解析）'}`
+          + (pc.lateral != null ? `　距 ${pc.near} 侧向 ${pc.lateral.toFixed(2)} m` : '')
+          + (i ? `　骰子 ${(i.pauseRoll ?? 1).toFixed(2)} / 概率 ${(Number.isFinite(+i.pauseOverride) ? +i.pauseOverride : (pc.chance ?? 0.3)).toFixed(2)}` : '')
+          + (i && i.pauseArmed ? '　→ 本趟会停' : '　→ 本趟不停')
+        : '这一具没有配置 pause（props 里 motion.pause）';
+    } });
+  }
+  syncers.push(slider(body, {
+    label: '停顿概率', min: 0, max: 1, step: 0.01,
+    get: () => { const pc = rec() && rec().pr.motion.pause; return pc ? (pc.chance ?? 0.3) : 0; },
+    set: (v, commit) => {
+      const pc = rec() && rec().pr.motion.pause; if (!pc) return;
+      pc.chance = v;
+      const i = inst();
+      if (i && !i.pauseOverride) i.pauseArmed = i._rollPause(i.winInfo().wid);
+      sync();
+      if (commit) refreshExport();
+    },
+    fmt: (v) => Math.round(v * 100) + '%',
+  }));
+  syncers.push(slider(body, {
+    label: '驻足 dwell', min: 0, max: 2.5, step: 0.05,
+    get: () => { const pc = rec() && rec().pr.motion.pause; return pc ? (pc.dwell ?? 1.0) : 0; },
+    set: (v, commit) => { const pc = rec() && rec().pr.motion.pause; if (pc) { pc.dwell = v; if (commit) refreshExport(); } },
+    fmt: (v) => v.toFixed(2) + ' s',
+    title: '站住的时长。减速/加速各损失一半时间，总占用 = dwell + (decel+accel)/2。',
+  }));
+  syncers.push(slider(body, {
+    label: '再起步 accel', min: 0.2, max: 2, step: 0.05,
+    get: () => { const pc = rec() && rec().pr.motion.pause; return pc ? (pc.accel ?? 0.7) : 0; },
+    set: (v, commit) => { const pc = rec() && rec().pr.motion.pause; if (pc) { pc.accel = v; if (commit) refreshExport(); } },
+    fmt: (v) => v.toFixed(2) + ' s',
+    title: '从站定混回步态、速度 0→v 的时长。起步那一帧会把相位对齐到最近的触地帧。',
+  }));
+
   // ---------------------------------------------------------------- ⑥ 状态 / 导出
   const stat = document.createElement('div'); stat.className = 'stat'; body.appendChild(stat);
   const ta = document.createElement('textarea'); body.appendChild(ta);
@@ -748,6 +808,15 @@ export function mountWalkTune(ctx) {
           win: (Array.isArray(P0.win) ? P0.win : [0, 0]).map((v) => +(+v).toFixed(2)),
           ...(P0.dh ? { dh: +(P0.dh).toFixed(4) } : {}),
         },
+        ...(r.pr.motion.pause ? {
+          pause: {
+            near: r.pr.motion.pause.near || '',
+            chance: +(r.pr.motion.pause.chance ?? 0.3),
+            dwell: +(r.pr.motion.pause.dwell ?? 1.0),
+            decel: +(r.pr.motion.pause.decel ?? 0),
+            accel: +(r.pr.motion.pause.accel ?? 0.7),
+          },
+        } : {}),
       },
     };
     return JSON.stringify(o, null, 2);

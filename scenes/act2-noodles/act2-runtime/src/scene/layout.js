@@ -324,11 +324,42 @@ export class Layout {
         + '　—— 蒙皮 NPC 缺 bin/rig/skin 时跑 tools/bake_rig.py 重烘一次即可');
     }
     for (const pr of this.data.pending || []) this.items.push({ pr, pts: null });  // 占位，不渲染
+    this.resolvePathEvents();
 
     // ③ 等写缓存落盘再返回：否则"立刻再进一次"可能刚好缺最后几个文件
     await flushCache();
     const ms = t0 ? Math.round(performance.now() - t0) : 0;
     console.log(`[load] ${url} ${ms} ms · 并发 ${this.concurrency} · ${this._bufs.size} 个 bin · ${formatCacheLine()}`);
+    return this;
+  }
+
+  /** 把"路过某具 NPC 时停一下"（`motion.pause.near`）解析成**沿路距离**。
+   *
+   *  为什么要单独一趟：走路 NPC 建出来的时候，被路过的那具（灰衣小哥）可能还没建
+   *  （props 的顺序就是建人的顺序）。所以全部建完之后再统一算一遍。
+   *  算出来的 `pause.at`（米）会写回**内存里的 pr**，不落盘 —— 想改停点就改 near 或直接写 at。
+   *  投影用这具自己的 `instance.fwd`（世界前向，已投到 ⊥UP 平面），和走路的位移方向同一个源。 */
+  resolvePathEvents() {
+    const up = this.up;
+    for (const r of this.items) {
+      const pc = r && r.pr && r.pr.motion && r.pr.motion.pause;
+      if (!pc || !r.instance) continue;
+      if (!(pc.at > 0) && pc.near) {
+        const t = this.items.find((x) => x && x.pr && x.pr.id === pc.near);
+        const at = t && t.pr && t.pr.at;
+        if (!Array.isArray(at)) {
+          console.warn(`[layout] ${r.pr.id} 的 pause.near="${pc.near}" 找不到那一具，路过停顿失效`);
+          continue;
+        }
+        const d = new THREE.Vector3().fromArray(at).sub(r.instance.baseOrigin);
+        const along = d.dot(r.instance.fwd);
+        const perp = d.clone().addScaledVector(r.instance.fwd, -along);
+        perp.addScaledVector(up, -perp.dot(up));
+        pc.at = +along.toFixed(3);
+        pc.lateral = +perp.length().toFixed(3);
+        console.log(`[layout] ${r.pr.id} 路过停顿点 ${pc.at} m（距 ${pc.near} 侧向 ${pc.lateral} m）`);
+      }
+    }
     return this;
   }
 

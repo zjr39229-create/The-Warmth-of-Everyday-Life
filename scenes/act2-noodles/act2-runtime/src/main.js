@@ -673,6 +673,13 @@ async function boot() {
   // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
   await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
 
+  // ?pause=always|never|<0..1>："路过停顿"的触发覆盖（正常是每趟按 (id,轮次) 确定性掷骰）。
+  // 出图/验收要"这趟一定停"或"一定不停"，就别去改 props。
+  if (QS.has('pause')) {
+    const pv = QS.get('pause');
+    for (const r of layout.items) if (r.isRig && r.instance) r.instance.pauseOverride = pv;
+  }
+
   // ---------------------------------------------------------- 桌上一组东西的整体平移
   // 桌子本身不动；只挪「碗 / 纸巾 / 手机 / 充电宝」+ 人眼位，四件东西彼此、以及跟眼位
   // 的相对关系保持不变。位移沿**桌子自己的两条轴**分解（yaw 44.5°，跟世界 xy 不平行）。

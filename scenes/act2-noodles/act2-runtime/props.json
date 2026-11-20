@@ -94,6 +94,20 @@
         "scatter": 0.2
       },
       "note": "乐谦（蓝条纹衬衫 1.65 m）：**街上走路的预览条目**。运行期受光（*_lit.bin，20 B/点 = 反照率 + 八面体法线），和 npc_zhou 那批同一套材质：换 bin 时 rig / bin / skin 三个路径和 lit: runtime 必须一起改，只改 bin 会跑成烘色版。2026-11-21 在 ?tune=walk 里反向：yaw 318.5 → 138.5、起点搬到原终点，沿原线从另一头走过来（横向一格没动：实测这条走廊只有 ~0.6 m 宽）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB leqian_final.glb，身高 1.65，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_16_33，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [0, 11] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。",
+      "gaze": {
+        "target": [
+          7.657,
+          -0.283,
+          -0.416
+        ],
+        "enterDeg": 46,
+        "exitDeg": 82,
+        "nearM": 2.7,
+        "farM": 3.6,
+        "yawMax": 46,
+        "pitchMax": 8,
+        "speedScale": 1
+      },
       "shadowScale": 1.0,
       "role": "npc_street",
       "rig": "./data/rig/npc_leqian_01_lit.rig.json",
@@ -116,11 +130,19 @@
           "fadeOut": 1.2,
           "pause": 3,
           "fadeIn": 1.2,
+          "stop": 0,
           "cycle": 36,
           "win": [
             0,
-            13
+            14
           ]
+        },
+        "pause": {
+          "near": "npc_hoodie",
+          "chance": 0.3,
+          "dwell": 1.0,
+          "decel": 0,
+          "accel": 0.7
         }
       },
       "lintRole": "npc_street"

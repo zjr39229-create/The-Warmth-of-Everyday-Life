@@ -46,6 +46,12 @@ export class RigInstance {
     this.didStop = false;       // 这一轮有没有经过停步（淡出期间要维持站定姿势）
     this.stopT = 0;             // 停步阶段已用时（秒）
     this.stopP = 0;             // 停步进度 0..1（motion 用它取停步片段）
+    // 路过停顿（motion.pause）：见 _pauseStep。at 由 layout.resolvePathEvents() 解析成沿路距离。
+    this.pauseCfg = (pr.motion && pr.motion.pause) || null;
+    this.pauseDone = false;     // 这一趟已经停过了（一趟只停一次）
+    this.pauseT = 0;
+    this.pauseP = 0;
+    this.pauseRoll = 1;         // 这一趟掷出来的骰子（< chance 才停）
     // 本轮（cycle 的第几个窗口）有没有起过步。**没起过 = undefined**，所以窗口一开就会走；
     // 走过一趟之后置成 wid，本轮剩下的时间不再起第二步（见 _pathStep 的 ready）。
     this._startedWin = undefined;
@@ -92,7 +98,37 @@ export class RigInstance {
     } else {
       this.state = 'wait';             // 窗口外：完全不出现（fade=0 + 不提交绘制）
     }
+    this.pauseArmed = undefined;   // 惰性：等 layout 解析出 pause.at 之后再掷（见 _pathStep）
+    this.pauseDone = false;
+    this.pauseT = 0;
     return this;
+  }
+
+  /** 路过停顿的三段时长（秒）。decel 写 0 = 用停步片段自己的长度（那一段就是"走两步站定"）。 */
+  pauseTiming() {
+    const pc = this.pauseCfg;
+    if (!pc) return null;
+    const clipDur = this.motion && this.motion.stopDuration ? this.motion.stopDuration(this.speed || 1) : 1.7;
+    const decel = pc.decel > 0 ? pc.decel : clipDur;
+    const dwell = Math.max(0, pc.dwell ?? 1.0);
+    const accel = Math.max(0.05, pc.accel ?? 0.7);
+    return { decel, dwell, accel, total: decel + dwell + accel, clipDur };
+  }
+
+  /** 这一趟要不要停：**每趟真随机**（用户选的口径："自然，但每次播都不一样"）。
+   *  要可复现就用覆盖：调参台的「触发 = 必停 / 不停」，或 `?pause=always|never|<0..1>`
+   *  —— 那两个不改数据、只改运行期，出图时钉死用。 */
+  _rollPause(wid) {
+    const pc = this.pauseCfg;
+    if (!pc || !(pc.at > 0)) return false;
+    const ov = this.pauseOverride;
+    if (ov === 'always') { this.pauseRoll = 0; return true; }
+    if (ov === 'never') { this.pauseRoll = 1; return false; }
+    const chance = Number.isFinite(+ov) ? +ov : (pc.chance ?? 0.3);
+    if (chance >= 1) { this.pauseRoll = 0; return true; }
+    if (chance <= 0) { this.pauseRoll = 1; return false; }
+    this.pauseRoll = Math.random();
+    return this.pauseRoll < chance;
   }
 
   setMotion(m, opts = {}) {
@@ -119,6 +155,17 @@ export class RigInstance {
     const cyc = w.cyc, win = w.win, wid = w.wid;
     if (this.state === 'walk') {
       this.fade = 1;
+      // 路过停顿优先判：走到"停点 − 减速距离"就进 pause（减速走过的距离是 v·decel/2）。
+      const PT = this.pauseTiming();
+      if (this.pauseArmed === undefined) this.pauseArmed = this._rollPause(w.wid);   // 每趟只掷一次
+      if (this.pauseArmed && !this.pauseDone && PT && this.pauseCfg.at > 0) {
+        const runIn = (this.speed || 1) * PT.decel * 0.5;
+        if (this.travel >= this.pauseCfg.at - runIn) {
+          this.state = 'pause'; this.pauseT = 0; this.pauseP = 0; this._accelAsked = false;
+          this.fade = 1;
+          return;
+        }
+      }
       // 到终点之前留出一段**停步**距离：smoothstep 减速走过的距离是 v·T/2，
       // 这样他正好停在 path.length 上（而不是"走到一半原地溶解"）。
       // 时长默认取停步片段自己的长度（2.2 s 左右），props 的 path.stop 可以覆盖或关掉（0）。
@@ -138,6 +185,26 @@ export class RigInstance {
       this.stopP = Math.min(1, this.stopT / dur);
       this.fade = 1;
       if (this.stopT >= dur) { this.state = 'out'; this.timer = 0; }
+    } else if (this.state === 'pause') {
+      // 路过停顿：减速 → 驻足 → 再起步（见 gait.js 里三段的映射）。走完回 walk 接着走。
+      const T = this.pauseTiming();
+      if (!T) { this.state = 'walk'; }
+      else {
+        this.pauseT = (this.pauseT || 0) + dt;
+        this.pauseP = Math.min(1, this.pauseT / T.total);
+        this.fade = 1;
+        // 进入"再起步"那一帧：请求 motion 把步态相位对齐到最近的触地方 —— 那时姿态权重还是
+        // 站定姿势（看不见），对齐了第一脚才不会飘。
+        if (!this._accelAsked && this.pauseT >= T.decel + T.dwell) {
+          this._accelAsked = true;
+          this._snapPhase = true;
+        }
+        if (this.pauseT >= T.total) {
+          this.state = 'walk';
+          this.pauseDone = true;
+          this._accelAsked = false;
+        }
+      }
     } else if (this.state === 'out') {
       this.timer += dt;
       // 缓出：smoothstep（两端导数为 0）比线性舒服得多；配合着色器里的**逐点丢弃**
@@ -150,7 +217,11 @@ export class RigInstance {
       this.timer += dt;
       // 有 cycle：本轮还没起过步才放行（否则一趟走完会在同一个窗口里再走一趟）
       const ready = cyc ? (win && this._startedWin !== wid) : (this.timer >= pa);
-      if (ready) { this.state = 'in'; this.timer = 0; this._startedWin = wid; }
+      if (ready) {
+        this.state = 'in'; this.timer = 0; this._startedWin = wid;
+        this.pauseArmed = undefined;              // 这一趟重新掷骰（惰性，在 _pathStep 里）
+        this.pauseDone = false; this.pauseT = 0; this._snapPhase = false;
+      }
     } else if (this.state === 'in') {
       this.timer += dt;
       const k = Math.min(1, this.timer / fi);
@@ -168,6 +239,11 @@ export class RigInstance {
     this.stopT = 0;
     this.stopP = 0;
     this.didStop = false;
+    this.pauseT = 0;
+    this.pauseP = 0;
+    this.pauseArmed = undefined;
+    this._snapPhase = false;
+    this._accelAsked = false;
     this.last = undefined;
     this.origin.copy(this.baseOrigin);
   }

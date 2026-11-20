@@ -270,6 +270,27 @@ export class GaitMotion {
     return best;
   }
 
+  /** 把步态相位对齐到最近的**触地帧**（contactL/R 的上升沿）。
+   *  只在"再起步"那一帧调用 —— 那会儿姿态权重还全是站定姿势，相位跳变看不见；
+   *  对齐之后第一脚从"脚刚落地的相位"迈出去，而不是从抬腿半空开始。 */
+  _snapPhaseToContact(inst, clip) {
+    const nF = clip.nFrames;
+    if (!(nF > 2)) return;
+    const L = clip.contactL, R = clip.contactR;
+    if (!L && !R) return;
+    let best = inst.phase, bd = 9;
+    for (let f = 1; f < nF; f++) {
+      const rise = (L && L[f] && !L[f - 1]) || (R && R[f] && !R[f - 1]);
+      if (!rise) continue;
+      const ph = f / (nF - 1);
+      let d = Math.abs(ph - inst.phase);
+      d = Math.min(d, 1 - d);
+      if (d < bd) { bd = d; best = ph; }
+    }
+    inst.phase = best;
+    inst.snapDebug = +best.toFixed(3);
+  }
+
   /** 停步片段有多长（秒）。instance 用它决定"提前多久开始停"、以及停步进度怎么归一化。 */
   stopDuration(speed = 1) {
     const pack = gaitPack();
@@ -308,19 +329,43 @@ export class GaitMotion {
     //    · 拿不到停步片段就退回"只减速"（walk 片段继续放慢直到停）—— 不会崩，也不会抽搐
     const st8 = inst.state;
     const inStop = st8 === 'stop';
+    const inPause = st8 === 'pause';
     // 停过步之后，淡出（out）/ 隐身（wait）期间**保持站定姿势**，别再迈步子。
     // （第一版只判了 stop：结果 stop 一结束就切回步态片段，一个站定的人开始抡腿一边溶解。）
     const holding = !!inst.didStop && (st8 === 'out' || st8 === 'wait');
-    const stopClip = (inStop || holding) ? this._stopClipFor(pack, sp) : null;
-    let sw = 0, xStop = 0, prog = 0;
+    const stopClip = (inStop || inPause || holding) ? this._stopClipFor(pack, sp) : null;
+    const blend = Math.max(1e-3, p.stopBlend ?? 0.25);
+    const sstep = (k) => k * k * (3 - 2 * k);
+    let sw = 0, prog = 0, spScale = 1;
     if (stopClip) {
-      prog = inStop ? Math.min(1, Math.max(0, inst.stopP ?? 0)) : 1;
-      xStop = prog * (stopClip.nFrames - 1);
-      sw = holding ? 1 : Math.min(1, (inst.stopT ?? 0) / Math.max(1e-3, p.stopBlend ?? 0.25));
+      if (inStop) {
+        prog = Math.min(1, Math.max(0, inst.stopP ?? 0));
+        sw = Math.min(1, (inst.stopT ?? 0) / blend);
+        spScale = 1 - sstep(prog);
+      } else if (holding) {
+        prog = 1; sw = 1; spScale = 0;
+      } else {
+        // 路过停顿的三段：减速（停步片段正放完）→ 驻足（停末帧）→ 再起步（混回步态）
+        const PT = inst.pauseTiming ? inst.pauseTiming() : null;
+        const t = inst.pauseT || 0;
+        if (!PT) { sw = 0; prog = 0; spScale = 1; }
+        else {
+          const D = Math.max(1e-3, PT.decel), W = Math.max(0, PT.dwell), A = Math.max(1e-3, PT.accel);
+          if (t < D) { const k = t / D; prog = k; sw = k; spScale = 1 - sstep(k); }
+          else if (t < D + W) { prog = 1; sw = 1; spScale = 0; }
+          else { const k = Math.min(1, (t - D - W) / A); prog = 1; sw = 1 - k; spScale = sstep(k); }
+        }
+      }
+      if (sw < 1e-4 && prog < 1e-4) { sw = 0; }        // 没在停，别白白多采一条片段
     }
-    // 减速：smoothstep 到 0（两端导数为 0，起步/收步都不"弹"）
-    const sstep = prog * prog * (3 - 2 * prog);
-    const spEff = stopClip ? sp * (1 - sstep) : sp;
+    // 再起步那一帧：把步态相位对齐到最近的**触地帧**（此刻姿态还是站定姿势，看不见跳，
+    // 但第一脚会从"脚刚落地的相位"开始迈，不会先飘一脚）。
+    if (inst._snapPhase) {
+      inst._snapPhase = false;
+      this._snapPhaseToContact(inst, clip);
+    }
+    const xStop = prog * (stopClip ? stopClip.nFrames - 1 : 0);
+    const spEff = sp * spScale;
     inst.speed = spEff;
     inst.travel += spEff * dt * this._w;
 
