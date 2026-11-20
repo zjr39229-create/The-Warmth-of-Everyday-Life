@@ -219,6 +219,18 @@
           "_how": "bake_npc.py --only npc_boss --clip look_up --frames <上列> --prefix lu --apply"
         }
       }
+    },
+    "npc_zhou": {
+      "spacing": 0.01,
+      "height": 1.68,
+      "legStretch": {
+        "k": 1.12,
+        "band": [
+          0.37,
+          0.51
+        ]
+      },
+      "_note": "灰外套小伙（周）。GLB 在仓库外：E:/Grade2/竞赛/零杯/zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb，所以本条不写 glb —— bake_rig.py 只用这里的 spacing / height / legStretch，glb 走 --glb 传绝对路径。间距按 3.5~4 m 视距取 0.01（≈8,300 点）。★ legStretch：交付模型的髋/身高 = 46.7%（卫衣小伙 51%），腿偏短、读成「壮实」；k=1.12 只沿 z 拉腿 —— 脚底不动、37%..51% 身高那段用 smoothstep 收口（正好藏在衣摆下面）、躯干整体上移 4.4%，骨头的 z 跟着同一个映射走（ibm 由 Mn 反算，中立姿势逐点不变）。height 是拉完再量再缩，所以落盘就是 1.68 m（≈ 髋 0.822 / 踝 0.100）。⚠ 必须带 --neutral 随附的 neutral_rest.json（空表）。"
     }
   }
 }

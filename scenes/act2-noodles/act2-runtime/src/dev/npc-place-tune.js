@@ -18,6 +18,7 @@ import { makeMotionGroups, segLabel } from './motion-tune.js';
 export const NPC_LABEL = {
   npc_auntie: '包子阿姨',
   npc_hoodie: '卫衣小伙',
+  npc_zhou: '灰外套小伙',
   npc_boss: '搅锅老板',
   npc_noodle_cook: '煮面阿姨',
   npc_winter_jacket: '厚袄小伙',

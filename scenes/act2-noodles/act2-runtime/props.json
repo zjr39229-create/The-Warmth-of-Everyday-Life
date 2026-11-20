@@ -877,6 +877,24 @@
       "note": "卫衣小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 15,182 点）。站在阿姨擦抹布的摊位旁边，背对街、面朝摊位发呆；按 loiter 的 sequence 轮播「双手插兜 12s → 左手掏手机低头 14s」。★ 2026-11-20 定稿：at / yaw 与 loiter 的十个参数全部来自用户 ?tune=npcplace 的导出（u 0.245 / v −1.155 / z −0.02 / yaw 20 是相对占位 [7.0,1.078,0.75] 的增量，at 已经是算好的世界坐标 —— 别再拿 u/v 重算一遍）。插兜点收得比默认近（前 0.075、外 0.1），是让手腕落在袋鼠兜口而不是伸到衣服外面；因此脚底离地 −0.02 m（他把人压低了 2 cm 让脚踩实），摆位台会提示「⚠ 不在地面」，是预期的。资产来源 hoodie_character_work/delivery/act2_hoodie/hoodie_act2_color0_v002.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表；他自己的绑定姿势就是低 A-pose，用成人那份会把手再压下去）。"
     },
     {
+      "id": "npc_zhou",
+      "space": "local",
+      "at": [
+        6.9,
+        1.134,
+        0.3
+      ],
+      "yaw": 200,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_zhou_lit.rig.json",
+      "bin": "./data/rig/npc_zhou_lit.bin",
+      "skin": "./data/rig/npc_zhou_lit.skin.bin",
+      "lit": "runtime",
+      "note": "灰外套小伙（周，1.68 m / 20 骨 / 受光轨 / 10 mm ≈ 8,300 点）。★ 2026-11-20 刚接入，**位置和动作都还没定**：at/yaw 是占位（卫衣小伙右手边 1 m），用 ?tune=npcplace&npc=npc_zhou 拖好再把 at/yaw 抄回来。现在故意**不写 motion** —— 他站在绑定姿势上不动，调参台也就只出 u/v/z/朝向 这些基础参数（用户要先看明暗，再决定要不要给他走路）。比例是烘焙时修的：交付的 GLB 髋/身高 = 46.7%（卫衣 51%），腿偏短读成「壮」；bake_rig.py 的 --leg-stretch 1.12（过渡带 37%..51% 身高）把腿拔长 12%、躯干整体上移、脚底不动，再 --height 1.68 收口 → 髋 ≈ 49%、踝 ≈ 0.100 m。资产来源 zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表，他本身就是低 A-pose）。他上身是低反差灰白绒面，**背对灯火会只剩轮廓**，摆位时优先让他面向柜台（yaw 200 附近）。"
+    },
+    {
       "id": "npc_winter_jacket",
       "space": "local",
       "seat": {

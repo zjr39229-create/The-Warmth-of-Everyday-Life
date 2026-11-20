@@ -151,6 +151,14 @@ def main():
     ap.add_argument("--yaw", type=float, default=None)
     ap.add_argument("--cut-below", type=float, default=None, help="切掉模型空间该高度以下的点（默认从 npc_bake.json 取）")
     ap.add_argument("--scale", type=float, default=None, help="整体缩放（默认从 npc_bake.json 取）")
+    ap.add_argument("--height", type=float, default=None,
+                    help="按**最终身高（米）**定尺寸；给了它就忽略 --scale。"
+                         "缩放是均匀的，所以它不改变比例 —— 比例问题是 --leg-stretch 的事")
+    ap.add_argument("--leg-stretch", type=float, default=None,
+                    help="腿长系数（1 = 原样）。只沿 z 拉：脚底不动、躯干整体上移、"
+                         "过渡带藏在衣摆下；骨头的 z 跟着同一映射走，中立姿势仍逐点不变")
+    ap.add_argument("--stretch-band", default=None,
+                    help="拉伸过渡带，占身高的比例 z0,z1（默认 0.37,0.51）")
     ap.add_argument("--attach", action="append", default=None,
                     help="挂件 GLB（手机 / 长勺）：同骨架、按 Hand.R 权重一起蒙；可重复")
     ap.add_argument("--out", required=True)
@@ -205,6 +213,26 @@ def main():
             setattr(a, arg, float(v))
     if a.scale is None:
         a.scale = float(entry.get("scale") or 1.0)
+    # 定高：比 --scale 好记的方向 —— 写"这个人多高"就行，工具自己算缩放
+    if a.height is None and entry.get("height") is not None:
+        a.height = float(entry["height"])
+    if a.height is not None and abs(a.scale - 1.0) > 1e-6:
+        print(f"  给了 --height {a.height}，忽略 --scale {a.scale}")
+        a.scale = 1.0
+    # 身材微调：腿长系数（1 = 原样）。写 { "legStretch": { "k": 1.12, "band": [0.37, 0.51] } }
+    if a.leg_stretch is None:
+        ls = entry.get("legStretch")
+        if isinstance(ls, dict):
+            a.leg_stretch = float(ls.get("k") or 1.0)
+            if a.stretch_band is None and ls.get("band"):
+                a.stretch_band = ",".join(str(x) for x in ls["band"])
+        else:
+            a.leg_stretch = float(ls or 1.0)
+    if a.stretch_band is None:
+        a.stretch_band = "0.37,0.51"
+    a.stretch_band = [float(x) for x in str(a.stretch_band).split(",")]
+    if len(a.stretch_band) != 2:
+        raise SystemExit("--stretch-band 要写成 z0,z1（占身高的比例），例如 0.37,0.51")
     if a.cut_below is None:
         a.cut_below = float(entry.get("cutBelow") or 0.0)
     if not a.attach:
@@ -282,6 +310,51 @@ def main():
     # ---- 把网格蒙到中立姿势（用 T-pose 的 IBM）
     jidx = {n: i for i, n in enumerate(jname)}
     Vn, F, C, vw = dense_skin(glb, Mn, jidx, nJ)
+
+    def reparent():
+        """Mn 动过之后把局部 TRS 重算一遍（父先子后，顺序已排好）。"""
+        for i in range(nJ):
+            pj = parent_joint[i]
+            Ln[i] = Mn[i] if pj < 0 else np.linalg.inv(Mn[pj]) @ Mn[i]
+
+    # ---- 身材微调（可选）：沿 z 把腿拔长一点
+    #      为什么不能靠 --scale：均匀缩放不改变比例，比例问题只能靠**局部**拉伸。
+    #      这里只动"腿"那一段：
+    #        z < z0 → 按 k 拉长（脚 / 小腿 / 大腿）
+    #        z0..z1 → smoothstep 平滑收回 1（过渡带按身高比例给，默认 37%..51%，藏在衣摆下）
+    #        z > z1 → 整体上移（躯干的形状一点不变）
+    #      骨头走同一个映射，ibm 由 Mn 反算 ⇒ 中立姿势仍然逐点不变（不会被预变形）。
+    #      侧效应：鞋/脚踝那一小段也会按 k 变高一点点（12% × 6 cm ≈ 7 mm），可接受。
+    if abs(float(a.leg_stretch) - 1.0) > 1e-6:
+        k = float(a.leg_stretch)
+        zlo = float(Vn[:, 2].min())
+        H0 = float(Vn[:, 2].max() - zlo)
+        z0, z1 = zlo + a.stretch_band[0] * H0, zlo + a.stretch_band[1] * H0
+        zz = np.linspace(zlo, zlo + H0 * 1.6, 8192)
+        s = np.clip((zz - z0) / max(z1 - z0, 1e-6), 0.0, 1.0)
+        w = 1.0 - s * s * (3.0 - 2.0 * s)              # 1 → 0，C1 连续
+        fz = np.concatenate([[0.0], np.cumsum((1.0 + (k - 1.0) * w)[:-1] * np.diff(zz))]) + zlo
+
+        def mapz(z):
+            return np.interp(np.asarray(z, float), zz, fz)
+
+        Vn[:, 2] = mapz(Vn[:, 2])
+        for M in Mn:
+            M[2, 3] = float(mapz(M[2, 3]))
+        reparent()
+        print(f"  legStretch x{k:.3f}（带 {a.stretch_band[0]:.0%}..{a.stretch_band[1]:.0%} 身高）"
+              f"→ 身高 {H0:.4f} → {float(Vn[:, 2].max() - Vn[:, 2].min()):.4f}，"
+              f"踝 z {float(Mn[jname.index('Foot.L')][2, 3]):.4f}")
+
+    # ---- 定高（可选）：放在拉伸之后，量完再缩，"写多少就是多少"
+    if a.height is not None:
+        h1 = float(Vn[:, 2].max() - Vn[:, 2].min())
+        s = float(a.height) / max(h1, 1e-6)
+        Vn *= s
+        for M in Mn:
+            M[:3, 3] *= s
+        reparent()
+        print(f"  height {h1:.4f} → {a.height:.3f} m（×{s:.4f}）")
 
     # ---- 切高：只切**身体**。挂件（长勺 / 手机）不能被切掉 ——
     #      老板的勺尖在 z≈0.86，比柜台线 1.12 低，早先那一版把整只勺都切没了，
