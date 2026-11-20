@@ -50,7 +50,7 @@ export const STAGE_LOOK_SCHEMA = {
         { path: 'look.softUpDeg', label: '抬头 · 软边界', min: -20, max: 89, step: 0.5, fmt: 1, unit: '°',
           hint: '超过这个仰角开始被拽回' },
         { path: 'look.softDownDeg', label: '低头 · 软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°',
-          hint: '碗在 −48°，S0 要给到 −50 以下才够得着；回拽速率设 0 = 低头不设阻力' },
+          hint: '碗在 −48°，S0 定在 −50；回拽 r 设 0 = 低头彻底不设阻力' },
         { path: 'look.softYawDeg', label: '左右 · 软边界（半宽）', min: 0, max: 360, step: 5, fmt: 0, unit: '°',
           hint: '围绕"进入第二幕时的朝向"对称；360 = 不设窗口（S2/S3 就是 360）' },
       ],
@@ -63,8 +63,8 @@ export const STAGE_LOOK_SCHEMA = {
               + 'r 越大越"抬不起头"，但也越"一松手就弹回去"。0 = 该轴不设阻力。\n'
               + '注意：线性弹簧下"快甩能到多远"是慢推的固定倍数（约 6~7 倍），\n'
               + '想让快甩更收敛，请降**灵敏度**，不要加陡度（那会重新变成墙）。' },
-        { path: 'look.pullUpR', label: '抬头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
-          hint: 'S0 用 10、S1 用 4、S2 用 1.4（= 第一幕原值）' },
+        { path: 'look.pullUpR', label: '抬头 · 回拽 r', min: 0, max: 60, step: 0.1, fmt: 1, unit: '1/s',
+          hint: '导演定稿：S0 9.9 / S1 3 / S2 1.4（1.4 = 第一幕原值）' },
         { path: 'look.pullDownR', label: '低头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
           hint: '默认 0：碗在下面，低头不该被拽回来' },
         { path: 'look.pullYawR', label: '左右 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',

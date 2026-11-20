@@ -48,22 +48,23 @@ export const STORY = {
       bite: 0,
       label: '刚跌落 · 0 口',
       look: {
-        // ⚠ 2026-11-20 导演口径：**没有硬边界**。软边界只是"弹簧从哪开始"。
+        // ⚠ 导演 2026-11-20 定稿（?tune=stage 导出）。数值不要手改，要改请从面板导出。
         //   输入永远 1:1；越过软边界后目标角每秒被拽回 `r × 越界量` 度（第一幕那条线性弹簧）。
-        //   平衡点 E* = 手速/r：手快一倍就远一倍，**不会推到底就不动**。
-        //   见 scene/look-limit.js。
-        // 默认值下：慢推 60°/s → 越界 6°，快甩 400°/s → 越界 40°（抬头 4° 起算）
-        softUpDeg: 4, softDownDeg: -50, softYawDeg: 30,
-        pullUpR: 10,          // 抬头回拽速率（1/s）。r 越大越"抬不起头"
+        //   平衡点 E* = 手速/r，**线性、没有天花板**。见 scene/look-limit.js。
+        // 本段读数（面板顶部会实时给同样的数）：
+        //   抬头 慢推 60°/s → -13.9°、快甩 400°/s → 20.4°
+        //   左右 慢推 60°/s → 27.5°、快甩 400°/s → 70.0°
+        softUpDeg: -20, softDownDeg: -50, softYawDeg: 20,
+        pullUpR: 9.9,         // 抬头：软边界压到水平线以下 + 高回拽 → 抬不起头
         pullDownR: 0,         // 低头不设阻力（碗在 −48°，必须给得出去）
-        pullYawR: 8,          // 左右：慢推 → 37.5°，快甩 → 80°（看得见街，但停不住）
-        sensScale: 0.45,      // × CONFIG.look.sens。压低手速 = 把两个平衡点一起压下来
+        pullYawR: 8,          // 左右：看得见街，但停不住
+        sensScale: 0.15,      // 手速压到 15%：平衡点跟着一起压下来（线性）
         // ── 平滑 / 快档（每一态各自一套）──
-        smoothTime: 0.22,     // 比默认 0.09 沉一倍多，转头"发涩"
-        smoothTimeFast: 0.14, // 手快时切到它（比 0.22 利索，但不至于轻快）
-        fastSpeed: 800,       // 输入角速度超过它（度/秒）就全用 fast
-        fastRange: 15,        // 剩余角度超过它（度）也用 fast
-        maxStep: 0.05,        // dt 上限（秒）
+        smoothTime: 0.35,     // 很沉：转头明显"发涩"
+        smoothTimeFast: 0.35, // 和基准一样 → 边缘不变黏
+        fastSpeed: 500,
+        fastRange: 15,
+        maxStep: 0.03,
       },
       dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（>9 会糊成泥）
       vig: { strength: 0.62, pulse: { amp: 0.20, periodSec: 2.6, shape: 'breathe' } },
@@ -75,16 +76,17 @@ export const STORY = {
       bite: 1,
       label: '第 1 口 · 缓过来',
       look: {
-        // 第 1 口：窗口放宽（低头 −60、左右 ±80），回拽变松，仍然是"推得动但不轻快"
-        // 慢推 60°/s → 抬头越界 15°（绝对 41°）、左右 20°（绝对 100°）
-        softUpDeg: 26, softDownDeg: -60, softYawDeg: 80,
-        pullUpR: 4, pullDownR: 0, pullYawR: 3,
-        sensScale: 0.70,
-        smoothTime: 0.14,
-        smoothTimeFast: 0.11,
-        fastSpeed: 800,
-        fastRange: 15,
-        maxStep: 0.05,
+        // 第 1 口（导演定稿）：窗口放宽、灵敏度回到 40%、阻尼松一档
+        //   抬头 慢推 60°/s → 30.0°、快甩 400°/s → 143.3°（够到 ±89.5° 兜底）
+        //   左右 慢推 → 65.0°、快甩 → 235.0°（无上限）
+        softUpDeg: 10, softDownDeg: -60, softYawDeg: 35,
+        pullUpR: 3, pullDownR: 0, pullYawR: 2,
+        sensScale: 0.4,
+        smoothTime: 0.26,
+        smoothTimeFast: 0.26,
+        fastSpeed: 550,
+        fastRange: 20,
+        maxStep: 0.04,
       },
       dof: { maxCoc: 8, farDist: 8.0, smooth: 0.25 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },   // 脉冲在这一态归零
@@ -96,14 +98,14 @@ export const STORY = {
       bite: 2,
       label: '第 2 口 · 松下来',
       look: {
-        // 第 2 口：恢复默认手感（只有到边缘才明显发沉）。左右不设窗口（360 = 不限）
-        // r = 1.4 就是第一幕那个数：慢推 60°/s 只越界 43°，基本不挡人
-        softUpDeg: 40, softDownDeg: -70, softYawDeg: 360,
+        // 第 2 口（导演定稿）：恢复默认手感。左右不设窗口（360 = 不限）
+        //   抬头 慢推 60°/s → 77.9°、快甩 400°/s → 够到 ±89.5° 兜底（本来就该能看天）
+        softUpDeg: 35, softDownDeg: -70, softYawDeg: 360,
         pullUpR: 1.4, pullDownR: 0, pullYawR: 0,
-        sensScale: 1,
-        smoothTime: 0.09,
-        smoothTimeFast: 0.09,
-        fastSpeed: 800,
+        sensScale: 0.7,
+        smoothTime: 0.16,
+        smoothTimeFast: 0.16,
+        fastSpeed: 700,
         fastRange: 15,
         maxStep: 0.05,
       },
@@ -117,13 +119,13 @@ export const STORY = {
       bite: 3,
       label: '第 3 口 · 暖起来',
       look: {
-        // 第 3 口：与 S2 同（调参台拖 S2 会自动同步到 S3）
-        softUpDeg: 40, softDownDeg: -70, softYawDeg: 360,
+        // 第 3 口（与 S2 同；调参台拖 S2 会自动同步到 S3）
+        softUpDeg: 35, softDownDeg: -70, softYawDeg: 360,
         pullUpR: 1.4, pullDownR: 0, pullYawR: 0,
-        sensScale: 1,
-        smoothTime: 0.09,
-        smoothTimeFast: 0.09,
-        fastSpeed: 800,
+        sensScale: 0.7,
+        smoothTime: 0.16,
+        smoothTimeFast: 0.16,
+        fastSpeed: 700,
         fastRange: 15,
         maxStep: 0.05,
       },
