@@ -565,6 +565,48 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=cook
 圈的半径/速度、前倾、放手位置、环视幅度/速度/上限）。调完 [复制 JSON] 抄回
 `props.json` 的 `npc_noodle_cook`。
 
+### 黄袄姑娘（`npc_yellow_jacket`）· 坐 S02_B，`seat` 动作：发呆 / 双手手机 / 转头说话
+
+1.60 m / 23 骨（20 标准 + 3 节马尾）/ 13 mm = 14,252 点 / 受光轨。坐在 `S02_B` 那把
+空的米色矮凳上，`yaw 52` 和玩家同向、正对煮面阿姨（实测她朝前方向与"她→锅"的夹角约 8°）。
+
+三段轮播（`props.json` 的 `motion.params.sequence`，或面板的「轮播节奏」那一组）：
+
+| 段 | 默认 | 做什么 |
+|---|---|---|
+| `idle` | 14 s | 前倾 16°、双手搭腿、望着煮面阿姨发呆（`headDown` 只有 4° —— 18° 会变成盯着地面） |
+| `phone` | 12 s | 前倾低头，**左手先掏出手机，右手 `phoneBothDelay` 0.35 s 后跟上**，双手捧手机打字 |
+| `gaze` | 18 s | 先左右张望，再转头**朝她左边的 `npc_phone_01`** 做交谈状，停 2 s |
+
+- 动作和前一位厚袄小伙**共用 `src/rig/motions/seat.js`**，加了两组开关，默认值保证他逐帧不变：
+  * 双手手机：`phoneBothW`（右手往手机上凑多少，0 = 他原来的单手看）、`phoneBothDelay`
+    （右手晚多久，同时抬会像机械臂）、`phoneR2Side/Up`（右手落点相对手机中心的偏移）、
+    `phoneTypeAmp/Hz`（两只手反相的拇指小幅抖动）。
+    实测：进入 `phone` 段 0.3–0.6 s 时左手已到 0.6–0.8、右手还是 0 —— 这就是"随后跟上"。
+  * 交谈：`talkMode=1` 时最后一段**不追镜头眼位**，改成朝模型空间的固定角 `talkYaw`
+    （+ = 她的左手边，28° 正对左边的客人）。`talkMode=0` 就是他的旧行为（每帧拿
+    `rig/eye.js` 的当前眼位算"头 → 眼睛"，镜头一挪他就跟着看）。
+    为什么先做固定角：旁边的 NPC 自己也会动，而且交互后面才设计 —— 等真做交互时把
+    `talkYaw` 换成"对准那个人的头"即可，接口就是这一处。
+- **座位是椅子推导的，不是手写 at**：`props` 里写 `"seat": { "id": "S02_B", "back": 0.4188 }`，
+  `layout._applySeatRef()` 用 `at = 凳心 + 朝前 × back` 算出来。凳子和人是一对，谁被拖动都带着另一个走。
+  ⚠ 别手动改 `at`（会被覆盖），要挪她就拖凳子或者改 `back`。
+- 烘焙：`tools/bake_rig.py --id npc_yellow_jacket --glb …/act2_yellow_jacket/yellow_jacket_act2_color0_v001.glb
+  --neutral …/neutral_rest.json --spacing 0.013 --lit`（空表：他的绑定姿势本来就是低 A-pose，
+  用成人那份 `neutral.json` 会把手再转 74°）。
+  受光预报 p50 0.425 / p90 0.699 / clip>0.95 **0.0%**，和现役几位同档。
+- 资产侧两条已知差异（都不影响这一版）：袖根修形是**形态键 + 驱动器**（点云管线不会带上，
+  她坐姿手臂外展小，影响很小）；`SleeveLift` 之外整网格只有 1 个连通块，马尾根和帽兜是焊住的，
+  小角度转头没事、大角度会拽帽子。
+- ⚠ **影子槽位到顶了**：她正好是第 8 具投 NPC 影子的（`MAX_SH_NPC = 8`）。
+  再多一具就要同时抬 `MAX_SH_NPC` 和 `MAX_SHADOW`（见上面那张表），否则第 9 具静默没有影子。
+
+摆位/动作一体调参台 **`?tune=npcplace`**（下拉选「黄袄姑娘」，或直接 `?npc=npc_yellow_jacket`）：
+
+```
+https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc_yellow_jacket
+```
+
 ### NPC 台词的接口（只留口，不写词）
 
 台词有三个入口，都是数据驱动，加 NPC **不用改 `main.js`**：

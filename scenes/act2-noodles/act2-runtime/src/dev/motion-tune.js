@@ -93,13 +93,14 @@ export const MOTION_TUNE = {
   },
   // 厚袄小伙：坐在矮凳上（前倾发呆 / 左手玩手机 / 张望+转头看你）
   seat: {
-    title: '动作：坐·发呆 / 玩手机 / 张望看你',
+    title: '动作：坐·发呆 / 玩手机 / 张望',
     note: '前三个是坐姿几何：凳面 0.30 m，seatH 是**髋关节**高度（≈ 凳面 + 髋半径 0.08）。\n' +
           '凳子挪了就靠「骨盆后退」把屁股对回凳心，别去动 at。\n' +
-          '「看你」这一组：转头看镜头是**每帧算出来的**（取当前眼位），不是写死的角度；\n' +
-          'lookW 拖到 0 就完全不看（回到单纯张望）。镜头一动他就跟着看过去。',
+          '这一组是**两具在共用**（厚袄小伙单手看、黄袄姑娘双手打字 + 转头说话）：\n' +
+          '「双手」整段是 0 时就是厚袄小伙的旧行为，逐帧不变；\n' +
+          'talkMode=0 时最后一段转头看镜头（每帧拿当前眼位算），=1 时朝固定的 talkYaw 说话。',
     sequence: ['idle', 'phone', 'gaze'],
-    segLabels: { idle: '前倾发呆', phone: '左手玩手机', gaze: '张望/看你' },
+    segLabels: { idle: '前倾发呆', phone: '玩手机', gaze: '张望/看你' },
     items: [
       { type: 'note', text: '── 腿 ──' },
       { path: 'seatH', label: '腿·坐高（髋）', min: 0.24, max: 0.55, step: 0.005, fmt: 3, unit: 'm',
@@ -145,6 +146,23 @@ export const MOTION_TUNE = {
         hint: '0 = 不看你（只张望）；1 = 完全把头转过去对准镜头' },
       { path: 'lookYawMax', label: '看你·最多转', min: 0, max: 110, step: 1, fmt: 0, unit: '°',
         hint: '单帧最大转角，超过就像脖子断了。他坐在你侧面，一般 60–90 够用' },
+      { type: 'note', text: '── 双手拿手机（黄袄姑娘；厚袄小伙这组全是 0）──' },
+      { path: 'phoneBothW', label: '双手·右手跟上', min: 0, max: 1, step: 0.01, fmt: 2,
+        hint: '0 = 右手留在腿上（旧的单手看）；1 = 两只手一起捧着手机打字' },
+      { path: 'phoneBothDelay', label: '双手·右手晚多久', min: 0, max: 1.5, step: 0.05, fmt: 2, unit: 's',
+        hint: '左手举起后隔多久右手才动。同时抬会像机械臂' },
+      { path: 'phoneR2Side', label: '双手·右手的左右', min: -0.10, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
+        hint: '右手落点相对手机中心，朝**她的右手边**偏多少。手机在左手，右手要夹到同一块屏幕的另一侧' },
+      { path: 'phoneR2Up', label: '双手·右手的高低', min: -0.15, max: 0.10, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'phoneTypeAmp', label: '双手·打字幅度', min: 0, max: 0.03, step: 0.001, fmt: 3, unit: 'm',
+        hint: '两只手反相的上下小抖（指尖动一下就够）。0 = 只是举着' },
+      { path: 'phoneTypeHz', label: '双手·打字频率', min: 0, max: 8, step: 0.1, fmt: 1, unit: 'Hz' },
+      { type: 'note', text: '── 交谈（talkMode=1：最后一段朝旁边的人说，不看镜头）──' },
+      { path: 'talkMode', label: '交谈·模式(0看镜头/1说话)', min: 0, max: 1, step: 1, fmt: 0,
+        hint: '0 = 旧行为（转头看镜头）；1 = 朝 talkYaw 那个方向说话' },
+      { path: 'talkYaw', label: '交谈·朝哪边', min: -90, max: 90, step: 1, fmt: 0, unit: '°',
+        hint: '正 = 她的左手边。黄袄姑娘的左边是 npc_phone_01，28° 左右正对' },
+      { path: 'talkPitch', label: '交谈·抬头', min: -30, max: 30, step: 0.5, fmt: 1, unit: '°' },
     ],
   },
 };

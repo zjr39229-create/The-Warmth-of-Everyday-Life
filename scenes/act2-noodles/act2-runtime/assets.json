@@ -176,6 +176,8 @@
   "data/rig/npc_hoodie.skin.bin": 121456,
   "data/rig/npc_hoodie_lit.bin": 303640,
   "data/rig/npc_hoodie_lit.skin.bin": 121456,
+  "data/rig/npc_noodle_cook_lit.bin": 555320,
+  "data/rig/npc_noodle_cook_lit.skin.bin": 222128,
   "data/rig/npc_phone_01.bin": 149840,
   "data/rig/npc_phone_01.skin.bin": 74920,
   "data/rig/npc_phone_01_lit.bin": 187300,
@@ -190,6 +192,8 @@
   "data/rig/npc_walk_01_lit.skin.bin": 266880,
   "data/rig/npc_winter_jacket_lit.bin": 287620,
   "data/rig/npc_winter_jacket_lit.skin.bin": 115048,
+  "data/rig/npc_yellow_jacket_lit.bin": 285040,
+  "data/rig/npc_yellow_jacket_lit.skin.bin": 114016,
   "data/scene.bin": 21524688
  }
 }

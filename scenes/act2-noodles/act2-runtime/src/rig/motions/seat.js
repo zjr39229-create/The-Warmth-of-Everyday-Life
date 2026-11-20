@@ -63,6 +63,13 @@ export const SEAT_DEFAULTS = {
   phoneFwd: 0.30,
   phoneSide: 0.07,    // 正 = 朝他的左手边（手机举在左前方）
   phoneUp: -0.12,
+  // ── 右手**跟上来**一起拿手机（黄袄姑娘的"双手打字"；厚袄小伙是 0 = 右手留在腿上）
+  phoneBothW: 0,      // 0..1：右手往手机上凑多少
+  phoneBothDelay: 0.35, // 左手举起后多久右手才动（秒）—— 同时抬会像机械臂
+  phoneR2Side: 0.07,  // 右手落点相对手机中心，朝**她的右手边**偏多少（米）
+  phoneR2Up: -0.02,   // 相对手机中心的高度偏移
+  phoneTypeAmp: 0,    // 打字抖动幅度（米，0 = 只举着不动）
+  phoneTypeHz: 3.4,   // 打字频率（Hz，两只手反相）
   // ── 四处张望：每段 = [转到哪个角(度), 这段多久(秒)]；正 = 朝他的左手边
   gazeKeys: [[0, 1.8], [26, 0.7], [26, 1.4], [-18, 0.7], [-18, 1.6]],
   gazeTwist: 0.25,    // 身体跟随转角的比例
@@ -74,6 +81,13 @@ export const SEAT_DEFAULTS = {
   lookW: 1,           // 0..1：整段的强度（调参用；0 = 不看他）
   lookYawMax: 75,     // 单帧最多转多少度（超了会像脖子断了）
   lookPitchMax: 20,
+  // ── 交谈（黄袄姑娘）：talkMode=1 时最后那一段不再"看向镜头"，
+  //    改成朝模型空间的一个固定角（+ = 她的左手边），用来对着旁边的 NPC 说话。
+  //    为什么不写成"看向某个世界点"：旁边的 NPC 自己也会动，而且交互后面才做；
+  //    先给一个稳定的角度关系，等真做交互时再换成对准那个人的头。
+  talkMode: 0,        // 0 = 看镜头（厚袄小伙的旧行为，逐字不变），1 = 朝 talkYaw 说话
+  talkYaw: 28,        // 度，+ = 她的左手边
+  talkPitch: -4,      // 度，+ = 抬头
   // ── 序列轮播：每一项 = [变体名, 秒]
   sequence: [['idle', 14], ['phone', 12], ['gaze', 18]],
   sequenceBlend: 0.6, // 换段插值时长（秒）
@@ -97,6 +111,9 @@ export class SeatMotion {
     this.variant = this.p.variant || 'idle';
     /** 手机点云挂件（scene/handprop.js）读这个：0 = 收着，1 = 举在手里 */
     this.phoneW = 0;
+    /** 右手"跟上来"的权重（双手拿手机时用；单手那具恒 0） */
+    this.phoneW2 = 0;
+    this._phoneW2 = 0;
 
     this._tl = new THREE.Vector3();
     this._tr = new THREE.Vector3();
@@ -105,12 +122,14 @@ export class SeatMotion {
     this._restR = new THREE.Vector3();
     this._restL = new THREE.Vector3();
     this._phoneT = new THREE.Vector3();
+    this._phoneT2 = new THREE.Vector3();
     this._tgt = new THREE.Vector3();
     this._lt = new THREE.Vector3();
     this._vA = new THREE.Vector3();
     this._vB = new THREE.Vector3();
     this._vC = new THREE.Vector3();
     this._vD = new THREE.Vector3();
+    this._vE = new THREE.Vector3();
     this._aim = { yaw: 0, pitch: 0 };
     this._aimNow = { yaw: 0, pitch: 0 };   // 上一帧实测的"看镜头"角度（intent 用它，差一帧看不出来）
     this._it = { lean: 0, twist: 0, headTurn: 0, headDown: 0, pitch: 0, lookW: 0, phone: 0 };
@@ -174,6 +193,8 @@ export class SeatMotion {
     this._blend = 1;
     this._phoneW = 0;
     this.phoneW = 0;
+    this._phoneW2 = 0;
+    this.phoneW2 = 0;
     this._prevHead.turn = 0; this._prevHead.pitch = 0; this._prevHead.down = 0; this._prevHead.twist = 0;
     this._prevHead.lean = this.p.lean;      // ⚠ 必须给初值：否则第一次换段 lerp(undefined) → NaN 姿势
     this._lastHead.turn = 0; this._lastHead.pitch = 0; this._lastHead.down = 0; this._lastHead.twist = 0;
@@ -243,6 +264,13 @@ export class SeatMotion {
    *  yaw > 0 = 朝他的左手边转（模型 +x），pitch > 0 = 抬头。
    *  模型→世界的基和 layout / npc-place 的 uBasis 完全一致：x→right, y→−fwd, z→worldUp。 */
   _aimAtEye(sk, inst) {
+    const p = this.p;
+    // 说话模式：不追眼位，直接按模型空间的固定角（+ = 她的左手边）
+    if (p.talkMode) {
+      this._aim.yaw = clamp(p.talkYaw, -p.lookYawMax, p.lookYawMax);
+      this._aim.pitch = clamp(p.talkPitch, -p.lookPitchMax, p.lookPitchMax);
+      return this._aim;
+    }
     const eye = currentEye();
     if (!eye || this._headIdx < 0) return null;
     const d = this._vA.copy(eye).sub(inst.origin);
@@ -254,7 +282,6 @@ export class SeatMotion {
     const horiz = Math.hypot(vx, vy);
     const yaw = Math.atan2(vx, -vy) * 180 / Math.PI;
     const pitch = Math.atan2(vz, Math.max(1e-4, horiz)) * 180 / Math.PI;
-    const p = this.p;
     this._aim.yaw = clamp(yaw, -p.lookYawMax, p.lookYawMax);
     this._aim.pitch = clamp(pitch, -p.lookPitchMax, p.lookPitchMax);
     return this._aim;
@@ -382,13 +409,38 @@ export class SeatMotion {
     }
     this.phoneW = this._phoneW;
 
+    // 右手跟上来：**晚 phoneBothDelay 秒**才开始，抬的坡度用 sequenceBlend。
+    // 段内时间用 vt（换段后归零），所以每进一次 phone 段都会重新演一遍"左手先起、右手再上"。
+    // phoneBothW=0 时 w2 恒为 0，右边整条链路等于不存在（厚袄小伙逐帧不变）。
+    let w2Target = 0;
+    if (p.phoneBothW > 0 && it.phone > 0) {
+      const u = (vt - Math.max(0, p.phoneBothDelay)) / Math.max(0.15, p.sequenceBlend);
+      w2Target = clamp(p.phoneBothW, 0, 1) * smooth(clamp(u, 0, 1));
+    }
+    if (dt > 0) {
+      const a = Math.min(1, dt / Math.max(0.05, p.sequenceBlend));
+      this._phoneW2 += (w2Target - this._phoneW2) * a;
+    }
+    this.phoneW2 = this._phoneW2;
+
     this._phoneT.copy(chest)
       .addScaledVector(FWD, p.phoneFwd)
       .addScaledVector(RIGHT, p.phoneSide)
       .addScaledVector(UPL, p.phoneUp);
+    // 右手的目标 = 手机中心再朝**她的右手边**挪一点（两只手夹着同一块屏幕）
+    this._phoneT2.copy(this._phoneT)
+      .addScaledVector(RIGHT, -p.phoneR2Side)
+      .addScaledVector(UPL, p.phoneR2Up);
 
-    const rawR = restR;
+    // 打字：两只手反相的小幅抖动（0 = 只是举着）。指尖动一下就够，别做成握手。
+    const tp = (t * p.phoneTypeHz) % 1;
+    const tapL = p.phoneTypeAmp * (0.5 - 0.5 * Math.cos(2 * Math.PI * tp)) * this._phoneW;
+    const tapR = p.phoneTypeAmp * (0.5 - 0.5 * Math.cos(2 * Math.PI * (tp + 0.5))) * this._phoneW2;
+
+    const rawR = this._vE.copy(restR).lerp(this._phoneT2, this._phoneW2);
+    if (tapR) rawR.addScaledVector(UPL, -tapR);
     const rawL = this._vD.copy(restL).lerp(this._phoneT, this._phoneW);
+    if (tapL) rawL.addScaledVector(UPL, -tapL);
 
     const tgtR = this._tgt;
     if (seg) tgtR.copy(this._prevHand).lerp(rawR, k); else tgtR.copy(rawR);
@@ -471,6 +523,8 @@ export class SeatMotion {
       lookW: this._it.lookW,
       aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
       phoneW: +this.phoneW.toFixed(3),
+      phoneW2: +this.phoneW2.toFixed(3),
+      talk: !!this.p.talkMode,
       headIdx: this._headIdx,
     };
   }
