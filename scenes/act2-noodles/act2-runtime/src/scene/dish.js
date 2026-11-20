@@ -21,6 +21,7 @@ const SETTLE_SEC = 0.5;    // 回正放下
 const LIFT_H = 0.060;      // 抬起高度（米）
 const TILT_DEG = 20;       // 倾斜角度（朝碗那侧压低）
 const FLOAT_AMP = 0.006;   // 碗里料的自由漂浮幅度（米）——场景 drift 是 0.012，这里小一半
+const SINK_PER_BITE = 0.006; // 每吃一口，剩下一半的料整体往下沉（米）
 
 // 逐帧从参考材质抄过来的光照 uniform（名字 → 类型）
 const LIGHT_VEC3 = ['uLAmb', 'uLKeyC', 'uLKeyD', 'uLSgnC', 'uLSgnD', 'uLEnv', 'uLEnvUp', 'uLEnvDown', 'uLUp'];
@@ -44,7 +45,7 @@ void main(){
     p += uUp * (sin(3.14159 * t) * (0.060 + 0.050 * aLife));
     p += uRight * (aJit - 0.5) * (0.038 + 0.038 * aLife);
     p += uFwd * (aLife - 0.5) * 0.040;
-    vA = (0.22 + 0.70 * aOp) * smoothstep(0.0, 0.10, t) * smoothstep(1.0, 0.80, t);
+    vA = aOp * smoothstep(0.0, 0.10, t) * smoothstep(1.0, 0.80, t);
     // 大小不一：8 ~ 24 px（pow 让小的偏多、大的偏少，像真的碎屑）
     sz = 8.0 + 16.0 * pow(aLife, 1.6);
     sz *= (1.0 - 0.30 * t);
@@ -58,7 +59,7 @@ void main(){
       cos(seed * 41.0 + uTime * 0.70 * spd + position.x * 0.8),
       sin(seed * 33.0 + uTime * 0.55 * spd + position.x * 0.7));
     p = position + dr * uFloatAmp;
-    vA = aAlpha * (0.30 + 0.65 * aOp);
+    vA = aAlpha * aOp;
     sz = 4.0 + 11.0 * pow(aLife, 1.5);
   }
   vec3 q = p - uEye; float z = dot(q, uFwd);
@@ -120,7 +121,7 @@ export class SaucerFx {
     let s = 424242;
     const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     for (let i = 0; i < N; i++) {
-      jit[i] = rnd(); life[i] = rnd(); op[i] = 0.15 + 0.85 * rnd();
+      jit[i] = rnd(); life[i] = rnd(); op[i] = 0.22 + 0.70 * rnd();
       const spicy = rnd() < 0.62;
       const c = spicy ? [0.95, 0.20, 0.10] : [0.30, 0.72, 0.20];
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
@@ -304,28 +305,57 @@ export class SaucerFx {
       const t = idx[i]; idx[i] = idx[j]; idx[j] = t;
     }
     const kill = Math.max(1, Math.round(n / 2));
+    const chosen = idx.slice(0, kill);
+    const chosenSet = new Set(chosen);
+    // 幸存者：透明度渐变到**原来的一半**，位置沿 -UP 缓慢下沉 SINK_PER_BITE
+    const survivors = [];
+    for (let i = 0; i < n; i++) {
+      if (chosenSet.has(i)) continue;
+      survivors.push({
+        i, op0: this.persistOp[i],
+        p0: [this.persistPos[i * 3], this.persistPos[i * 3 + 1], this.persistPos[i * 3 + 2]],
+      });
+    }
     this.eating = {
       t0: now, dur: Math.max(0.5, dur),
-      // delay：每颗在自己的那一段里错开，fade：单颗淡出占整口的比例
-      chosen: idx.slice(0, kill).map((i) => ({ i, delay: this._rnd() * 0.55, fade: 0.20 + this._rnd() * 0.15 })),
+      chosen: chosen.map((i) => ({ i, delay: this._rnd() * 0.55, fade: 0.20 + this._rnd() * 0.15 })),
+      survivors, up: (this.saucer ? this.saucer.up.clone() : new THREE.Vector3(0, 1, 0)),
+      sink: SINK_PER_BITE,
     };
     return kill;
   }
 
+  /** 碗口平面里的两个正交方向（世界坐标里 y 是"竖直"，不能拿 x/y 当平面用） */
+  _bowlBasis() {
+    const up = this.saucer ? this.saucer.up : new THREE.Vector3(0, 1, 0);
+    const a = new THREE.Vector3(1, 0, 0);
+    if (Math.abs(a.dot(up)) > 0.9) a.set(0, 0, 1);
+    const ax = new THREE.Vector3().crossVectors(up, a).normalize();
+    const az = new THREE.Vector3().crossVectors(up, ax).normalize();
+    return { up, ax, az };
+  }
+
   _addPersist(n) {
     const rnd = this._rnd;
+    const { up, ax, az } = this._bowlBasis();
+    const to = this.matFly.uniforms.uTo.value;
     for (let k = 0; k < n && this.persistCount < MAX_PERSIST; k++) {
       const i = this.persistCount++;
-      const a = rnd() * Math.PI * 2, r = rnd() * 0.055;
-      this.persistPos[i * 3] = this.matFly.uniforms.uTo.value.x + r * Math.cos(a);
-      this.persistPos[i * 3 + 1] = this.matFly.uniforms.uTo.value.y + r * Math.sin(a);
-      this.persistPos[i * 3 + 2] = this.matFly.uniforms.uTo.value.z + 0.010 + rnd() * 0.014;
+      // 在碗口平面内撒开（半径 5 cm），再**沿 -UP 往下压** 1.2~4.2 cm 落到料面上
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 0.050;
+      const drop = 0.012 + rnd() * 0.030;
+      const cx = ax.x * r * Math.cos(a) + az.x * r * Math.sin(a);
+      const cy = ax.y * r * Math.cos(a) + az.y * r * Math.sin(a);
+      const cz = ax.z * r * Math.cos(a) + az.z * r * Math.sin(a);
+      this.persistPos[i * 3] = to.x + cx - up.x * drop;
+      this.persistPos[i * 3 + 1] = to.y + cy - up.y * drop;
+      this.persistPos[i * 3 + 2] = to.z + cz - up.z * drop;
       const spicy = rnd() < 0.6;
       this.persistCol[i * 3] = spicy ? 0.95 : 0.30;
       this.persistCol[i * 3 + 1] = spicy ? 0.20 : 0.72;
       this.persistCol[i * 3 + 2] = spicy ? 0.10 : 0.20;
       this.persistAlpha[i] = 1;
-      this.persistOp[i] = 0.18 + 0.80 * rnd();
+      this.persistOp[i] = 0.30 + 0.63 * rnd();
       this.persistJit[i] = rnd();                    // 相位：每颗独立
       this.persistLife[i] = 0.15 + 0.85 * rnd();     // 大小
     }
@@ -385,14 +415,27 @@ export class SaucerFx {
     if (this.eating) {
       const el = (now - this.eating.t0) / 1000;
       const D = this.eating.dur;
+      const prog = clamp01(el / D);
       let allDone = true;
       for (const c of this.eating.chosen) {
         const p = clamp01((el - c.delay * D) / Math.max(0.1, c.fade * D));
         this.persistAlpha[c.i] = 1 - p;
         if (p < 1) allDone = false;
       }
+      // 幸存者：不透明度 → 原来的一半；高度同步往下沉
+      const up = this.eating.up;
+      const sink = this.eating.sink * prog;
+      for (const sv of this.eating.survivors) {
+        this.persistOp[sv.i] = sv.op0 * (1 - 0.5 * prog);
+        const i3 = sv.i * 3;
+        this.persistPos[i3] = sv.p0[0] - up.x * sink;
+        this.persistPos[i3 + 1] = sv.p0[1] - up.y * sink;
+        this.persistPos[i3 + 2] = sv.p0[2] - up.z * sink;
+      }
       this.geoP.attributes.aAlpha.needsUpdate = true;
-      if (allDone) { this._compact(this.eating.chosen); this.eating = null; }
+      this.geoP.attributes.aOp.needsUpdate = true;
+      this.geoP.attributes.position.needsUpdate = true;
+      if (allDone && el >= D) { this._compact(this.eating.chosen); this.eating = null; }
     }
 
     if (this.t0 === null) return;
