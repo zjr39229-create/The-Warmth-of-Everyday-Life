@@ -1,6 +1,8 @@
 // 全局参数：所有"魔法数字"集中在这里。
 // 想改观感先改这里；URL 参数可覆盖（见 applyOverrides）。
 import * as THREE from 'three';
+// 情节交互数据表：纯数据、无 import，可被 node 直接 import 做自检
+import { STORY } from './story-data.js';
 
 export const RIG = {
   eye: [2.7435119061990223, 0.17552295376117266, -0.7005540315927244],
@@ -502,12 +504,19 @@ export const CONFIG = {
   // 阶段表（默认剧情）。改这里 = 改阶段流转，不用动 main.js。
   // 挂新钩子：on('phase:enter', ({phase, prev}) => …)；浏览器侧还有 'act2-phase' CustomEvent。
   // when 目前支持：'all-bites'（bites >= eat.bites）。加新条件在 main.js 的 advancePhase 里加一个分支。
+  //
+  // ⚠ 2026-11-20 起，第二幕的**情节交互**由另一张表描述（STORY，见 src/core/story-data.js）：
+  //   四状态 / 电量（心力）/ 闸门 / 聆听 / 蒸汽。这里只保留旧的「阶段表」不动，
+  //   两者目前并存：phase 驱动老的 eat→steam→ending；STORY 是新的表现层与解锁层。
+  //   落地步骤与差异清单见 docs/STORY-CONFIG.md（本次只落数据，不接线）。
   story: {
     initial: 'eat',
     transitions: [
       { from: 'eat', on: 'eat:free', when: 'all-bites', to: 'steam' },
       { from: '*',   on: 'ending:begin',                 to: 'ending' },
     ],
+    // 情节交互数据表（纯数据；字段含义见 docs/STORY-CONFIG.md）
+    data: STORY,
   },
 };
 
