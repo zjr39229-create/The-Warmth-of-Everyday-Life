@@ -6,6 +6,7 @@ import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {measureCoverage} from './avenue-coverage.mjs';
+import {checkCurbComposition} from './curb-composition.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)), out=path.join(root,'../../.tmp/avenue-curb');
 const {chromium}=createRequire(new URL('../../act1-phone/act1-scene/package.json',import.meta.url))('playwright-core');
 const server=createServer(async(req,res)=>{
@@ -61,6 +62,7 @@ try{
   assert(!flare.hidden && flare.x>0 && flare.x<960);
   await page.screenshot({path:path.join(out,'flare.jpg')});
   await seek(20);assert.equal(await phase(),'title');
+  await checkCurbComposition(page);
   assert.equal(await page.locator('#print-reply').textContent(),'这就来。');
   assert(await page.locator('#print-photo').evaluate((im,src)=>im.src===src && im.naturalWidth>0,photo));
   await page.screenshot({path:path.join(out,'title.jpg')});
@@ -99,12 +101,27 @@ try{
   await seek(20.1);
   const ringing=()=>page.locator('.resonance').evaluateAll(paths=>paths.some(p=>p.getAttribute('d')));
   assert(await ringing());await seek(22.6);assert(!await ringing());
+  await page.evaluate(()=>{
+    const path=document.querySelector('.curb-right');
+    const target=[innerWidth*.62,innerHeight*.86];
+    let closest=Infinity,point;
+    for(let i=0;i<=100;i++){
+      const p=path.getPointAtLength(path.getTotalLength()*.0048*i);
+      const d=Math.hypot(p.x-target[0],p.y-target[1]);
+      if(d<closest){closest=d;point=p;}
+    }
+    for(const dy of [-18,18])window.dispatchEvent(new PointerEvent('pointermove',{clientX:point.x,clientY:point.y+dy}));
+  });
+  await seek(22.72);assert(await page.locator('.curb-right + .resonance').first().getAttribute('d'));
+  await page.mouse.move(959,539);await seek(26);assert(!await ringing());
+  await checkCurbComposition(page);
   const coverage=await measureCoverage(page);console.table(coverage);
   assert(coverage.every(row=>row.region>1000 && row.newlyOpen===0 && row.newPct<=row.oldPct));await seek(32);
   assert.equal(await phase(),'title');assert(!await page.evaluate(()=>window.__act3.messages().some(message=>message.type==='end')));
   await page.setViewportSize({width:390,height:844});
   await page.waitForFunction(()=>window.__act3.state.css[0]===390,{},{polling:30});
   await page.mouse.move(195,422);await seek(34);
+  await checkCurbComposition(page);
   assert(await page.locator('#inscription.vertical').count());
   const glyphs=await page.locator('#inscription g text').evaluateAll(nodes=>nodes.map(n=>{
     const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};

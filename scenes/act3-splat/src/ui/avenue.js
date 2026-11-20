@@ -19,12 +19,47 @@ function pin(element,camera,width,height,points,paperWidth,paperHeight) {
   if(mat)element.style.transform='matrix3d('+[mat[0],mat[3],0,mat[6],mat[1],mat[4],0,mat[7],0,0,1,0,mat[2],mat[5],0,1].join(',')+')';
 }
 
+// A camera-facing ribbon with a world-space diameter. A vertical world
+// segment needs a horizontal screen normal, unlike the pluckable strings.
+function drawMark(mark,project,focal,age) {
+  const end=mark.length*smooth((age-mark.delay)/1.16);
+  if(end<=0){mark.path.setAttribute('d','');return;}
+  const points=[];
+  for(let i=0;i<mark.samples.length;i++){
+    const sample=mark.samples[i];
+    if(sample.s<=end){points.push(project(sample));continue;}
+    const last=mark.samples[i-1],t=(end-last.s)/(sample.s-last.s);
+    points.push(project({p:last.p.map((p,k)=>p+(sample.p[k]-p)*t)}));
+    break;
+  }
+  const left=[],right=[];
+  for(let i=0;i<points.length;i++){
+    const p=points[i],prev=points[Math.max(0,i-1)],next=points[Math.min(i+1,points.length-1)];
+    const dx=next.x-prev.x,dy=next.y-prev.y;
+    const r=focal*mark.width/(2*p.z*(Math.hypot(dx,dy)||1));
+    left.push((p.x-dy*r).toFixed(2)+' '+(p.y+dx*r).toFixed(2));
+    right.push((p.x+dy*r).toFixed(2)+' '+(p.y-dx*r).toFixed(2));
+  }
+  mark.path.setAttribute('d','M'+left.concat(right.reverse()).join('L')+'Z');
+}
+
+function insideQuad(x,y,quad) {
+  let neg=false,pos=false;
+  for(let i=0;i<4;i++){
+    const a=quad[i],b=quad[(i+1)%4],d=(b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x);
+    if(d<0)neg=true;else if(d>0)pos=true;
+  }
+  return !(neg && pos);
+}
+
 export class Title {
   constructor(el) {
     this.el=el;
     this.paper=el.querySelector('#inscription');
     drawLeaf(el.querySelector('.leaf-print'));
-    this.credits=[...el.querySelector('.colophon').children];
+    this.colophon=el.querySelector('.colophon');
+    this.credits=[...this.colophon.children];
+    new ResizeObserver(()=>{this.creditBounds=null;}).observe(this.colophon);
     this.folio=el.querySelector('.folio');
     this.print=el.querySelector('#print-photo');
     const face=this.face=this.paper.querySelector('svg');
@@ -75,6 +110,10 @@ export class Title {
         const alpha=oldSide/(oldSide-newSide);
         const along=((prev[0]+alpha*(event.clientX-prev[0])-start.x)*dx+(prev[1]+alpha*(event.clientY-prev[1])-start.y)*dy)/(dx*dx+dy*dy||1);
         if(along<0 || along>1) continue;
+        if(line.side==='right'){
+          const x=start.x+along*dx,y=start.y+along*dy,box=this.creditBounds;
+          if(insideQuad(x,y,this.titleBounds) || (box && x>=box.left && y>=box.top && x<=box.right && y<=box.bottom))continue;
+        }
         const s=start.s+along*(end.s-start.s);
         line.hits.push({s,time:this.clock,power:Math.min(9,1+speed*3)});
         line.last=this.clock; break;
@@ -105,11 +144,34 @@ export class Title {
     });
     this.curb=composeCurb(width,height);
     this.strings.replaceChildren();
+    const mask=svgNode('mask'),background=svgNode('rect');
+    mask.id='right-curb-clearance';mask.setAttribute('maskUnits','userSpaceOnUse');
+    for(const node of [mask,background]){
+      node.setAttribute('x',0);node.setAttribute('y',0);
+      node.setAttribute('width',width);node.setAttribute('height',height);
+    }
+    background.setAttribute('fill','white');
+    this.titleHole=svgNode('polygon');
+    this.creditHole=svgNode('rect');
+    const feather=svgNode('filter'),blur=svgNode('feGaussianBlur');
+    feather.id='credit-feather';blur.setAttribute('stdDeviation','4');
+    feather.append(blur);this.creditHole.setAttribute('filter','url(#credit-feather)');
+    mask.append(background,this.titleHole,this.creditHole);
+    const defs=svgNode('defs'),right=svgNode('g');
+    defs.append(feather,mask);this.strings.append(defs);
+    right.setAttribute('mask','url(#right-curb-clearance)');this.creditBounds=null;
     this.lines=this.curb.paths.map(spec=>{
       const path=svgNode('path'),glint=svgNode('path');
       glint.classList.add('resonance');
-      this.strings.append(path,glint);
+      path.classList.add('curb-'+spec.side);
+      (spec.side==='right' ? right : this.strings).append(path,glint);
       return {...spec,path,glint,screen:[],hits:[],count:0};
+    });
+    this.strings.append(right);
+    this.marks=this.curb.marks.map(spec=>{
+      const path=svgNode('path');right.append(path);path.classList.add('curb-mark');
+      path.style.opacity=spec.alpha;
+      return {...spec,path};
     });
   }
   update(camera,width,height,time) {
@@ -121,7 +183,16 @@ export class Title {
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
-    this.glass={...this.curb.glass,amount:smooth((age-.44)/1.2),lift:float*this.curb.scale,age};
+    this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
+      .map(p=>camera.project(p,width,height));
+    this.titleHole.setAttribute('points',this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' '));
+    if(!this.creditBounds){
+      const r=this.colophon.getBoundingClientRect(),pad=8;
+      this.creditBounds={left:r.left-pad,top:r.top-pad,right:r.right+pad,bottom:r.bottom+pad};
+      for(const [key,value] of Object.entries({x:r.x-pad,y:r.y-pad,width:r.width+2*pad,height:r.height+2*pad}))
+        this.creditHole.setAttribute(key,value);
+    }
+    this.glass={pieces:this.curb.pieces,amount:smooth((age-.44)/1.2),lift:float*this.curb.scale,age};
     if(!this.settled) {
       this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-smooth((age-.44-delay)/.49));
       this.characters.forEach(({finish,delay})=>finish.style.opacity=smooth((age-.25-delay)/.37));
@@ -179,5 +250,6 @@ export class Title {
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
       line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
     });
+    for(const mark of this.marks)drawMark(mark,project,focal,age);
   }
 }
