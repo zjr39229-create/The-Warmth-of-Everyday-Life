@@ -15,6 +15,7 @@
  * @param {object} ctx  启动上下文（见 main.js 里调用处的注释；全部是**现有对象/闭包的引用**）
  */
 import { importFresh } from './fresh-import.js';
+import { RIG, UP } from '../core/config.js';
 
 export async function mountTuners(ctx) {
   const {
@@ -51,7 +52,8 @@ export async function mountTuners(ctx) {
       onChange: (path) => {
         // 三组滑条各自只动自己那一半：拖"视角"不会带着碗跑，反之亦然。
         if (!path || path === '*' || path.startsWith('eyeShift')) {
-          applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
+          applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view',
+                     CONFIG.eyeShift.up || 0);
         }
         // itemShift 也走 'props' 这一路：它是在"整组到位"之后叠加的，必须让整组先写一遍。
         if (!path || path === '*' || path.startsWith('propShift') || path.startsWith('itemShift')) {
@@ -90,35 +92,89 @@ export async function mountTuners(ctx) {
   // ?tune=pink / ?tune=place：**任意静物**的摆位调参台（选中哪件 → 位置 u/v 沿桌面两轴 / 绝对朝向）。
   // 名字保留 pink 是因为它最早是给粉色凳子做的；现在它是"场景里所有静物的位置工具"。
   // schema 在 dev/place-tune.js；改完 [复制 JSON]，把 pink.at 抄回 props.json 里那条的 at。
+  //
+  // ★ 2026-11-20：下拉框第一项是「用户（镜头）」—— 选中时整块面板换成眼睛的三个滑条
+  //   （前后 / 左右 / 上下），写 CONFIG.eyeShift 并由 applyShift 落到 view.eye。
+  //   因为 schema 是"按模式渲染"的，换模式要整块重建（和 ?tune=npcplace 换人同一套办法）。
   if (QS.get('tune') === 'pink' || QS.get('tune') === 'place') {
     if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtPink();
     const [{ openTuner }, P] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./place-tune.js'),
     ]);
-    window.__pinkTuner = openTuner(CONFIG, P.makePlaceSchema(editList), {
-      title: 'PLACE 物件摆位',
-      status: P.makePlaceStatus(pinkInfo),
-      onChange: () => {
-        applyPink();
-        // 锚点是 register 时 clone 的一份，拖滑条不会自己跟 —— 不刷这一下，
-        // 料碟/纸巾/手机的 prompt 会停在老位置（看着像"交互按键丢了"）。
-        if (refreshAnchors) refreshAnchors();
-      },
-      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
-      decorate: (out) => {
-        if (out.pink) out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
-      },
-      footerButtons: [
-        { label: '对准选中', fn: () => aimAtPink() },
-        { label: '拾取准星 P', fn: () => { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } } },
-        { label: '归零 u/v/z', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; CONFIG.pink.z = 0; applyPink(); if (refreshAnchors) refreshAnchors(); } },
-      ],
-    });
+    const isUser = () => CONFIG.pink && CONFIG.pink.sel === P.USER_ID;
+    // 眼位三条轴 → applyShift（只动 view，不动桌上那组）
+    const applyUser = () => applyShift(
+      CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view',
+      CONFIG.eyeShift.up || 0);
+    /** 状态行要的眼睛读数：眼位本身 + 三条偏移 + 离地高度 */
+    const userInfo = () => {
+      const e = view && view.eye;
+      if (!e) return null;
+      const h = e.dot(UP) + (RIG.ground ? -RIG.ground.d : 1.1194034432406412);
+      return {
+        eye: [e.x, e.y, e.z], h,
+        along: CONFIG.eyeShift.along || 0,
+        across: CONFIG.eyeShift.across || 0,
+        up: CONFIG.eyeShift.up || 0,
+      };
+    };
+
+    let tuner = null;
+    let gen = 0;
+    const build = () => {
+      const myGen = ++gen;
+      const user = isUser();
+      if (tuner) tuner.destroy();
+      tuner = openTuner(CONFIG, P.makePlaceSchema(editList, { user }), {
+        title: user ? 'PLACE 用户（镜头）' : 'PLACE 物件摆位',
+        status: P.makePlaceStatus(pinkInfo, userInfo),
+        onChange: (path) => {
+          const p = String(path || '');
+          // 换选中项：模式可能在"物件 ↔ 用户"之间翻转 → 整块重建
+          if (p.endsWith('pink.sel')) {
+            const modeNow = isUser();
+            if (modeNow !== user) {
+              build();
+              // 从"用户"切回物件：编辑器内部还停在 null，先让它认一次目标
+              if (!modeNow) { applyPink(); if (refreshAnchors) refreshAnchors(); }
+              return;
+            }
+          }
+          if (isUser()) { applyUser(); return; }
+          applyPink();
+          // 锚点是 register 时 clone 的一份，拖滑条不会自己跟 —— 不刷这一下，
+          // 料碟/纸巾/手机的 prompt 会停在老位置（看着像"交互按键丢了"）。
+          if (refreshAnchors) refreshAnchors();
+        },
+        // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
+        decorate: (out) => {
+          if (isUser() || !out.pink) return;
+          out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
+        },
+        footerButtons: user
+          ? [
+              { label: '归零（回到默认眼位）', fn: () => {
+                  CONFIG.eyeShift.along = 0; CONFIG.eyeShift.across = 0; CONFIG.eyeShift.up = 0;
+                  applyUser();
+                } },
+            ]
+          : [
+              { label: '对准选中', fn: () => aimAtPink() },
+              { label: '拾取准星 P', fn: () => { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } } },
+              { label: '归零 u/v/z', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; CONFIG.pink.z = 0; applyPink(); if (refreshAnchors) refreshAnchors(); } },
+            ],
+      });
+      window.__pinkTuner = tuner;
+    };
+    build();
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'p' || e.key === 'P') { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } }
+      if (e.key === 'p' || e.key === 'P') {
+        if (isUser()) return;                       // 用户模式没有"拾取"，P 键不抢
+        if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); }
+      }
     });
   }
-  // ?tune=npcplace（别名 ?tune=auntie）：**蒙皮 NPC 的摆位台** + 这个 NPC 的动作参数。
+  // ?tune=npcplace（别名 ?tune=auntie / ?tune=cook）：**蒙皮 NPC 的摆位台** + 这个 NPC 的动作参数。
   // schema 在 dev/npc-place-tune.js；写入路径在 scene/npc-place.js（和静物摆位不是同一条，见那里注释）。
   // 动作那一组**按选中那具正在跑的动作渲染**（注册表在 dev/motion-tune.js）：
   // 换人时整块面板重建 —— 这是"面板永远只显示真实存在的旋钮"最省事的实现。
@@ -128,14 +184,18 @@ export async function mountTuners(ctx) {
   //   加上 `?tune=auntie` 这个旧书签，看上去就像"换成卫衣小伙没生效"。
   //   现在选谁有三级兜底：?npc=<id>（URL） > 上次选的那位（localStorage） > 阿姨 > 第一个。
   //   面板顶端还会把「当前：卫衣小伙 · 动作 loiter · schema 11-20 00:31」印出来，谁也别猜。
-  if (QS.get('tune') === 'npcplace' || QS.get('tune') === 'auntie') {
+  //   `?tune=cook` 是给煮面阿姨的直达书签：它**强制**选中 npc_noodle_cook（不看 localStorage），
+  //   因为"打开面板调煮面"这件事本身就该落到她身上。
+  const TUNE_NAME = QS.get('tune');
+  if (TUNE_NAME === 'npcplace' || TUNE_NAME === 'auntie' || TUNE_NAME === 'cook') {
     const [{ openTuner }, N, M] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./npc-place-tune.js'), importFresh('./motion-tune.js'),
     ]);
     const SEL_KEY = 'act2.npcPlace.sel';
     const ids = npcPlace.list();
     const remembered = () => { try { return localStorage.getItem(SEL_KEY); } catch { return null; } };
-    const want = QS.get('npc') || QS.get('npcsel') || remembered();
+    const forced = TUNE_NAME === 'cook' ? 'npc_noodle_cook' : null;
+    const want = forced || QS.get('npc') || QS.get('npcsel') || remembered();
     CONFIG.npcPlace.sel = (want && ids.includes(want))
       ? want
       : (ids.includes('npc_auntie') ? 'npc_auntie' : (ids[0] || null));
@@ -404,7 +464,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
   const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
-    'npcplace', 'auntie'];
+    'npcplace', 'auntie', 'cook'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./look-tune.js'),

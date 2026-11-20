@@ -19,6 +19,7 @@ export const NPC_LABEL = {
   npc_auntie: '包子阿姨',
   npc_hoodie: '卫衣小伙',
   npc_boss: '搅锅老板',
+  npc_noodle_cook: '煮面阿姨',
   npc_walk_01: '走路的女孩',
   npc_phone_01: '玩手机的客人',
   npc_sit_01: '坐着的客人',
@@ -100,8 +101,23 @@ export function makeNpcPlaceStatus(placement, probe) {
       lines.push('（没有选中 NPC）');
     }
     if (d) {
-      // 段名跟着动作变（阿姨 wipe/idle/look、卫衣 pocket/phone），不再写死一张表
-      lines.push(`正在演 <b>${segLabel(d.variant)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
+      // 段名跟着动作变（阿姨 wipe/idle/look、卫衣 pocket/phone、坐着的 idle/phone/gaze）：
+      // 同一个变体名在不同动作里意思不同，所以把动作名一起传进去查它自己的标签表。
+      lines.push(`正在演 <b>${segLabel(d.variant, i && i.motion)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
+      // 坐姿那位额外报「看镜头」的角度与权重 —— 这是唯一"算出来"的量，最需要眼见为实
+      if (typeof d.lookW === 'number' && d.aim) {
+        lines.push(`看你 ${(d.lookW * 100).toFixed(0)}%　转头 ${d.aim.yaw}° / 抬 ${d.aim.pitch}°`);
+      }
+      // 煮面阿姨（cook）才有：手落到台面之下了没有 / 胳膊够不够得着 / 镜头在她哪一侧
+      if (typeof d.handZ === 'number') {
+        const ok = d.handZ >= 1.18;
+        lines.push(`右手离地 <b>${d.handZ.toFixed(3)}</b> m（台面 1.18）` +
+          (ok ? '' : '　⚠ 低于台面，会被柜台吃掉'));
+        if (d.reachOver > 0.005) lines.push(`⚠ 胳膊够不着，还差 ${d.reachOver.toFixed(2)} m（手被 IK 夹住）`);
+      }
+      if (typeof d.camYaw === 'number' && d.camYaw !== null) {
+        lines.push(`镜头在她 <b>${d.camYaw.toFixed(0)}°</b>（正 = 右）　环视 ${d.lookYaw.toFixed(0)}°`);
+      }
     }
     return lines.join('\n');
   };

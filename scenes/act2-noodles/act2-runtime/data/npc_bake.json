@@ -16,6 +16,20 @@
     "spacing": 0.018
   },
   "instances": {
+    "npc_noodle_cook": {
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\noodle_cook\\npc_noodle_cook.glb",
+      "attach": [
+        {
+          "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\noodle_cook\\noodle_cook_ladle.glb",
+          "_note": "长柄汤匙 2,372 顶点 / 100% 绑 Hand.R / 与阿姨同一原点同一绑定姿势 → 并进同一个 bin，运行时不分家。勺子在柜台线以下看不见，可接受。"
+        }
+      ],
+      "spacing": 0.01,
+      "baseScale": 0.76,
+      "occlusion": 0.12,
+      "cutBelow": 0,
+      "_note": "煮面阿姨（接老板的位）。cutBelow 必须 0：她的绑定姿势手在 z≈0.89，切到 1.12 会把**手和小臂一起切掉**（老板当年就是这么切的，所以他没有手）。柜台遮挡改由运行时的 cutBelowModel=1.12 做 —— 那个是**蒙皮之后**按姿势切的，手抬到 1.31 时不会被切。⚠ 必须带 --neutral data/rig/neutral_noodle_cook.json（空表{}）；用默认的 neutral.json 会把已经 A-pose 的手臂再转 74°，直接穿进身体。间距按 3.9 m 视距取 0.01（27,480 点）。"
+    },
     "npc_sit_01": {
       "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_shirt_v001\\human_shirt_v001.glb",
       "clip": "sit",

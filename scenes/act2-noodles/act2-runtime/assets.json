@@ -188,6 +188,8 @@
   "data/rig/npc_walk_01.skin.bin": 266880,
   "data/rig/npc_walk_01_lit.bin": 667200,
   "data/rig/npc_walk_01_lit.skin.bin": 266880,
+  "data/rig/npc_winter_jacket_lit.bin": 287620,
+  "data/rig/npc_winter_jacket_lit.skin.bin": 115048,
   "data/scene.bin": 21524688
  }
 }

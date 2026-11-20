@@ -53,6 +53,10 @@ export class RigInstance {
     this.gazeDist = 0;
     this.speedScale = 1;        // 走的 motion 会乘这个（看摊位时减速）
     this.paused = false;        // 调参台按的"暂停"：姿势/走位/转头全停，随时能按回来
+    // 玩家镜头的位置（世界坐标）。每帧由 layout.updateFrames 塞进来，供"以镜头为中心的
+    // 环视"用（cook.js）。**可能一直是 null**（离线烘焙、探针脚本走 updateFrames(0) 时），
+    // 所以每个用到它的 motion 都必须有"没有镜头"的退路，不能拿它当必须项。
+    this.eye = null;
   }
 
   setMotion(m, opts = {}) {

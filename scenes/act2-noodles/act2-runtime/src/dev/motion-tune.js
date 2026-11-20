@@ -33,9 +33,43 @@ export const MOTION_TUNE = {
       { path: 'lean', label: '上身前倾', min: -5, max: 20, step: 0.5, fmt: 1, unit: '°' },
     ],
   },
+  // 煮面阿姨：煮面 → 放下勺子 → 等面发呆 → 环视客人（中心 = 玩家镜头）
+  cook: {
+    title: '动作：煮面 / 放下勺子 / 等面 / 环视',
+    note: '锅心是**模型空间绝对高度**（离地米数）。手要抬到台面（1.18）之上才看得见 ——\n' +
+          '「手高」= 手比锅心高多少；锅心 0.98 + 手高 0.33 = 手腕 1.31。\n' +
+          '环视中心不是写死的方向：它每帧取"玩家镜头在她哪一侧"，绕这个中心左右偏 ±环视幅度。',
+    sequence: ['stir', 'putDown', 'wait', 'look'],
+    items: [
+      { path: 'potZ', label: '锅心高度', min: 0.5, max: 1.15, step: 0.005, fmt: 3, unit: 'm',
+        hint: '离地米数。压到 0.83 以下，手腕会落到台面以下 → 画面上只剩一个断在柜台沿的手腕' },
+      { path: 'handRise', label: '手比锅心高', min: 0.10, max: 0.60, step: 0.005, fmt: 3, unit: 'm',
+        hint: '0.33 是"勺子刚好垂直插进锅里"的值；再大勺子就够不着锅心（反正看不见，只看手）' },
+      { path: 'handBack', label: '手在锅心后面', min: 0, max: 0.45, step: 0.005, fmt: 3, unit: 'm',
+        hint: '越大手越靠身体、勺子越斜' },
+      { path: 'radius', label: '手画的圈', min: 0, max: 0.25, step: 0.001, fmt: 3, unit: 'm',
+        hint: '半径。0.09 = 18 cm 直径，4 m 外才看得出在掽。太大会够不着（状态行会报「够不着」），那时把前倾或手抬高一点' },
+      { path: 'hz', label: '搅动速度', min: 0.10, max: 1.20, step: 0.01, fmt: 2, unit: 'Hz' },
+      { path: 'lean', label: '煮面·前倾', min: -5, max: 30, step: 0.5, fmt: 1, unit: '°',
+        hint: '不只是姿态：前倾会把肩膀往前送，直接决定手能不能画大圈' },
+      { path: 'headDown', label: '煮面·低头', min: 0, max: 35, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'restFwd', label: '放手·往前', min: 0, max: 0.60, step: 0.005, fmt: 3, unit: 'm',
+        hint: '放下勺子后右手停在柜台面的哪里（相对胸腔前方）' },
+      { path: 'restSide', label: '放手·往她右手边', min: -0.20, max: 0.45, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'restZ', label: '放手·离地高度', min: 0.80, max: 1.40, step: 0.005, fmt: 3, unit: 'm',
+        hint: '台面 1.18 往上一点 = 手掌搭在台沿上' },
+      { path: 'lookSweep', label: '环视幅度', min: 0, max: 45, step: 1, fmt: 0, unit: '°',
+        hint: '以镜头方位为中心，左右各偏多少度' },
+      { path: 'lookSweepSec', label: '环视一个来回', min: 0.8, max: 8, step: 0.1, fmt: 1, unit: 's' },
+      { path: 'lookYawMax', label: '转头上限', min: 20, max: 90, step: 1, fmt: 0, unit: '°',
+        hint: '连偏转在内，头最多拧多少；超过这个就扭脖子了' },
+      { path: 'lookPitchMax', label: '抬眼/低头上限', min: 0, max: 30, step: 1, fmt: 0, unit: '°' },
+      { path: 'lookEase', label: '从看锅到看人', min: 0.2, max: 2.0, step: 0.05, fmt: 2, unit: 's',
+        hint: '太小会"啪"地一下抬头，0.5–0.8 最像人' },
+    ],
+  },
   // 卫衣小伙：双手插兜 / 左手掏手机低头
-  loiter: {
-    title: '动作：插兜 / 掏手机',
+  loiter: {    title: '动作：插兜 / 掏手机',
     note: '目标点都是「相对胸腔」的偏移：前 / 下 / 外侧。\n' +
           '手"看不见"通常是：前得不够（还在衣服里面）、或者下得太低（埋进胯部）。\n' +
           '两个状态分开调 —— 右手可能得留在兜里，左手要举到胸前。',
@@ -55,6 +89,43 @@ export const MOTION_TUNE = {
         hint: '要能看见屏幕：手机在胸口高度时 28–35° 差不多' },
       { path: 'phoneTurn', label: '看手机·偏头', min: -25, max: 25, step: 0.5, fmt: 1, unit: '°' },
       { path: 'lean', label: '上身前倾', min: -5, max: 20, step: 0.5, fmt: 1, unit: '°' },
+    ],
+  },
+  // 厚袄小伙：坐在矮凳上（前倾发呆 / 左手玩手机 / 张望+转头看你）
+  seat: {
+    title: '动作：坐·发呆 / 玩手机 / 张望看你',
+    note: '前三个是坐姿几何：凳面 0.30 m，seatH 是**髋关节**高度（≈ 凳面 + 髋半径 0.08）。\n' +
+          '凳子挪了就靠「骨盆后退」把屁股对回凳心，别去动 at。\n' +
+          '「看你」这一组：转头看镜头是**每帧算出来的**（取当前眼位），不是写死的角度；\n' +
+          'lookW 拖到 0 就完全不看（回到单纯张望）。镜头一动他就跟着看过去。',
+    sequence: ['idle', 'phone', 'gaze'],
+    segLabels: { idle: '前倾发呆', phone: '左手玩手机', gaze: '张望/看你' },
+    items: [
+      { path: 'seatH', label: '坐高（髋）', min: 0.24, max: 0.55, step: 0.005, fmt: 3, unit: 'm',
+        hint: '矮凳 0.30 + 髋 0.08 ≈ 0.38。调高会变成"悬空蹲"，调低屁股会陷进凳面' },
+      { path: 'hipBack', label: '骨盆后退', min: 0.15, max: 0.50, step: 0.005, fmt: 3, unit: 'm',
+        hint: '凳子一动就调这个（不用改 props 的 at）：正 = 屁股往后坐、脚留在原地' },
+      { path: 'footY', label: '脚往前伸', min: -0.10, max: 0.30, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'lean', label: '前倾', min: 0, max: 35, step: 0.5, fmt: 1, unit: '°',
+        hint: '发呆和玩手机时都是这个前倾；张望时切到「回正」' },
+      { path: 'leanUp', label: '回正（张望时）', min: -5, max: 20, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'headDown', label: '发呆·低头', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'phoneDown', label: '看手机·低头', min: 0, max: 60, step: 0.5, fmt: 1, unit: '°',
+        hint: '要能看见屏幕：手机在胸口高度时 30–38° 差不多' },
+      { path: 'phoneFwd', label: '手机·往前', min: 0, max: 0.45, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'phoneSide', label: '手机·往外', min: -0.10, max: 0.25, step: 0.005, fmt: 3, unit: 'm',
+        hint: '正 = 朝他的左手边（手机举在左前方，右手才留在腿上）' },
+      { path: 'phoneUp', label: '手机·上下', min: -0.15, max: 0.20, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'restThighUp', label: '手·离腿高', min: -0.02, max: 0.15, step: 0.005, fmt: 3, unit: 'm',
+        hint: '两只手搭腿的位置：髋↔膝中点再抬高多少。0 上下就是"手心贴着大腿"' },
+      { path: 'restThighFwd', label: '手·朝膝盖', min: -0.10, max: 0.20, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'elbowBend', label: '肘·额外弯', min: 0, max: 45, step: 1, fmt: 0, unit: '°',
+        hint: '手放腿上时两骨 IK 会把手臂解成一条直线，靠它在肘部再折一下' },
+      { path: 'lookHold', label: '看你·停多久', min: 0, max: 8, step: 0.1, fmt: 1, unit: 's' },
+      { path: 'lookW', label: '看你·强度', min: 0, max: 1, step: 0.01, fmt: 2,
+        hint: '0 = 不看你（只张望）；1 = 完全把头转过去对准镜头' },
+      { path: 'lookYawMax', label: '看你·最多转', min: 0, max: 110, step: 1, fmt: 0, unit: '°',
+        hint: '单帧最大转角，超过就像脖子断了。他坐在你侧面，一般 60–90 够用' },
     ],
   },
 };
@@ -87,7 +158,7 @@ export function makeMotionGroups(motion) {
   if (spec.sequence && spec.sequence.length) {
     const items = spec.sequence.map((seg, i) => ({
       path: `seqSec${i}`,
-      label: `${SEG_LABEL[seg] || seg} 时长`,
+      label: `${segLabel(seg, motion.name)} 时长`,
       min: 0, max: 40, step: 0.5, fmt: 1, unit: 's',
       root: seqProxy(motion, spec.sequence),
     }));
@@ -102,6 +173,8 @@ export function makeMotionGroups(motion) {
 const SEG_LABEL = {
   wipe: '擦柜台', idle: '发呆', look: '看客人',
   pocket: '双手插兜', phone: '掏手机',
+  stir: '煮面', putDown: '放下勺子', wait: '等面发呆',
+  gaze: '张望/看你',
 };
 
 /** 一个只活在面板里的"序列适配器"：读/写当前 motion 的 sequence 时长。
@@ -156,7 +229,11 @@ export function motionSnapshot(motion) {
   return out;
 }
 
-/** 状态行用：把 variant 翻成中文（没有登记的就原样显示）。 */
-export function segLabel(variant) {
+/** 状态行用：把 variant 翻成中文（没有登记的就原样显示）。
+ *  传了 motionName 就优先用那个动作自己登记的 segLabels —— 同一个 "phone"，
+ *  卫衣小伙是「掏手机」、坐着的这位是「左手玩手机」，全局一张表分不清。 */
+export function segLabel(variant, motionName) {
+  const spec = motionName ? MOTION_TUNE[motionName] : null;
+  if (spec && spec.segLabels && spec.segLabels[variant]) return spec.segLabels[variant];
   return SEG_LABEL[variant] || variant;
 }

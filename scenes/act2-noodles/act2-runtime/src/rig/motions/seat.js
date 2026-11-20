@@ -1,0 +1,477 @@
+// 「坐在矮凳上等人」的三种状态（厚袄小伙 / npc_winter_jacket）。
+//
+// 为什么不直接复用 sit.js：
+//   sit.js 是给"坐在桌边吃饭 / 看手机"那一排人写的，变体是 idle/phone/eat/finger/gaze，
+//   手机永远在**右手**、朝向是死的角度。这位需要的是另一套东西：
+//     ① 双手搭在腿上（不是端碗、不是放膝盖）；
+//     ② **左手**举手机（右手全程留在腿上）；
+//     ③ 张望之后要「端详用户」—— 而且**不能把角度写死**：他必须真的转过头来看镜头。
+//   硬塞进 sit.js 会让那具已经在用的三个 NPC 有回归风险（第 ①③ 条都要改公共代码路径）。
+//   所以单独一个 motion，只共用 ik.js 的 solveLeg / solveArm 和同一套"凳上几何"约定。
+//
+// 几何约定（模型空间，x=右 y=后 z=上，与 sit.js 完全一致）：
+//   骨盆放到 (0, hipBack, seatH)；两条腿 IK 钉在脚底（脚掌压平）→ 坐下后脚还在原点。
+//   props 的 at 给的是**模型原点（脚底）**，凳心在它前面 hipBack 处：
+//     at = 凳心 + 朝前 × 0.28 m（这 0.28 是 sit.js 那排人实测沿用的，见 props 的 note）
+//
+// 三个变体（按 sequence 轮播，秒数在调参台里可拖）：
+//   idle    身体前倾、双手搭腿、发呆（默认）
+//   phone   身体前倾、**左手**举手机玩、右手还在腿上
+//   gaze    身体回正一点 → 四处张望 → 转头**看向镜头**并停住 hold 秒 → 转回来
+//
+// 「看向镜头」为什么不是写死角度：
+//   用户的原话是"最终停止在用户镜头的位置，不要用绝对坐标"。
+//   所以每一帧都拿 currentEye()（rig/eye.js）算一次"头 → 眼睛"的方向，
+//   换算到模型空间后拆成 yaw/pitch，按比例分给躯干（Spine/Chest）和脖子/头。
+//   镜头一动（?tune=place 里能挪眼位）、凳子一挪、人一转身，它都自动跟得上。
+import * as THREE from 'three';
+import { solveLeg, solveArm } from '../ik.js';
+import { UP as WORLD_UP } from '../../core/config.js';
+import { currentEye } from '../eye.js';
+
+export const SEAT_DEFAULTS = {
+  // ── 坐姿几何（凳面 0.30 m；seatH 是**髋关节**高度 = 凳面 + 髋半径）
+  seatH: 0.38,
+  hipBack: 0.35,      // 骨盆后退量（凳心 ≈ at 前方 0.28 m）
+  footY: 0.06,        // 脚在模型空间的前后（正 = 往前伸一点，别顶在凳子腿上）
+  footOut: 0.03,      // 两只脚再外张一点，膝盖不并死
+  ankleZ: 0.10,       // 踝离地高（= 绑定姿势的值）
+  reach: 0.985,
+  // ── 上身
+  lean: 16,           // 前倾（发呆 / 玩手机）
+  leanUp: 5,          // 张望 / 看你时"回正"到的角度
+  twist: 0,
+  breath: 1.0,
+  breathHz: 0.22,
+  sway: 1.0,
+  swayHz: 0.06,
+  headDown: 18,       // 前倾发呆时低头
+  phoneDown: 32,      // 看手机时低头
+  // ── 手搭在腿上（两只手共用一套偏移，左右各自镜像）
+  restThighUp: 0.05,  // 腕比"髋↔膝中点"高多少
+  restThighFwd: 0.03, // 朝膝盖方向再往前
+  restThighSide: 0.02,// 朝自己那一侧外扩（别放两腿中间）
+  // 两骨 IK 的肘角由"肩到手"的距离决定，手放腿上时会被解成一条直线 —— 再折一个角才像人
+  elbowBend: 18,
+  // ── 左手举手机：目标 = 胸腔 + 前 / 侧 / 上
+  //     phoneUp 是负的：手要落在**上腹**，不能停在下巴那 —— 他前倾 16°、低头 32°，
+  //     脸正好降到胸口高度，手按"胸口 + 0"会把手机顶到嘴上是实测过的。
+  phoneFwd: 0.30,
+  phoneSide: 0.07,    // 正 = 朝他的左手边（手机举在左前方）
+  phoneUp: -0.12,
+  // ── 四处张望：每段 = [转到哪个角(度), 这段多久(秒)]；正 = 朝他的左手边
+  gazeKeys: [[0, 1.8], [26, 0.7], [26, 1.4], [-18, 0.7], [-18, 1.6]],
+  gazeTwist: 0.25,    // 身体跟随转角的比例
+  gazeTwistMax: 10,   // 跟随上限（度）
+  // ── 端详用户（这一段是"算出来的"，不是写死的角度）
+  lookIn: 0.8,        // 转过去用多久（秒）
+  lookHold: 2.0,      // 停住看多久（秒）
+  lookOut: 0.7,       // 转回来用多久
+  lookW: 1,           // 0..1：整段的强度（调参用；0 = 不看他）
+  lookYawMax: 75,     // 单帧最多转多少度（超了会像脖子断了）
+  lookPitchMax: 20,
+  // ── 序列轮播：每一项 = [变体名, 秒]
+  sequence: [['idle', 14], ['phone', 12], ['gaze', 18]],
+  sequenceBlend: 0.6, // 换段插值时长（秒）
+};
+
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+// 模型空间的方向：前 = −y，上 = +z。写成常量只为了每帧少 new 几个向量。
+const FWD = new THREE.Vector3(0, -1, 0);
+const UPL = new THREE.Vector3(0, 0, 1);
+const RIGHT = new THREE.Vector3(1, 0, 0);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (u) => u * u * (3 - 2 * u);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+export class SeatMotion {
+  constructor(params = {}) {
+    this.p = { ...SEAT_DEFAULTS, ...params };
+    this.name = 'seat';
+    this.variant = this.p.variant || 'idle';
+    /** 手机点云挂件（scene/handprop.js）读这个：0 = 收着，1 = 举在手里 */
+    this.phoneW = 0;
+
+    this._tl = new THREE.Vector3();
+    this._tr = new THREE.Vector3();
+    this._footX = null;
+    this._hipsV = new THREE.Vector3();
+    this._restR = new THREE.Vector3();
+    this._restL = new THREE.Vector3();
+    this._phoneT = new THREE.Vector3();
+    this._tgt = new THREE.Vector3();
+    this._lt = new THREE.Vector3();
+    this._vA = new THREE.Vector3();
+    this._vB = new THREE.Vector3();
+    this._vC = new THREE.Vector3();
+    this._vD = new THREE.Vector3();
+    this._aim = { yaw: 0, pitch: 0 };
+    this._aimNow = { yaw: 0, pitch: 0 };   // 上一帧实测的"看镜头"角度（intent 用它，差一帧看不出来）
+    this._it = { lean: 0, twist: 0, headTurn: 0, headDown: 0, pitch: 0, lookW: 0, phone: 0 };
+    this._seg = { index: 0, variant: 'idle', t: 0 };
+
+    // 换段插值状态
+    this._prevHead = { turn: 0, pitch: 0, down: 0, twist: 0 };
+    this._lastHead = { turn: 0, pitch: 0, down: 0, twist: 0 };
+    this._prevHand = new THREE.Vector3();
+    this._prevLeft = new THREE.Vector3();
+    this._lastHand = new THREE.Vector3();
+    this._lastLeft = new THREE.Vector3();
+    this._segIndex = -1;
+    this._blend = 1;
+
+    this._headIdx = -1;
+    this._neckIdx = -1;
+    this._hipsIdx = -1;
+    this._chestIdx = -1;
+    this._legLen = 0.74;
+
+    this._seq = null;
+    this._seqTotal = 0;
+    this._prepareSequence();
+  }
+
+  _prepareSequence() {
+    const src = this.p.sequence;
+    if (!Array.isArray(src)) return;
+    let acc = 0;
+    for (const item of src) {
+      if (!Array.isArray(item)) continue;
+      const name = typeof item[0] === 'string' ? item[0] : '';
+      const sec = Number(item[1]);
+      if (!name || !(sec > 0)) continue;
+      if (!this._seq) this._seq = [];
+      this._seq.push({ variant: name, sec, start: acc, end: acc + sec });
+      acc += sec;
+    }
+    if (this._seq && acc > 0) this._seqTotal = acc;
+    else { this._seq = null; this._seqTotal = 0; }
+  }
+
+  enter(sk, inst) {
+    inst.phase = 0;
+    inst.travel = 0;
+    inst.laps = 0;
+    const l = sk.bone('Foot.L'), r = sk.bone('Foot.R');
+    this._footX = {
+      L: l >= 0 ? sk.restP[l].x : 0.105,
+      R: r >= 0 ? sk.restP[r].x : -0.105,
+    };
+    sk.update();
+    const hi = sk.bone('UpperLeg.L'), ki = sk.bone('LowerLeg.L'), fi = sk.bone('Foot.L');
+    this._legLen = (hi >= 0 && ki >= 0 && fi >= 0)
+      ? (sk.pos(hi, this._vA).distanceTo(sk.pos(ki, this._vB)) +
+         sk.pos(ki, this._vA).distanceTo(sk.pos(fi, this._vB)))
+      : 0.74;
+
+    this._segIndex = -1;
+    this._blend = 1;
+    this._phoneW = 0;
+    this.phoneW = 0;
+    this._prevHead.turn = 0; this._prevHead.pitch = 0; this._prevHead.down = 0; this._prevHead.twist = 0;
+    this._prevHead.lean = this.p.lean;      // ⚠ 必须给初值：否则第一次换段 lerp(undefined) → NaN 姿势
+    this._lastHead.turn = 0; this._lastHead.pitch = 0; this._lastHead.down = 0; this._lastHead.twist = 0;
+    this._lastHand.set(0, 0, 0);
+    this._lastLeft.set(0, 0, 0);
+    this._aimNow.yaw = 0;
+    this._aimNow.pitch = 0;
+
+    this._headIdx = sk.bone('Head');
+    this._neckIdx = sk.bone('Neck');
+    this._hipsIdx = sk.bone('Hips');
+    this._chestIdx = sk.bone('Chest');
+  }
+
+  /** 序列：这一帧落在哪一段、段内时间；段一变就把上一帧的姿势冻成插值起点。 */
+  _stepSequence(t, dt) {
+    if (!this._seq) return null;
+    const total = this._seqTotal;
+    const tc = t - Math.floor(t / total) * total;
+    let i = 0;
+    while (i < this._seq.length - 1 && tc >= this._seq[i].end) i++;
+    const s = this._seq[i];
+    const out = this._seg;
+    out.index = i;
+    out.variant = s.variant;
+    out.t = tc - s.start;
+    out.dur = s.sec;
+    if (i !== this._segIndex) {
+      if (this._segIndex >= 0) {
+        this._prevHand.copy(this._lastHand);
+        this._prevLeft.copy(this._lastLeft);
+        this._prevHead.turn = this._lastHead.turn;
+        this._prevHead.pitch = this._lastHead.pitch;
+        this._prevHead.down = this._lastHead.down;
+        this._prevHead.twist = this._lastHead.twist;
+        this._blend = 0;
+      } else {
+        this._blend = 1;
+      }
+      this._segIndex = i;
+    }
+    if (dt > 0 && this._blend < 1) {
+      this._blend = Math.min(1, this._blend + dt / Math.max(1e-3, this.p.sequenceBlend));
+    }
+    return out;
+  }
+
+  /** 张望：把 gazeKeys 铺满 [0, span) 秒，返回这一帧该转到哪个角（度）。 */
+  _sampleGaze(t, span) {
+    const keys = this.p.gazeKeys;
+    if (!Array.isArray(keys) || !keys.length) return 0;
+    let total = 0;
+    for (const k of keys) total += Math.max(0, Number(k[1]) || 0);
+    if (!(total > 0)) return 0;
+    const tt = (t * total / Math.max(0.1, span)) % total;
+    let acc = 0, prev = 0;
+    for (const k of keys) {
+      const dur = Math.max(0, Number(k[1]) || 0);
+      const to = Number(k[0]) || 0;
+      if (tt < acc + dur) return lerp(prev, to, smooth(dur > 0 ? (tt - acc) / dur : 1));
+      acc += dur; prev = to;
+    }
+    return prev;
+  }
+
+  /** 「头 → 眼睛」在模型空间的方向，拆成 yaw/pitch（度）。
+   *  yaw > 0 = 朝他的左手边转（模型 +x），pitch > 0 = 抬头。
+   *  模型→世界的基和 layout / npc-place 的 uBasis 完全一致：x→right, y→−fwd, z→worldUp。 */
+  _aimAtEye(sk, inst) {
+    const eye = currentEye();
+    if (!eye || this._headIdx < 0) return null;
+    const d = this._vA.copy(eye).sub(inst.origin);
+    const f = inst.fwd;
+    const right = this._vB.crossVectors(WORLD_UP, f);      // = layout 的 basisFromYaw().r
+    const lx = d.dot(right), ly = -d.dot(f), lz = d.dot(WORLD_UP);
+    const head = sk.pos(this._headIdx, this._vC);
+    const vx = lx - head.x, vy = ly - head.y, vz = lz - head.z;
+    const horiz = Math.hypot(vx, vy);
+    const yaw = Math.atan2(vx, -vy) * 180 / Math.PI;
+    const pitch = Math.atan2(vz, Math.max(1e-4, horiz)) * 180 / Math.PI;
+    const p = this.p;
+    this._aim.yaw = clamp(yaw, -p.lookYawMax, p.lookYawMax);
+    this._aim.pitch = clamp(pitch, -p.lookPitchMax, p.lookPitchMax);
+    return this._aim;
+  }
+
+  /** 这一帧"想干什么"（角度 / 手的目标 / 看镜头的权重）。纯读，不改骨架。 */
+  _intent(variant, vt, dur) {
+    const p = this.p;
+    const it = this._it;
+    it.lean = p.lean;
+    it.twist = p.twist;
+    it.headTurn = 0;
+    it.headDown = p.headDown;
+    it.pitch = 0;
+    it.lookW = 0;
+    it.phone = 0;
+
+    if (variant === 'phone') {
+      it.headDown = p.phoneDown;
+      it.phone = 1;
+      return it;
+    }
+    if (variant !== 'gaze') return it;      // idle：就是前倾发呆
+
+    it.lean = p.leanUp;
+    const Tlook = Math.max(0, p.lookIn) + Math.max(0, p.lookHold) + Math.max(0, p.lookOut);
+    const tg = Math.max(0.2, dur - Tlook);
+    if (vt < tg) {
+      // ① 四处张望
+      const turn = this._sampleGaze(vt, tg);
+      it.twist = clamp(turn * p.gazeTwist, -p.gazeTwistMax, p.gazeTwistMax);
+      it.headTurn = turn - it.twist;
+      return it;
+    }
+    // ② 端详用户：从"张望的最后角度"过渡到"真的看着镜头"
+    const u = vt - tg;
+    const w = u < p.lookIn ? smooth(u / Math.max(1e-3, p.lookIn))
+      : u < p.lookIn + p.lookHold ? 1
+      : 1 - smooth(clamp((u - p.lookIn - p.lookHold) / Math.max(1e-3, p.lookOut), 0, 1));
+    it.lookW = w * clamp(p.lookW, 0, 1);
+    const keyTurn = this._sampleGaze(tg - 1e-3, tg);
+    // 用**上一帧实测**的角度做过渡起点（这一帧的头还没动，先算再用会差一帧）
+    const yaw = lerp(keyTurn, this._aimNow.yaw, it.lookW);
+    it.twist = clamp(yaw * 0.4, -p.gazeTwistMax, p.gazeTwistMax);
+    it.headTurn = yaw - it.twist;
+    it.pitch = this._aimNow.pitch * it.lookW;
+    it.headDown = lerp(p.headDown, 0, it.lookW);   // 看人时把低头收掉
+    return it;
+  }
+
+  /** 手"搭在腿上"的目标：髋↔膝中点 + 上/前/外三向偏移。左右各算一次。 */
+  _restOf(sk, side, out) {
+    const p = this.p;
+    const knee = sk.pos(sk.bone(side === 'L' ? 'LowerLeg.L' : 'LowerLeg.R'), this._vA);
+    out.copy(this._hipsV).lerp(knee, 0.5)
+      .addScaledVector(UPL, p.restThighUp)
+      .addScaledVector(FWD, p.restThighFwd)
+      .addScaledVector(RIGHT, (side === 'L' ? 1 : -1) * p.restThighSide);
+    return out;
+  }
+
+  apply(sk, inst, dt) {
+    const p = this.p;
+    const t = inst.time;
+    const ph = (t * p.swayHz) % 1;
+    const br = (t * p.breathHz) % 1;
+
+    const seg = this._stepSequence(t, dt);
+    const variant = seg ? seg.variant : this.variant;
+    const vt = seg ? seg.t : t;
+    const dur = seg ? seg.dur : 0;
+    const k = seg ? smooth(this._blend) : 1;
+
+    // ① 意图 → 换段插值（头不能比手先瞬移）
+    const it = this._intent(variant, vt, dur);
+    let lean = it.lean, twist = it.twist, turn = it.headTurn, down = it.headDown, pitch = it.pitch;
+    if (seg) {
+      lean = lerp(this._prevHead.lean || lean, lean, k);
+      twist = lerp(this._prevHead.twist, twist, k);
+      turn = lerp(this._prevHead.turn, turn, k);
+      down = lerp(this._prevHead.down, down, k);
+      pitch = lerp(this._prevHead.pitch, pitch, k);
+    }
+
+    // ② 骨盆：退到凳心 + 抬到凳面高度
+    const hips = this._hipsIdx;
+    if (hips >= 0) {
+      sk.p[hips].set(0.004 * Math.sin(2 * Math.PI * ph), p.hipBack, p.seatH);
+    }
+    sk.rotateWorld('Hips', Y, p.sway * Math.sin(2 * Math.PI * ph));
+    sk.update();
+
+    // ③ 躯干 / 脖子 / 头
+    const breathe = p.breath * Math.sin(2 * Math.PI * br);
+    sk.rotateWorld('Spine', X, lean);
+    sk.rotateWorld('Spine', Z, twist * 0.4);
+    sk.rotateWorld('Chest', X, lean * 0.35 + breathe);
+    sk.rotateWorld('Chest', Z, twist * 0.6);
+    sk.rotateWorld('Neck', X, down * 0.45 - lean * 0.5 - pitch * 0.45);
+    sk.rotateWorld('Neck', Z, turn * 0.45);
+    sk.rotateWorld('Head', X, down * 0.55 - pitch * 0.55);
+    sk.rotateWorld('Head', Z, turn * 0.55);
+    sk.update();
+
+    // ④ 腿：IK 钉在脚底（脚掌压平）
+    let over = 0;
+    for (const side of ['L', 'R']) {
+      const tt = side === 'L' ? this._tl : this._tr;
+      const o = side === 'L' ? p.footOut : -p.footOut;
+      tt.set(this._footX[side] + o, p.footY, p.ankleZ);
+      over = Math.max(over, solveLeg(sk, side, tt, 0, p.reach));
+    }
+
+    // ⑤ 两只手：右手永远搭右腿；左手搭左腿 or 举手机（按 phoneW 平滑过渡）
+    sk.pos(hips, this._hipsV);
+    const chest = sk.pos(sk.bone('Chest'), this._vC);
+    const restR = this._restOf(sk, 'R', this._restR);
+    const restL = this._restOf(sk, 'L', this._restL);
+
+    // phoneW：指数逼近，时间常数 = sequenceBlend（换段时手和手机一起抬/放）
+    const wTarget = it.phone;
+    if (dt > 0) {
+      const a = Math.min(1, dt / Math.max(0.05, p.sequenceBlend));
+      this._phoneW += (wTarget - this._phoneW) * a;
+    }
+    this.phoneW = this._phoneW;
+
+    this._phoneT.copy(chest)
+      .addScaledVector(FWD, p.phoneFwd)
+      .addScaledVector(RIGHT, p.phoneSide)
+      .addScaledVector(UPL, p.phoneUp);
+
+    const rawR = restR;
+    const rawL = this._vD.copy(restL).lerp(this._phoneT, this._phoneW);
+
+    const tgtR = this._tgt;
+    if (seg) tgtR.copy(this._prevHand).lerp(rawR, k); else tgtR.copy(rawR);
+    const armOver = solveArm(sk, 'R', tgtR, 0);
+    const tgtL = this._lt;
+    if (seg) tgtL.copy(this._prevLeft).lerp(rawL, k); else tgtL.copy(rawL);
+    const armOver2 = solveArm(sk, 'L', tgtL, 0);
+
+    // ⑥ 肘部再折一个角：两骨 IK 的肘角由"肩到手"的距离决定，手放大腿时那个距离正好
+    //    卡在臂展边缘 ⇒ 手臂被解成一条直线，看着像两根棍子。两只手都要折。
+    const eb = p.elbowBend;
+    if (eb) { this._elbow(sk, 'R', eb); this._elbow(sk, 'L', eb); }
+
+    // ⑦ 记下这一帧实际应用的值：下一段换进来时当插值起点
+    this._lastHand.copy(tgtR);
+    this._lastLeft.copy(tgtL);
+    this._lastHead.turn = turn;
+    this._lastHead.pitch = pitch;
+    this._lastHead.down = down;
+    this._lastHead.twist = twist;
+    this._prevHead.lean = lean;
+
+    // ⑧ 这一帧姿势定了，量一次"头 → 眼睛"——下一帧 intent 用它做过渡起点
+    const aim = this._aimAtEye(sk, inst);
+    if (aim) { this._aimNow.yaw = aim.yaw; this._aimNow.pitch = aim.pitch; }
+
+    inst.reachOver = Math.max(over, armOver, armOver2);
+    inst.hipZ = p.seatH;
+  }
+
+  /** 在肘部再折一个角（度）：绕「肩→肘→手」三点平面的法线转小臂。
+   *  和 sit.js 的同名函数一样，只是这里两只手都要折（手都放腿上，都是直的）。 */
+  _elbow(sk, side, deg) {
+    if (!deg) return;
+    const ua = sk.bone(`UpperArm.${side}`);
+    const la = sk.bone(`LowerArm.${side}`);
+    const hd = sk.bone(`Hand.${side}`);
+    if (ua < 0 || la < 0 || hd < 0) return;
+    const S = sk.pos(ua, this._vA);
+    const K = sk.pos(la, this._vB);
+    const H = sk.pos(hd, this._vC);
+    this._vD.copy(K).sub(S).cross(this._vA.copy(H).sub(K));
+    if (this._vD.lengthSq() < 1e-12) return;
+    this._vD.normalize();
+    sk.rotateWorld(`LowerArm.${side}`, this._vD, deg);
+  }
+
+  /** 调试快照（HUD / 调参台读，纯读） */
+  debugState() {
+    const seg = this._seq ? this._seg : null;
+    return {
+      variant: seg ? seg.variant : this.variant,
+      segIndex: seg ? seg.index : -1,
+      segT: seg ? seg.t : 0,
+      segDur: seg ? this._seq[seg.index].sec : 0,
+      cycleDur: this._seqTotal,
+      segCount: this._seq ? this._seq.length : 0,
+      segments: this._seq ? this._seq.map((s) => ({ variant: s.variant, sec: s.sec })) : null,
+      blend: this._blend,
+      seqOn: !!this._seq,
+      lookW: this._it.lookW,
+      aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
+      phoneW: +this.phoneW.toFixed(3),
+      headIdx: this._headIdx,
+    };
+  }
+
+  /** 调参台「轮播节奏」那一组改的就是这个：写进 p.sequence 后**重建段表**，
+   *  否则面板上的秒数改了、动作还按旧表跑（三段时长是最常调的旋钮之一）。 */
+  setSequence(seq) {
+    this.p.sequence = Array.isArray(seq) ? seq : null;
+    this._seq = null;
+    this._seqTotal = 0;
+    this._segIndex = -1;
+    this._blend = 1;
+    this._prepareSequence();
+    return this._seq ? this._seq.length : 0;
+  }
+
+  /** 调试：强制演某一种（HUD 上"直接看这一种"的按钮）。name=null 恢复序列。 */
+  forceVariant(name) {
+    this._seq = null;
+    this._seqTotal = 0;
+    this._segIndex = -1;
+    this._blend = 1;
+    if (name) this.variant = name;
+    else this._prepareSequence();
+    return name || '(sequence)';
+  }
+}

@@ -258,6 +258,7 @@
     },
     {
       "id": "npc_boss",
+      "visible": false,
       "space": "local",
       "at": [
         5.14,
@@ -276,6 +277,32 @@
       },
       "lintRole": "npc_upper",
       "note": "老板：灶台后，程序化搅锅（右手握长勺画圈、左手撑台），偶发抬头 + 事件可强制抬头。cutBelowModel=1.12：柜台沿以下的点运行时丢弃 —— 长勺下半截看起来就\"伸到柜台后面\"了。",
+      "shadow": 0,
+      "cutBelowModel": 1.12,
+      "_parked": "2026-11-20 由 npc_noodle_cook 接替煮面位（模型/动作都换了）。数据全部留档：把这一行的 visible 改回 true（或删掉 visible）就回来。"
+    },
+    {
+      "id": "npc_noodle_cook",
+      "space": "local",
+      "at": [
+        5.14,
+        0.8331,
+        2.6
+      ],
+      "yaw": 145,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_noodle_cook_lit.rig.json",
+      "bin": "./data/rig/npc_noodle_cook_lit.bin",
+      "skin": "./data/rig/npc_noodle_cook_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "cook",
+        "params": {}
+      },
+      "lintRole": "npc_upper",
+      "note": "煮面阿姨：接老板的煮面位（at/yaw 先沿用他的，用 ?tune=cook 拖）。动作 cook = 煮面 9s → 放下勺子 1.2s → 等面发呆 2s → 环视客人 4.4s，循环。\n⚠ 环视中心**不是写死的方向**：每帧取\"玩家镜头在她哪一侧\"当中心，绕它左右偏 ±18°（src/rig/look.js），玩家走到哪边她就看哪边。\n⚠ 锅心 potZ=0.98（比老板的 0.78 高 20 cm）：她的勺只有 0.40 m，锅心压在 0.78 时手腕会落到台面 1.18 以下，画面上只剩一个断在柜台沿的手腕。抬到 0.98 → 手腕 1.31，拳头在台面之上。勺子被柜台吃掉是已知且可接受的（用户 2026-11-20 确认）。\n烘法：bake_rig.py --id npc_noodle_cook --glb (见 npc_bake.json) --neutral data/rig/neutral_noodle_cook.json --lit。10 mm / 27,480 点／baseScale 0.76 / occlusion 0.12。",
       "shadow": 0,
       "cutBelowModel": 1.12
     },
@@ -445,16 +472,16 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        1.6,
-        0.773,
-        2.9
+        2.2308,
+        1.2212,
+        -0.6256
       ],
       "yaw": 0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "★ 厚袄小伙的座（2026-11-20 塞进来的**占位**，复用米色圆凳 S02_lit_ao.bin：0.30 m 高 × 0.31 m 直径，14,509 点）。at 只是先把它放到地上的临时点（h=0；x 1.6 / z 2.9 在拼桌外沿偏左，离最近的凳子 1.3 m，不会和别人打架），yaw 0 也未定。摆位定稿：?tune=place → 下拉选 S02_E → [对准选中] 把镜头拉过去 → 拖 u/v/yaw → 把导出的 at/yaw 抄回这里。⚠ 这把凳子一动，坐上去的人必须跟着动（NPC 的 at 由它 + sit.js 的 seatH 反推），别只改一边。⚠ 它是 0.30 m 的矮凳（孩子那张同款），1.70 m 的人坐上去接近蹲坐 —— 街头矮凳吃面本来就是这个味，确认要这样就行；要正常坐高的话得换一把 0.45 m 的。"
+      "note": "★ 厚袄小伙的座（复用米色圆凳 S02_lit_ao.bin：0.30 m 高 × 0.31 m 直径，14,509 点）。**位置已定稿 2026-11-20**：用户在 ?tune=place 里拖到 u 2.08 / v −2.95 / z 0 导出，at 就是导出值（h≈0 贴地），yaw 0（圆凳，朝向无意义）。它在玩家**左手边 0.27 m、身后 0.43 m**（沿玩家朝向分解），离地 1.05 m 的那条水平面之下 —— 也就是「并排坐在同一张矮桌旁」。⚠ 这把凳子一动，坐上去的 npc_winter_jacket 必须跟着动（它的 at = 凳心 + 朝前 0.28 m，见那边 note）。"
     },
     {
       "id": "pink_stool",
@@ -735,6 +762,71 @@
         }
       },
       "note": "卫衣小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 15,182 点）。站在阿姨擦抹布的摊位旁边，背对街、面朝摊位发呆；按 loiter 的 sequence 轮播「双手插兜 12s → 左手掏手机低头 14s」。★ 2026-11-20 定稿：at / yaw 与 loiter 的十个参数全部来自用户 ?tune=npcplace 的导出（u 0.245 / v −1.155 / z −0.02 / yaw 20 是相对占位 [7.0,1.078,0.75] 的增量，at 已经是算好的世界坐标 —— 别再拿 u/v 重算一遍）。插兜点收得比默认近（前 0.075、外 0.1），是让手腕落在袋鼠兜口而不是伸到衣服外面；因此脚底离地 −0.02 m（他把人压低了 2 cm 让脚踩实），摆位台会提示「⚠ 不在地面」，是预期的。资产来源 hoodie_character_work/delivery/act2_hoodie/hoodie_act2_color0_v002.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表；他自己的绑定姿势就是低 A-pose，用成人那份会把手再压下去）。"
+    },
+    {
+      "id": "npc_winter_jacket",
+      "space": "local",
+      "at": [
+        2.4521,
+        1.2011,
+        -0.4553
+      ],
+      "yaw": 52,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_winter_jacket_lit.rig.json",
+      "bin": "./data/rig/npc_winter_jacket_lit.bin",
+      "skin": "./data/rig/npc_winter_jacket_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "seat",
+        "params": {
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": 0.06,
+          "footOut": 0.03,
+          "lean": 16,
+          "leanUp": 5,
+          "headDown": 18,
+          "phoneDown": 32,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "elbowBend": 18,
+          "lookHold": 2,
+          "sequence": [
+            [
+              "idle",
+              14
+            ],
+            [
+              "phone",
+              12
+            ],
+            [
+              "gaze",
+              18
+            ]
+          ]
+        }
+      },
+      "note": "厚袄小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 14,381 点）。**坐在 S02_E 那把米色矮凳上**，面朝店面（yaw 52 ≈ 和玩家同向），三段轮播「前倾发呆 14 s → 左手举手机 12 s → 回正张望 + 转头看你 2 s 18 s」。★ at 的来历：模型原点 = 脚底，凳心在它前方 hipBack 处，所以 at = 凳心 + 朝前 × 0.28 m（沿用 sit.js 那排人实测的比例），y 按 h=0 反解 → 凳心 [2.2308,1.2212,−0.6256] + 朝前 0.28 m = 现在这个值。⚠ 凳子一动，这条必须跟着动。★ 「端详用户」不是写死的角度：seat.js 每帧拿 rig/eye.js 的当前眼位算「头 → 眼睛」，镜头一挪它自己跟得上（?tune=place 选中「用户（镜头）」就能挪眼睛，可以直接验证）。★ 动作参数全在 ?tune=npcplace 的「动作：坐·发呆 / 玩手机 / 张望看你」那一组里，含 seatH（矮凳 0.30 + 髋 0.08）与 lookHold。资产来源 winter_jacket_character_work/delivery/act2_winter_jacket/winter_jacket_act2_color0_v002.glb（COLOR_0 = u16 VEC4，80,789 顶点全带色，0 动画），烘焙用随附的 neutral_rest.json（空表 = 保留低 A-pose）。"
     }
   ],
   "pending": [

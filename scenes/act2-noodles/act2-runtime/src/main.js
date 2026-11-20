@@ -6,6 +6,7 @@
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
+import { setEyeSource } from './rig/eye.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
@@ -62,6 +63,9 @@ const audio = createAudio({ disabled: QS.has('mute') });
 audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
 
 const view = new View(UP, EYE0, RIG.yaw);
+// 「转头看镜头」的注入点（见 rig/eye.js）：motion 不持有 view，只能从这里取当前眼位。
+// 给 getter 而不是快照 —— view.eye 每帧都在变（机位过渡、?tune=place 里挪眼睛）。
+setEyeSource(() => view.eye);
 // 出图调试：?eye=x,y,z 把眼位钉死在世界坐标（俯视图/正视定位用；正常流程不传）
 const EYE_OVERRIDE = QS.has('eye') ? V3(QS.get('eye').split(',').map(Number)) : null;
 const stage = new Stage(canvas);
@@ -301,10 +305,12 @@ const _shiftBase = new Map();                // id → 物件的基准 uOrigin
 const _shiftAtBase = new Map();              // id → 物件的基准 pr.at（PBR 手机/交互锚点读它）
 const _shiftBowlBase = new THREE.Vector3();  // 碗位基准（面条/交互锚点都挂在它上面）
 const _shiftCur = new THREE.Vector3();
+const _eyeCur = new THREE.Vector3();         // 眼位平移（和 _shiftCur 分开：up 只加在这一份上）
 
-/** along = 沿桌宽，across = 沿桌深（米）。幂等：每次都从基准位置重算，不会越拖越偏。
+/** along = 沿桌宽，across = 沿桌深（米），up = 沿世界 UP 抬降（米，只对眼位有效）。
+ *  幂等：每次都从基准位置重算，不会越拖越偏。
  *  props / eye 两个开关分开：desk 调"桌上的东西"，view 调"人眼位"，互不影响。 */
-function applyShift(along, across, what = 'both') {
+function applyShift(along, across, what = 'both', up = 0) {
   const d = _shiftCur.set(0, 0, 0)
     .addScaledVector(_shiftDirW, along)
     .addScaledVector(_shiftFwdW, across);
@@ -342,7 +348,10 @@ function applyShift(along, across, what = 'both') {
       }
     }
   }
-  if (what === 'both' || what === 'view') setEyeShift(d);
+  // 眼位：两条水平轴 + 竖直的 up。**只换眼睛、不换朝向** —— 拖它相当于人往前/后/左/右挪一下。
+  if (what === 'both' || what === 'view') {
+    setEyeShift(_eyeCur.copy(d).addScaledVector(UP, up || 0));
+  }
   refreshAnchors();
   return d;
 }
@@ -630,7 +639,8 @@ async function boot() {
     const qa = QS.has('shiftAlong') ? +QS.get('shiftAlong') : CONFIG.propShift.along;
     const qc = QS.has('shiftAcross') ? +QS.get('shiftAcross') : CONFIG.propShift.across;
     applyShift(Number.isFinite(qa) ? qa : 0, Number.isFinite(qc) ? qc : 0, 'props');
-    applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
+    applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view',
+             CONFIG.eyeShift.up || 0);
   }
   // ---------------------------------------------------------- 孩子那张凳子（S02_D）
   // 位置 = 原来被删掉的拼桌中心；?tune=seat 可实时拖动，?seatU/?seatV/?seatYaw 直接钉值出图。
@@ -1332,7 +1342,7 @@ async function boot() {
     dofLock: (id, at, gain) => dofFocusOn(id, at, { gain }),
     dofUnlock: (id) => dofFocusOff(id),
     // 平移（?tune=shift）：__act2.shift(along, across, 'props'|'view'|'both')
-    shift: (along = 0, across = 0, what = 'both') => applyShift(along, across, what),
+    shift: (along = 0, across = 0, what = 'both', up = 0) => applyShift(along, across, what, up),
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
     // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
     lookProbe: (dx = 500, fps = 60) => {
@@ -1517,7 +1527,7 @@ function loop(now) {
 
   // 交互（B）：注册表每帧算焦点、驱动白 outline；光球/外壳通过 interact.anchors() 取落点。
   // 走路 NPC：A/B 两帧每 frameSec 交替（同一原点，只切 visible）
-  layout.updateFrames(performance.now(), FREEZE);
+  layout.updateFrames(performance.now(), FREEZE, view.eye);
   // 代理阴影要在骨架更新之后、渲染之前算：它读的是本帧的骨骼位置。
   // 注意：**不传相机**了 —— 谁在场景里谁就有影子，不看镜头（见 proxy-shadow.js 的头注释）。
   if (proxyShadow) proxyShadow.update(layout.items);

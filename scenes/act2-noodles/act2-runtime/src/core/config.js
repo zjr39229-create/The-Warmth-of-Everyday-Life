@@ -95,9 +95,11 @@ export const CONFIG = {
   //   along  = 桌宽方向（拼桌那张的方向）　across = 桌深方向
   // ⚠ 桌子的长宽跟世界 xy 轴不平行（yaw 44.5°），绝不能用世界 x/z 直接加。
   propShift: { along: 0.02, across: -0.255 },
-  // 人眼位的平移，**和物件解耦**（同一套两轴分解）。
+  // 人眼位的平移，**和物件解耦**（同一套两轴分解 + 一个竖直的 up）。
   // 想让镜头"更正对着面"，就单独拖这一组，不要动 propShift。
-  eyeShift: { along: 0.01, across: -0.29 },
+  // up（2026-11-20 加）：沿**世界 UP** 抬/降眼睛（米）。?tune=place 里选中「用户（镜头）」时
+  // 三个滑条就写这三个字段 —— 前后 = across、左右 = along、上下 = up。
+  eyeShift: { along: 0.01, across: -0.29, up: 0 },
   // 单个物件的微调（?tune=shift 的第三组）：在"整组平移"之上再叠一层，只有这里点名的物件会动。
   // 三个分量同 propShift 的约定，多一个 up：
   //   along  → 桌宽方向　across → 桌深方向　up → **沿世界 UP 向上**（米）

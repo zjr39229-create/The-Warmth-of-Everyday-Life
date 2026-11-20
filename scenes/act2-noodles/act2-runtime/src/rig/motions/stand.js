@@ -15,6 +15,7 @@
 //      不钉的话，躯干一前倾、脚就被 IK 拖走，人会在原地滑步。
 import * as THREE from 'three';
 import { solveArm, solveLeg } from '../ik.js';
+import { SequenceRun, smoothstep } from './sequence.js';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Z = new THREE.Vector3(0, 0, 1);
@@ -79,11 +80,8 @@ export class StandMotion {
   constructor(params = {}) {
     this.p = { ...STAND_DEFAULTS, ...params };
     this.name = 'stand';
-    this._seq = null;
-    this._seqTotal = 0;
-    this._segIndex = -1;
-    this._blend = 1;
-    this._seg = { index: 0, variant: 'idle', t: 0 };
+    // 轮播状态机抽在 motions/sequence.js 里（cook.js 用的是同一份）
+    this._run = new SequenceRun('idle');
     this._prev = { turn: 0, pitch: this.p.headDown, twist: 0 };
     this._last = { turn: 0, pitch: this.p.headDown, twist: 0 };
     this._prevHand = new THREE.Vector3();
@@ -104,26 +102,10 @@ export class StandMotion {
     this.setSequence(this.p.sequence);
   }
 
-  /** 重建轮播表（调参台拖动"每段几秒"时实时调用；不重建的话要重启页面才生效）。
-   *  重建会把换段状态归零（_segIndex=-1），下一帧直接从新表的第 0 段起演。 */
+  /** 重建轮播表（调参台拖动"每段几秒"时实时调用；不重建的话要重启页面才生效）。 */
   setSequence(seq) {
-    const list = (Array.isArray(seq) ? seq : [])
-      .filter((s) => Array.isArray(s) && s[0] && Number(s[1]) > 0)
-      .map(([variant, sec]) => ({ variant, sec: +sec }));
-    let acc = 0;
-    this._seq = list.length
-      ? list.map((o) => {
-        const e = { variant: o.variant, sec: o.sec, start: acc, end: acc + o.sec };
-        acc += o.sec;
-        return e;
-      })
-      : null;
-    this._seqTotal = acc;
-    this._segIndex = -1;
-    this._blend = 1;
-    this._seg.index = 0;
-    this._seg.variant = this._seq ? this._seq[0].variant : 'idle';
-    this._seg.t = 0;
+    this._run.setSequence(seq);
+    return this;
   }
 
   enter(sk, inst) {
@@ -138,41 +120,22 @@ export class StandMotion {
       if (i >= 0) this._ankle[side].copy(sk.pos(i));
       else this._ankle[side].set(side === 'L' ? 0.105 : -0.105, 0, 0.10);
     }
-    this._segIndex = -1;
-    this._blend = 1;
+    this._run.reset();
     this._prev.turn = 0; this._prev.pitch = this.p.headDown; this._prev.twist = 0;
     this._last.turn = 0; this._last.pitch = this.p.headDown; this._last.twist = 0;
   }
 
   _stepSequence(t, dt) {
-    if (!this._seq) return null;
-    const total = this._seqTotal;
-    const tc = t - Math.floor(t / total) * total;
-    let i = 0;
-    while (i < this._seq.length - 1 && tc >= this._seq[i].end) i++;
-    const s = this._seq[i];
-    const out = this._seg;
-    out.index = i;
-    out.variant = s.variant;
-    out.t = tc - s.start;
-    if (i !== this._segIndex) {
-      if (this._segIndex >= 0) {
-        // 换段：以上一帧**已经应用**的姿势为起点，头和手都淡过去，不瞬移
-        this._prevHand.copy(this._lastHand);
-        this._prevLeft.copy(this._lastLeft);
-        this._prev.turn = this._last.turn;
-        this._prev.pitch = this._last.pitch;
-        this._prev.twist = this._last.twist;
-        this._blend = 0;
-      } else {
-        this._blend = 1;
-      }
-      this._segIndex = i;
+    const seg = this._run.step(t, dt, this.p.sequenceBlend);
+    // 换段：以上一帧**已经应用**的姿势为起点，头和手都淡过去，不瞬移
+    if (seg && seg.changed) {
+      this._prevHand.copy(this._lastHand);
+      this._prevLeft.copy(this._lastLeft);
+      this._prev.turn = this._last.turn;
+      this._prev.pitch = this._last.pitch;
+      this._prev.twist = this._last.twist;
     }
-    if (dt > 0 && this._blend < 1) {
-      this._blend = Math.min(1, this._blend + dt / Math.max(1e-3, this.p.sequenceBlend));
-    }
-    return out;
+    return seg;
   }
 
   apply(sk, inst, dt) {
@@ -180,7 +143,7 @@ export class StandMotion {
     const t = inst.time;                 // 只读（见头注释 ①）
     const seg = this._stepSequence(t, dt);
     const variant = seg ? seg.variant : 'idle';
-    const k = seg ? smooth(this._blend) : 1;
+    const k = seg ? smoothstep(seg.blend) : 1;
 
     const br = (t * p.breathHz) % 1;
     const ph = (t * p.swayHz) % 1;
@@ -275,13 +238,6 @@ export class StandMotion {
 
   /** 给调试 HUD 读的"现在在演哪一段"（和 sit 的 debugState 同一个形状） */
   debugState() {
-    const seg = this._seq ? this._seg : null;
-    return {
-      variant: seg ? seg.variant : 'idle',
-      segIndex: seg ? seg.index : -1,
-      segT: seg ? seg.t : 0,
-      segDur: seg ? this._seq[seg.index].sec : 0,
-      blend: this._blend,
-    };
+    return this._run.state();
   }
 }
