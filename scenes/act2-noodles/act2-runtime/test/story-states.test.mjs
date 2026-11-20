@@ -330,11 +330,29 @@ console.log('\n[10] 景深 / 脉冲');
   ok(near(S.states[2].dof.maxCoc, 7) && near(S.states[2].dof.farDist, 10) && near(S.states[2].dof.smooth, 0.2),
     'S2 = boot 时的全局默认（上限 7 / 远 10 m / 平滑 0.2）');
 
+  // ── S1 的"焦点钉在桌上"（2026-11-21 导演口径）：
+  //    吃完第一口，交互区只剩这张桌子，所以焦点不再跟俯仰走。
+  //    nearDist === farDist 是让 stage.js 的指数插值退化成常数的那个开关：
+  //    fd = exp(ln(near)*s + ln(far)*(1-s)) ≡ near，抬头也不会回焦。
+  {
+    const d = S.states[1].dof;
+    ok(Math.abs(d.nearDist - d.farDist) < 1e-9,
+      `S1 焦点钉死（nearDist = farDist = ${d.nearDist}）：抬头不回焦`);
+    ok(d.nearDist > 1.0 && d.nearDist < 1.4,
+      `S1 钉在桌面远端附近（实测桌面点云到眼 p99 = 1.15 m，现在 ${d.nearDist}）`);
+    ok(d.farK >= 3.5,
+      `S1 远侧拉硬 ${d.farK}：桌沿外 15 cm 之内就糊满（1.45 做不到，只到 5.5 px）`);
+    ok(S.states[0].dof.nearDist !== S.states[0].dof.farDist, 'S0 不许钉死（还要靠脉冲"看不清"）');
+    ok(S.states[2].dof.nearDist !== S.states[2].dof.farDist, 'S2 不许钉死（第 2 口起重新跟着碗走）');
+  }
+
   for (const s of S.states) {
     const d = s.dof;
     ok(d.on !== false && d.maxCoc > 0, `${s.id} 景深开着且有上限`);
     ok(d.pitchFar > d.pitchNear, `${s.id} pitchFar > pitchNear（焦点真的会往近处收）`);
-    ok(d.nearK >= 0 && d.nearK <= 3 && d.farK >= 0 && d.farK <= 3, `${s.id} nearK/farK 在 0..3`);
+    // 上限从 3 放到 6：S1 把焦点钉在桌面远端（nearDist = farDist = 1.15）之后，
+    // 远侧曲线要负责"桌沿外 15 cm 之内就糊满"，4 是实测值；3 到不了顶。
+    ok(d.nearK >= 0 && d.nearK <= 3 && d.farK >= 0 && d.farK <= 6, `${s.id} nearK/farK 在 0..6`);
     ok(d.base >= 0 && d.base <= 0.5, `${s.id} base 在 0..0.5`);
     ok(d.smooth >= 0 && d.smooth <= 1, `${s.id} smooth 在 0..1 s`);
   }
