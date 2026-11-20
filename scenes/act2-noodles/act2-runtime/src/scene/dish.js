@@ -51,10 +51,12 @@ void main(){
   } else {
     // 碗里的料不钉死：三轴正弦 + 每颗自己的相位（和 gfx/materials.js 的 drift 同一个做法）
     float seed = aJit;
+    // 每颗自己的速度（0.55~1.45 倍）：相位不同 + 频率不同 ⇒ 不会排成同一个节拍
+    float spd = 0.55 + 0.90 * aLife;
     vec3 dr = vec3(
-      sin(seed * 31.0 + uTime * 0.90 + position.y * 0.25),
-      cos(seed * 23.0 + uTime * 0.70 + position.x * 0.22),
-      sin(seed * 17.0 + uTime * 0.55 + position.x * 0.18));
+      sin(seed * 57.0 + uTime * 0.90 * spd + position.y * 0.9),
+      cos(seed * 41.0 + uTime * 0.70 * spd + position.x * 0.8),
+      sin(seed * 33.0 + uTime * 0.55 * spd + position.x * 0.7));
     p = position + dr * uFloatAmp;
     vA = aAlpha * (0.30 + 0.65 * aOp);
     sz = 4.0 + 11.0 * pow(aLife, 1.5);
@@ -185,7 +187,7 @@ export class SaucerFx {
     this.persist = new THREE.Points(gpGeo, this.matPersist);
     this.persist.frustumCulled = false;
     this.persistCount = 0;
-    this.persistPos = gp; this.persistCol = gc; this.persistAlpha = ga; this.persistOp = go;
+    this.persistPos = gp; this.persistCol = gc; this.persistAlpha = ga; this.persistOp = go; this.persistJit = gj; this.persistLife = gl;
     this.geoP = gpGeo;
     this._rnd = rnd;
 
@@ -324,12 +326,16 @@ export class SaucerFx {
       this.persistCol[i * 3 + 2] = spicy ? 0.10 : 0.20;
       this.persistAlpha[i] = 1;
       this.persistOp[i] = 0.18 + 0.80 * rnd();
+      this.persistJit[i] = rnd();                    // 相位：每颗独立
+      this.persistLife[i] = 0.15 + 0.85 * rnd();     // 大小
     }
     this.geoP.setDrawRange(0, this.persistCount);
     this.geoP.attributes.position.needsUpdate = true;
     this.geoP.attributes.aCol.needsUpdate = true;
     this.geoP.attributes.aAlpha.needsUpdate = true;
     this.geoP.attributes.aOp.needsUpdate = true;
+    this.geoP.attributes.aJit.needsUpdate = true;
+    this.geoP.attributes.aLife.needsUpdate = true;
   }
 
   /** 把已经淡出完的粒子从数组里压掉（原地压缩，保持前 persistCount 个有效） */
@@ -348,6 +354,8 @@ export class SaucerFx {
       }
       this.persistAlpha[w] = 1;
       this.persistOp[w] = this.persistOp[i];
+      this.persistJit[w] = this.persistJit[i];
+      this.persistLife[w] = this.persistLife[i];
       w++;
     }
     this.persistCount = w;
@@ -356,6 +364,8 @@ export class SaucerFx {
     this.geoP.attributes.aCol.needsUpdate = true;
     this.geoP.attributes.aAlpha.needsUpdate = true;
     this.geoP.attributes.aOp.needsUpdate = true;
+    this.geoP.attributes.aJit.needsUpdate = true;
+    this.geoP.attributes.aLife.needsUpdate = true;
   }
 
   update(now, view) {
