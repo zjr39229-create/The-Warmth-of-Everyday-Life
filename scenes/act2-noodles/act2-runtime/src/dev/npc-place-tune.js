@@ -157,7 +157,7 @@ export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
     if (d) {
       // 段名跟着动作变（阿姨 wipe/idle/look、卫衣 pocket/phone、坐着的 idle/phone/gaze）：
       // 同一个变体名在不同动作里意思不同，所以把动作名一起传进去查它自己的标签表。
-      lines.push(`正在演 <b>${segLabel(d.variant, i && i.motion, d.talk)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
+      lines.push(`正在演 <b>${segLabel(d.variant, i && i.motion, d.talk, d.segLabels)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
       // 张望/交谈那一段的瞄准读数（这一段才是"看向谁"）
       // ⚠ 文案要分模式：talkMode=1 时她**不是**看你，是朝旁边那个人说话 ——
       //   以前这里写死"看你"，黄袄姑娘明明在跟左边的客人说话，面板却报"看你 100%"（用户 2026-11-20 问到）。

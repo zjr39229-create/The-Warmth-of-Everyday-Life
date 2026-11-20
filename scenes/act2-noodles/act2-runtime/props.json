@@ -928,6 +928,11 @@
           "lookHold": 2,
           "lookW": 1,
           "lookYawMax": 75,
+          "segLabels": {
+            "idle": "看阿姨",
+            "gaze": "看NPC",
+            "phone": "玩手机"
+          },
           "sequence": [
             [
               "idle",

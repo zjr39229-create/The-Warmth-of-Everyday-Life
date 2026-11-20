@@ -574,6 +574,8 @@ export class SeatMotion {
       talk: !!this.p.talkMode,
       lookNpc: this.p.lookNpc || '',
       aimNpc: { yaw: +this._aimNpc.yaw.toFixed(1), pitch: +this._aimNpc.pitch.toFixed(1) },
+      // 这一具自己的段名（props 的 motion.params.segLabels）：面板/状态行照它印
+      segLabels: this.p.segLabels || null,
       headIdx: this._headIdx,
     };
   }
