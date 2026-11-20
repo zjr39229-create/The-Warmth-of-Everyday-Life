@@ -467,6 +467,14 @@ export function mountWalkTune(ctx) {
     fmt: (v) => Math.round(v * 100) + '%',
   }));
   syncers.push(slider(body, {
+    label: '看后延迟', min: 0, max: 2, step: 0.05,
+    get: () => { const pc = rec() && rec().pr.motion.pause; return pc ? (pc.afterGaze ?? 0.5) : 0; },
+    set: (v, commit) => { const pc = rec() && rec().pr.motion.pause; if (pc) { pc.afterGaze = v; if (commit) refreshExport(); } },
+    fmt: (v) => v.toFixed(2) + ' s',
+    title: '注视线开始之后多少秒开始减速（\u003c0 = 关，改用"沿路距离"触发）。'
+         + '注视线在 2.7 m 外就开了，所以这个数越大，他站得离目标越近。',
+  }));
+  syncers.push(slider(body, {
     label: '驻足 dwell', min: 0, max: 2.5, step: 0.05,
     get: () => { const pc = rec() && rec().pr.motion.pause; return pc ? (pc.dwell ?? 1.0) : 0; },
     set: (v, commit) => { const pc = rec() && rec().pr.motion.pause; if (pc) { pc.dwell = v; if (commit) refreshExport(); } },
@@ -812,6 +820,7 @@ export function mountWalkTune(ctx) {
           pause: {
             near: r.pr.motion.pause.near || '',
             chance: +(r.pr.motion.pause.chance ?? 0.3),
+            ...(r.pr.motion.pause.afterGaze != null ? { afterGaze: +(r.pr.motion.pause.afterGaze).toFixed(2) } : {}),
             dwell: +(r.pr.motion.pause.dwell ?? 1.0),
             decel: +(r.pr.motion.pause.decel ?? 0),
             accel: +(r.pr.motion.pause.accel ?? 0.7),

@@ -106,6 +106,7 @@
         "farM": 3.6,
         "yawMax": 46,
         "pitchMax": 8,
+        "ease": 0.8,
         "speedScale": 1
       },
       "shadowScale": 1.0,
@@ -140,9 +141,20 @@
         "pause": {
           "near": "npc_hoodie",
           "chance": 0.3,
+          "afterGaze": 0.5,
           "dwell": 1.0,
           "decel": 0,
-          "accel": 0.7
+          "accel": 0.7,
+          "glance": [
+            [
+              0.2,
+              0.8
+            ],
+            [
+              1.5,
+              2.1
+            ]
+          ]
         }
       },
       "lintRole": "npc_street"

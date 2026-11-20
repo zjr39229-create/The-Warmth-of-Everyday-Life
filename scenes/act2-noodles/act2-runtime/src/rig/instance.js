@@ -48,6 +48,9 @@ export class RigInstance {
     this.stopP = 0;             // 停步进度 0..1（motion 用它取停步片段）
     // 路过停顿（motion.pause）：见 _pauseStep。at 由 layout.resolvePathEvents() 解析成沿路距离。
     this.pauseCfg = (pr.motion && pr.motion.pause) || null;
+    this._glance = null;        // 再起步之后的"再看几眼"窗口（pause.glance）
+    this._glanceT = 0;
+    this.gazeStartAt = null;    // 这一次注视线开始的时刻（路过停顿的触发基准）
     this.pauseDone = false;     // 这一趟已经停过了（一趟只停一次）
     this.pauseT = 0;
     this.pauseP = 0;
@@ -159,8 +162,12 @@ export class RigInstance {
       const PT = this.pauseTiming();
       if (this.pauseArmed === undefined) this.pauseArmed = this._rollPause(w.wid);   // 每趟只掷一次
       if (this.pauseArmed && !this.pauseDone && PT && this.pauseCfg.at > 0) {
-        const runIn = (this.speed || 1) * PT.decel * 0.5;
-        if (this.travel >= this.pauseCfg.at - runIn) {
+        // 触发口径：有 afterGaze 就是"注视线开始之后 afterGaze 秒"（用户要的"提前两步停"），
+        // 否则回退到"走到 at − v·decel/2 开始减速"。前者天然更靠前 —— 注视线在 2.7 m 外就开了。
+        const ag = this.pauseCfg.afterGaze;
+        const byGaze = Number.isFinite(ag) && this.gazeStartAt != null;
+        const byDist = this.travel >= this.pauseCfg.at - (this.speed || 1) * PT.decel * 0.5;
+        if (byGaze ? (this.time - this.gazeStartAt >= ag) : byDist) {
           this.state = 'pause'; this.pauseT = 0; this.pauseP = 0; this._accelAsked = false;
           this.fade = 1;
           return;
@@ -203,6 +210,9 @@ export class RigInstance {
           this.state = 'walk';
           this.pauseDone = true;
           this._accelAsked = false;
+          // 再起步之后"再瞟几眼"（props: pause.glance = [[t0,t1], …]，单位秒，相对起步）
+          const gl = this.pauseCfg && this.pauseCfg.glance;
+          if (Array.isArray(gl) && gl.length) { this._glance = gl; this._glanceT = 0; }
         }
       }
     } else if (this.state === 'out') {
@@ -220,6 +230,7 @@ export class RigInstance {
       if (ready) {
         this.state = 'in'; this.timer = 0; this._startedWin = wid;
         this.pauseArmed = undefined;              // 这一趟重新掷骰（惰性，在 _pathStep 里）
+        this.gazeStartAt = null;
         this.pauseDone = false; this.pauseT = 0; this._snapPhase = false;
       }
     } else if (this.state === 'in') {
@@ -242,6 +253,8 @@ export class RigInstance {
     this.pauseT = 0;
     this.pauseP = 0;
     this.pauseArmed = undefined;
+    this.gazeStartAt = null;
+    this._glance = null;
     this._snapPhase = false;
     this._accelAsked = false;
     this.last = undefined;
@@ -271,7 +284,20 @@ export class RigInstance {
     const enter = g.enterDeg ?? 60, exit = g.exitDeg ?? 110;
     const nearM = g.nearM ?? 3.0, farM = g.farM ?? 3.8;
     // 两路都带迟滞：角度放松到 exit、距离放松到 farM 才松开，避免在阈值上抖
-    this.gazeOn = (this.gazeOn ? a < exit : a < enter) && (this.gazeOn ? dist < farM : dist < nearM);
+    let on = (this.gazeOn ? a < exit : a < enter) && (this.gazeOn ? dist < farM : dist < nearM);
+
+    // "再起步之后再看几眼"：`pause.glance = [[t0,t1], …]`（相对起步的秒数），
+    // 在这些窗口里**强制**看，窗口之间强制不看 —— 于是自然形成"瞟一眼 / 移开 / 又瞟一眼"。
+    // 复用下面那套分层转头，不另写一套角度（免得两套叠在一起把脖子拧断）。
+    if (this._glance) {
+      const t = (this._glanceT += dt);
+      const wins = this._glance;
+      on = wins.some(([t0, t1]) => t >= t0 && t < t1);
+      if (t > wins[wins.length - 1][1] + 0.4) this._glance = null;   // 之后交还给正常迟滞
+    }
+    // 注视线**这一次**从"没在看"变成"在看"的时刻：路过停顿用它当触发基准（+afterGaze 秒）
+    if (on && !this.gazeOn && this.gazeStartAt == null) this.gazeStartAt = this.time;
+    this.gazeOn = on;
 
     const ease = Math.max(0.15, g.ease ?? 1.2);
     const w = dt > 0 ? Math.min(1, dt * 2 / ease) : 0;
