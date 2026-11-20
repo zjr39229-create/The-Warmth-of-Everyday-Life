@@ -77,6 +77,8 @@ export function registerTableInteractions({
   const sauRec = layout.getRec('SAUCER');
   if (sauRec) {
     saucerFx = new SaucerFx();
+    // 料碟是 local-space 道具（位置/朝向在材质 uniform 里），要把 rec 交给特效去做"抬碟/倾斜"
+    saucerFx.bindSaucer(sauRec, UP);
     stage.add(saucerFx.fly, 'prop');
     stage.add(saucerFx.persist, 'prop');
     window.__saucerUses = 0;
@@ -89,11 +91,13 @@ export function registerTableInteractions({
       label: '加 料',
       onActivate: () => {
         if (uses >= 5) return;
-        uses++;
-        window.__saucerUses = uses;
-        saucerFx.sprinkle(performance.now(),
+        // sprinkle 返回 false = 上一次还没演完（正在抬碟/撒/放下），这次点击直接忽略
+        const ok = saucerFx.sprinkle(performance.now(),
           V3(sauRec.pr.at).addScaledVector(UP, 0.020),
           BOWL_POS.clone().addScaledVector(UP, 0.055));
+        if (!ok) return;
+        uses++;
+        window.__saucerUses = uses;
       },
     });
   }

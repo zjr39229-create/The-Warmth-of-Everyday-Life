@@ -1371,6 +1371,8 @@ async function boot() {
     startIntro: () => { if (intro) intro.start(); },
     startEat,
     get look() { return look; },
+    // 桌面两件特效（加料 / 抽纸）：出图与自动验收要读到相位（t0/busy），只读暴露
+    get fx() { return { paperBurst, saucerFx }; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
     // 幼童（?tune=child）：__act2.child.apply() / .probe() / .aim()
     child: {

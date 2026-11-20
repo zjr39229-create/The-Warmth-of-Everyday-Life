@@ -154,7 +154,9 @@ export class Stage {
       u.uEye.value.copy(view.eye);
       u.uRight.value.copy(right); u.uUp.value.copy(up); u.uFwd.value.copy(fwd);
       u.uFocal.value = focal; u.uW.value = w; u.uH.value = h; u.uDpr.value = dpr;
-      u.uTime.value = time;
+      // 不是每个点材质都有全局 uTime：加料/抽纸这类"特效材质"故意不用它（会撞名），
+      // 这里必须挡一下，否则每帧都会抛 "Cannot set properties of undefined"
+      if (u.uTime) u.uTime.value = time;
       if (u.uFog) {
         u.uFog.value = channels.fog;
         u.uExposure.value = channels.exposure * mood.bright;
