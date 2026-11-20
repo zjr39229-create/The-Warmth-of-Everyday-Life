@@ -23,6 +23,8 @@ const OUT_HZ = 4;         // 出结果的频率
 const SPEC = {
   slide:     { label: '脚滑(净)', unit: 'mm/s', good: [0, 30], ok: [0, 60], lo: 0, hi: 200 },
   jitter:    { label: '脚抖(逐帧)', unit: 'mm/s', good: [0, 60], ok: [0, 120], lo: 0, hi: 400 },
+  rootVar:   { label: '根速窜', unit: 'm/s', good: [0, 0.05], ok: [0, 0.15], lo: 0, hi: 1 },
+  rootBack:  { label: '根速退', unit: 'm/s', good: [0, 0.02], ok: [0, 0.05], lo: 0, hi: 0.5 },
   cadence:   { label: '步频', unit: '步/分', good: [105, 118], ok: [100, 120], lo: 60, hi: 160 },
   stride:    { label: '步幅', unit: 'm', good: [0.72, 0.82], ok: [0.65, 0.90], lo: 0.3, hi: 1.2 },
   doubleSup: { label: '双支撑', unit: '', good: [0.20, 0.25], ok: [0.18, 0.28], lo: 0, hi: 0.5 },
@@ -213,12 +215,25 @@ export function mountGaitCheck({ layout, QS }) {
         if (f.contact.L && f.contact.R) ds++;
       }
       const trav = F[F.length - 1].travel - F[0].travel;
+      // 根速度的**逐帧**分布：这一条是"身体会不会顿"的唯一直接指标。
+      // 2026-11-21 的脚锁事故就是它抓的：中位 1.19 / p95 2.11 / 最小 −0.34（倒着走），
+      // 而当时只看"滑移"和"抖动"两条完全看不出来 —— 那两条量的是**脚**，不是**身体**。
+      const bs = [];
+      for (let i = 1; i < F.length; i++) {
+        const d = F[i].t - F[i - 1].t;
+        if (d > 1e-4) bs.push((F[i].travel - F[i - 1].travel) / d);
+      }
+      bs.sort((a, b) => a - b);
+      const q = (p) => (bs.length ? bs[Math.min(bs.length - 1, Math.floor(p * (bs.length - 1)))] : 0);
+      const rootMed = q(0.5);
+      const rootVar = q(0.95) - rootMed;      // 正向：会不会"窜"
+      const rootBack = rootMed - q(0.02);     // 反向：会不会"倒"
       const stride = steps > 0 ? Math.abs(trav) / steps : 0;
       const cadence = dt > 0.2 ? (steps / dt) * 60 : 0;
       const spd = F[F.length - 1].speed || 0;
       const actual = dt > 0.2 ? Math.abs(trav) / dt : 0;
       return {
-        slide, jitter, cadence, stride, doubleSup: ds / F.length,
+        slide, jitter, rootVar, rootBack, cadence, stride, doubleSup: ds / F.length,
         bob: hz, sway: hx, hipSh: twist, arm,
         kneeSwing: ks, kneeCont: nkc ? kc / nkc : 0,
         clearance,
@@ -260,7 +275,7 @@ export function mountGaitCheck({ layout, QS }) {
       row.box.querySelector('b').textContent =
         `${num(r.speed)} m/s · ${num(r.cadence, 0)} 步/分 · 窗 ${num(r.win, 1)} s`;
       let html = '';
-      for (const k of ['slide', 'jitter', 'cadence', 'stride', 'doubleSup', 'bob', 'sway', 'hipSh', 'arm', 'kneeSwing', 'kneeCont', 'speedErr']) {
+      for (const k of ['rootVar', 'rootBack', 'slide', 'jitter', 'cadence', 'stride', 'doubleSup', 'bob', 'sway', 'hipSh', 'arm', 'kneeSwing', 'kneeCont', 'speedErr']) {
         const sp = SPEC[k];
         const v = r[k];
         const cls = !Number.isFinite(v) ? ''
