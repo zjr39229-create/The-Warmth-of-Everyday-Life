@@ -157,13 +157,18 @@ export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
     if (d) {
       // 段名跟着动作变（阿姨 wipe/idle/look、卫衣 pocket/phone、坐着的 idle/phone/gaze）：
       // 同一个变体名在不同动作里意思不同，所以把动作名一起传进去查它自己的标签表。
-      lines.push(`正在演 <b>${segLabel(d.variant, i && i.motion)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
-      // 坐姿那位额外报「看镜头」的角度与权重 —— 这是唯一"算出来"的量，最需要眼见为实
-      if (typeof d.lookW === 'number' && d.aim) {
-        lines.push(`看你 ${(d.lookW * 100).toFixed(0)}%　转头 ${d.aim.yaw}° / 抬 ${d.aim.pitch}°`);
+      lines.push(`正在演 <b>${segLabel(d.variant, i && i.motion, d.talk)}</b>　${d.segT.toFixed(1)} / ${d.segDur} s`);
+      // 张望/交谈那一段的瞄准读数（这一段才是"看向谁"）
+      // ⚠ 文案要分模式：talkMode=1 时她**不是**看你，是朝旁边那个人说话 ——
+      //   以前这里写死"看你"，黄袄姑娘明明在跟左边的客人说话，面板却报"看你 100%"（用户 2026-11-20 问到）。
+      if (typeof d.lookW === 'number' && d.aim && d.lookW > 0.01) {
+        const who = d.talk ? '朝她左边说话' : '看你';
+        lines.push(`${who} ${(d.lookW * 100).toFixed(0)}%　转头 ${d.aim.yaw}° / 抬 ${d.aim.pitch}°` +
+          (d.talk ? '（talkMode=1：固定角，不看镜头）' : ''));
       }
-      // 发呆时"望着某个人"：角度每帧算，所以把它的实时读数也摆出来（挪了那个人立刻变）
-      if (d.lookNpc && d.aimNpc) {
+      // 发呆时"望着某个人"：角度每帧算，所以把它的实时读数也摆出来（挪了那个人立刻变）。
+      // 只在 idle 段显示 —— phone 段她低头看手机，这段角度虽然还在算，但和画面对不上。
+      if (d.lookNpc && d.aimNpc && d.variant === 'idle') {
         lines.push(`望着 ${d.lookNpc}　转头 <b>${d.aimNpc.yaw}</b>° / 抬 <b>${d.aimNpc.pitch}</b>°`);
       }
       // 煮面阿姨（cook）才有：手落到台面之下了没有 / 胳膊够不够得着 / 镜头在她哪一侧

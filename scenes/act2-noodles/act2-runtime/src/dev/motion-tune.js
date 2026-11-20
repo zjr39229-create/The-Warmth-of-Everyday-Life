@@ -230,7 +230,7 @@ export function makeMotionGroups(motion) {
   if (spec.sequence && spec.sequence.length) {
     const items = spec.sequence.map((seg, i) => ({
       path: `seqSec${i}`,
-      label: `${segLabel(seg, motion.name)} 时长`,
+      label: `${segLabel(seg, motion.name, motion.p && motion.p.talkMode)} 时长`,
       min: 0, max: 40, step: 0.5, fmt: 1, unit: 's',
       root: seqProxy(motion, spec.sequence),
     }));
@@ -303,8 +303,11 @@ export function motionSnapshot(motion) {
 
 /** 状态行用：把 variant 翻成中文（没有登记的就原样显示）。
  *  传了 motionName 就优先用那个动作自己登记的 segLabels —— 同一个 "phone"，
- *  卫衣小伙是「掏手机」、坐着的这位是「左手玩手机」，全局一张表分不清。 */
-export function segLabel(variant, motionName) {
+ *  卫衣小伙是「掏手机」、坐着的这位是「左手玩手机」，全局一张表分不清。
+ *  talk=true 时 gaze 段改叫「张望/说话」：talkMode=1 的那具不是看镜头，是转头跟旁边的人说话，
+ *  写「张望/看你」会和画面打架（用户 2026-11-20 就是看到这行来问的）。 */
+export function segLabel(variant, motionName, talk = false) {
+  if (talk && variant === 'gaze') return '张望/说话';
   const spec = motionName ? MOTION_TUNE[motionName] : null;
   if (spec && spec.segLabels && spec.segLabels[variant]) return spec.segLabels[variant];
   return SEG_LABEL[variant] || variant;
