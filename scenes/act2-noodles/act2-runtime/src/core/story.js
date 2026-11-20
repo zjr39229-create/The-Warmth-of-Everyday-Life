@@ -481,37 +481,35 @@ export class StoryLayer {
       stage.post.setDofSmooth(config.dof.smooth);
     }
 
-    // —— 暗角（含脉冲：只压边缘，中心不动） ——
-    // 脉冲和景深共用 core/pulse.js 的同一套计时：默认 'breathe'（余弦，和以前逐位一致），
-    // 想让它和景深同节奏就把 STORY.pulse.vig.mode 改成 'blink'（清晰占比借用景深那组锚点）。
+    // —— 暗角（含呼吸：只压边缘，中心不动） ——
+    // 和景深共用 core/pulse.js 的**同一个相位累加器**，靠 STORY.pulse.vig.offset 错开：
+    //   默认 offset 0.5 = 错开半拍 —— 景深最清楚的那一刻，暗角吸到最暗（对着呼吸）。
+    // 形状默认 'breathe'（余弦，和旧暗角公式逐位一致）；想跟景深一样一明一暗就改 'blink'。
     if (stage && stage.post && stage.post.setVignette) {
       const VP = (this.S.pulse && this.S.pulse.vig) || {};
       let pulse = 0;
       this.pulseVig = null;
       if (this.cur.vig.pulseAmp > 0) {
-        // 'breathe' 用该段自己的周期；'blink' 直接借用景深那套时长（同一节奏）
-        const blink = VP.mode === 'blink' && !!P;
-        let period = this.cur.vig.pulsePeriod;
-        let duty = 0.5;
-        if (blink) {
-          const tm = pulseTiming(P, this.battery);
-          period = tm.periodSec;
-          duty = tm.duty;
-        }
-        const k = pulse01(this.clock, {
+        const blink = VP.mode === 'blink';
+        const tm = this._pulseTiming;              // 由 update() 每帧算好（含电量映射）
+        const period = tm ? tm.periodSec : 2.6;
+        const off = Number.isFinite(VP.offset) ? VP.offset : 0.5;
+        const k = pulse01((this._pulsePhase + off) * period, {
           periodSec: period,
-          phaseSec: VP.phaseSec || 0,
           shape: blink ? 'blink' : 'breathe',
-          duty,
+          duty: tm ? tm.duty : 0.5,
           edge: VP.edge ?? (P && P.edge) ?? 0.12,
         });
         pulse = this.cur.vig.pulseAmp * k;
-        this.pulseVig = { k: +k.toFixed(3), duty: +duty.toFixed(2), period: +period.toFixed(2) };
+        this.pulseVig = {
+          k: +k.toFixed(3), amp: +this.cur.vig.pulseAmp.toFixed(2), offset: off,
+          period: +period.toFixed(2), total: +clamp(this.cur.vig.strength + pulse, 0, 1).toFixed(3),
+        };
       }
       stage.post.setVignette({
         on: true,
         strength: clamp(this.cur.vig.strength + pulse, 0, 1),
-        inner: config.vig.inner, outer: config.vig.outer,
+        inner: clamp(this.cur.vig.inner ?? config.vig.inner, 0, 2), outer: config.vig.outer,
         centerX: 0.5, centerY: 0.5, tint: config.vig.tint,
       });
     }
@@ -727,7 +725,12 @@ export class StoryLayer {
       id: s.id,
       look,
       dof: { ...s.dof },
-      vig: { strength: s.vig.strength, pulseAmp: s.vig.pulse?.amp || 0, pulsePeriod: s.vig.pulse?.periodSec || 2.6 },
+      vig: {
+        strength: s.vig.strength,
+        // inner 每段一套（S0 的隧道更窄）；没写就回落到全局 CONFIG.vig.inner
+        inner: s.vig.inner ?? (this.ctx.config ? this.ctx.config.vig.inner : 0.85),
+        pulseAmp: s.vig.pulse?.amp || 0,
+      },
       audio: { clarity: s.audio.clarity },
     };
   }
@@ -755,7 +758,12 @@ export class StoryLayer {
         pulse: this.pulseDof,
         pulseTiming: this._pulseTiming,
       },
-      vig: { strength: +(this.cur.vig.strength ?? 0).toFixed(2), pulse: this.pulseVig },
+      vig: {
+        base: +(this.cur.vig.strength ?? 0).toFixed(3),   // 该段的底数
+        inner: +(this.cur.vig.inner ?? 0).toFixed(3),     // 隧道从哪里开始压
+        pulseAmp: +(this.cur.vig.pulseAmp ?? 0).toFixed(3),
+        pulse: this.pulseVig,   // { k, amp, offset, period, total }；total = 真正下发给 shader 的 uVig
+      },
       listenDone: Object.keys(this.listenDone),
       listening: this.listen ? this.listen.slot.id : null,
       gates: this._gateSnapshot(),

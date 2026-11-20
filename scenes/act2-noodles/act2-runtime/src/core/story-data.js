@@ -85,7 +85,11 @@ export const STORY = {
         smooth: 0.40,       // 焦点跟随的时间常数（秒）；给人"对不上焦"的迟滞
         pulseAmp: 1,        // 吃多少 DOF 脉冲（1=全吃，0=不吃）。配方在 STORY.pulse.dof
       },
-      vig: { strength: 0.62, pulse: { amp: 0.20, periodSec: 2.6, shape: 'breathe' } },
+      vig: {
+        strength: 0.62,     // 压满处最多压掉多少（越往后越松 → 数值往下走）
+        inner: 0.78,        // 从半径多少开始压；1.0 = 屏幕边缘，越小隧道越窄
+        pulse: { amp: 0.18 },   // 吃多少"呼吸"（配方在 STORY.pulse.vig，和景深错开半拍）
+      },
       audio: { clarity: 0.05, filter: 'muffled' },      // 只出 street 一条 bed，且闷
       interactions: ['powerbank', 'bowl'],
     },
@@ -123,7 +127,7 @@ export const STORY = {
         smooth: 0.26,
         pulseAmp: 0,
       },
-      vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },   // 脉冲在这一态归零
+      vig: { strength: 0.58, inner: 0.85, pulse: { amp: 0 } },      // 呼吸在这一态归零
       audio: { clarity: 0.40, filter: 'soft' },          // street + kitchen
       interactions: ['bowl', 'saucer', 'tissue'],
     },
@@ -161,7 +165,7 @@ export const STORY = {
         smooth: 0.20,
         pulseAmp: 0,
       },
-      vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
+      vig: { strength: 0.54, inner: 0.85, pulse: { amp: 0 } },
       audio: { clarity: 0.72, filter: 'clear' },         // + voices
       interactions: ['bowl', 'saucer', 'tissue', 'listen'],
     },
@@ -195,7 +199,7 @@ export const STORY = {
         smooth: 0.20,
         pulseAmp: 0,
       },
-      vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
+      vig: { strength: 0.50, inner: 0.85, pulse: { amp: 0 } },   // 吃完最亮最暖，边缘几乎不压
       audio: { clarity: 1.0, filter: 'clear' },          // + music
       // 面已经吃完：面条不再进列表；转场交互（凝视）由 gates + actTransition 控制
       interactions: ['saucer', 'tissue', 'listen', 'steam'],
@@ -381,8 +385,10 @@ export const STORY = {
       phaseSec: 0,         // 相位偏移（秒）；0 = t=0 落在"最清楚"那一刻
     },
     vig: {
-      mode: 'breathe',     // 'breathe' = 现在的呼吸（不改观感）；'blink' = 和景深同节奏
-      phaseSec: 0,          // 想错开就改这里
+      mode: 'breathe',     // 'breathe' = 呼吸（暗角的形状）；'blink' = 和景深同样的一明一暗
+      offset: 0.5,         // ★ 相位偏移（占一圈的比例）：0.5 = **和景深错开半拍**
+      //                          景深最清楚的那一刻 = 暗角吸到最暗，两者对着呼吸
+      edge: 0.12,          // 只有 mode:'blink' 时才用（呼吸形状没有交界）
     },
   },
 };

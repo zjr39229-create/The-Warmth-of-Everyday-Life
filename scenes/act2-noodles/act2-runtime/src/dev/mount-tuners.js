@@ -574,6 +574,7 @@ export async function mountTuners(ctx) {
         sel: (QS.has('storyState') ? (['s0', 's1', 's2'][Math.min(2, Math.max(0, +QS.get('storyState') || 0))]) : 's0'),
         get look() { return states[S.stageIndex(root.sel, states.length)].look; },
         get dof() { return states[S.stageIndex(root.sel, states.length)].dof; },
+        get vig() { return states[S.stageIndex(root.sel, states.length)].vig; },
         // 脉冲配方是**全局一份**（景深 + 暗角共用），所以不挂在某一段下面
         pulse: (CONFIG.story && CONFIG.story.data && CONFIG.story.data.pulse) || {},
         global: CONFIG.look,

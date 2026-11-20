@@ -330,7 +330,21 @@ console.log('\n[10] 景深 / 脉冲');
   ok(P.spanBattery > 0, `电量映射区间 0 → ${P.spanBattery}%（超过按终点算）`);
   ok(P.edge > 0 && P.edge < 0.45, `交界圆角 ${P.edge} 在 0..0.45`);
   ok(S.pulse.vig && (S.pulse.vig.mode === 'breathe' || S.pulse.vig.mode === 'blink'),
-    '暗角脉冲也走同一套计时（mode = breathe / blink）');
+    '暗角呼吸也走同一套计时（mode = breathe / blink）');
+  ok(S.pulse.vig.offset === 0.5, `暗角与景深**错开半拍**（offset ${S.pulse.vig.offset}）`);
+
+  // —— 暗角：每段一套 底数 + 隧道起点 + 呼吸量 ——
+  const vk = (o) => Object.keys(o).sort().join(',');
+  const vsets = S.states.map((s) => vk({ ...s.vig, pulse: JSON.stringify(s.vig.pulse) }));
+  ok(vsets.every((k) => k === vsets[0]), `四段的 vig 键完全一致（${vsets[0]}）`);
+  const vs = S.states.map((s) => s.vig.strength);
+  ok(vs[0] > vs[1] && vs[1] > vs[2], `暗角越吃越松：${vs.join(' → ')}（S3 ${vs[3]}）`);
+  ok(vs.every((v) => v >= 0 && v <= 1), '四段底数都在 0..1');
+  const vi = S.states.map((s) => s.vig.inner);
+  ok(vi[0] < vi[1], `S0 的隧道更窄：inner ${vi[0]} < ${vi[1]}`);
+  const vamp = S.states.map((s) => s.vig.pulse?.amp ?? 0);
+  ok(vamp[0] > 0 && vamp.slice(1).every((a) => a === 0), `呼吸只在 S0：${vamp.join(' / ')}`);
+  ok(vamp[0] <= 0.4, `呼吸幅度 ${vamp[0]} 不超过 0.4（再多边缘会闪）`);
 }
 
 console.log(fails === 0 ? '\n全部通过 ✅\n' : `\n${fails} 项失败 ❌\n`);

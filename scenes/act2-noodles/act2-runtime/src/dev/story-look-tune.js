@@ -172,6 +172,20 @@ export const STAGE_LOOK_SCHEMA = {
           hint: '0 = t=0 落在"最清楚"那一刻' },
       ],
     },
+    {
+      name: '暗角 · 本阶段',
+      items: [
+        { type: 'note',
+          text: '暗角 = 屏幕边缘那圈暖黑。两条轴：**压多黑**（strength）和**从哪儿开始压**（inner）。\n'
+              + 'inner 越小，隧道越窄（S0 就是靠这个 + 更黑，做出"视野被挤住"）。\n'
+              + '呼吸（pulseAmp）：和景深共用同一个时钟，默认**错开半拍** —— 景深最清楚的那一刻暗角最黑。' },
+        { path: 'vig.strength', label: '压多黑', min: 0, max: 0.9, step: 0.01, fmt: 2 },
+        { path: 'vig.inner', label: '从哪儿开始压', min: 0.5, max: 1.4, step: 0.01, fmt: 2,
+          hint: '1.0 = 屏幕边缘；0.78 ≈ 提前压进画面 1/5（隧道更窄）' },
+        { path: 'vig.pulse.amp', label: '吃多少呼吸', min: 0, max: 0.4, step: 0.005, fmt: 3,
+          hint: '叠在"压多黑"上；S0 = 0.18（0.62 ↔ 0.80），S1 起 = 0' },
+      ],
+    },
   ],
 };
 
@@ -187,6 +201,9 @@ export function syncStage(sel, states) {
   if (sel !== 's2' || states.length < 4) return;
   states[3].look = { ...states[2].look };
   if (states[2].dof) states[3].dof = { ...states[2].dof };
+  if (states[2].vig) {
+    states[3].vig = { ...states[2].vig, pulse: { ...(states[2].vig.pulse || {}) } };
+  }
 }
 
 /**
@@ -261,6 +278,13 @@ export function makeStageStatus(look, getStageName, getCenterLabel, getInfo) {
           + `（清晰 ${d.pulse.clearSec}s / 模糊 ${d.pulse.blurSec}s · 占比 ${Math.round(d.pulse.duty * 100)}%`
           + ` · 强度 ×${d.pulse.amp} · 电量推到 ${Math.round(d.pulse.u * 100)}%）</span>`);
       }
+    }
+    // —— 暗角读数：底数 / 隧道起点 / 此刻真正下发的值 ——
+    if (inf && inf.vig) {
+      const v = inf.vig;
+      lines.push(`暗角 底 <b>${v.base.toFixed(2)}</b>　起点 <b>${v.inner.toFixed(2)}</b>　`
+        + `呼吸 ×${v.pulseAmp}`
+        + (v.pulse ? `（k ${v.pulse.k.toFixed(2)} → 下发 <b>${v.pulse.total.toFixed(2)}</b>）` : ''));
     }
     return lines.join('\n');
   };
