@@ -248,27 +248,38 @@ console.log('\n[8] 节拍表（前三个顺序、后三个重叠）与配方热�
   ok(ch.phases.map((p) => p.id).join(',') === 'rise,tilt,seat,untilt,land,tip', '六个节拍按导演的顺序');
   const tRise = ch.phases[0], tTilt = ch.phases[1], tSeat = ch.phases[2];
   const tUn = ch.phases[3], tLand = ch.phases[4], tTip = ch.phases[5];
-  ok(near(tTilt.t0, tRise.t0 + tRise.dur, 1e-9), 'tilt 紧接 rise');
-  ok(near(tSeat.t0, tTilt.t0 + tTilt.dur, 1e-9), 'seat 紧接 tilt');
-  ok(near(tUn.t0, tSeat.t0 + tSeat.dur, 1e-9), 'untilt 紧接 seat');
+  ok(near(tTilt.t0, tRise.t0 + tRise.dur, 1e-9), 'tilt 紧接 rise（起势要读完）');
+  // ★ 前段：倾斜与就位**重叠**（导演第二条：起始错开、时间重合）
+  ok(near(tSeat.t0, tTilt.t0 + C.seatLag, 1e-9), `seat 晚 ${C.seatLag}s 起跑（不是接在 tilt 之后）`);
+  ok(tSeat.t0 < tTilt.t0 + tTilt.dur, 'seat 在 tilt 还没结束时就已经开始 ⇒ 有重叠');
+  ok(near(ch.overlap.front.from, tSeat.t0, 1e-9), '起势重叠窗口从 seat 起跑那一刻算起',
+    ch.overlap.front.from.toFixed(2));
+  ok(near(ch.overlap.front.to, tTilt.t0 + tTilt.dur, 1e-9), '到 tilt 转到位那一刻结束');
+  ok(ch.overlap.front.to - ch.overlap.front.from >= 0.3,
+    `起势重叠 ≥ 0.3 s（实测 ${(ch.overlap.front.to - ch.overlap.front.from).toFixed(2)} s）`);
+  // ★ 尾段：三段重叠
+  ok(near(tUn.t0, Math.max(tTilt.t0 + tTilt.dur, tSeat.t0 + tSeat.dur), 1e-9),
+    'untilt 在 tilt 与 seat **都**结束之后才开始（两条硬边）');
   ok(near(tLand.t0, tUn.t0 + C.landLag, 1e-9), `land 晚 ${C.landLag}s 起跑（不是接在 untilt 之后）`);
   ok(near(tTip.t0, tUn.t0 + C.tipLag, 1e-9), `tip 晚 ${C.tipLag}s 起跑`);
   ok(tLand.t0 < tUn.t0 + tUn.dur, 'land 在 untilt 还没结束时就已经开始 ⇒ 有重叠');
   ok(tTip.t0 < tUn.t0 + tUn.dur, 'tip 也在 untilt 结束前开始');
   ok(near(ch.totalSec, Math.max(tUn.t0 + tUn.dur, tLand.t0 + tLand.dur, tTip.t0 + tTip.dur), 1e-9),
     '总时长 = 三个尾段里最晚结束的那个', ch.totalSec);
-  ok(near(ch.overlap.from, tTip.t0, 1e-9) && near(ch.overlap.to, tUn.t0 + tUn.dur, 1e-9),
-    `三段同时在动的窗口 [${ch.overlap.from.toFixed(2)}, ${ch.overlap.to.toFixed(2)}] s`);
-  ok(ch.overlap.to - ch.overlap.from >= 0.3, '重叠窗口 ≥ 0.3 s（不然还是"接二连三"）',
-    (ch.overlap.to - ch.overlap.from).toFixed(2));
-  // 三段确实同时在跑：扫一遍，找出"三拍都是 0<k<1"的时刻
-  let triple = 0;
+  ok(near(ch.overlap.tail.from, tTip.t0, 1e-9) && near(ch.overlap.tail.to, tUn.t0 + tUn.dur, 1e-9),
+    `尾段重叠窗口 [${ch.overlap.tail.from.toFixed(2)}, ${ch.overlap.tail.to.toFixed(2)}] s`);
+  ok(ch.overlap.tail.to - ch.overlap.tail.from >= 0.3, '尾段重叠窗口 ≥ 0.3 s',
+    (ch.overlap.tail.to - ch.overlap.tail.from).toFixed(2));
+  // 两段确实同时在跑：扫一遍，找出"两拍/三拍都是 0<k<1"的时刻
+  let pair = 0, triple = 0;
   for (let i = 0; i <= 400; i++) {
     const t = (ch.totalSec * i) / 400;
     const act = ch.phaseAt(t).active;
+    if (act.includes('tilt') && act.includes('seat')) pair++;
     if (act.includes('untilt') && act.includes('land') && act.includes('tip')) triple++;
   }
-  ok(triple > 0, `有 ${triple} 个采样点是"转回+落桌+下倒"同时进行`);
+  ok(pair > 0, `有 ${pair} 个采样点是"倾斜 + 就位"同时进行`);
+  ok(triple > 0, `有 ${triple} 个采样点是"转回 + 落桌 + 下倒"同时进行`);
   ok(ch.phaseAt(0).id === 'rise' && ch.phaseAt(1e9).id === 'tip', '首尾的标签节拍对');
   // 热更新：改配方 → 下一帧重建（调参台拖滑条靠这条）
   const t0 = ch.totalSec;
@@ -278,7 +289,9 @@ console.log('\n[8] 节拍表（前三个顺序、后三个重叠）与配方热�
   ok(ch.plan.riseH > 0.0239, '倾斜更狠 → 升起更高', ch.plan.riseH.toFixed(4));
   ch.cfg.tiltSec = 1.5;
   ch.rebuild();
-  ok(near(ch.totalSec, t0 + 0.8, 1e-9), '改 tiltSec 总时长跟着变', ch.totalSec);
+  ok(ch.totalSec > t0, '改 tiltSec 总时长跟着变（尾巴的起点被 tilt 的结束顶后）', ch.totalSec.toFixed(2));
+  ok(near(ch.totalSec, Math.max(...ch.phases.map((q) => q.t0 + q.dur)), 1e-9),
+    '总时长仍然 = 最晚结束的那一拍');
   ch.cfg.tipLag = 0;
   ch.rebuild();
   ok(near(ch.overlap.from, Math.max(ch.phases[3].t0, ch.phases[4].t0), 1e-9),

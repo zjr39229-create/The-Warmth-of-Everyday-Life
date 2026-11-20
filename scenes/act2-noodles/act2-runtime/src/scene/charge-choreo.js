@@ -81,8 +81,10 @@ export const CHARGE_CHOREO_DEFAULTS = {
   clearMargin: 0.003,  // 升起高度至少留这么多余量（米），防止倾斜时充电宝角穿桌面
   flyArc: 0.02,        // 手机飞行途中的额外抬升（米，抛物线顶点）
   riseSec: 0.9,
-  tiltSec: 0.7, tiltDeg: 8,
-  seatSec: 0.6, seatIn: 0.008,
+  // 起势：倾斜（整对转）与就位（手机下移接触）**重叠** —— seat 晚 seatLag 起跑。
+  //   两段时长都比"顺序版"长一点，因为它们在同时在跑（导演："适当延长时间"）。
+  tiltSec: 1.0, tiltDeg: 8,
+  seatSec: 0.9, seatIn: 0.008, seatLag: 0.35,
   // ↓ 尾段三段（转回 / 落桌 / 手机下倒）**重叠**进行，不是一拍接一拍：
   //   untilt 从 seat 结束那刻起跑；land / tip 各晚 landLag / tipLag 起跑。
   //   时长给得比"顺序版"长，因为它们同时在跑（导演："适当延长时间就好了"）。
@@ -227,7 +229,7 @@ export class ChargeChoreo {
     const c = this.cfg;
     let s = String(c.align) + '|' + String(c.tipDeg);
     const keys = ['gap', 'along', 'hover', 'riseH', 'maxRiseH', 'clearMargin', 'flyArc',
-      'riseSec', 'tiltSec', 'tiltDeg', 'seatSec', 'seatIn',
+      'riseSec', 'tiltSec', 'tiltDeg', 'seatSec', 'seatIn', 'seatLag',
       'untiltSec', 'landSec', 'landLag', 'tipSec', 'tipLag'];
     for (const k of keys) s += '|' + (Number(c[k]) || 0);
     return s;
@@ -354,46 +356,51 @@ export class ChargeChoreo {
     };
 
     // ⑨ 节拍表（时间单位：秒）。id 同时是 at() 的返回值，调参台状态栏也读它。
-    const seq = [
-      ['rise', Math.max(0.01, cfg.riseSec)],
-      ['tilt', Math.max(0.001, cfg.tiltSec)],
-      ['seat', Math.max(0.001, cfg.seatSec)],
-      ['untilt', Math.max(0.001, cfg.untiltSec)],
-      ['land', Math.max(0.01, cfg.landSec)],
-      ['tip', Math.max(0.01, cfg.tipSec)],
-    ];
-    // ★ 前三个节拍**顺序**排（起势要一拍一拍读清楚），后三个**重叠**排 ——
-    //   导演 2026-11-21："手机下移与充电宝上部接触之后，整体旋转、整体下移、手机相对整体旋转
-    //   完全可以同时进行，适当延长时间就好了。起始时间可以略微错开，但一定要有动作时间的重合。"
-    //   所以 untilt 从 seat 结束那刻起，land / tip 各自晚 landLag / tipLag 起跑，
-    //   三段用**更长**的时长（不重叠的话同样时长会显得赶）。
+    // ★ 节拍怎么排（2026-11-21 导演两次提点，都是同一件事："别一拍接一拍"）：
+    //   ① 前段：rise 之后 tilt 起势；**seat（手机下移接触）晚 seatLag 起跑、与 tilt 重叠** ——
+    //      "把上升后绕中间那条虚拟水平轴旋转，和手机下移与充电宝上部接触，这两个动作的起始时间
+    //       错开，同时保证这两个动作有时间重叠，动作做连贯"。
+    //   ② 尾段：untilt / land / tip 三段互相重叠（landLag / tipLag）。
     //
-    //   三段之间没有任何"接上"的假设：每一段都是"自己的 k 从 0 走到 1"，
-    //   最终姿态由 (θ, A 高度, φ) 三个量各自按自己的 k 合成 —— 见 at()。
-    //   所以哪怕把 lag 调成 0（完全同时开始）或者调成负的（提前），画面也照样连续。
-    let t = 0;
-    const startOf = {};
-    this.phases = seq.map(([id, dur]) => {
-      const isTail = id === 'untilt' || id === 'land' || id === 'tip';
-      const p = { id, t0: isTail ? undefined : t, dur, tail: isTail };
-      if (!isTail) t += dur;
-      startOf[id] = p;
-      return p;
-    });
-    // 尾巴三段：untilt 紧接 seat；land / tip 按 lag 错开（lag 可以是负数 = 更早开始）
-    const tSeatEnd = this.phases[2].t0 + this.phases[2].dur;
-    this.phases[3].t0 = tSeatEnd;
-    this.phases[4].t0 = tSeatEnd + (cfg.landLag || 0);
-    this.phases[5].t0 = tSeatEnd + (cfg.tipLag || 0);
+    //   所以整条时间线只有两条"硬边"：
+    //      · rise 结束前不许 tilt（起势要读完）
+    //      · tilt 与 seat **都**结束之后才进尾段（untilt 的起点 = 两者的较晚者）
+    //   其余全是"各自的 0→1"，中间随便叠。把某个 lag 调成 0 或负值画面也照样连续。
+    const D = (v, lo = 0.001) => Math.max(lo, Number(v) || 0);
+    const lag = (v) => Number(v) || 0;
+    const mk = (id, t0, dur) => ({ id, t0, dur });
+    const riseDur = D(cfg.riseSec, 0.01);
+    const tiltDur = D(cfg.tiltSec);
+    const seatDur = D(cfg.seatSec);
+    const untiltDur = D(cfg.untiltSec);
+    const landDur = D(cfg.landSec, 0.01);
+    const tipDur = D(cfg.tipSec, 0.01);
+    const tTilt = riseDur;
+    const tSeat = tTilt + lag(cfg.seatLag);          // ← 与 tilt 重叠的那一条
+    const tTail = Math.max(tTilt + tiltDur, tSeat + seatDur);   // 两条硬边都过完
+    this.phases = [
+      mk('rise', 0, riseDur),
+      mk('tilt', tTilt, tiltDur),
+      mk('seat', tSeat, seatDur),
+      mk('untilt', tTail, untiltDur),
+      mk('land', tTail + lag(cfg.landLag), landDur),
+      mk('tip', tTail + lag(cfg.tipLag), tipDur),
+    ];
     // 总时长 = 所有节拍里最晚结束的那个
     this.totalSec = Math.max(...this.phases.map((p) => p.t0 + p.dur));
     this._beatOf = Object.fromEntries(this.phases.map((p) => [p.id, p]));
-    // 重叠窗口（读数用）：三段同时在动的时间区间
-    const ov = this.phases.slice(3);
+    // 两处重叠窗口（读数/测试用）：前段 tilt+seat、尾段 untilt+land+tip
+    const span = (list) => ({
+      from: Math.max(...list.map((p) => p.t0)),
+      to: Math.min(...list.map((p) => p.t0 + p.dur)),
+    });
     this.overlap = {
-      from: Math.max(...ov.map((p) => p.t0)),
-      to: Math.min(...ov.map((p) => p.t0 + p.dur)),
+      front: span([this.phases[1], this.phases[2]]),
+      tail: span(this.phases.slice(3)),
     };
+    // 兼容旧读数：overlap.from / to 仍指尾段
+    this.overlap.from = this.overlap.tail.from;
+    this.overlap.to = this.overlap.tail.to;
   }
 
   /** 某一拍在 t 时刻的进度 0..1（不在自己的窗口里就是 0 或 1） */

@@ -55,20 +55,21 @@ export const CHARGE_SCHEMA = {
       ],
     },
     {
-      name: '倾斜（绕共享边那条虚拟轴）',
+      name: '起势 · 倾斜与就位重叠（导演 2026-11-21）',
       items: [
+        { type: 'note',
+          text: '上升之后：**整对绕共享边旋转**（倾斜）和**手机下移去接触**（就位）这两件事\n'
+              + '"起始时间错开、动作时间重叠" —— 手机在整对还在转的时候就开始往下挪。\n'
+              + '两段时长都比顺序版长一点（同时在跑）。状态栏会报起始/重叠窗口与"此刻几段在动"。' },
         { path: 'chargeChoreo.tiltDeg', label: '倾斜角', min: 0, max: 45, step: 0.5, fmt: 1,
           hint: '度。正 = 抬手机那一侧（充电宝远侧往桌面上压）。' },
-        { path: 'chargeChoreo.tiltSec', label: '倾斜用时', min: 0.1, max: 3, step: 0.05, fmt: 2 },
-        { path: 'chargeChoreo.untiltSec', label: '转回用时', min: 0.1, max: 3, step: 0.05, fmt: 2 },
-      ],
-    },
-    {
-      name: '就位（手机下移贴上去）',
-      items: [
+        { path: 'chargeChoreo.tiltSec', label: '倾斜时长', min: 0.2, max: 4, step: 0.05, fmt: 2 },
         { path: 'chargeChoreo.seatIn', label: '往里挪', min: 0, max: 0.03, step: 0.001, fmt: 3,
-          hint: '米。沿（已倾斜的）平面往充电宝里挪这么多 = "手机下部与充电宝上部接触"。' },
-        { path: 'chargeChoreo.seatSec', label: '就位用时', min: 0.1, max: 2, step: 0.05, fmt: 2 },
+          hint: '米。沿（已倾斜的）平面往充电宝里挪这么多 = "手机下部与充电宝上部接触"。"' },
+        { path: 'chargeChoreo.seatSec', label: '就位时长', min: 0.2, max: 4, step: 0.05, fmt: 2 },
+        { path: 'chargeChoreo.seatLag', label: '就位 · 晚多少起跑', min: -0.5, max: 1.5, step: 0.05, fmt: 2,
+          hint: '秒。0 = 和倾斜同时起跑；出厂 0.35（倾斜已经转起来约三分之一时，手机开始往下挪）' },
+        { path: 'chargeChoreo.untiltSec', label: '转回时长', min: 0.2, max: 4, step: 0.05, fmt: 2 },
       ],
     },
     {
@@ -139,12 +140,17 @@ export function makeChargeStatus(getCharge) {
         ? `　<span class="warn">同时在动：${p.active.join(' + ')}</span>` : '')
       + `　已播 <b>${C.playT.toFixed(2)}</b> / ${C.choreo.totalSec.toFixed(2)} s`
       + (C.scrubSec !== null ? '　<span class="warn">定格中</span>' : ''));
+    // 时间线一行：六拍的起点（重叠处一眼就能看出来）
+    lines.push('排期 ' + C.choreo.phases
+      .map((q) => `${q.id} ${q.t0.toFixed(2)}→${(q.t0 + q.dur).toFixed(2)}`).join('　'));
     lines.push(`此刻 θ <b>${p ? (p.theta * 180 / Math.PI).toFixed(1) : '—'}°</b>`
       + `（相对桌面）　下倒 φ <b>${p ? (p.tip * 180 / Math.PI).toFixed(1) : '—'}°</b>`
       + `（相对整对，目标 ${m.tipDeg}°）　离地 ${p ? mm(p.lift || 0) : '—'} mm`);
     if (ov) {
-      lines.push(`尾段重叠窗口 <b>${ov.from.toFixed(2)} → ${ov.to.toFixed(2)} s</b>`
-        + `（${(ov.to - ov.from).toFixed(2)} s 里"转回 + 落下 + 下倒"同时在动）`);
+      lines.push(`重叠：起势 <b>${ov.front.from.toFixed(2)} → ${ov.front.to.toFixed(2)} s</b>`
+        + `（倾斜 + 就位，${(ov.front.to - ov.front.from).toFixed(2)} s）　`
+        + `尾段 <b>${ov.tail.from.toFixed(2)} → ${ov.tail.to.toFixed(2)} s</b>`
+        + `（转回 + 落下 + 下倒，${(ov.tail.to - ov.tail.from).toFixed(2)} s）`);
     }
     lines.push(`升起 <b>${mm(m.riseH)} mm</b> = max(配方 ${mm(C.cfg.riseH)}，需要 ${mm(m.riseNeed)} + 余量)`
       + `　预算 ${mm(m.riseBudget)} mm`);
