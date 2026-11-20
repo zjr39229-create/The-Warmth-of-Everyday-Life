@@ -58,11 +58,11 @@ export function makePlaceSchema(idsFn, opts = {}) {
               text: '这里挪的是**玩家自己的眼睛**，不是场景里的物件：\n' +
                     '前后 = 往柜台 / 往怀里，左右 = 沿桌宽，上下 = 沿世界 UP。\n' +
                     '视线方向不变 —— 相当于人自己往前挪了半步（不是"转头"）。' },
-            { path: 'eyeShift.across', label: '前后（桌深）', min: -1.5, max: 1.5, step: 0.005, fmt: 3, unit: 'm',
+            { path: 'eyeShift.across', label: '前后（桌深）', min: -4, max: 4, step: 0.005, fmt: 3, unit: 'm',
               hint: '正 = 往前（朝柜台 / 远离碗）；负 = 往自己怀里收' },
-            { path: 'eyeShift.along', label: '左右（桌宽）', min: -1.5, max: 1.5, step: 0.005, fmt: 3, unit: 'm',
+            { path: 'eyeShift.along', label: '左右（桌宽）', min: -4, max: 4, step: 0.005, fmt: 3, unit: 'm',
               hint: '沿桌宽方向横着挪。正 / 负哪边是左，看画面就知道（拖着看最直观）' },
-            { path: 'eyeShift.up', label: '上下', min: -1.0, max: 1.0, step: 0.005, fmt: 3, unit: 'm',
+            { path: 'eyeShift.up', label: '上下', min: -2, max: 2, step: 0.005, fmt: 3, unit: 'm',
               hint: '沿**世界 UP** 抬 / 降眼睛（不是世界 y —— 世界 Y 向下且地面有 7° 倾角）' },
           ],
         },

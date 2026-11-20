@@ -26,6 +26,7 @@ export const LOITER_DEFAULTS = {
   // ── 站姿
   stanceOut: 0.0,     // 两脚再往外分（米，0 = 绑定姿势）
   reach: 0.985,       // 腿长使用比例
+  kneeOut: 0,         // 膝盖外张 0..1（0 = 纯膝朝前）；站/走姿一般留 0
   lean: 3,            // 上身整体前倾（度）
   sway: 1.0,          // 重心左右摆（度）
   swayHz: 0.07,
@@ -200,7 +201,7 @@ export class LoiterMotion {
       const tt = side === 'L' ? this._tl : this._tr;
       tt.copy(this._ankle[side]);
       if (p.stanceOut) tt.x += side === 'L' ? -p.stanceOut : p.stanceOut;
-      solveLeg(sk, side, tt, 0, p.reach);
+      solveLeg(sk, side, tt, 0, p.reach, p.kneeOut);
     }
 
     // ④ 手：先算"这一帧想把手放哪"，再从上一次的姿势淡过来

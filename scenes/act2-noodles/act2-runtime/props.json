@@ -896,8 +896,8 @@
         "params": {
           "seatH": 0.38,
           "hipBack": 0.35,
-          "footY": -0.085,
-          "footOut": 0.2,
+          "footY": -0.015,
+          "footOut": 0.06,
           "ankleZ": 0.065,
           "lean": 16,
           "leanUp": 5,

@@ -25,6 +25,7 @@ export const SIT_DEFAULTS = {
   footY: 0.01,        // 踝在模型空间的前后（0 = 脚底就是模型原点）
   footOut: 0.02,      // 两脚额外外张（米）
   ankleZ: 0.10,       // 踝离地高（= 烘焙绑定值）
+  kneeOut: 0,         // 膝盖外张 0..1（0 = 纯膝朝前）；和 footOut（脚的位置）分开
   reach: 0.985,
   // ── 上身
   lean: 7,            // 前倾（度）
@@ -612,7 +613,7 @@ export class SitMotion {
       const tt = side === 'L' ? this._tl : this._tr;
       const o = side === 'L' ? p.footOut : -p.footOut;
       tt.set(this._footX[side] + o, p.footY, p.ankleZ);
-      over = Math.max(over, solveLeg(sk, side, tt, 0, p.reach));
+      over = Math.max(over, solveLeg(sk, side, tt, 0, p.reach, p.kneeOut));
     }
 
     // ⑥ 手臂（IK）

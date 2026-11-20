@@ -89,11 +89,11 @@ export function makeNpcPlaceSchema(idsFn, motion = null, opts = {}) {
               text: 'u / v / z 和 NPC 那三个滑条**同轴**：u = 沿店面前排、v = 进深、z = 沿世界 UP。\n' +
                     '挪的是眼睛的位置（不是转头）：视线方向不变，相当于人自己移动了半步。\n' +
                     '这份偏移落在 CONFIG.eyeShift 里，[复制 JSON] 会带出 eyeShift 段。' },
-            { path: 'eyeShift.along', label: '沿店 u', min: -1.5, max: 1.5, step: 0.005, fmt: 3, unit: 'm',
+            { path: 'eyeShift.along', label: '沿店 u', min: -4, max: 4, step: 0.005, fmt: 3, unit: 'm',
               hint: '正 = 往原来拼桌那一侧横着挪' },
-            { path: 'eyeShift.across', label: '进深 v', min: -1.5, max: 1.5, step: 0.005, fmt: 3, unit: 'm',
+            { path: 'eyeShift.across', label: '进深 v', min: -4, max: 4, step: 0.005, fmt: 3, unit: 'm',
               hint: '正 = 往柜台 / 远离碗；负 = 往自己怀里收' },
-            { path: 'eyeShift.up', label: '高度 Z', min: -1.0, max: 1.0, step: 0.005, fmt: 3, unit: 'm',
+            { path: 'eyeShift.up', label: '高度 Z', min: -2, max: 2, step: 0.005, fmt: 3, unit: 'm',
               hint: '沿**世界 UP** 抬/降（不是世界 y —— 地面有 7° 倾角）' },
           ],
         },

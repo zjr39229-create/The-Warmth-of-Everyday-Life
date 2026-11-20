@@ -36,6 +36,8 @@ export const SEAT_DEFAULTS = {
   footY: 0.20,        // 脚在模型空间的前后（正 = 往前伸）。矮凳要伸远一点，膝盖才降下来
   footOut: 0.14,      // 两只脚再外张（也决定两膝张开多少 —— 膝角是 IK 解出来的）
   ankleZ: 0.10,       // 踝离地高（= 绑定姿势的值）
+  kneeOut: 0,         // 膝盖外张 0..1（0 = 纯膝朝前）。和 footOut（双脚外张）**分开**：
+                      //   footOut 动的是脚的位置，kneeOut 只掰膝的朝向、脚一点不动
   reach: 0.985,
   // ── 上身
   lean: 16,           // 前倾（发呆 / 玩手机）
@@ -437,7 +439,7 @@ export class SeatMotion {
       const tt = side === 'L' ? this._tl : this._tr;
       const o = side === 'L' ? p.footOut : -p.footOut;
       tt.set(this._footX[side] + o, p.footY, p.ankleZ);
-      over = Math.max(over, solveLeg(sk, side, tt, 0, p.reach));
+      over = Math.max(over, solveLeg(sk, side, tt, 0, p.reach, p.kneeOut));
     }
 
     // ⑤ 两只手：右手永远搭右腿；左手搭左腿 or 举手机（按 phoneW 平滑过渡）

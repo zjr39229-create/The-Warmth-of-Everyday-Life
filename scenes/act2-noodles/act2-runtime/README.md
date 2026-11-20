@@ -73,7 +73,7 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
 | `?tune=pink` / `?tune=place` | **任意静物摆位台**：下拉选中哪件就调哪件（u/v 沿桌面两轴 + **高度 z** + 绝对朝向），[复制 JSON] 里的 `at` 直接贴回 `props.json` |
 | `?tune=child` | 幼童调参台（朝向 / 坐姿 / 手 / 光影对比 / 影子倍率），**自动带上动作状态标识** |
-| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段。选中谁记得住（`localStorage`），也可以用 `?npc=npc_hoodie` 直接指定；面板第一行印「当前：谁 / 哪个动作 / schema 版本」。下拉框最后一项 **「用户（镜头）」** = 调玩家自己的眼位（同样 u/v/z 三根轴，写 `CONFIG.eyeShift` 并立刻 `applyShift`），不必再开 `?tune=place` |
+| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段。选中谁记得住（`localStorage`），也可以用 `?npc=npc_hoodie` 直接指定；面板第一行印「当前：谁 / 哪个动作 / schema 版本」。下拉框最后一项 **「用户（镜头）」** = 调玩家自己的眼位（同样 u/v/z 三根轴，写 `CONFIG.eyeShift` 并立刻 `applyShift`），不必再开 `?tune=place`；两处都是 **±4 m / 上下 ±2 m**（2026-11-20 从 ±1.5 放宽，原来的范围挪不到街对面）。`sit` 那三具现在也有**腿**那一组（坐高 / 屁股后退 / 脚往前伸 / 双脚外张 / 膝盖外张 / 脚踝离地） |
 | `?mhud=child` | 只挂「他现在在演什么」的实时标识（发呆 / 吃手指 / 四处张望），不起面板 |
 | `?pick=1` | 只开准星拾取：按 P 把准星对着的场景点打出来（修场景点云用） |
 | `?tune=lit` / `?tune=refl` / `?tune=dof` / `?tune=vig` / `?tune=veh` | 静物受光 / 地面湿反射 / 景深 / 暗角 / 校车起点 的调参台 |
@@ -602,6 +602,13 @@ yaw/pitch 再拆给 Spine/Neck/Head。阿姨挪位、换人、换动作，下一
   **拖「绝对朝向」也不会把自己甩出凳子**：`scene/npc-place.js` 的 `apply()` 遇到带 `seat` 的
   NPC 会按**新朝向**从椅子重算锚点（`seatAnchor()`）—— 不这样的话人绕着脚底转，转 180° 屁股
   离凳心 0.70 m，画面上就是"坐在空气里"（2026-11-20 实测过）。厚袄小伙也走这条，一起受益。
+- **「双脚外张」和「膝盖外张」是两个参数**（2026-11-20 拆开的，对所有 NPC 都适用）：
+  `footOut` 动的是**脚的位置**（米）；`kneeOut` 0..1 只掰**膝的朝向**（0 = 膝朝正前方，
+  1 = 膝朝她自己那一侧的外侧），踝目标一点不动 —— 实测 `kneeOut` 0→1 时
+  `Foot.L` 的世界坐标逐位不变（`[0.06, -0.015, 0.065]`），膝从 `(0.10, -0.01, 0.38)`
+  甩到 `(0.31, 0.13, 0.19)`。实现是 `ik.js` 的 `solveLeg(..., kneeOut)`：把"膝朝前"的
+  pole 朝**外侧**插值（用 0..1 权重而不是角度 —— 角度在"髋→踝"接近竖直时会翻面）。
+  五个用腿的动作（sit / seat / stand / loiter / walk）都吃这个参数，默认 0 = 旧行为逐帧不变。
 - 烘焙：`tools/bake_rig.py --id npc_yellow_jacket --glb …/act2_yellow_jacket/yellow_jacket_act2_color0_v001.glb
   --neutral …/neutral_rest.json --spacing 0.013 --lit`（空表：他的绑定姿势本来就是低 A-pose，
   用成人那份 `neutral.json` 会把手再转 74°）。

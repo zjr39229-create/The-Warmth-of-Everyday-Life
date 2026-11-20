@@ -46,6 +46,7 @@ export const WALK_DEFAULTS = {
   duty: 0.62,          // 支撑期占比（0.5~0.7 之间最像人走）
   stepH: 0.06,         // 摆动期抬脚高度
   ankleZ: 0.1074,      // 踝关节离地高度（= 烘焙时的绑定值）
+  kneeOut: 0,         // 膝盖外张 0..1（0 = 纯膝朝前）；站/走姿一般留 0
   heelStrike: -12,     // 脚跟着地时的脚掌角（度，负 = 脚尖上翘）
   toeOff: 18,          // 脚尖蹬地时的脚掌角（度，正 = 脚尖下压）
   heelBack: 0.07,      // 脚跟支点在踝后方多远（米）
@@ -515,7 +516,7 @@ export class WalkMotion {
       const t = side === 'L' ? this._tl : this._tr;
       const g = aim[side];
       t.set(this._footX[side], g.y, g.z);
-      over = Math.max(over, solveLeg(sk, side, t, g.pitch, p.reach));
+      over = Math.max(over, solveLeg(sk, side, t, g.pitch, p.reach, p.kneeOut));
     }
     inst.reachOver = over;
     inst.hipZ = this._hipZ;
