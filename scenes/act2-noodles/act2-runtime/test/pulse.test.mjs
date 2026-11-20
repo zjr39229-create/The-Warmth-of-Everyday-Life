@@ -37,13 +37,13 @@ console.log('\n[1] breathe 与旧公式逐位一致');
 // --- 2. blink：清晰时长真的等于 clearSec ---
 console.log('\n[2] blink 的清晰时长 = clearSec');
 {
-  const N = 2000;
+  const N = 4000;
   for (const [clearSec, blurSec] of [[1.4, 2.6], [0.6, 3.4], [2.4, 1.6], [2, 2]]) {
     const T = clearSec + blurSec;
     const duty = clearSec / T;
     let clearFrames = 0;
     for (let i = 0; i < N; i++) {
-      const k = pulse01((T * i) / N, { periodSec: T, shape: 'blink', duty, edge: 0.02 });
+      const k = pulse01((T * i) / N, { periodSec: T, shape: 'blink', duty, edge: 0.005 });
       if (k < 0.5) clearFrames++;
     }
     const got = (clearFrames / N) * T;
@@ -70,6 +70,35 @@ console.log('\n[2] blink 的清晰时长 = clearSec');
     't=0 从最清楚出发（清晰窗口中间）');
   ok(pulse01(2, { periodSec: 4, shape: 'blink', duty: 0.2, edge: 0.04 }) > 0.99,
     '半周期时最糊');
+}
+
+// --- 2b. edge：越大越柔（单调），低谷被抬起，但"清晰时长"不变 ---
+console.log('\n[2b] 交接柔和度 edge 单调');
+{
+  const T = 3;
+  const duty = 0.8 / T;
+  const N = 3000;
+  const scan = (edge) => {
+    const ks = [];
+    for (let i = 0; i < N; i++) ks.push(pulse01((T * i) / N, { periodSec: T, shape: 'blink', duty, edge }));
+    let slope = 0;
+    let clearN = 0;
+    for (let i = 0; i < N; i++) {
+      if (i) slope = Math.max(slope, Math.abs(ks[i] - ks[i - 1]));
+      if (ks[i] < 0.5) clearN++;
+    }
+    return { slope, hi: Math.max(...ks), lo: Math.min(...ks), clearSec: (clearN / N) * T };
+  };
+  const sharp = scan(0.02);
+  const mid = scan(0.4);
+  const soft = scan(0.7);
+  const flat = scan(1.0);
+  ok(sharp.slope > mid.slope && mid.slope > soft.slope && soft.slope > flat.slope,
+    `最大斜率递减：${sharp.slope.toFixed(4)} > ${mid.slope.toFixed(4)} > ${soft.slope.toFixed(4)} > ${flat.slope.toFixed(4)}`);
+  ok(sharp.hi > 0.99 && sharp.lo < 0.01, `edge 0.02 是准方波（${sharp.lo.toFixed(2)}..${sharp.hi.toFixed(2)}）`);
+  ok(Math.abs(mid.clearSec - 0.8) < 0.06, `edge 0.4 仍保持"清晰 0.8 s"（实测 ${mid.clearSec.toFixed(2)} s）`);
+  ok(soft.lo > mid.lo - 1e-9, `越柔谷底越高：${mid.lo.toFixed(2)} → ${soft.lo.toFixed(2)}`);
+  ok(flat.hi - flat.lo < 0.55, `edge 1.0 摆幅只剩一半（${(flat.hi - flat.lo).toFixed(2)}）`);
 }
 
 // --- 3. pulseTiming：电量 0→终点 线性，超过就夹住 ---

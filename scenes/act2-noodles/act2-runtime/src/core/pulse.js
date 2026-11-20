@@ -17,7 +17,6 @@
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-const smooth = (p) => p * p * (3 - 2 * p);
 const frac = (x) => x - Math.floor(x);
 const lerp = (a, b, p) => a + (b - a) * p;
 
@@ -31,7 +30,7 @@ export const PULSE_SHAPES = ['breathe', 'blink'];
  *   phaseSec   相位偏移（秒）：多个通道想错开就各自给不同的值
  *   shape      'breathe' | 'blink'
  *   duty       'blink' 里"清楚"占的比例（0..1）；不给 = 0.5
- *   edge       交界处的圆角宽度（周期占比，0.01..0.45）
+ *   edge       交界柔和度（占一个周期的比例，0.005..1）；越大越柔、峰值越低
  * @returns {number} 0 = 最清楚，1 = 最糊
  */
 export function pulse01(tSec, { periodSec = 2.4, phaseSec = 0, shape = 'breathe', duty = 0.5, edge = 0.12 } = {}) {
@@ -44,19 +43,37 @@ export function pulse01(tSec, { periodSec = 2.4, phaseSec = 0, shape = 'breathe'
   }
 
   // 明/糊交替：清晰窗口 [0, clear)，其余是糊。
-  // 两处交界（clear 处进糊、1 处回清）都用**居中**的 smoothstep ——
-  // 这样"k < 0.5 的时间占比"严格等于 duty，面板上写的数字就是眼睛看到的。
-  const clear = clamp(duty, 0, 1);
+  //
+  // 形状 = **方波 与 Hann 核的解析卷积**（不是采样近似）：
+  //   · edge/周期 小 → 几乎方波（眨眼）
+  //   · edge/周期 大 → 连续的正弦状起伏（呼吸）
+  //   · edge = 1 个周期 → 最柔：低谷被抬到 0.5 左右、峰值 ~0.97，摆幅只剩一半
+  //
+  // 为什么不用"斜坡 + 平台"：那样 ramp 一旦长过较短那一段就没平台了，
+  // 拖到顶格再往上拖没有反应（导演 2026-11-21 的原话是"过渡还是硬了"）。
+  // 卷积模型对 edge **单调**：拖多大都真的更柔；代价是峰值也会跟着降
+  //（物理上等价于"把整条脉冲先糊一遍"，正是"柔"该有的样子）。
+  //
+  // 解析式：核 w(x) = (1 + cos(πx/h))/2 在 [-h,h]，其原函数
+  //   W(u) = (u+h)/2 + (h/2π)·sin(πu/h)
+  // 于是 A(p) = 1 − (窗口内落在"清晰段"的那部分 W 面积)/h。
+  //
   // 相位习惯：t=0 落在"清晰窗口的正中间"（刚摔倒先给一下清楚，然后才糊）。
+  const clear = clamp(duty, 0, 1);
   const p = frac(raw + clear * 0.5);
-  const cap = Math.max(0.02, Math.min(clear, 1 - clear));   // 圆角不许吃穿自己那一段
-  const w = clamp(edge, 0.01, Math.min(0.45, cap));
-  const half = w * 0.5;
-  // 单个"糊窗口"的包络（不 wrap）：rise 在 clear 处、fall 在 1 处各占 w
-  const oneAt = (x) => smooth(clamp((x - (clear - half)) / w, 0, 1))
-    * (1 - smooth(clamp((x - (1 - half)) / w, 0, 1)));
-  // 相位是圆的：把 p−1 / p / p+1 三个副本取 max，交界跨过周期起点时也算对
-  return Math.max(oneAt(p - 1), oneAt(p), oneAt(p + 1));
+  const w = clamp(edge, 0.005, 1);      // 卷积宽度（占一个周期）
+  const h = w * 0.5;
+  if (h <= 1e-4) return p >= clear ? 1 : 0;      // 极窄：就是方波（省掉 sin）
+  const W = (u) => (u + h) / 2 + (h / TAU) * Math.sin(Math.PI * u / h);
+  let inClear = 0;
+  const k0 = Math.floor(p - h) - 1;
+  for (let k = k0; k <= k0 + 2; k++) {
+    // 第 k 个"清晰窗口"在 u = x − p 坐标里是 [k − p, k − p + clear)
+    const ua = Math.max(-h, k - p);
+    const ub = Math.min(h, k - p + clear);
+    if (ub > ua) inClear += W(ub) - W(ua);
+  }
+  return clamp(1 - inClear / h, 0, 1);
 }
 
 /**
