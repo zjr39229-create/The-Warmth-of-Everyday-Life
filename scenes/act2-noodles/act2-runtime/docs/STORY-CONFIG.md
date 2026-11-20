@@ -229,7 +229,7 @@ E(t)  = E* + (E0 − E*)·e^(−r·t)          E* = ω / r
 
 | 段 | maxCoc | base | nearDist | farDist | pitchNear/Far | nearK/farK | smooth | pulseAmp |
 |---|---:|---:|---:|---:|---|---:|---:|---:|
-| S0 | 9 | 0.12 | 0.45 | 4.0 | 4 / 26 | 0.35 / 1.60 | 0.40 | **1** |
+| S0 | 9 | 0.12 | 0.45 | 4.0 | 4 / 26 | 0.35 / 2.50 | 0.40 | **1** |
 | S1 | 8 | 0.05 | 0.50 | 7.0 | 6 / 34 | 0.26 / 1.45 | 0.26 | 0 |
 | S2·S3 | 7 | 0 | 0（=碗距） | 10 | 7 / 40 | 0.20 / 1.40 | 0.20 | 0 |
 
@@ -239,32 +239,39 @@ E(t)  = E* + (E0 − E*)·e^(−r·t)          E* = ω / r
 **为什么 S0 抬头也看不清**：S0 的圆心是充电宝（−52°）、上半径只有 32° ⇒ 最高只能抬到 **−20°**，
 映射给 `k≈0.39`，`farDist 4 m` 实际只用到 **≈2.2 m**。这是设计使然，不是 bug。
 
-### 2.3 脉冲：一套计时，两个通道共用（2026-11-21）
+### 2.3 脉冲：清晰/模糊两段时长 + 电量映射（一套计时，两个通道共用）（2026-11-21）
 
-导演口径：S0 "一会糊一会清晰"比一直糊真实；**清晰的时间占比随电量涨**；吃完第一口取消。
+导演口径：S0 "一会糊一会清晰"比一直糊真实；**清晰的时间随机电量变长**（电量 0→5% 线性，
+超过 5% 取 5% 的值）；**吃第一口的过程中脉冲缓慢消失，吃完就没有脉冲感了**。
 
-配方是**全局一份**（`STORY.pulse`），每段只决定吃多少（`dof.pulseAmp` / `vig.pulse.amp`）：
+脉冲 = 「清晰一段 + 模糊一段」循环，两段都是**秒数**，各有 初始值（电量 0%）和 结束值（电量 5%）：
 
 | 字段（`STORY.pulse.dof`） | 含义 | 现在 |
 |---|---|---|
 | `shape` | `blink` 明/糊交替（方波带圆角）｜`breathe` 余弦呼吸 | `blink` |
-| `periodSec` | 一个完整周期 | 2.4 s |
-| `minBase` / `maxBase` | 最清楚 / 最糊那一刻的 `base` | 0.02 / 0.35 |
-| `edge` | 交界圆角（周期占比）：越大越像呼吸 | 0.04 |
+| `spanBattery` | 电量映射区间：0 → 这个值 线性，超过夹住 | 5 % |
+| `clearSec` | 清晰段时长：`from`（电量0）→ `to`（电量5） | **1.4 → 2.4 s** |
+| `blurSec` | 模糊段时长：`from` → `to` | **2.6 → 1.6 s** |
+| `clearBase` / `blurBase` | 最清楚 / 最糊那一刻的 `base` | 0.10 / 0.60 |
+| `edge` | 交界圆角（占这一圈的比例）：越大越像呼吸 | 0.10 |
 | `phaseSec` | 相位偏移；**t=0 落在清晰窗口正中**（先给一下清楚，再糊） | 0 |
-| `clearAnchors` | 清晰占比 ← 电量（分段线性，加档只加一行） | 0% → 15%，12% → 50% |
 
-- `STORY.pulse.vig.mode`：`breathe`（现在的暗角呼吸，**逐位不变**）或 `blink`（和景深同节奏，
-  借用景深那组 `clearAnchors`）。想错开呼吸就改两边的 `phaseSec`。
-- 计时函数在 [`src/core/pulse.js`](../src/core/pulse.js)（纯函数，`test/pulse.test.mjs` 自检）：
-  `pulse01` 的 "k<0.5 时间占比" **严格等于** `duty`（居中 smoothstep 的原因），面板上写的数字就是看到的。
-- 自检：`node test/pulse.test.mjs` 26 项；`node test/story-states.test.mjs` 新增 [10] 段守数据自洽。
+- 周期 = `clearSec + blurSec`（默认两端都是 4 s，**只有占比在变**：35% → 60% 清晰）。
+- **吃完第一口**：那一段的 `dof.pulseAmp` 从 1 降到 0，用的是 `stateBlend.biteSec`（5.2 s）
+  而不是 5.7 s 的参数渐变窗 —— 吃完那一刻正好 0。
+- 相位用累加器（`phase += dt / period`），所以改时长时画面**不会跳**。
+- `STORY.pulse.vig.mode`：`breathe`（暗角呼吸，**逐位不变**）或 `blink`（和景深同节奏）。
+  想错开呼吸就改两边的 `phaseSec`。
+- 计时函数在 [`src/core/pulse.js`](../src/core/pulse.js)（纯函数）：`pulseTiming(配方, 电量)` 给时长，
+  `pulse01` 给包络；"k<0.5 的时间" **严格等于** `clearSec`（居中 smoothstep 的原因）。
+- 自检：`node test/pulse.test.mjs`（30 项）；`node test/story-states.test.mjs` 的 [10] 段守数据自洽。
 
 **调参 / 查数**
 
-- `?tune=stage` → 「景深 · 本阶段」一组（10 条滑条），顶部读数带 `景深 上限 / 残留 / 焦点 / 远` + `脉冲 k（清晰占比）`
-- 四段出图：`?tune=stage&storyState=0..3&noIntro=1&hud=0`（`?battery=N` 可直接改电量看清晰占比）
-- 读数：`__act2.story.info().dof` = `{ maxCoc, base, farDist, focus, pulse:{k,duty,amp,base} }`
+- `?tune=stage` → 两组：「景深 · 本阶段」（10 条，随段）+「脉冲 · 清晰/模糊」（9 条，全局）
+- 四段出图：`?tune=stage&storyState=0..3&noIntro=1&hud=0`（`?battery=N` 直接改电量看节奏）
+- 读数：`__act2.story.info().dof` = `{ maxCoc, base, farDist, focus, pulse:{k,duty,amp,base,clearSec,blurSec,u} }`
+  与 `dof.pulseTiming` = `{ u, clearSec, blurSec, periodSec, duty }`
 
 ---
 

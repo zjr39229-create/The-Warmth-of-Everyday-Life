@@ -17,7 +17,7 @@
 // 所有数值/条件/槽位都从 STORY 读。加一段聆听、加一个状态、换一种闸门条件 = 只改数据表。
 
 import { STORY } from './story-data.js';
-import { pulse01, pulseEnv, dutyAtBattery } from './pulse.js';
+import { pulse01, pulseEnv, pulseTiming } from './pulse.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -181,7 +181,13 @@ export class StoryLayer {
     // 景深的"全局默认值"快照：每一段没写的字段回落到这里（先加不删，旧配置也能跑）
     this._baseDof = ctx.config ? { ...ctx.config.dof } : {};
     this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
-    // 调参台"预览这一段"用：非 null 时表现层按这一段出，但剧情/闸门仍按真实进度
+    // 脉冲：相位自己累加（`phase += dt / period`），这样改"清晰/模糊时长"时画面不会跳
+    this._pulsePhase = 0;      // 0..1（一圈 = 一个"清晰 + 模糊"）
+    this._pulseTiming = null;  // 本帧的节奏 { u, clearSec, blurSec, periodSec, duty }
+    this._biteSec = (this.S.stateBlend && this.S.stateBlend.biteSec) || 5.2;
+    this.pulseDof = null;
+    this.pulseVig = null;
+    // 调节奏"预览这一段"用：非 null 时表现层按这一段出，但剧情/闸门仍按真实进度
     this.previewIndex = null;
     this._registerListenItems();
     this._disableTalkItems();
@@ -313,6 +319,15 @@ export class StoryLayer {
 
     this.battery = clamp(this.battery, 0, S.battery.max ?? 100);
 
+    // ⑦ 脉冲相位（景深 / 暗角共用）：按"这一刻的清晰+模糊总长"推进。
+    //    用累加器而不是 t/T —— 改时长时相位连续，画面不会突然跳一下。
+    const PDOF = this.S.pulse && this.S.pulse.dof;
+    if (PDOF) {
+      const tm = pulseTiming(PDOF, this.battery);
+      this._pulseTiming = tm;
+      if (tm.periodSec > 0) this._pulsePhase = (this._pulsePhase + dt / tm.periodSec) % 1;
+    }
+
     // ⑤ 状态渐变
     if (this.blend) {
       const p = clamp((this.clock - this.blend.t0) / this.blend.dur, 0, 1);
@@ -423,17 +438,31 @@ export class StoryLayer {
     for (const f of DOF_FIELDS) config.dof[f.config] = pick(f.key);
 
     // 脉冲（S0）：配方是全局的 STORY.pulse.dof，这一段只决定吃多少（dof.pulseAmp）。
-    // base = **对焦点上**的残留虚化 —— 0 是镜头锐利，0.12 是"眼睛蒙了一层"。
-    // 这是把 S0 "看不清"做出来的唯一手段：焦点处的 CoC 本来是恒 0，靠它才有底噪。
+    // base = **对焦点上**的残留虚化 —— 0 是镜头锐利，0.6 是"眼睛蒙了一层"。
+    // 清晰 / 模糊两段的时长随电量变长（pulseTiming），相位由 update() 累加。
     const P = (this.S.pulse && this.S.pulse.dof) || null;
-    const amp = D.pulseAmp ?? 0;
+    let amp = D.pulseAmp ?? 0;
+    // 一口面之内把脉冲收掉（不是等 5.7 s 的参数渐变尾巴）：吃完那一刻正好 0
+    if (this.blend && this._biteSec > 0) {
+      const el = Math.max(0, this.clock - this.blend.t0);
+      const a0 = this.blend.from.dof.pulseAmp ?? 0;
+      const a1 = this.blend.to.dof.pulseAmp ?? 0;
+      const k = Math.min(1, el / this._biteSec);
+      amp = a0 + (a1 - a0) * (k * k * (3 - 2 * k));
+    }
     let dofBase = pick('base') ?? 0;
     this.pulseDof = null;
     if (P && amp > 0.001) {
-      const e = pulseEnv(this.clock, P, this.battery);
-      const pulsed = (P.minBase ?? 0) + ((P.maxBase ?? 0) - (P.minBase ?? 0)) * e.k;
+      const e = pulseEnv(this._pulsePhase, P, this.battery);
+      const b0 = P.clearBase ?? 0;
+      const b1 = P.blurBase ?? b0;
+      const pulsed = b0 + (b1 - b0) * e.k;
       dofBase = dofBase * (1 - amp) + pulsed * amp;
-      this.pulseDof = { k: +e.k.toFixed(3), duty: +e.duty.toFixed(3), amp: +amp.toFixed(2), base: +dofBase.toFixed(3) };
+      this.pulseDof = {
+        k: +e.k.toFixed(3), duty: +e.duty.toFixed(3), amp: +amp.toFixed(2),
+        base: +dofBase.toFixed(3),
+        clearSec: +e.clearSec.toFixed(2), blurSec: +e.blurSec.toFixed(2), u: +e.u.toFixed(2),
+      };
     }
     config.dof.base = dofBase;
 
@@ -460,17 +489,24 @@ export class StoryLayer {
       let pulse = 0;
       this.pulseVig = null;
       if (this.cur.vig.pulseAmp > 0) {
-        const shape = VP.mode === 'blink' ? 'blink' : 'breathe';
-        const duty = shape === 'blink'
-          ? dutyAtBattery(VP.clearAnchors || (P && P.clearAnchors), this.battery)
-          : 0.5;
+        // 'breathe' 用该段自己的周期；'blink' 直接借用景深那套时长（同一节奏）
+        const blink = VP.mode === 'blink' && !!P;
+        let period = this.cur.vig.pulsePeriod;
+        let duty = 0.5;
+        if (blink) {
+          const tm = pulseTiming(P, this.battery);
+          period = tm.periodSec;
+          duty = tm.duty;
+        }
         const k = pulse01(this.clock, {
-          periodSec: this.cur.vig.pulsePeriod,
+          periodSec: period,
           phaseSec: VP.phaseSec || 0,
-          shape, duty, edge: VP.edge ?? 0.12,
+          shape: blink ? 'blink' : 'breathe',
+          duty,
+          edge: VP.edge ?? (P && P.edge) ?? 0.12,
         });
         pulse = this.cur.vig.pulseAmp * k;
-        this.pulseVig = { k: +k.toFixed(3), duty: +duty.toFixed(2) };
+        this.pulseVig = { k: +k.toFixed(3), duty: +duty.toFixed(2), period: +period.toFixed(2) };
       }
       stage.post.setVignette({
         on: true,
@@ -717,6 +753,7 @@ export class StoryLayer {
         farDist: +(this.ctx.config.dof.farDist ?? 0).toFixed(2),
         focus: this._dofFocus(),
         pulse: this.pulseDof,
+        pulseTiming: this._pulseTiming,
       },
       vig: { strength: +(this.cur.vig.strength ?? 0).toFixed(2), pulse: this.pulseVig },
       listenDone: Object.keys(this.listenDone),

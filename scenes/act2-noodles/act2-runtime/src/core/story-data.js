@@ -31,7 +31,9 @@ export const STORY = {
     startOn: 'bite:click',                       // 点击【吃面】那一刻
     endAfter: { event: 'eat:free', sec: 0.5 },   // 镜头回正（eat:free）再 0.5 s
     ease: 'smoothstep',
-    note: '一口面本身 5.2 s（CONFIG.eat 的 in/swap/end/hold/out 之和），所以整段过渡约 5.7 s。',
+    biteSec: 5.2,                                // 一口面本身多长（= eat:free 的时刻）
+    note: '一口面本身 5.2 s（CONFIG.eat 的 in/swap/end/hold/out 之和），所以整段过渡约 5.7 s。'
+        + '脉冲强度按 biteSec 收尾：吃完那一刻正好消失，不等 5.7 s 的尾巴。',
   },
 
   // 状态推进：吃满一口（镜头回正）才进下一态
@@ -78,7 +80,7 @@ export const STORY = {
         pitchNear: 4,       // 低于这个俯角(°)开始往近处收焦点
         pitchFar: 26,       // 超过这个俯角(°)完全对到近处
         nearK: 0.35,        // 近侧曲线（手/桌沿糊得快）
-        farK: 1.6,          // 远侧曲线（街/人糊得慢 → 更像镜头）
+        farK: 2.5,          // 远侧曲线（街/人糊得慢 → 更像镜头；导演 2026-11-21 微调到 2.5）
         base: 0.12,         // 常态残留虚化（脉冲不吃的那一半时间由它兜底）
         smooth: 0.40,       // 焦点跟随的时间常数（秒）；给人"对不上焦"的迟滞
         pulseAmp: 1,        // 吃多少 DOF 脉冲（1=全吃，0=不吃）。配方在 STORY.pulse.dof
@@ -359,7 +361,8 @@ export const STORY = {
 
   // ---------------------------------------------------------------- 8. 脉冲（景深 / 暗角共用一套计时）
   // 导演口径（2026-11-21）：S0 刚摔完，"一会糊一会清楚"比一直糊更真实；
-  // **清晰的时间占比跟着电量涨**，吃完第一口取消（靠那一段的 pulseAmp = 0）。
+  // **清晰的时长随电量变长**（电量 0%→5% 线性，超过 5% 直接取 5% 的值）；
+  // 吃第一口的过程中脉冲缓慢消失，吃完就没有脉冲感了（靠那一段的 pulseAmp = 0）。
   //
   // 配方是**全局一份**（只有一套计时），每一段只决定"吃多少"：
   //   景深 → states[].dof.pulseAmp（0..1）
@@ -368,23 +371,18 @@ export const STORY = {
   pulse: {
     dof: {
       shape: 'blink',      // 'blink' = 明/糊交替（方的，带圆角）；'breathe' = 余弦呼吸
-      minBase: 0.02,       // 最"清楚"那一刻的残留虚化（≈ 0.2 px，几乎锐利）
-      maxBase: 0.35,       // 最"糊"那一刻的残留虚化（≈ 3.2 px @ 上限 9，看得出来蒙了一层）
-      periodSec: 2.4,      // 一个完整周期（秒）
-      edge: 0.04,          // 交界圆角（周期占比）：越大越像呼吸，越小越像眨眼
-      phaseSec: 0,         // 相位偏移（秒）
-      // 清晰的时间占比：电量 0% 只有 15% 清楚 → 到 12% 时 50% 清楚。
-      // 加更多档 = 往数组里加一行（分段线性，和 battery.map 的锚点同一套写法）。
-      clearAnchors: [
-        { atBattery: 0, clear: 0.15 },
-        { atBattery: 12, clear: 0.50 },
-      ],
+      spanBattery: 5,      // 电量 0 → 5% 走完全程；超过 5% 取 5% 的值（夹住）
+      // 清晰段 / 模糊段各多长（秒）。from = 电量 0% 的初始值，to = 电量 5% 的结束值。
+      clearSec: { from: 1.4, to: 2.4 },
+      blurSec: { from: 2.6, to: 1.6 },
+      clearBase: 0.10,     // 最"清楚"那一刻的残留虚化（≈ 0.9 px @ 上限 9）
+      blurBase: 0.60,      // 最"糊"那一刻的残留虚化（≈ 5.4 px @ 上限 9）
+      edge: 0.10,          // 交界圆角（周期占比）：越大越像呼吸，越小越像眨眼
+      phaseSec: 0,         // 相位偏移（秒）；0 = t=0 落在"最清楚"那一刻
     },
     vig: {
       mode: 'breathe',     // 'breathe' = 现在的呼吸（不改观感）；'blink' = 和景深同节奏
-      phaseSec: 0,          // 想错开就改这里（景深 2.4 s 一个周期）
-      // mode:'blink' 时才用；不给就借用 pulse.dof.clearAnchors
-      clearAnchors: null,
+      phaseSec: 0,          // 想错开就改这里
     },
   },
 };

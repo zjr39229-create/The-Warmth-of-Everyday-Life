@@ -323,12 +323,12 @@ console.log('\n[10] 景深 / 脉冲');
 
   const P = S.pulse && S.pulse.dof;
   ok(!!P, 'STORY.pulse.dof 存在（脉冲配方是全局一份）');
-  ok(P.maxBase > P.minBase, `脉冲在 [${P.minBase}, ${P.maxBase}] 之间摆`);
-  const ca = P.clearAnchors || [];
-  ok(ca.length >= 2, `清晰占比至少两个锚点（实际 ${ca.length}）`);
-  ok(ca.every((a, i) => i === 0 || a.atBattery > ca[i - 1].atBattery), '锚点按电量升序');
-  ok(ca.every((a) => a.clear >= 0 && a.clear <= 1), '锚点的 clear 都在 0..1');
-  ok(ca[ca.length - 1].clear > ca[0].clear, '清晰占比随电量上升（导演口径）');
+  ok(P.blurBase > P.clearBase, `模糊 ${P.blurBase} > 清晰 ${P.clearBase}（残留虚化）`);
+  ok(P.clearSec && P.blurSec, '清晰段 / 模糊段时长都在数据里');
+  ok(P.clearSec.to > P.clearSec.from, `清晰时长随电量变长：${P.clearSec.from} → ${P.clearSec.to} s`);
+  ok(P.blurSec.to < P.blurSec.from, `模糊时长随电量变短：${P.blurSec.from} → ${P.blurSec.to} s`);
+  ok(P.spanBattery > 0, `电量映射区间 0 → ${P.spanBattery}%（超过按终点算）`);
+  ok(P.edge > 0 && P.edge < 0.45, `交界圆角 ${P.edge} 在 0..0.45`);
   ok(S.pulse.vig && (S.pulse.vig.mode === 'breathe' || S.pulse.vig.mode === 'blink'),
     '暗角脉冲也走同一套计时（mode = breathe / blink）');
 }

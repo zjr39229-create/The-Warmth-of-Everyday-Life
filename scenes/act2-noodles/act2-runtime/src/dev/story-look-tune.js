@@ -146,23 +146,30 @@ export const STAGE_LOOK_SCHEMA = {
       ],
     },
     {
-      name: '脉冲配方 · 全局（景深 + 暗角共用）',
+      name: '脉冲 · 清晰/模糊（全局，不随段）',
       items: [
         { type: 'note',
-          text: '注意：这一组**不随段**，四段共用（改完影响整条时间线）。\n'
-              + '配方决定"糊一下、清一下"的节奏与幅度；每一段吃不吃、吃多少由上一组的「吃多少脉冲」决定。\n'
-              + '清晰占比随电量的斜率不在这里，在 story-data 的 STORY.pulse.dof.clearAnchors（两行）。\n'
-              + '想让暗角也跟着同一节奏：把 STORY.pulse.vig.mode 改成 "blink"（暗角现在默认为呼吸）。' },
-        { path: 'pulse.dof.periodSec', label: '周期', min: 0.6, max: 8, step: 0.1, fmt: 2, unit: 's',
-          hint: '一个完整的"糊→清→糊"要多久' },
-        { path: 'pulse.dof.edge', label: '交界圆角', min: 0.01, max: 0.4, step: 0.01, fmt: 2,
-          hint: '占周期的比例：0.04 ≈ 眨眼感，0.30 ≈ 呼吸感' },
-        { path: 'pulse.dof.minBase', label: '最清楚那一刻的残留', min: 0, max: 0.2, step: 0.005, fmt: 3,
+          text: '这一组**四段共用**。脉冲 = 「清晰一段 + 模糊一段」循环，两段时长都随电量变：\n'
+              + '电量 0% 用「初始值」，到「映射终点电量」（默认 5%）用「结束值」，中间线性；\n'
+              + '超过终点直接按结束值，不再变化。\n'
+              + '吃完第一口时，这一段的「吃多少脉冲」会在**一口面之内（5.2 s）**降到 0 —— 吃完就没有脉冲感了。' },
+        { path: 'pulse.dof.clearSec.from', label: '清晰时长 · 电量0', min: 0.1, max: 5, step: 0.05, fmt: 2, unit: 's',
+          hint: '一开始清晰能停多久（之前 0.6 s 太短，现在 1.4 s）' },
+        { path: 'pulse.dof.clearSec.to', label: '清晰时长 · 电量5', min: 0.1, max: 5, step: 0.05, fmt: 2, unit: 's',
+          hint: '比初始值大 = 电越多越清楚' },
+        { path: 'pulse.dof.blurSec.from', label: '模糊时长 · 电量0', min: 0.1, max: 6, step: 0.05, fmt: 2, unit: 's' },
+        { path: 'pulse.dof.blurSec.to', label: '模糊时长 · 电量5', min: 0.1, max: 6, step: 0.05, fmt: 2, unit: 's',
+          hint: '比初始值小 = 电越多糊得越少' },
+        { path: 'pulse.dof.clearBase', label: '清晰那一刻的残留', min: 0, max: 0.4, step: 0.005, fmt: 3,
           hint: '0 = 那一刻完全锐利' },
-        { path: 'pulse.dof.maxBase', label: '最糊那一刻的残留', min: 0.05, max: 0.6, step: 0.01, fmt: 2,
-          hint: '× 该段虚化上限（S0 = 9 px，0.35 ≈ 3.2 px）' },
-        { path: 'pulse.dof.phaseSec', label: '相位偏移', min: 0, max: 4, step: 0.1, fmt: 2, unit: 's',
-          hint: '0 = t=0 落在"最清楚"；2.4 s 的周期里填 1.2 就从最糊开始' },
+        { path: 'pulse.dof.blurBase', label: '模糊那一刻的残留', min: 0.05, max: 0.8, step: 0.01, fmt: 2,
+          hint: '× 该段虚化上限（S0 = 9 px，0.6 ≈ 5.4 px）' },
+        { path: 'pulse.dof.edge', label: '交界圆角', min: 0.01, max: 0.4, step: 0.01, fmt: 2,
+          hint: '占这一圈的比例：越大越像呼吸，越小越像眨眼' },
+        { path: 'pulse.dof.spanBattery', label: '映射终点电量', min: 1, max: 20, step: 0.5, fmt: 1, unit: '%',
+          hint: '0 → 这个值 线性；超过就夹在结束值' },
+        { path: 'pulse.dof.phaseSec', label: '相位偏移', min: 0, max: 6, step: 0.1, fmt: 2, unit: 's',
+          hint: '0 = t=0 落在"最清楚"那一刻' },
       ],
     },
   ],
@@ -251,7 +258,8 @@ export function makeStageStatus(look, getStageName, getCenterLabel, getInfo) {
         + `焦点 <b>${d.focus == null ? '—' : d.focus.toFixed(2) + ' m'}</b>　远 ${d.farDist} m`);
       if (d.pulse) {
         lines.push(`<span class="warn">脉冲 ${d.pulse.k.toFixed(2)}`
-          + `（清晰占 ${Math.round(d.pulse.duty * 100)}% · 强度 ×${d.pulse.amp}）</span>`);
+          + `（清晰 ${d.pulse.clearSec}s / 模糊 ${d.pulse.blurSec}s · 占比 ${Math.round(d.pulse.duty * 100)}%`
+          + ` · 强度 ×${d.pulse.amp} · 电量推到 ${Math.round(d.pulse.u * 100)}%）</span>`);
       }
     }
     return lines.join('\n');

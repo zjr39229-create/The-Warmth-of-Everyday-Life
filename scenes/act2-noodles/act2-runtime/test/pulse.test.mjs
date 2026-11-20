@@ -4,10 +4,10 @@
 // 它的错误不会报错、只会"看起来有点怪"（糊的时间太长、或者根本没变化）。
 // 这里把三件事钉死：
 //   ① breathe 必须和旧暗角公式逐位一致（换实现不许改观感）
-//   ② blink 的"清晰占比"必须真的等于 duty（导演要"清晰占比随电量涨"）
-//   ③ 电量 → 占比的映射必须单调、两端夹住
+//   ② blink 的"清晰时长"必须真的等于配方给的秒数（导演要的是**时长**，不是占比）
+//   ③ 电量 0 → 终点 线性、超过终点夹住；清晰时长随电量变长、模糊时长变短
 
-import { pulse01, dutyAtBattery, pulseEnv, PULSE_SHAPES } from '../src/core/pulse.js';
+import { pulse01, pulseTiming, pulseEnv, PULSE_SHAPES } from '../src/core/pulse.js';
 
 let fails = 0;
 const ok = (cond, msg) => {
@@ -34,25 +34,25 @@ console.log('\n[1] breathe 与旧公式逐位一致');
     '相位偏移 = 把波形推走半个周期');
 }
 
-// --- 2. blink：清晰占比真的等于 duty ---
-console.log('\n[2] blink 的清晰占比 = duty');
+// --- 2. blink：清晰时长真的等于 clearSec ---
+console.log('\n[2] blink 的清晰时长 = clearSec');
 {
-  const T = 2.4;
-  const N = 2400;
-  for (const duty of [0.15, 0.35, 0.5, 0.7]) {
+  const N = 2000;
+  for (const [clearSec, blurSec] of [[1.4, 2.6], [0.6, 3.4], [2.4, 1.6], [2, 2]]) {
+    const T = clearSec + blurSec;
+    const duty = clearSec / T;
     let clearFrames = 0;
-    let blurFrames = 0;
     for (let i = 0; i < N; i++) {
       const k = pulse01((T * i) / N, { periodSec: T, shape: 'blink', duty, edge: 0.02 });
-      if (k < 0.5) clearFrames++; else blurFrames++;
+      if (k < 0.5) clearFrames++;
     }
-    const got = clearFrames / N;
-    ok(Math.abs(got - duty) < 0.03, `duty ${duty} → 实测清晰 ${got.toFixed(3)}`);
+    const got = (clearFrames / N) * T;
+    ok(Math.abs(got - clearSec) < 0.05, `清晰 ${clearSec}s / 模糊 ${blurSec}s → 实测清晰 ${got.toFixed(2)}s`);
   }
-  // 交界必须有过渡（不是硬切）：采样里应存在 0.1 < k < 0.9
+  // 交界必须有过渡（不是硬切）
   let soft = 0;
   for (let i = 0; i < N; i++) {
-    const k = pulse01((T * i) / N, { periodSec: T, shape: 'blink', duty: 0.4, edge: 0.2 });
+    const k = pulse01(4 * i / N, { periodSec: 4, shape: 'blink', duty: 0.35, edge: 0.2 });
     if (k > 0.1 && k < 0.9) soft++;
   }
   ok(soft > 0, `交界是平滑的（soft 帧 ${soft}）`);
@@ -66,45 +66,50 @@ console.log('\n[2] blink 的清晰占比 = duty');
   ok(Number.isFinite(pulse01(1.234, { periodSec: 0, shape: 'blink', duty: 0.5 })),
     'periodSec=0 不产生 NaN/Infinity');
   // 相位习惯：t=0 落在清晰窗口中间（刚摔倒先给一下清楚，再糊）
-  ok(pulse01(0, { periodSec: T, shape: 'blink', duty: 0.2, edge: 0.04 }) === 0,
+  ok(pulse01(0, { periodSec: 4, shape: 'blink', duty: 0.2, edge: 0.04 }) === 0,
     't=0 从最清楚出发（清晰窗口中间）');
-  ok(pulse01(T / 2, { periodSec: T, shape: 'blink', duty: 0.2, edge: 0.04 }) > 0.99,
+  ok(pulse01(2, { periodSec: 4, shape: 'blink', duty: 0.2, edge: 0.04 }) > 0.99,
     '半周期时最糊');
 }
 
-// --- 3. dutyAtBattery：单调、两端夹住 ---
-console.log('\n[3] 电量 → 清晰占比');
+// --- 3. pulseTiming：电量 0→终点 线性，超过就夹住 ---
+console.log('\n[3] 电量 → 清晰/模糊时长');
 {
-  const anchors = [{ atBattery: 0, clear: 0.15 }, { atBattery: 12, clear: 0.5 }];
-  ok(near(dutyAtBattery(anchors, 0), 0.15), '电量 0% → 15% 清楚');
-  ok(near(dutyAtBattery(anchors, 12), 0.5), '电量 12% → 50% 清楚');
-  ok(near(dutyAtBattery(anchors, -5), 0.15), '低于第一个锚点 → 夹住');
-  ok(near(dutyAtBattery(anchors, 80), 0.5), '高于最后一个锚点 → 夹住');
+  const cfg = { spanBattery: 5, clearSec: { from: 1.4, to: 2.4 }, blurSec: { from: 2.6, to: 1.6 } };
+  const t0 = pulseTiming(cfg, 0);
+  const t5 = pulseTiming(cfg, 5);
+  const t2 = pulseTiming(cfg, 2.5);
+  ok(near(t0.clearSec, 1.4) && near(t0.blurSec, 2.6), '电量 0% → 初始值 1.4 / 2.6 s');
+  ok(near(t5.clearSec, 2.4) && near(t5.blurSec, 1.6), '电量 5% → 结束值 2.4 / 1.6 s');
+  ok(near(t2.clearSec, 1.9) && near(t2.blurSec, 2.1), '电量 2.5% → 正好是中点');
+  ok(near(t0.periodSec, 4) && near(t5.periodSec, 4), '两端周期都是 4 s（只改占比）');
+  ok(near(pulseTiming(cfg, 40).clearSec, 2.4), '超过终点（40%）→ 夹在结束值，不再变化');
+  ok(near(pulseTiming(cfg, -3).clearSec, 1.4), '负电量 → 夹在初始值');
   let mono = true;
-  let prev = -1;
-  for (let b = 0; b <= 20; b += 1) {
-    const v = dutyAtBattery(anchors, b);
-    if (v < prev - 1e-9) mono = false;
-    prev = v;
+  let prevClear = -1;
+  let prevBlur = Infinity;
+  for (let b = 0; b <= 5; b += 0.5) {
+    const t = pulseTiming(cfg, b);
+    if (t.clearSec < prevClear - 1e-9 || t.blurSec > prevBlur + 1e-9) mono = false;
+    prevClear = t.clearSec; prevBlur = t.blurSec;
   }
-  ok(mono, '电量越高，清晰占比越大（单调不减）');
-  ok(near(dutyAtBattery(anchors.slice().reverse(), 6), 0.325), '锚点乱序也能算（内部会排序）');
-  ok(near(dutyAtBattery([], 10), 0.5), '没有锚点 → 退回 0.5（不会 NaN）');
-  // 多档：加一行就该自动生效
-  const three = [...anchors, { atBattery: 60, clear: 0.8 }];
-  ok(near(dutyAtBattery(three, 60), 0.8), '加第三档后 60% → 80% 清楚');
+  ok(mono, '电量越高：清晰越长、模糊越短（单调）');
+  ok(t5.duty > t0.duty, `清晰占比 ${(t0.duty * 100).toFixed(0)}% → ${(t5.duty * 100).toFixed(0)}%`);
+  const empty = pulseTiming({}, 3);
+  ok(Number.isFinite(empty.periodSec) && empty.periodSec > 0, '空配方也能跑（有默认值，不 NaN）');
 }
 
-// --- 4. pulseEnv：一步到位 + 形状白名单 ---
+// --- 4. pulseEnv：一步到位 ---
 console.log('\n[4] pulseEnv');
 {
-  const cfg = { shape: 'blink', periodSec: 2.4, edge: 0.12, clearAnchors: [{ atBattery: 0, clear: 0.2 }] };
+  const cfg = { spanBattery: 5, edge: 0.1, shape: 'blink', clearSec: { from: 1.4, to: 2.4 }, blurSec: { from: 2.6, to: 1.6 } };
   const a = pulseEnv(0, cfg, 0);
-  const b = pulseEnv(1.2, cfg, 0);
-  ok(near(a.duty, 0.2) && a.k >= 0 && a.k <= 1, '返回 { k, duty }');
-  ok(a.k !== b.k, '不同时刻 k 不同（真的在变）');
+  const b = pulseEnv(0.5, cfg, 0);
+  ok(a.k < 0.01 && a.k >= 0, '相位 0 = 最清楚（k≈0）');
+  ok(b.k > 0.99, '相位 0.5 = 最糊（k≈1）');
+  ok(near(a.duty, 1.4 / 4) && near(a.clearSec, 1.4), 'duty / 时长 一起返回');
+  ok(a.u === 0 && near(pulseEnv(0, cfg, 2.5).u, 0.5), 'u = 电量被推到多远');
   ok(PULSE_SHAPES.includes('blink') && PULSE_SHAPES.includes('breathe'), '形状白名单齐全');
-  ok(near(pulseEnv(0.5, { ...cfg, duty: 0.9 }, 0).duty, 0.9), '显式 duty 优先于锚点');
 }
 
 console.log(fails === 0 ? '\n全部通过 ✅\n' : `\n${fails} 项失败 ❌\n`);

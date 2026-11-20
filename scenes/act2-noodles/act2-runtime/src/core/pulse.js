@@ -1,14 +1,17 @@
 // 第二幕 · 脉冲计时（景深 / 暗角共用一套）
 //
-// 导演口径（2026-11-21）：S0 刚摔完，"一会糊一会清楚"比一直糊更真实；
-// 而且**清晰的时间占比跟着电量涨**，吃完第一口取消（那一段 pulseAmp = 0）。
+// 导演口径（2026-11-21）：S0 刚摔完"一会糊一会清晰"比一直糊真实；
+// **清晰的时长随电量变长**（电量 0→5% 线性，超过 5% 直接取 5% 的值）；
+// 吃第一口的过程中缓慢消失，吃完就没有脉冲感了。
 //
-// 这个文件只回答一件事：**此刻的脉冲量是 0 还是 1、中间怎么过渡**。
-// 谁吃它（景深 base / 暗角 strength）由调用方决定 —— 所以两套视觉共用同一套计时，
-// 想让它们错开就改 `phaseSec`，想同步就同一个配方。
+// 这个文件只回答两件事：
+//   ① 这一刻的**清晰段 / 模糊段各多长**（随电量变）→ pulseTiming()
+//   ② 给定相位，此刻的脉冲量是 0 还是 1、中间怎么过渡 → pulse01()
+// 谁吃它（景深 base / 暗角 strength）由调用方决定 —— 两套视觉共用同一套计时，
+// 想让它们错开就改 `phaseSec`，想同步就用同一份配方。
 //
-//   shape 'breathe' —— 余弦呼吸（暗角 S0 现在就是这个形状，0→1→0 一小节）
-//   shape 'blink'   —— 明/糊交替的方波，交界用 smoothstep 圆角（景深用）
+//   shape 'blink'   —— 明/糊交替（方波带圆角，景深用）
+//   shape 'breathe' —— 余弦呼吸（暗角默认就是它，和旧公式逐位一致）
 //
 // 全是纯函数：node 里可以直接 import 做自检，不依赖时钟/浏览器/DOM。
 
@@ -16,14 +19,15 @@ const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (p) => p * p * (3 - 2 * p);
 const frac = (x) => x - Math.floor(x);
+const lerp = (a, b, p) => a + (b - a) * p;
 
 export const PULSE_SHAPES = ['breathe', 'blink'];
 
 /**
  * 脉冲包络。
- * @param {number} tSec      连续时间（秒，调用方自己的剧情时钟）
+ * @param {number} tSec      连续时间（秒）；调用方一般传 phase * periodSec
  * @param {object} o
- *   periodSec  一个完整周期的秒数
+ *   periodSec  clearSec + blurSec
  *   phaseSec   相位偏移（秒）：多个通道想错开就各自给不同的值
  *   shape      'breathe' | 'blink'
  *   duty       'blink' 里"清楚"占的比例（0..1）；不给 = 0.5
@@ -56,35 +60,40 @@ export function pulse01(tSec, { periodSec = 2.4, phaseSec = 0, shape = 'breathe'
 }
 
 /**
- * 清晰占比 → 电量：分段线性（和 battery.map 的锚点同一套写法，加一档只加一行）。
- * @param {{atBattery:number, clear:number}[]} anchors 按 atBattery 升序（函数内部会排序）
- * @param {number} battery 0..100
+ * 这一刻的节奏：清晰段 / 模糊段各多长（秒），随电量线性变化。
+ *
+ * 配方形状（数据表 STORY.pulse.dof）：
+ *   spanBattery: 5            // 电量 0 → 5% 走完全程；>5% 取 5% 的值（导演口径）
+ *   clearSec: { from, to }    // 清晰段时长：电量 0% 的初始值 → 电量 5% 的结束值
+ *   blurSec:  { from, to }    // 模糊段时长：同上
+ *
+ * @returns {{u:number, clearSec:number, blurSec:number, periodSec:number, duty:number}}
+ *   u = 这一段被电量推到多远（0..1）
  */
-export function dutyAtBattery(anchors, battery) {
-  if (!Array.isArray(anchors) || !anchors.length) return 0.5;
-  const a = [...anchors].sort((x, y) => x.atBattery - y.atBattery);
+export function pulseTiming(cfg = {}, battery = 0) {
+  const span = Math.max(1e-3, cfg.spanBattery ?? 5);
   const b = Number.isFinite(battery) ? battery : 0;
-  if (b <= a[0].atBattery) return clamp(a[0].clear, 0, 1);
-  const last = a[a.length - 1];
-  if (b >= last.atBattery) return clamp(last.clear, 0, 1);
-  for (let i = 1; i < a.length; i++) {
-    if (b <= a[i].atBattery) {
-      const span = Math.max(1e-6, a[i].atBattery - a[i - 1].atBattery);
-      const p = (b - a[i - 1].atBattery) / span;
-      return clamp(a[i - 1].clear + (a[i].clear - a[i - 1].clear) * p, 0, 1);
-    }
-  }
-  return clamp(last.clear, 0, 1);
+  const u = clamp(b / span, 0, 1);
+  const pair = (o, dflt) => (o && Number.isFinite(o.from) && Number.isFinite(o.to)
+    ? lerp(o.from, o.to, u) : dflt);
+  const clearSec = clamp(pair(cfg.clearSec, 1.2), 0.05, 20);
+  const blurSec = clamp(pair(cfg.blurSec, 2.8), 0.05, 20);
+  const periodSec = clearSec + blurSec;
+  return { u, clearSec, blurSec, periodSec, duty: clearSec / periodSec };
 }
 
 /**
- * 一步到位：给一份配方 + 当前电量，返回 { k, duty }。
- * k 就是 pulse01 的值（0 清楚 / 1 糊），duty 是这一刻的清晰占比（面板上要显示）。
+ * 一步到位：配方 + 电量 + 相位（0..1），返回此刻的 { k, duty } 与节奏。
+ * 相位由调用方累加（`phase += dt / periodSec`），这样改时长**不会**让画面跳一下。
  */
-export function pulseEnv(tSec, cfg = {}, battery = 0) {
-  const duty = Number.isFinite(cfg.duty) ? clamp(cfg.duty, 0, 1) : dutyAtBattery(cfg.clearAnchors, battery);
-  const k = pulse01(tSec, {
-    periodSec: cfg.periodSec, phaseSec: cfg.phaseSec, shape: cfg.shape, duty, edge: cfg.edge,
+export function pulseEnv(phase01, cfg = {}, battery = 0) {
+  const t = pulseTiming(cfg, battery);
+  const k = pulse01(frac(phase01) * t.periodSec, {
+    periodSec: t.periodSec,
+    phaseSec: cfg.phaseSec,
+    shape: cfg.shape,
+    duty: t.duty,
+    edge: cfg.edge,
   });
-  return { k, duty };
+  return { k, ...t };
 }
