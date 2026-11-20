@@ -33,8 +33,8 @@ export const SEAT_DEFAULTS = {
   // ── 坐姿几何（凳面 0.30 m；seatH 是**髋关节**高度 = 凳面 + 髋半径）
   seatH: 0.38,
   hipBack: 0.35,      // 骨盆后退量（凳心 ≈ at 前方 0.28 m）
-  footY: 0.06,        // 脚在模型空间的前后（正 = 往前伸一点，别顶在凳子腿上）
-  footOut: 0.03,      // 两只脚再外张一点，膝盖不并死
+  footY: 0.20,        // 脚在模型空间的前后（正 = 往前伸）。矮凳要伸远一点，膝盖才降下来
+  footOut: 0.14,      // 两只脚再外张（也决定两膝张开多少 —— 膝角是 IK 解出来的）
   ankleZ: 0.10,       // 踝离地高（= 绑定姿势的值）
   reach: 0.985,
   // ── 上身
@@ -46,13 +46,17 @@ export const SEAT_DEFAULTS = {
   sway: 1.0,
   swayHz: 0.06,
   headDown: 18,       // 前倾发呆时低头
+  headTurn: 0,        // 发呆 / 玩手机时头往一侧偏（度，正 = 他的左手边）—— 完全不偏会像摆拍
   phoneDown: 32,      // 看手机时低头
   // ── 手搭在腿上（两只手共用一套偏移，左右各自镜像）
-  restThighUp: 0.05,  // 腕比"髋↔膝中点"高多少
-  restThighFwd: 0.03, // 朝膝盖方向再往前
-  restThighSide: 0.02,// 朝自己那一侧外扩（别放两腿中间）
+  restThighUp: 0.07,  // 腕比"髋↔膝中点"高多少
+  restThighFwd: 0.08, // 朝膝盖方向再往前
+  restThighSide: 0.12,// 朝自己那一侧外扩。0.02 时两只手会在两腿中间碰到一起（实测），0.12 才各放各的大腿
   // 两骨 IK 的肘角由"肩到手"的距离决定，手放腿上时会被解成一条直线 —— 再折一个角才像人
   elbowBend: 18,
+  // 手骨**绕小臂轴**自转（度）。IK 只把腕钉在目标点，掌心朝哪是它顺手解出来的：
+  // 手放大腿时经常被解成"手背朝前"，看着像在拍腿。±30° 就能把手背翻过来。
+  handRoll: -15,
   // ── 左手举手机：目标 = 胸腔 + 前 / 侧 / 上
   //     phoneUp 是负的：手要落在**上腹**，不能停在下巴那 —— 他前倾 16°、低头 32°，
   //     脸正好降到胸口高度，手按"胸口 + 0"会把手机顶到嘴上是实测过的。
@@ -262,7 +266,7 @@ export class SeatMotion {
     const it = this._it;
     it.lean = p.lean;
     it.twist = p.twist;
-    it.headTurn = 0;
+    it.headTurn = p.headTurn;      // 发呆/玩手机时的"偏头"底数（张望那一段会整段覆盖它）
     it.headDown = p.headDown;
     it.pitch = 0;
     it.lookW = 0;
@@ -398,6 +402,9 @@ export class SeatMotion {
     const eb = p.elbowBend;
     if (eb) { this._elbow(sk, 'R', eb); this._elbow(sk, 'L', eb); }
 
+    // ⑦ 手掌朝向：绕小臂轴自转（不改腕的位置，只改掌心朝哪）
+    if (p.handRoll) { this._handRoll(sk, 'R', p.handRoll); this._handRoll(sk, 'L', p.handRoll); }
+
     // ⑦ 记下这一帧实际应用的值：下一段换进来时当插值起点
     this._lastHand.copy(tgtR);
     this._lastLeft.copy(tgtL);
@@ -430,6 +437,22 @@ export class SeatMotion {
     if (this._vD.lengthSq() < 1e-12) return;
     this._vD.normalize();
     sk.rotateWorld(`LowerArm.${side}`, this._vD, deg);
+  }
+
+  /** 手骨绕**小臂轴**自转（度）：腕的位置不变，只翻手掌的朝向。
+   *  为什么需要它：solveArm 只负责把手腕钉到目标点上，绕小臂的滚转是 aimAt 顺手解出来的 ——
+   *  手放大腿时常常解成"手背朝外/朝前"，看着像在用手背蹭腿。转一下就好看了。
+   *  轴取"肘 → 腕"当前的方向（不是世界轴），所以换朝向、换凳子都不歪。 */
+  _handRoll(sk, side, deg) {
+    const la = sk.bone(`LowerArm.${side}`);
+    const hd = sk.bone(`Hand.${side}`);
+    if (la < 0 || hd < 0) return;
+    sk.pos(la, this._vA);
+    sk.pos(hd, this._vB);
+    this._vC.copy(this._vB).sub(this._vA);
+    if (this._vC.lengthSq() < 1e-10) return;      // 小臂长度为 0（不该发生），别拿零向量当轴
+    this._vC.normalize();
+    sk.rotateWorld(`Hand.${side}`, this._vC, deg);
   }
 
   /** 调试快照（HUD / 调参台读，纯读） */

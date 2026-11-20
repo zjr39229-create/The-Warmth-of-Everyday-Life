@@ -351,11 +351,14 @@ export class Layout {
   /**
    * 「坐在某件静物上」的 NPC：把 at 从**那件静物**推出来，椅子一动人就跟着动。
    *
-   * props 里写 `"seat": { "id": "S02_E", "back": 0.28 }`：
-   *   back = 凳心 → 模型原点（脚底）的距离，方向 = 这个 NPC 自己的朝向（pr.yaw）。
-   *   为什么不用解"贴地"：basisFromYaw 已经把前向投到**⊥ UP 的平面**上了，
-   *   所以沿它走 f·UP ≡ 0 —— 高度一分不变，凳子在 h=0，人就还在 h=0。
-   *   （npc_winter_jacket 那条以前是手算的 at，正是这个式子，误差 4e-5。）
+   * props 里写 `"seat": { "id": "S02_E", "back": 0.28, "side": 0 }`：
+   *   back = 凳心 → 模型原点（脚底）**沿他自己的朝前方向**多远（米；调大 = 往桌前挪、屁股坐前沿）
+   *   side = 再沿他自己的 +x（模型右手边）偏多少（米，可省，默认 0）
+   *   两条轴都由 basisFromYaw 给出，本来就投在 ⊥ UP 的平面上 —— 所以无论怎么偏，
+   *   f·UP ≡ 0、r·UP ≡ 0，凳子 h=0 人就还在 h=0，不用解"贴地"。
+   *
+   * 为什么要有这两个数而不是直接写 at：凳子和人是**一对**，谁被拖动都该带着另一个走；
+   * 写死 at 就只能靠人记得两边各改一次（已经错过一次）。
    *
    * 找不到那件静物 / 没给 id → 什么都不做，退回 props 里写的 at（改错 id 不会把人扔到原点）。
    * 为什么放在 addRig 里而不是 boot：props 是按顺序建的，凳子在 NPC 前面，这里一定能查到。
@@ -370,8 +373,11 @@ export class Layout {
       return pr;
     }
     const back = Number.isFinite(s.back) ? s.back : 0.28;
-    const { f } = basisFromYaw(pr.yaw || 0, this.up);
-    pr.at = [cat[0] + f.x * back, cat[1] + f.y * back, cat[2] + f.z * back];
+    const side = Number.isFinite(s.side) ? s.side : 0;
+    const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
+    pr.at = [cat[0] + f.x * back + r.x * side,
+             cat[1] + f.y * back + r.y * side,
+             cat[2] + f.z * back + r.z * side];
     pr.seatAt = cat.slice();        // 记下是哪把椅子推出来的，调参台/排查时能对账
     return pr;
   }

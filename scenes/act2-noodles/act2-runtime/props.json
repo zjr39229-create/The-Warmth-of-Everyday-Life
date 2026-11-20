@@ -768,12 +768,13 @@
       "space": "local",
       "seat": {
         "id": "S02_E",
-        "back": 0.28
+        "back": 0.4188,
+        "side": 0.0182
       },
       "at": [
-        2.4838,
-        1.1973,
-        -0.4236
+        2.5824,
+        1.1855,
+        -0.3249
       ],
       "yaw": 52,
       "dotPx": 9,
@@ -803,8 +804,8 @@
         "params": {
           "seatH": 0.38,
           "hipBack": 0.35,
-          "footY": 0.06,
-          "footOut": 0.03,
+          "footY": 0.2,
+          "footOut": 0.14,
           "lean": 16,
           "leanUp": 5,
           "headDown": 18,
@@ -812,6 +813,10 @@
           "phoneFwd": 0.3,
           "phoneSide": 0.07,
           "phoneUp": -0.12,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -15,
           "elbowBend": 18,
           "lookHold": 2,
           "sequence": [
