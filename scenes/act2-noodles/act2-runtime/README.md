@@ -660,8 +660,10 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc
 - **座位同样由椅子推导**：`"seat": { "id": "S02_A", "back": 0.36, "side": 0 }`，
   `back − hipBack = 0.01 m` → 屁股几乎正落在凳心上（实测骨盆与凳面中心：水平 10 mm / 垂直 80 mm）。
   凳子一动他跟着动，**别手改 `at`**。
-- 腿的参数直接沿用厚袄小伙那一套（`seatH 0.38 / hipBack 0.35 / footY −0.085 / footOut 0.2 / ankleZ 0.065`），
-  用户要求"简单参考现在的白袄子 NPC"，细调都在面板里。
+- 腿的参数起手照厚袄小伙那一套，用户 2026-11-20 在面板上定稿成
+  `seatH 0.38 / hipBack 0.35 / footY −0.05 / footOut 0.2 / kneeOut 0.3 / ankleZ 0.065`：
+  **脚往回收了 3.5 cm**（−0.085 → −0.05，脚更贴凳子、坐得更稳），
+  **膝盖外张 0.3**（脚的位置没动，只把膝掰开一点，坐下来不夹腿）。细调仍在面板里。
 - 烘焙：`python tools/bake_rig.py --id npc_blue_hoodie --glb
   …/blue_hoodie_character_work/delivery/act2_blue_hoodie/blue_hoodie_act2_color0_v004.glb
   --neutral …/neutral_rest.json --spacing 0.013 --lit`

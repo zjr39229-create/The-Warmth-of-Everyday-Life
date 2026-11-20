@@ -385,9 +385,9 @@
         "params": {
           "seatH": 0.38,
           "hipBack": 0.35,
-          "footY": -0.085,
+          "footY": -0.05,
           "footOut": 0.2,
-          "kneeOut": 0.01,
+          "kneeOut": 0.3,
           "ankleZ": 0.065,
           "lean": 16,
           "leanUp": 5,
@@ -403,6 +403,11 @@
           "phoneSide": 0.07,
           "phoneUp": -0.12,
           "phoneBothW": 0,
+          "phoneBothDelay": 0.35,
+          "phoneR2Side": 0.07,
+          "phoneR2Up": -0.02,
+          "phoneTypeAmp": 0,
+          "phoneTypeHz": 3.4,
           "talkMode": 1,
           "talkNpc": "npc_yellow_jacket",
           "talkNpcUp": 0.08,
@@ -415,6 +420,8 @@
           "lookOut": 1.4,
           "lookW": 1,
           "lookYawMax": 85,
+          "lookNpcW": 1,
+          "lookNpcUp": 0.1,
           "syncTo": "npc_yellow_jacket",
           "segLabels": {
             "phone": "玩手机",
@@ -590,16 +597,16 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        3.27,
-        0.8449,
-        2.4134
+        3.3552,
+        0.856,
+        2.3297
       ],
       "yaw": 62,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "第二把粉色凳子：和 pink_stool 共用同一份 bin（S02_A/B/C/D 也是这么共用 S02_lit.bin 的），只是 at/yaw 不同。位置 2026-11-20 重定稿：?tune=pink 选中它拖到 u −0.06 / v −0.23 / z 0 导出（at 就是导出值，h = −0.0001 仍贴地；上一版是 11-19 的 3.0644/0.8287/2.5316）。yaw 62 和第一把一致（凳面是圆的，看不出差别）。座面高 0.449 m、座面直径 ~0.32 m —— 放人过来坐的话按这个高度算。"
+      "note": "第二把粉色凳子：和 pink_stool 共用同一份 bin（S02_A/B/C/D 也是这么共用 S02_lit.bin 的），只是 at/yaw 不同。位置 2026-11-20 第二次定稿：用户从 ?tune=pink 导出（相对上一次 u 0 / v −0.12）。现在是蓝袄小伙**脚前那把**：实测在他正前方 0.51 m、偏他左手 0.07 m（他的脚在身前 5 cm、左右各 0.3 m，留了 ~0.45 m 净空，不会穿腿）。h = −0.0001 贴地。座面高 0.449 m、座面直径 ~0.32 m。"
     },
     {
       "id": "pink_stool_3",
