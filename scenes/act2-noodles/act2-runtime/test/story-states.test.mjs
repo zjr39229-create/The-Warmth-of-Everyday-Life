@@ -294,5 +294,44 @@ console.log('\n[9] UI 占位');
   ok(S.ui.battery.where === 'hud', '先塞 HUD，UI 后做');
 }
 
+// --- 10. 景深（2026-11-21 起按段）+ 脉冲配方 ---
+console.log('\n[10] 景深 / 脉冲');
+{
+  // 渐变靠 lerpParams 逐键插值：四段键集不一致 → 切段时会跳一下，且只在那一秒出现
+  const keys = (o) => Object.keys(o).sort().join(',');
+  const sets = S.states.map((s) => keys(s.dof));
+  ok(sets.every((k) => k === sets[0]), `四段的 dof 键完全一致（${sets[0]}）`);
+
+  const coc = S.states.map((s) => s.dof.maxCoc);
+  ok(coc[0] >= coc[1] && coc[1] >= coc[2], `虚化上限逐段放开：${coc.join(' → ')}`);
+  ok(S.states[0].dof.base > 0, 'S0 有"对焦点上的残留虚化"（看不清）');
+  ok(S.states[2].dof.base === 0 && S.states[3].dof.base === 0, 'S2/S3 的 base 归零 = 第一幕观感');
+
+  const amps = S.states.map((s) => s.dof.pulseAmp ?? 0);
+  ok(near(amps[0], 1) && amps.slice(1).every((a) => a === 0), `脉冲只在 S0：${amps.join(' / ')}`);
+  ok(near(S.states[2].dof.maxCoc, 7) && near(S.states[2].dof.farDist, 10) && near(S.states[2].dof.smooth, 0.2),
+    'S2 = boot 时的全局默认（上限 7 / 远 10 m / 平滑 0.2）');
+
+  for (const s of S.states) {
+    const d = s.dof;
+    ok(d.on !== false && d.maxCoc > 0, `${s.id} 景深开着且有上限`);
+    ok(d.pitchFar > d.pitchNear, `${s.id} pitchFar > pitchNear（焦点真的会往近处收）`);
+    ok(d.nearK >= 0 && d.nearK <= 3 && d.farK >= 0 && d.farK <= 3, `${s.id} nearK/farK 在 0..3`);
+    ok(d.base >= 0 && d.base <= 0.5, `${s.id} base 在 0..0.5`);
+    ok(d.smooth >= 0 && d.smooth <= 1, `${s.id} smooth 在 0..1 s`);
+  }
+
+  const P = S.pulse && S.pulse.dof;
+  ok(!!P, 'STORY.pulse.dof 存在（脉冲配方是全局一份）');
+  ok(P.maxBase > P.minBase, `脉冲在 [${P.minBase}, ${P.maxBase}] 之间摆`);
+  const ca = P.clearAnchors || [];
+  ok(ca.length >= 2, `清晰占比至少两个锚点（实际 ${ca.length}）`);
+  ok(ca.every((a, i) => i === 0 || a.atBattery > ca[i - 1].atBattery), '锚点按电量升序');
+  ok(ca.every((a) => a.clear >= 0 && a.clear <= 1), '锚点的 clear 都在 0..1');
+  ok(ca[ca.length - 1].clear > ca[0].clear, '清晰占比随电量上升（导演口径）');
+  ok(S.pulse.vig && (S.pulse.vig.mode === 'breathe' || S.pulse.vig.mode === 'blink'),
+    '暗角脉冲也走同一套计时（mode = breathe / blink）');
+}
+
 console.log(fails === 0 ? '\n全部通过 ✅\n' : `\n${fails} 项失败 ❌\n`);
 process.exit(fails === 0 ? 0 : 1);

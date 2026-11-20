@@ -117,6 +117,54 @@ export const STAGE_LOOK_SCHEMA = {
           hint: '切后台/掉帧回来时，一帧最多吃掉多少时间' },
       ],
     },
+    {
+      name: '景深 · 本阶段（糊多少 / 对到哪）',
+      items: [
+        { type: 'note',
+          text: '景深有两条独立的轴：**糊多少**（虚化上限）和**对到多远**（低头近点 / 抬头远点）。\n'
+              + '「对焦点上的残留虚化」是个特别的东西：焦点处的模糊本来是恒 0（永远锐利），\n'
+              + '加了它整幅都会蒙一层 —— S0 的"刚摔懵、看不清"就靠这个，S2 归零即回到第一幕。\n'
+              + '脉冲只在 S0 开（吃完第一口取消）。配方不在这里：见 story-data 的 STORY.pulse.dof\n'
+              + '（周期、明/糊交替的圆角、以及"清晰占比随电量涨"的锚点）。' },
+        { path: 'dof.maxCoc', label: '虚化上限', min: 0, max: 12, step: 0.1, fmt: 1, unit: 'px',
+          hint: '900p 基准像素；点云是硬方块，>9 会糊成泥' },
+        { path: 'dof.base', label: '对焦点上的残留虚化', min: 0, max: 0.30, step: 0.005, fmt: 3,
+          hint: '0 = 焦点绝对锐利（第一幕）；0.12 ≈ 1.1 px @ 上限 9' },
+        { path: 'dof.pulseAmp', label: '吃多少脉冲', min: 0, max: 1, step: 0.05, fmt: 2,
+          hint: 'S0 = 1；S1 起 = 0（吃完第一口取消）' },
+        { path: 'dof.nearDist', label: '低头 · 最近对到', min: 0, max: 3, step: 0.05, fmt: 2, unit: 'm',
+          hint: '0 = 跟着"眼→碗"的实时距离走（推荐）' },
+        { path: 'dof.farDist', label: '抬头 · 对到多远', min: 0.5, max: 20, step: 0.1, fmt: 1, unit: 'm' },
+        { path: 'dof.pitchNear', label: '开始往近处收 · 俯角', min: -30, max: 30, step: 1, fmt: 0, unit: '°' },
+        { path: 'dof.pitchFar', label: '完全收到近处 · 俯角', min: 0, max: 80, step: 1, fmt: 0, unit: '°' },
+        { path: 'dof.nearK', label: '近侧曲线', min: 0, max: 1.2, step: 0.01, fmt: 2,
+          hint: '近处（手/桌沿）糊得多快' },
+        { path: 'dof.farK', label: '远侧曲线', min: 0, max: 2.5, step: 0.01, fmt: 2,
+          hint: '远处（街/人）糊得多慢；1.4 是"物理远侧"的默认' },
+        { path: 'dof.smooth', label: '焦点跟随', min: 0, max: 0.8, step: 0.01, fmt: 2, unit: 's',
+          hint: '越大越"对不上焦"（S0 = 0.40，转头要等一下才清楚）' },
+      ],
+    },
+    {
+      name: '脉冲配方 · 全局（景深 + 暗角共用）',
+      items: [
+        { type: 'note',
+          text: '注意：这一组**不随段**，四段共用（改完影响整条时间线）。\n'
+              + '配方决定"糊一下、清一下"的节奏与幅度；每一段吃不吃、吃多少由上一组的「吃多少脉冲」决定。\n'
+              + '清晰占比随电量的斜率不在这里，在 story-data 的 STORY.pulse.dof.clearAnchors（两行）。\n'
+              + '想让暗角也跟着同一节奏：把 STORY.pulse.vig.mode 改成 "blink"（暗角现在默认为呼吸）。' },
+        { path: 'pulse.dof.periodSec', label: '周期', min: 0.6, max: 8, step: 0.1, fmt: 2, unit: 's',
+          hint: '一个完整的"糊→清→糊"要多久' },
+        { path: 'pulse.dof.edge', label: '交界圆角', min: 0.01, max: 0.4, step: 0.01, fmt: 2,
+          hint: '占周期的比例：0.04 ≈ 眨眼感，0.30 ≈ 呼吸感' },
+        { path: 'pulse.dof.minBase', label: '最清楚那一刻的残留', min: 0, max: 0.2, step: 0.005, fmt: 3,
+          hint: '0 = 那一刻完全锐利' },
+        { path: 'pulse.dof.maxBase', label: '最糊那一刻的残留', min: 0.05, max: 0.6, step: 0.01, fmt: 2,
+          hint: '× 该段虚化上限（S0 = 9 px，0.35 ≈ 3.2 px）' },
+        { path: 'pulse.dof.phaseSec', label: '相位偏移', min: 0, max: 4, step: 0.1, fmt: 2, unit: 's',
+          hint: '0 = t=0 落在"最清楚"；2.4 s 的周期里填 1.2 就从最糊开始' },
+      ],
+    },
   ],
 };
 
@@ -131,6 +179,7 @@ export function stageIndex(sel, count) {
 export function syncStage(sel, states) {
   if (sel !== 's2' || states.length < 4) return;
   states[3].look = { ...states[2].look };
+  if (states[2].dof) states[3].dof = { ...states[2].dof };
 }
 
 /**
@@ -159,7 +208,7 @@ const fmtDeg = (v) => (Number.isFinite(v) ? `${v.toFixed(1)}°` : '∞');
  * 线性弹簧下这两个数的比值恒等于 400/60 ≈ 6.7 —— 这就是"没有天花板"的直观证据：
  * r 只改变整体远近，不改变快慢的比例。
  */
-export function makeStageStatus(look, getStageName, getCenterLabel) {
+export function makeStageStatus(look, getStageName, getCenterLabel, getInfo) {
   return () => {
     if (!look || !look.limitInfo) return '（情节层未启用？用 ?tune=stage 打开）';
     const i = look.limitInfo();
@@ -194,6 +243,17 @@ export function makeStageStatus(look, getStageName, getCenterLabel) {
     }
     lines.push(`平滑 ${i.smoothTime.toFixed(3)} → 快档 ${i.smoothTimeFast.toFixed(3)} s`
       + `（${i.fastSpeed}°/s 或 剩 ${i.fastRange}° 触发，dt≤${i.maxStep.toFixed(3)}）`);
+    // —— 景深读数：这一段到底糊不糊，看这四个数 ——
+    const inf = getInfo ? getInfo() : null;
+    if (inf && inf.dof) {
+      const d = inf.dof;
+      lines.push(`景深 上限 <b>${d.maxCoc}</b> px　残留 <b>${d.base}</b>　`
+        + `焦点 <b>${d.focus == null ? '—' : d.focus.toFixed(2) + ' m'}</b>　远 ${d.farDist} m`);
+      if (d.pulse) {
+        lines.push(`<span class="warn">脉冲 ${d.pulse.k.toFixed(2)}`
+          + `（清晰占 ${Math.round(d.pulse.duty * 100)}% · 强度 ×${d.pulse.amp}）</span>`);
+      }
+    }
     return lines.join('\n');
   };
 }

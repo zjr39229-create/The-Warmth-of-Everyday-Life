@@ -507,6 +507,8 @@ export class PostFX {
       }
       if (o.nearK !== undefined) d.params.nearK = o.nearK;
       if (o.farK !== undefined) d.params.farK = o.farK;
+      // 对焦点上的残留虚化（0..1 × maxCoc）：第二幕 S0 的"看不清"用它，默认 0 = 旧观感
+      if (o.base !== undefined) d.params.base = o.base;
     }
     return this;
   }

@@ -286,7 +286,8 @@ export class Stage {
           const a = D.pitchNear ?? 7, b = D.pitchFar ?? 40;
           const k = Math.min(1, Math.max(0, (down - a) / Math.max(1e-3, b - a)));
           const s = k * k * (3 - 2 * k);
-          const near = Math.max(0.2, dTarget || 0.6);
+          // nearDist > 0 = 直接用这个米数；0/没写 = 跟着"眼→碗"的实时距离走
+          const near = Math.max(0.2, (D.nearDist > 0 ? D.nearDist : dTarget) || 0.6);
           const far = Math.max(near, D.farDist ?? 10);
           fd = Math.exp(Math.log(near) * s + Math.log(far) * (1 - s));
         }

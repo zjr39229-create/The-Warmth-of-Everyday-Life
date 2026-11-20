@@ -17,6 +17,7 @@
 // 所有数值/条件/槽位都从 STORY 读。加一段聆听、加一个状态、换一种闸门条件 = 只改数据表。
 
 import { STORY } from './story-data.js';
+import { pulse01, pulseEnv, dutyAtBattery } from './pulse.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -74,6 +75,29 @@ const LOOK_FIELDS = [
 ];
 
 /**
+ * 每状态的**景深**参数 → CONFIG.dof 的映射表（2026-11-21 起按段）。
+ *
+ * 和 LOOK_FIELDS 同一个套路：加一个旋钮 = 这里一行 + 数据表一行 + 面板一行，不动 apply()。
+ * 每一段没写的字段回落到 boot 时的全局值（`_baseDof`），所以 `?dof=0` / `?dofMax=` 这类
+ * URL 覆盖仍然一票有效，不会被数据表悄悄盖掉。
+ *
+ * 焦点距离不在这张表里：它由 gfx/stage.js 每帧按俯仰/锁目标算（mode='auto'）。
+ */
+const DOF_FIELDS = [
+  // ⚠ `on` 不在表里：数据表的 on 只表示"这一段想不想开"，**不能覆盖 URL 的一票否决**
+  //   （?dof=0 关的是整条管线）。两者的合并见 apply()。
+  { key: 'maxCoc', config: 'maxCoc' },        // 虚化上限（900p 像素）
+  { key: 'nearDist', config: 'nearDist' },    // auto：低头最近对到多远（0 = 用实时碗距）
+  { key: 'farDist', config: 'farDist' },      // auto：抬头对到多远
+  { key: 'pitchNear', config: 'pitchNear' },  // 开始往近处收焦点的俯角
+  { key: 'pitchFar', config: 'pitchFar' },    // 完全收到近处的俯角
+  { key: 'nearK', config: 'nearK' },          // 近侧曲线
+  { key: 'farK', config: 'farK' },            // 远侧曲线
+  { key: 'smooth', config: 'smooth' },        // 焦点跟随时间常数（秒）
+  // base / pulseAmp 不在这张表里：它们要和脉冲配方相乘，见 apply()
+];
+
+/**
  * 圆心引用表：状态里写 `centerRef: 'charge'`，这里把它解析成"玩家的眼睛看向那件东西"的方位。
  *
  * 为什么要走引用而不是把方位角写死在数据表里：
@@ -125,8 +149,11 @@ export class StoryLayer {
 
     this.clock = 0;            // 本层自己的时钟（吃 dt，含 ?speed= 倍率）
     this.battery = this.S.battery.start ?? 0;
-    this.bitesDone = 0;
-    this.stateIndex = 0;
+    // ?storyState=N / ?battery=N：调试直达（四段出图、自动走查用）。默认 0 / 表里的起点。
+    const wantState = Math.max(0, Math.min(this.S.states.length - 1, Math.round(ctx.startState ?? 0)));
+    this.bitesDone = wantState;
+    this.stateIndex = wantState;
+    if (Number.isFinite(ctx.startBattery)) this.battery = Math.max(0, Math.min(100, ctx.startBattery));
 
     // 入场计时（闸门 sinceEntrySec 用）
     this.entryAt = null;
@@ -151,6 +178,8 @@ export class StoryLayer {
     this.listen = null;        // {slot, t0, dur, phase:'in'|'play'|'out', …}
     this.biteEndAt = {};       // 第 n 口结束的时刻（闸门 sinceBiteEndSec 用）
     this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
+    // 景深的"全局默认值"快照：每一段没写的字段回落到这里（先加不删，旧配置也能跑）
+    this._baseDof = ctx.config ? { ...ctx.config.dof } : {};
     this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
     // 调参台"预览这一段"用：非 null 时表现层按这一段出，但剧情/闸门仍按真实进度
     this.previewIndex = null;
@@ -385,25 +414,64 @@ export class StoryLayer {
     config.look.smoothTime = L.smoothTime ?? config.look.smoothTime;
     if (this.ctx.look) this.ctx.look.smoothTime = config.look.smoothTime;
 
-    // —— 景深 ——
-    config.dof.maxCoc = this.cur.dof.maxCoc;
-    config.dof.farDist = this.cur.dof.farDist;
+    // —— 景深（2026-11-21 起按段）——
+    // 表驱动：加旋钮只改 DOF_FIELDS + 数据表 + 面板，不在这里堆 if。
+    // 每一段没写的字段回落到 boot 快照，所以 URL 覆盖（?dof=0 / ?dofMax=…）仍然有效。
+    const D = this.cur.dof || {};
+    const BD = this._baseDof || {};
+    const pick = (k) => (D[k] === undefined || D[k] === null ? BD[k] : D[k]);
+    for (const f of DOF_FIELDS) config.dof[f.config] = pick(f.key);
+
+    // 脉冲（S0）：配方是全局的 STORY.pulse.dof，这一段只决定吃多少（dof.pulseAmp）。
+    // base = **对焦点上**的残留虚化 —— 0 是镜头锐利，0.12 是"眼睛蒙了一层"。
+    // 这是把 S0 "看不清"做出来的唯一手段：焦点处的 CoC 本来是恒 0，靠它才有底噪。
+    const P = (this.S.pulse && this.S.pulse.dof) || null;
+    const amp = D.pulseAmp ?? 0;
+    let dofBase = pick('base') ?? 0;
+    this.pulseDof = null;
+    if (P && amp > 0.001) {
+      const e = pulseEnv(this.clock, P, this.battery);
+      const pulsed = (P.minBase ?? 0) + ((P.maxBase ?? 0) - (P.minBase ?? 0)) * e.k;
+      dofBase = dofBase * (1 - amp) + pulsed * amp;
+      this.pulseDof = { k: +e.k.toFixed(3), duty: +e.duty.toFixed(3), amp: +amp.toFixed(2), base: +dofBase.toFixed(3) };
+    }
+    config.dof.base = dofBase;
+
     if (stage && stage.post && stage.post.setDofParams) {
+      // on = "这一段想开" 且 "全局没被关"（?dof=0 一票否决）。
+      // 注意不要写回 config.dof.enabled —— 那是 URL 的开关，写回会被数据表盖掉。
+      const wantOn = pick('on') !== false && BD.enabled !== false;
       stage.post.setDofParams({
-        on: true,
-        maxCoc: this.cur.dof.maxCoc,
+        on: wantOn,
+        maxCoc: config.dof.maxCoc,
         nearK: config.dof.nearK,
         farK: config.dof.farK,
+        base: dofBase,
         bloom: !!config.dof.bloom,
       });
-      stage.post.setDofSmooth(this.cur.dof.smooth);
+      stage.post.setDofSmooth(config.dof.smooth);
     }
 
     // —— 暗角（含脉冲：只压边缘，中心不动） ——
+    // 脉冲和景深共用 core/pulse.js 的同一套计时：默认 'breathe'（余弦，和以前逐位一致），
+    // 想让它和景深同节奏就把 STORY.pulse.vig.mode 改成 'blink'（清晰占比借用景深那组锚点）。
     if (stage && stage.post && stage.post.setVignette) {
-      const pulse = this.cur.vig.pulseAmp > 0
-        ? this.cur.vig.pulseAmp * (0.5 - 0.5 * Math.cos((this.clock / this.cur.vig.pulsePeriod) * Math.PI * 2))
-        : 0;
+      const VP = (this.S.pulse && this.S.pulse.vig) || {};
+      let pulse = 0;
+      this.pulseVig = null;
+      if (this.cur.vig.pulseAmp > 0) {
+        const shape = VP.mode === 'blink' ? 'blink' : 'breathe';
+        const duty = shape === 'blink'
+          ? dutyAtBattery(VP.clearAnchors || (P && P.clearAnchors), this.battery)
+          : 0.5;
+        const k = pulse01(this.clock, {
+          periodSec: this.cur.vig.pulsePeriod,
+          phaseSec: VP.phaseSec || 0,
+          shape, duty, edge: VP.edge ?? 0.12,
+        });
+        pulse = this.cur.vig.pulseAmp * k;
+        this.pulseVig = { k: +k.toFixed(3), duty: +duty.toFixed(2) };
+      }
       stage.post.setVignette({
         on: true,
         strength: clamp(this.cur.vig.strength + pulse, 0, 1),
@@ -642,11 +710,29 @@ export class StoryLayer {
       warmth: +m.warmth.toFixed(3),
       lift: +m.lift.toFixed(3),
       steam: +this.steamNow.toFixed(2),
+      // 景深：这三行是"这一段到底糊不糊"的唯一读数（面板和自动断言都读它）
+      dof: {
+        maxCoc: +(this.ctx.config.dof.maxCoc ?? 0).toFixed(2),
+        base: +(this.ctx.config.dof.base ?? 0).toFixed(3),
+        farDist: +(this.ctx.config.dof.farDist ?? 0).toFixed(2),
+        focus: this._dofFocus(),
+        pulse: this.pulseDof,
+      },
+      vig: { strength: +(this.cur.vig.strength ?? 0).toFixed(2), pulse: this.pulseVig },
       listenDone: Object.keys(this.listenDone),
       listening: this.listen ? this.listen.slot.id : null,
       gates: this._gateSnapshot(),
       transitionReady: this._transitionReady(),
     };
+  }
+
+  /** 当前焦点距离（米）：直接读景深模块的平滑后值，读不到就 null（不编数字） */
+  _dofFocus() {
+    const post = this.ctx.stage && this.ctx.stage.post;
+    const d = post && post.dof;
+    if (!d) return null;
+    const f = Number.isFinite(d.focusCur) ? d.focusCur : d.focus;
+    return Number.isFinite(f) ? +f.toFixed(3) : null;
   }
 
   _gateSnapshot() {

@@ -1331,6 +1331,9 @@ async function boot() {
       state, channels, view, look, config: CONFIG, stage, interact, layout, charge, audio,
       up: UP.toArray(),
       V3,
+      // 调试直达：?storyState=2&battery=30 —— 四段出图 / 自动走查用，默认 0（不影响正常启动）
+      startState: QS.has('storyState') ? +QS.get('storyState') : 0,
+      startBattery: QS.has('battery') ? +QS.get('battery') : NaN,
       dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
       dofOff: (id) => dofFocusOff(id),
       getSaucerUses: () => window.__saucerUses || 0,

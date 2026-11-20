@@ -68,7 +68,21 @@ export const STORY = {
         fastRange: 15,
         maxStep: 0.03,
       },
-      dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（>9 会糊成泥）
+      // —— 景深（2026-11-21 起按段）——
+      // 这里只给**参数**；焦点距离由 gfx/stage.js 每帧按俯仰算（mode='auto'）。
+      dof: {
+        on: true,
+        maxCoc: 9,          // 虚化上限（900p 像素）。点云是硬方块，>9 会糊成泥
+        nearDist: 0.45,     // auto：低头时最近对到多远（米）；null = 用实时碗距
+        farDist: 4.0,       // auto：抬头时对到多远（米）
+        pitchNear: 4,       // 低于这个俯角(°)开始往近处收焦点
+        pitchFar: 26,       // 超过这个俯角(°)完全对到近处
+        nearK: 0.35,        // 近侧曲线（手/桌沿糊得快）
+        farK: 1.6,          // 远侧曲线（街/人糊得慢 → 更像镜头）
+        base: 0.12,         // 常态残留虚化（脉冲不吃的那一半时间由它兜底）
+        smooth: 0.40,       // 焦点跟随的时间常数（秒）；给人"对不上焦"的迟滞
+        pulseAmp: 1,        // 吃多少 DOF 脉冲（1=全吃，0=不吃）。配方在 STORY.pulse.dof
+      },
       vig: { strength: 0.62, pulse: { amp: 0.20, periodSec: 2.6, shape: 'breathe' } },
       audio: { clarity: 0.05, filter: 'muffled' },      // 只出 street 一条 bed，且闷
       interactions: ['powerbank', 'bowl'],
@@ -93,7 +107,20 @@ export const STORY = {
         fastRange: 20,
         maxStep: 0.04,
       },
-      dof: { maxCoc: 8, farDist: 8.0, smooth: 0.25 },
+      // 第 1 口之后：脉冲取消（pulseAmp 0），只留一点点"没完全回神"的柔
+      dof: {
+        on: true,
+        maxCoc: 8,
+        nearDist: 0.50,
+        farDist: 7.0,
+        pitchNear: 6,
+        pitchFar: 34,
+        nearK: 0.26,
+        farK: 1.45,
+        base: 0.05,
+        smooth: 0.26,
+        pulseAmp: 0,
+      },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },   // 脉冲在这一态归零
       audio: { clarity: 0.40, filter: 'soft' },          // street + kitchen
       interactions: ['bowl', 'saucer', 'tissue'],
@@ -118,7 +145,20 @@ export const STORY = {
         fastRange: 15,
         maxStep: 0.05,
       },
-      dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
+      // 恢复默认（= 第一幕观感）：虚化上限 7、平视对到 10 m、对焦点完全清晰
+      dof: {
+        on: true,
+        maxCoc: 7,
+        nearDist: 0,        // 0 = 跟着"眼→碗"的实时距离走（低头看碗就是这个距离）
+        farDist: 10,
+        pitchNear: 7,
+        pitchFar: 40,
+        nearK: 0.20,
+        farK: 1.40,
+        base: 0,
+        smooth: 0.20,
+        pulseAmp: 0,
+      },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
       audio: { clarity: 0.72, filter: 'clear' },         // + voices
       interactions: ['bowl', 'saucer', 'tissue', 'listen'],
@@ -139,7 +179,20 @@ export const STORY = {
         fastRange: 15,
         maxStep: 0.05,
       },
-      dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
+      // 恢复默认（= 第一幕观感）：虚化上限 7、平视对到 10 m、对焦点完全清晰
+      dof: {
+        on: true,
+        maxCoc: 7,
+        nearDist: 0,        // 0 = 跟着"眼→碗"的实时距离走（低头看碗就是这个距离）
+        farDist: 10,
+        pitchNear: 7,
+        pitchFar: 40,
+        nearK: 0.20,
+        farK: 1.40,
+        base: 0,
+        smooth: 0.20,
+        pulseAmp: 0,
+      },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
       audio: { clarity: 1.0, filter: 'clear' },          // + music
       // 面已经吃完：面条不再进列表；转场交互（凝视）由 gates + actTransition 控制
@@ -301,6 +354,37 @@ export const STORY = {
       where: 'hud',             // 'hud' = 先塞进左上角文本；'bar' = 将来做细电量条
       format: '{value}%',       // 占位；UI 由导演后续接手
       note: '电量 = 心力，需要被看见，否则"回血"只有画面变亮一条反馈。',
+    },
+  },
+
+  // ---------------------------------------------------------------- 8. 脉冲（景深 / 暗角共用一套计时）
+  // 导演口径（2026-11-21）：S0 刚摔完，"一会糊一会清楚"比一直糊更真实；
+  // **清晰的时间占比跟着电量涨**，吃完第一口取消（靠那一段的 pulseAmp = 0）。
+  //
+  // 配方是**全局一份**（只有一套计时），每一段只决定"吃多少"：
+  //   景深 → states[].dof.pulseAmp（0..1）
+  //   暗角 → states[].vig.pulse.amp（0 就是不吃）
+  // 想让两个通道错开呼吸：把这边或那边的 phaseSec 改一下即可，不用改代码。
+  pulse: {
+    dof: {
+      shape: 'blink',      // 'blink' = 明/糊交替（方的，带圆角）；'breathe' = 余弦呼吸
+      minBase: 0.02,       // 最"清楚"那一刻的残留虚化（≈ 0.2 px，几乎锐利）
+      maxBase: 0.35,       // 最"糊"那一刻的残留虚化（≈ 3.2 px @ 上限 9，看得出来蒙了一层）
+      periodSec: 2.4,      // 一个完整周期（秒）
+      edge: 0.04,          // 交界圆角（周期占比）：越大越像呼吸，越小越像眨眼
+      phaseSec: 0,         // 相位偏移（秒）
+      // 清晰的时间占比：电量 0% 只有 15% 清楚 → 到 12% 时 50% 清楚。
+      // 加更多档 = 往数组里加一行（分段线性，和 battery.map 的锚点同一套写法）。
+      clearAnchors: [
+        { atBattery: 0, clear: 0.15 },
+        { atBattery: 12, clear: 0.50 },
+      ],
+    },
+    vig: {
+      mode: 'breathe',     // 'breathe' = 现在的呼吸（不改观感）；'blink' = 和景深同节奏
+      phaseSec: 0,          // 想错开就改这里（景深 2.4 s 一个周期）
+      // mode:'blink' 时才用；不给就借用 pulse.dof.clearAnchors
+      clearAnchors: null,
     },
   },
 };

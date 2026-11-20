@@ -440,10 +440,12 @@ export const CONFIG = {
     enabled: true,
     mode: 'auto',      // 'auto' = 跟俯仰（默认）｜'bowl' = 锁目标｜'fixed' = 用 dist
     dist: 0.62,        // mode='fixed' 时的焦点距离（米）
+    nearDist: 0,       // mode='auto'：低头最近对到多远；0 = 用"眼→碗"的实时距离
     farDist: 10,       // mode='auto'：抬头平视时对到多远（街上招牌/行人）
     pitchNear: 7,      // 低于这个俯角开始往"碗"那边拉焦点
     pitchFar: 40,      // 超过这个俯角就完全对到碗
     maxCoc: 7,         // 最大虚化半径（900p 像素）；点云是硬方块，再大就糊成泥了
+    base: 0,           // 对焦点上的残留虚化（0..1 × maxCoc）：0 = 旧观感，S0 用它做"看不清"
     nearK: 0.2,        // 近侧（手、桌沿、碗沿）倍率：糊得比远端慢一点更像眼睛
     farK: 1.4,         // 远侧（街、人、招牌）倍率
     bloom: false,      // true = bloom 从虚化图提（虚化的光斑自己发光）；实测几乎无差别

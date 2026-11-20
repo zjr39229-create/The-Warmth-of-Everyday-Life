@@ -570,8 +570,12 @@ export async function mountTuners(ctx) {
       // 面板的"根对象"：sel 是可写字段，look 是**动态**取当前阶段的 look，
       // global 直接引用 CONFIG.look（那几项不随阶段变，情节层也不覆盖）。
       const root = {
-        sel: 's0',
+        // 跟 ?storyState= 同步：出图/对参数时面板显示的段 = 画面上真正在跑的那一段
+        sel: (QS.has('storyState') ? (['s0', 's1', 's2'][Math.min(2, Math.max(0, +QS.get('storyState') || 0))]) : 's0'),
         get look() { return states[S.stageIndex(root.sel, states.length)].look; },
+        get dof() { return states[S.stageIndex(root.sel, states.length)].dof; },
+        // 脉冲配方是**全局一份**（景深 + 暗角共用），所以不挂在某一段下面
+        pulse: (CONFIG.story && CONFIG.story.data && CONFIG.story.data.pulse) || {},
         global: CONFIG.look,
       };
       window.__stageTuner = openTuner(root, S.STAGE_LOOK_SCHEMA, {
@@ -584,6 +588,8 @@ export async function mountTuners(ctx) {
             const ref = (states[S.stageIndex(root.sel, states.length)] || {}).look?.centerRef;
             return ref === 'charge' ? '充电宝' : ref === 'noodles' ? '面碗' : '自定义';
           },
+          // 景深/脉冲读数：读情节层自己的 info()，不在面板里重算
+          () => (window.__act2 && window.__act2.story ? window.__act2.story.info() : null),
         ),
         // 调参时必须能"立刻用手感验证"，但剧情还在 s0。这两个按钮只切**表现层**用哪一段，
         // 不动 bitesDone / 闸门 / 电量（见 StoryLayer.previewIndex）。
