@@ -10,14 +10,16 @@
 //   openTuner 的 collect() 只按 schema 路径取值，所以 [复制 JSON] 里永远看不到它。
 //   同理也不碰 CONFIG.eyeShift —— 那三个数是要抄回 config 的，"用户（镜头）"滑条照旧。
 //
-// ★ 轴向按用户原话定：「以用户的初始默认面向的视角为前方 w」：
-//   基是**固定的**（F0 的水平投影 + 世界 UP），不跟 mouselook 转。
-//   于是转头看别处再按 W，仍然是"朝摊子那边走"，而不是"往现在看的方向钻"——
-//   观察的时候前者才是想要的（后者会让人越挪越偏、还找不回原来的机位）。
-//   屏幕右 = cross(UP, fwd)，和 scene/camera.js 里 uRight 的算法逐字一致（D 才是画面右边）。
+// ★ 方向（2026-11-20 改过一版，两条都以用户原话为准）：
+//   1. **W 走"视角中央"的水平方向**（mode: 'view'，默认）：每帧从 view.yaw 取当前朝向、
+//      投到 ⊥UP 的水平面上。所以转个身再按 W 就是往新方向走（"视角方向前进"），
+//      而不是一开始那版"永远朝摊子走"的绝对坐标前进。
+//      （`setMode('fixed')` 还留着老行为 —— 对比过才知道哪种顺手，一行就能切回来。）
+//   2. **A/D 的方向**：右 = cross(fwd, UP)，和 gfx/stage.js 的 `View.basis()` 里
+//      `right = cross(fwd, up)` **同一个卷积顺序**。第一版写成 cross(UP, fwd)（正好反号），
+//      于是 D 往左走 —— 用户当场发现的。凡是"哪边是右"这种事，只认一处定义，别自己再推一遍。
 //
-// 和其它调参台的关系：完全不改 look / fov / eyeShift 的任何一项，
-// 面板上那几条滑条、状态行、导出都不受影响；R 键（或 [镜头归零]）一键回真实眼位。
+// 键位：W/S 前后、A/D 左右、Q/E 升降（沿世界 UP）、Shift ×3、R 归零。
 import * as THREE from 'three';
 import { F0, UP, getObsShift } from '../core/config.js';
 
@@ -43,21 +45,45 @@ function isTyping(t) {
 
 /**
  * 挂上观察镜头。同一页面调一次就够（两块调参台共用一份偏移，换面板不会把人晃回去）。
- * @param {{ el?: HTMLElement }} [opts] 预留：以后要给某个容器单独限权时用
- * @returns {{offset: any, reset: () => void, statusLine: () => string,
- *            group: () => object, speed: (n?: number) => number, destroy: () => void } | null}
+ * @param {{ view?: object, mode?: 'view'|'fixed' }} [opts]
+ *   view: View 实例（只用它的 yaw —— 每帧由 look.update() 写，是"视角中央"的唯一真源）；
+ *        不给就退回初始朝向（等于 fixed）。
+ *   mode: 'view'（默认，跟视角）| 'fixed'（跟初始朝向，老行为）
+ * @returns {{offset: any, reset: () => void, statusLine: () => string, group: () => object,
+ *            speed: (n?: number) => number, setMode: (m: string) => string,
+ *            destroy: () => void } | null}
  */
 export function mountViewDolly(opts = {}) {
   if (typeof window === 'undefined') return null;
 
+  const view = opts.view || null;
   // 直接操作 config.js 里那个活向量：postureEye() 每帧都在 add 它，不用再往 main.js 里传一份
   const off = getObsShift();
   off.set(0, 0, 0);
 
-  // 固定基：W = 初始朝向（F0 去掉沿 UP 的分量）；右 = cross(UP, fwd)（同 camera.js 的 uRight）
-  const fwd = F0.clone().addScaledVector(UP, -F0.dot(UP)).normalize();
-  const right = new THREE.Vector3().crossVectors(UP, fwd).normalize();
+  // 初始朝向：只留给 fixed 模式和状态行的读数用（"相对初始朝向挪了多少"）
+  const fwd0 = F0.clone().addScaledVector(UP, -F0.dot(UP)).normalize();
+  const right0 = new THREE.Vector3().crossVectors(fwd0, UP).normalize();
 
+  // 每帧重算的两个方向（复用同一对向量，不在帧循环里 new）
+  const fwdH = new THREE.Vector3();
+  const rightH = new THREE.Vector3();
+
+  /** 按当前模式把 fwdH / rightH 刷成这一帧要用的方向 */
+  const setBasis = () => {
+    if (mode === 'view' && view) {
+      // View.basis() 里的 fwd = (sin yaw·cos pitch, −sin pitch, cos yaw·cos pitch)：
+      // 移动只取它的 yaw 部分（不含俯仰），再投到 ⊥UP 的水平面 —— 低头抬头不会让 W 变慢。
+      fwdH.set(Math.sin(view.yaw), 0, Math.cos(view.yaw));
+    } else {
+      fwdH.copy(fwd0);
+    }
+    fwdH.addScaledVector(UP, -fwdH.dot(UP)).normalize();
+    // ★ 顺序是 cross(fwd, UP)，和 View.basis() 的 `cross(fwd, up)` 一致（第一版写反了，D 往左）
+    rightH.crossVectors(fwdH, UP).normalize();
+  };
+
+  let mode = opts.mode === 'fixed' || !view ? 'fixed' : 'view';
   let speed = SPEED;
   const held = new Set();
   let fast = false;
@@ -110,9 +136,10 @@ export function mountViewDolly(opts = {}) {
       if (held.has('q')) u += 1;
       if (held.has('e')) u -= 1;
       if (f || r || u) {
+        setBasis();                                  // 每一帧取一次当前朝向（转身就是新方向）
         const v = speed * (fast ? FAST_MUL : 1) * dt;
-        off.addScaledVector(fwd, f * v)
-           .addScaledVector(right, r * v)
+        off.addScaledVector(fwdH, f * v)
+           .addScaledVector(rightH, r * v)
            .addScaledVector(UP, u * v);
         clamp();
       }
@@ -127,14 +154,16 @@ export function mountViewDolly(opts = {}) {
 
   const sgn = (n) => (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(2);
 
-  /** 状态行：只在真的挪过的时候报具体数字，默认位就一行提示（别占地方） */
+  /** 状态行：只在真的挪过的时候报具体数字，默认位就一行提示（别占地方）。
+   *  读数固定在**初始朝向**那一套轴上：这样"回头看是不是回到原位"不用跟着转头重算，
+   *  代价是按过 W 之后转身再看，"前"的数字不会变 —— 所以行首标明「相对初始朝向」。 */
   const statusLine = () => {
     if (off.lengthSq() < 1e-8) {
       return '\n镜头：默认位（W/A/S/D 平移 · Q/E 升降 · Shift 快 · R 归零）';
     }
     const u = off.dot(UP);
     const horiz = off.clone().addScaledVector(UP, -u);
-    return `\n镜头 dolly：前 ${sgn(horiz.dot(fwd))} / 右 ${sgn(horiz.dot(right))} / 上 ${sgn(u)} m` +
+    return `\n镜头 dolly（相对初始朝向）：前 ${sgn(horiz.dot(fwd0))} / 右 ${sgn(horiz.dot(right0))} / 上 ${sgn(u)} m` +
            '　（R 归零 · 不进 JSON）';
   };
 
@@ -143,7 +172,7 @@ export function mountViewDolly(opts = {}) {
     name: '观察镜头（不进 JSON）',
     items: [
       { type: 'note',
-        text: 'W/A/S/D 平移（W = 初始默认朝向，固定轴，不跟转头）· Q/E 升降 · Shift 加速 · R 归零。\n' +
+        text: 'W/S 前后 · A/D 左右（都跟着「当前视角」走，转身就是新方向）· Q/E 升降 · Shift 加速 · R 归零。\n' +
               '这套只挪「看」的位置：不写 CONFIG、不进 [复制 JSON]；「用户（镜头）」那组 eyeShift 滑条也一点不动。' },
     ],
   });
@@ -157,6 +186,12 @@ export function mountViewDolly(opts = {}) {
       if (Number.isFinite(n) && n > 0) speed = n;
       return speed;
     },
+    /** 'view' = 跟视角（默认）｜'fixed' = 跟初始朝向（老行为，对比用） */
+    setMode: (m) => {
+      mode = m === 'fixed' || !view ? 'fixed' : 'view';
+      return mode;
+    },
+    mode: () => mode,
     destroy: () => {
       alive = false;
       if (raf) cancelAnimationFrame(raf);

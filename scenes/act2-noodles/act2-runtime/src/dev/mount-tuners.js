@@ -41,7 +41,8 @@ export async function mountTuners(ctx) {
   const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook'];
   if (DOLLY_TUNES.includes(TUNE0)) {
     const D = await importFresh('./view-dolly.js');
-    viewDolly = D.mountViewDolly();
+    // 把 view 传进去：W 的方向每帧要读 view.yaw（"视角中央"，由 look.update() 写）
+    viewDolly = D.mountViewDolly({ view });
     window.__viewDolly = viewDolly;      // 控制台直调：__viewDolly.reset() / .offset.toArray()
   }
   /** 面板最底下那颗"镜头归零"；没挂 dolly 时是空数组（.concat 上去什么都不加） */
