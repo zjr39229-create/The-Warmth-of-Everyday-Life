@@ -86,7 +86,7 @@
         0.47179,
         5.29372
       ],
-      "yaw": 138.5,
+      "yaw": 138.64,
       "dotPx": 9,
       "dotRatio": 1.35,
       "npcStyle": {
@@ -112,14 +112,14 @@
           "blend": 0.3
         },
         "path": {
-          "length": 6.83,
+          "length": 9.9299,
           "fadeOut": 1.2,
           "pause": 3,
           "fadeIn": 1.2,
-          "cycle": 22,
+          "cycle": 36,
           "win": [
             0,
-            11
+            13
           ]
         }
       },
@@ -129,11 +129,11 @@
       "id": "npc_blackblue_01",
       "space": "local",
       "at": [
-        6.186,
-        1.1448,
-        0.1784
+        8.75777,
+        1.52726,
+        -2.72844
       ],
-      "yaw": 319.08,
+      "yaw": 319.03,
       "dotPx": 9,
       "dotRatio": 1.35,
       "npcStyle": {
@@ -159,14 +159,14 @@
           "blend": 0.3
         },
         "path": {
-          "length": 6.861,
+          "length": 10.761,
           "fadeOut": 1.2,
           "pause": 3,
           "fadeIn": 1.2,
-          "cycle": 22,
+          "cycle": 36,
           "win": [
-            11,
-            22
+            18,
+            32
           ]
         }
       },
