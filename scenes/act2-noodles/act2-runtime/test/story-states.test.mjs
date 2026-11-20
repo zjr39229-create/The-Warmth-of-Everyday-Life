@@ -344,7 +344,11 @@ console.log('\n[10] 景深 / 脉冲');
   ok(vi[0] < vi[1], `S0 的隧道更窄：inner ${vi[0]} < ${vi[1]}`);
   const vamp = S.states.map((s) => s.vig.pulse?.amp ?? 0);
   ok(vamp[0] > 0 && vamp.slice(1).every((a) => a === 0), `呼吸只在 S0：${vamp.join(' / ')}`);
-  ok(vamp[0] <= 0.4, `呼吸幅度 ${vamp[0]} 不超过 0.4（再多边缘会闪）`);
+  ok(vamp[0] <= 1, `呼吸幅度 ${vamp[0]} 不超过 1（再多等于关掉暗角）`);
+  // 呼吸是"从最黑往下松"：S0 的摆动深度 = strength × amp，要够明显
+  const depth = S.states[0].vig.strength * vamp[0];
+  ok(depth >= 0.3, `S0 呼吸深度 ${depth.toFixed(2)}（strength ${S.states[0].vig.strength} × amp ${vamp[0]}）`);
+  ok(S.states[0].vig.strength <= 1, 'S0 的底数不超过 1（超过就是全黑）');
 }
 
 console.log(fails === 0 ? '\n全部通过 ✅\n' : `\n${fails} 项失败 ❌\n`);

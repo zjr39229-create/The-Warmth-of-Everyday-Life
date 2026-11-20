@@ -179,11 +179,12 @@ export const STAGE_LOOK_SCHEMA = {
           text: '暗角 = 屏幕边缘那圈暖黑。两条轴：**压多黑**（strength）和**从哪儿开始压**（inner）。\n'
               + 'inner 越小，隧道越窄（S0 就是靠这个 + 更黑，做出"视野被挤住"）。\n'
               + '呼吸（pulseAmp）：和景深共用同一个时钟，默认**错开半拍** —— 景深最清楚的那一刻暗角最黑。' },
-        { path: 'vig.strength', label: '压多黑', min: 0, max: 0.9, step: 0.01, fmt: 2 },
-        { path: 'vig.inner', label: '从哪儿开始压', min: 0.5, max: 1.4, step: 0.01, fmt: 2,
-          hint: '1.0 = 屏幕边缘；0.78 ≈ 提前压进画面 1/5（隧道更窄）' },
-        { path: 'vig.pulse.amp', label: '吃多少呼吸', min: 0, max: 0.4, step: 0.005, fmt: 3,
-          hint: '叠在"压多黑"上；S0 = 0.18（0.62 ↔ 0.80），S1 起 = 0' },
+        { path: 'vig.strength', label: '压多黑（最黑那一刻）', min: 0, max: 1, step: 0.01, fmt: 2,
+          hint: '呼吸吸到最黑时的值，也是上限：给到 1.0 就是边缘全黑' },
+        { path: 'vig.inner', label: '从哪儿开始压', min: 0.2, max: 1.6, step: 0.01, fmt: 2,
+          hint: '1.0 = 屏幕边缘；0.5 ≈ 从画面中间就开始压（隧道很窄）' },
+        { path: 'vig.pulse.amp', label: '吃多少呼吸', min: 0, max: 1, step: 0.01, fmt: 2,
+          hint: '呼吸**从最黑往下**松：0.4 ⇒ 0.54 ↔ 0.90；1.0 = 松到全亮' },
       ],
     },
   ],

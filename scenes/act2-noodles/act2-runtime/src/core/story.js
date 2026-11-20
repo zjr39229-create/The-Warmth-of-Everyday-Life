@@ -487,9 +487,11 @@ export class StoryLayer {
     // 形状默认 'breathe'（余弦，和旧暗角公式逐位一致）；想跟景深一样一明一暗就改 'blink'。
     if (stage && stage.post && stage.post.setVignette) {
       const VP = (this.S.pulse && this.S.pulse.vig) || {};
-      let pulse = 0;
+      const base = clamp(this.cur.vig.strength ?? 0, 0, 1);
+      const amp = clamp(this.cur.vig.pulseAmp ?? 0, 0, 1);
+      let vigEff = base;
       this.pulseVig = null;
-      if (this.cur.vig.pulseAmp > 0) {
+      if (amp > 0.001) {
         const blink = VP.mode === 'blink';
         const tm = this._pulseTiming;              // 由 update() 每帧算好（含电量映射）
         const period = tm ? tm.periodSec : 2.6;
@@ -500,15 +502,18 @@ export class StoryLayer {
           duty: tm ? tm.duty : 0.5,
           edge: VP.edge ?? (P && P.edge) ?? 0.12,
         });
-        pulse = this.cur.vig.pulseAmp * k;
+        // ★ 呼吸是**从最黑往下**走：k=1 = 吸到最黑（= strength），k=0 = 松到 strength×(1−amp)。
+        //   这样 strength 可以给到 0.9、amp 给到 0.4 也不会被 1.0 削平（以前是往上加，撞顶就没了）。
+        vigEff = base * (1 - amp * (1 - k));
         this.pulseVig = {
-          k: +k.toFixed(3), amp: +this.cur.vig.pulseAmp.toFixed(2), offset: off,
-          period: +period.toFixed(2), total: +clamp(this.cur.vig.strength + pulse, 0, 1).toFixed(3),
+          k: +k.toFixed(3), amp: +amp.toFixed(2), offset: off,
+          period: +period.toFixed(2), total: +vigEff.toFixed(3),
+          low: +(base * (1 - amp)).toFixed(3), high: +base.toFixed(3),
         };
       }
       stage.post.setVignette({
         on: true,
-        strength: clamp(this.cur.vig.strength + pulse, 0, 1),
+        strength: clamp(vigEff, 0, 1),
         inner: clamp(this.cur.vig.inner ?? config.vig.inner, 0, 2), outer: config.vig.outer,
         centerX: 0.5, centerY: 0.5, tint: config.vig.tint,
       });

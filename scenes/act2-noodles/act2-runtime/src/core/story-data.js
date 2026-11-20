@@ -86,9 +86,9 @@ export const STORY = {
         pulseAmp: 1,        // 吃多少 DOF 脉冲（1=全吃，0=不吃）。配方在 STORY.pulse.dof
       },
       vig: {
-        strength: 0.62,     // 压满处最多压掉多少（越往后越松 → 数值往下走）
-        inner: 0.78,        // 从半径多少开始压；1.0 = 屏幕边缘，越小隧道越窄
-        pulse: { amp: 0.18 },   // 吃多少"呼吸"（配方在 STORY.pulse.vig，和景深错开半拍）
+        strength: 0.90,     // 吸到最黑那一刻的值（导演 2026-11-21 定：0.9 + 隧道 0.5）
+        inner: 0.50,        // 从半径多少开始压；1.0 = 屏幕边缘，越小隧道越窄
+        pulse: { amp: 0.40 },   // 呼吸深度：从最黑往下松多少（0.4 ⇒ 0.54 ↔ 0.90）
       },
       audio: { clarity: 0.05, filter: 'muffled' },      // 只出 street 一条 bed，且闷
       interactions: ['powerbank', 'bowl'],
