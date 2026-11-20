@@ -20,6 +20,7 @@ const FLY_SEC = 1.0;       // 抛洒
 const SETTLE_SEC = 0.5;    // 回正放下
 const LIFT_H = 0.060;      // 抬起高度（米）
 const TILT_DEG = 20;       // 倾斜角度（朝碗那侧压低）
+const FLOAT_AMP = 0.006;   // 碗里料的自由漂浮幅度（米）——场景 drift 是 0.012，这里小一半
 
 // 逐帧从参考材质抄过来的光照 uniform（名字 → 类型）
 const LIGHT_VEC3 = ['uLAmb', 'uLKeyC', 'uLKeyD', 'uLSgnC', 'uLSgnD', 'uLEnv', 'uLEnvUp', 'uLEnvDown', 'uLUp'];
@@ -30,6 +31,8 @@ precision highp float;
 in vec3 position; in vec3 aCol; in float aJit; in float aLife; in float aAlpha; in float aOp;
 uniform vec3 uEye,uRight,uUp,uFwd,uFrom,uTo;
 uniform float uFxT,uFocal,uW,uH,uDpr,uFly,uStag;
+// 漂：uTime 是 stage 每帧写的全局秒数（只读、不自己写）；uFloatAmp 是碗里料的漂浮幅度（米）
+uniform float uTime, uFloatAmp;
 out vec3 vC; out float vA; out vec3 vP; out float vRnd;
 void main(){
   vec3 p;
@@ -46,7 +49,13 @@ void main(){
     sz = 8.0 + 16.0 * pow(aLife, 1.6);
     sz *= (1.0 - 0.30 * t);
   } else {
-    p = position;
+    // 碗里的料不钉死：三轴正弦 + 每颗自己的相位（和 gfx/materials.js 的 drift 同一个做法）
+    float seed = aJit;
+    vec3 dr = vec3(
+      sin(seed * 31.0 + uTime * 0.90 + position.y * 0.25),
+      cos(seed * 23.0 + uTime * 0.70 + position.x * 0.22),
+      sin(seed * 17.0 + uTime * 0.55 + position.x * 0.18));
+    p = position + dr * uFloatAmp;
     vA = aAlpha * (0.30 + 0.65 * aOp);
     sz = 4.0 + 11.0 * pow(aLife, 1.5);
   }
@@ -128,6 +137,7 @@ export class SaucerFx {
       uFrom: { value: new THREE.Vector3() }, uTo: { value: new THREE.Vector3() },
       uFxT: { value: 0 }, uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 },
       uDpr: { value: 1 }, uFly: { value: 1 }, uStag: { value: 0.40 },
+      uTime: { value: 0 }, uFloatAmp: { value: FLOAT_AMP },
       // 光照（每帧从参考 lit 材质抄；先给一份 RIG 默认值，拿不到参考时也不会黑）
       uLAmb: { value: new THREE.Vector3(...RIG.ambient.colour) },
       uLKeyC: { value: new THREE.Vector3(...RIG.key.colour) },
