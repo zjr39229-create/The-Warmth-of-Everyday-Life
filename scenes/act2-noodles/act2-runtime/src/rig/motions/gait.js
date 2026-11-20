@@ -16,6 +16,7 @@
 // 调参调不出来；这里全部来自 mocap（见 README §步态与真人片段）。
 import * as THREE from 'three';
 import { gaitPack, pickClip } from '../gaitdb.js';
+import { FootLock } from '../footlock.js';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -33,6 +34,9 @@ const DEFAULTS = {
   toeOut: 0,                   // 外八（度）
   groundRef: 1,                // 1 = 逐帧贴地（关掉就完全信片段的竖直曲线）
   blend: 0.3,                  // 起步/淡入时从 rest 混到步态的时长（秒）
+  // ---- 脚锁（见 rig/footlock.js）----
+  footLock: 1,                 // 1 = 支撑脚钉住（0 = 关，A/B 用）
+  lockEase: 0.08,              // 进出接触相的权重过渡时长（秒）
 };
 
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
@@ -212,7 +216,7 @@ export class GaitMotion {
     const g = this._prep(sk);
     if (!pack || !g) return;                       // 片段没加载：保持 rest（不动，但不崩）
     const p = this.p;
-    if (inst._justReset) { inst._justReset = false; this._w = 0; }   // 每次重走都从 rest 混入
+    if (inst._justReset) { inst._justReset = false; this._w = 0; this._lockReset = true; }   // 每次重走都从 rest 混入
     const clip = pickClip(pack, p.clip, p.speed);
     if (!clip) return;
 
@@ -314,17 +318,54 @@ export class GaitMotion {
     }
 
     // ⑤ 贴地：把最低的脚压回 rest 高度，多出来的量从骨盆 z 里扣（= 支撑腿的膝盖角决定起伏）
-    if (p.groundRef && hips >= 0 && g.feet.length) {
+    const grounded = () => {
+      if (!(p.groundRef && hips >= 0 && g.feet.length)) return;
       sk.update();
       let mn = Infinity;
       for (const i of g.feet) mn = Math.min(mn, sk.pos(i, _v).z);
       if (Number.isFinite(mn)) sk.p[hips].z -= (mn - g.groundRef);
+    };
+    grounded();
+
+    // ⑥ 脚锁：支撑脚的水平位置钉在世界里（见 rig/footlock.js）。
+    //   不是解腿 IK，而是**用行程吸收残差**：支撑脚在世界里 = −(模型空间 y) + travel，
+    //   让 travel 跟着"模型空间后退量"走，脚就精确钉住了，姿势一点都不用动。
+    //   放在贴地之后：这一步只动 travel（平移），和高度完全解耦。
+    //   ★ 不管 footLock 开没开，contact 都要发出去 —— 指标探针（?gait=check）靠它判支撑相。
+    const f0 = Math.min(nF - 1, Math.round(inst.phase * (nF - 1)));
+    const contact = {
+      L: !!(clip.contactL && clip.contactL[f0]),
+      R: !!(clip.contactR && clip.contactR[f0]),
+    };
+    let lockInfo = null;
+    if (!p.footLock) {
+      // 关掉的时候也要把状态清掉：否则再打开时 on=true / y0 还是老的，理想行程会算出一个
+      // 巨大偏差，直接把 travel 钉死（实测表现为"人原地踏步"）。
+      this._lockReset = true;
+    } else if (dt > 0) {
+      sk.update();
+      const fL = sk.bone('Foot.L'), fR = sk.bone('Foot.R');
+      this._lock = this._lock || new FootLock();
+      if (this._lockReset) { this._lock.reset(); this._lockReset = false; }
+      const t2 = this._lock.update({
+        footY: {
+          L: fL >= 0 ? sk.pos(fL, _v).y : undefined,
+          R: fR >= 0 ? sk.pos(fR, _v).y : undefined,
+        },
+        contact, travel: inst.travel, dt, ease: p.lockEase ?? 0.08,
+      });
+      if (t2 !== null) inst.travel = t2;
+      lockInfo = {
+        w: [+this._lock.L.w.toFixed(2), +this._lock.R.w.toFixed(2)],
+        fix: +this._lock.applied.toFixed(4), n: this._lock.active,
+      };
     }
 
     // 供调参台/状态行读
     inst.gaitDbg = {
       clip: clip.name, phase: +inst.phase.toFixed(3), rate: +rate.toFixed(3),
       cadence: Math.round((clip.cadence || 0) * rate), nat: +nat.toFixed(2),
+      contact, lock: lockInfo,
     };
   }
 }

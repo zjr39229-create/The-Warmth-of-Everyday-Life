@@ -393,6 +393,13 @@ export function mountWalkTune(ctx) {
       b.classList.toggle('on', on);
     }, row);
     b.classList.toggle('on', P('groundRef', 1) > 0);
+    const lb = button('脚锁：开', () => {
+      const on = !(P('footLock', 1) > 0);
+      setParam('footLock', on ? 1 : 0);
+      lb.textContent = '脚锁：' + (on ? '开' : '关');
+      lb.classList.toggle('on', on);
+    }, row);
+    lb.classList.toggle('on', P('footLock', 1) > 0);
     button('重走一趟', () => { if (inst()) { inst().paused = false; S.paused = false; restartCycle(true); } }, row);
   }
 
