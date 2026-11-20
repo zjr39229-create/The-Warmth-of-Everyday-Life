@@ -27,7 +27,7 @@ const LIGHT_FLOAT = ['uLKeyI', 'uLSgnI', 'uLHem', 'uLDir', 'uLWrap', 'uLitGain']
 
 const VERT = /* glsl */`
 precision highp float;
-in vec3 position; in vec3 aCol; in float aJit; in float aLife; in float aAlpha;
+in vec3 position; in vec3 aCol; in float aJit; in float aLife; in float aAlpha; in float aOp;
 uniform vec3 uEye,uRight,uUp,uFwd,uFrom,uTo;
 uniform float uFxT,uFocal,uW,uH,uDpr,uFly,uStag;
 out vec3 vC; out float vA; out vec3 vP; out float vRnd;
@@ -41,13 +41,13 @@ void main(){
     p += uUp * (sin(3.14159 * t) * (0.060 + 0.050 * aLife));
     p += uRight * (aJit - 0.5) * (0.038 + 0.038 * aLife);
     p += uFwd * (aLife - 0.5) * 0.040;
-    vA = (0.45 + 0.55 * aLife) * smoothstep(0.0, 0.10, t) * smoothstep(1.0, 0.80, t);
+    vA = (0.22 + 0.70 * aOp) * smoothstep(0.0, 0.10, t) * smoothstep(1.0, 0.80, t);
     // 大小不一：8 ~ 24 px（pow 让小的偏多、大的偏少，像真的碎屑）
     sz = 8.0 + 16.0 * pow(aLife, 1.6);
     sz *= (1.0 - 0.30 * t);
   } else {
     p = position;
-    vA = aAlpha;
+    vA = aAlpha * (0.30 + 0.65 * aOp);
     sz = 4.0 + 11.0 * pow(aLife, 1.5);
   }
   vec3 q = p - uEye; float z = dot(q, uFwd);
@@ -87,7 +87,7 @@ void main(){
   float z = max(dot(vP - uEye, uFwd), 0.0);
   col *= uFxExp * exp(-uFxFog * max(0.0, z - 1.5));
   // 边缘一点点软，别是硬方块
-  float a = smoothstep(1.0, 0.55, sqrt(r2)) * vA;
+  float a = smoothstep(1.0, 0.42, sqrt(r2)) * vA;
   if (a < 0.01) discard;
   o = vec4(col, a);
 }`;
@@ -105,10 +105,11 @@ export class SaucerFx {
     const jit = new Float32Array(N);
     const life = new Float32Array(N);
     const alpha = new Float32Array(N).fill(1);
+    const op = new Float32Array(N);
     let s = 424242;
     const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     for (let i = 0; i < N; i++) {
-      jit[i] = rnd(); life[i] = rnd();
+      jit[i] = rnd(); life[i] = rnd(); op[i] = 0.15 + 0.85 * rnd();
       const spicy = rnd() < 0.62;
       const c = spicy ? [0.95, 0.20, 0.10] : [0.30, 0.72, 0.20];
       col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
@@ -119,6 +120,7 @@ export class SaucerFx {
     g.setAttribute('aJit', new THREE.BufferAttribute(jit, 1));
     g.setAttribute('aLife', new THREE.BufferAttribute(life, 1));
     g.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+    g.setAttribute('aOp', new THREE.BufferAttribute(op, 1));
 
     const uniforms = {
       uEye: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() },
@@ -155,12 +157,14 @@ export class SaucerFx {
     const gj = new Float32Array(MAX_PERSIST);
     const gl = new Float32Array(MAX_PERSIST);
     const ga = new Float32Array(MAX_PERSIST).fill(1);
+    const go = new Float32Array(MAX_PERSIST);
     const gpGeo = new THREE.BufferGeometry();
     gpGeo.setAttribute('position', new THREE.BufferAttribute(gp, 3));
     gpGeo.setAttribute('aCol', new THREE.BufferAttribute(gc, 3));
     gpGeo.setAttribute('aJit', new THREE.BufferAttribute(gj, 1));
     gpGeo.setAttribute('aLife', new THREE.BufferAttribute(gl, 1));
     gpGeo.setAttribute('aAlpha', new THREE.BufferAttribute(ga, 1));
+    gpGeo.setAttribute('aOp', new THREE.BufferAttribute(go, 1));
     gpGeo.setDrawRange(0, 0);
     // 受光 uniform 用**同一批对象**（不是拷贝）：抄一次全网都动
     this.matPersist = new THREE.RawShaderMaterial({
@@ -171,7 +175,7 @@ export class SaucerFx {
     this.persist = new THREE.Points(gpGeo, this.matPersist);
     this.persist.frustumCulled = false;
     this.persistCount = 0;
-    this.persistPos = gp; this.persistCol = gc; this.persistAlpha = ga;
+    this.persistPos = gp; this.persistCol = gc; this.persistAlpha = ga; this.persistOp = go;
     this.geoP = gpGeo;
     this._rnd = rnd;
 
@@ -309,11 +313,13 @@ export class SaucerFx {
       this.persistCol[i * 3 + 1] = spicy ? 0.20 : 0.72;
       this.persistCol[i * 3 + 2] = spicy ? 0.10 : 0.20;
       this.persistAlpha[i] = 1;
+      this.persistOp[i] = 0.18 + 0.80 * rnd();
     }
     this.geoP.setDrawRange(0, this.persistCount);
     this.geoP.attributes.position.needsUpdate = true;
     this.geoP.attributes.aCol.needsUpdate = true;
     this.geoP.attributes.aAlpha.needsUpdate = true;
+    this.geoP.attributes.aOp.needsUpdate = true;
   }
 
   /** 把已经淡出完的粒子从数组里压掉（原地压缩，保持前 persistCount 个有效） */
@@ -331,6 +337,7 @@ export class SaucerFx {
         this.persistCol[w * 3 + 2] = this.persistCol[i * 3 + 2];
       }
       this.persistAlpha[w] = 1;
+      this.persistOp[w] = this.persistOp[i];
       w++;
     }
     this.persistCount = w;
@@ -338,6 +345,7 @@ export class SaucerFx {
     this.geoP.attributes.position.needsUpdate = true;
     this.geoP.attributes.aCol.needsUpdate = true;
     this.geoP.attributes.aAlpha.needsUpdate = true;
+    this.geoP.attributes.aOp.needsUpdate = true;
   }
 
   update(now, view) {
