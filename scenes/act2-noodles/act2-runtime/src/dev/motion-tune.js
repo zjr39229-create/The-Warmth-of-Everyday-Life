@@ -180,6 +180,10 @@ export const MOTION_TUNE = {
       { path: 'talkYaw', label: '交谈·朝哪边', min: -90, max: 90, step: 1, fmt: 0, unit: '°',
         hint: '正 = 她的左手边。只在「交谈·对象」为空时生效；写了对象就每帧现算，不用填角度' },
       { path: 'talkPitch', label: '交谈·抬头', min: -30, max: 30, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'talkNpcInset', label: '交谈·少转多少', min: 0, max: 60, step: 0.5, fmt: 1, unit: '°',
+        hint: '0 = 正视那个人；20–30 = 头转过去但**不盯死**，让他落在视野中线偏这么多度的地方' +
+              '（也就是"他在视野中心左右 30° 内"，读起来是在听、不是瞪）。' +
+              '人越靠侧后方，这个值要越小，否则总转角会被「看向·最多转」削掉' },
       { path: 'talkNpcUp', label: '交谈·瞄多高', min: -0.20, max: 0.50, step: 0.01, fmt: 3, unit: 'm',
         hint: '相对交谈对象的头骨根部再往上多少（0.08 ≈ 眉心）。看着像在盯她脑门就调大' },
       { type: 'note',

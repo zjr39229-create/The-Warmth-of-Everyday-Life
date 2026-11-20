@@ -988,6 +988,9 @@
           "talkMode": 1,
           "talkYaw": 28,
           "talkPitch": -4,
+          "talkNpc": "npc_blue_hoodie",
+          "talkNpcUp": 0.09,
+          "talkNpcInset": 28,
           "lookNpc": "npc_noodle_cook",
           "lookNpcUp": 0.1,
           "lookNpcW": 0.7,
@@ -1005,11 +1008,11 @@
               14
             ],
             [
-              "phone",
+              "gaze",
               12
             ],
             [
-              "gaze",
+              "phone",
               18
             ]
           ]

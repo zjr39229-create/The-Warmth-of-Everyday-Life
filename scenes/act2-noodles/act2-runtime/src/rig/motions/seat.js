@@ -94,6 +94,10 @@ export const SEAT_DEFAULTS = {
   // 和 lookNpc 是同一套机制，只是用的段不同：lookNpc 管"发呆"段，talkNpc 管"说话"段。
   talkNpc: '',        // 另一个 NPC 的 props id；空 = 退回 talkYaw 那个固定角
   talkNpcUp: 0.08,    // 瞄那个人的头骨根部再往上多少米（≈ 脸）
+  // 说话时**少转多少度**（度，0 = 正视他）。用朋友/熟人聊天的方式：头转过去但不必盯死对方，
+  // 让那个人落在视野中线偏 20–30° 的位置，读起来是"在听"，不是"瞪着看"。
+  // 实现上就是把算出来的 yaw 朝 0 收掉这么多（正负各自向里收），不是另一套角度。
+  talkNpcInset: 0,
   // ── 和另一个人**严格配对**的时间轴
   //   「蓝袄小伙的第二段必须和黄袄姑娘的第二段同时发生」这种要求，不能靠"两个实例都从 0 开始数秒"
   //   这种巧合：任何一边先创建、被 pause、被冻结，两段就会慢慢错开，而且越跑越明显。
@@ -335,7 +339,15 @@ export class SeatMotion {
             t.y + WORLD_UP.y * p.talkNpcUp,
             t.z + WORLD_UP.z * p.talkNpcUp);
           this._solveAim(this._aimTalkT, this._aimTalk, sk, inst);
-          this._aimNow.yaw = this._aimTalk.yaw;
+          // 「看人但别盯死」：把算出来的偏航朝中线收掉 talkNpcInset 度。
+          // 注意是收 yaw 的绝对值，不是换一个方向 —— 收完他的头正好落在中线偏 inset 度处。
+          const ins = Math.max(0, Number(p.talkNpcInset) || 0);
+          let yaw = this._aimTalk.yaw;
+          if (ins > 0) {
+            const sgn = yaw < 0 ? -1 : 1;
+            yaw = sgn * Math.max(0, Math.abs(yaw) - ins);
+          }
+          this._aimNow.yaw = clamp(yaw, -p.lookYawMax, p.lookYawMax);
           this._aimNow.pitch = this._aimTalk.pitch;
           ok = true;
         }
