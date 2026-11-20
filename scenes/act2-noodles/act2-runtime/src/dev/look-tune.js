@@ -26,22 +26,22 @@ export const LOOK_SCHEMA = {
       ],
     },
     {
-      name: '越界阻尼（全局默认）',
+      name: '越界回拽（全局默认）',
       items: [
         { type: 'note',
-          text: '⚠ 2026-11-20：硬边界（pitchMin / pitchMax / 最多超出）已**全部删除**。\n'
-              + '视野边界只有"软边界 + 阻力"和 ±90° 的渐近兜底（不是墙）。\n'
-              + '第二幕四段各自的参数在 ?tune=stage 里调；这里改的是**默认模式**的底数。' },
+          text: '⚠ 2026-11-20：硬边界（pitchMin / pitchMax / 最多超出）已**全部删除**；\n'
+              + '输入永远 1:1，边界只表现为一股把目标角拽回软边界的力。\n'
+              + '第二幕四段各自的参数在 ?tune=stage 里调；这里改的是**默认模式**的底数。\n'
+              + '默认全 0 = 只有 ±89.5° 的数学夹子（和第一幕最终做法一致）。' },
         { path: 'look.pitchComfort', label: '抬头软边界', min: 0, max: 89, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '超过它开始发沉 + 回漂。第一幕/定稿 ≈40°' },
-        { path: 'look.pitchDownComfort', label: '低头软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '不设（undefined）就完全不管低头' },
-        { path: 'look.pitchReturn', label: '抬头回漂速率', min: 0, max: 6, step: 0.1, fmt: 1, unit: '/s',
-          hint: '1.4 = 第一幕原值；0 = 只给阻力不回拽' },
-        { path: 'look.edgeAUp', label: 'a · 抬头（1/°）', min: 0, max: 0.6, step: 0.005, fmt: 3, unit: '1/°',
-          hint: 'e^(−a·越界度数)。0 = 关闭（默认模式不受影响）' },
-        { path: 'look.edgeBarrierStartDeg', label: '±90° 兜底起点', min: 60, max: 89, step: 0.5, fmt: 1, unit: '°',
-          hint: '之内完全恒等；之后输入按 1−u² 渐近压到 0（数学需要，不是墙）' },
+          hint: '超过它开始被拽回。定稿 ≈40°' },
+        { path: 'look.pitchDownComfort', label: '低头软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R },
+        { path: 'look.pullUpRate', label: '抬头 · 回拽 r0', min: 0, max: 20, step: 0.1, fmt: 1, unit: '°/s',
+          hint: '0 = 不设阻力。第一幕那个 1.4/s ≈ r0 3.5 × k 0.4' },
+        { path: 'look.pullUpK', label: '抬头 · 陡度 k', min: 0, max: 1.2, step: 0.005, fmt: 3, unit: '1/°',
+          hint: '越大越"防快甩"' },
+        { path: 'look.pullRestDeg', label: '停靠余量', min: 0, max: 8, step: 0.1, fmt: 1, unit: '°',
+          hint: '拽到软边界外侧这么多度就停；0 = 一直拽到边界上' },
       ],
     },
     {

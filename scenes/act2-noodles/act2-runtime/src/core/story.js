@@ -53,14 +53,16 @@ function biteFactorAt(F, t) {
  * 于是 CONFIG 里留着旧值"的半覆盖状态，那种 bug 在画面上极难定位。
  */
 const LOOK_FIELDS = [
-  { key: 'comfortDeg', config: 'pitchComfort', unit: 'deg' },       // 抬头软边界
-  { key: 'comfortDownDeg', config: 'pitchDownComfort', unit: 'deg' }, // 低头软边界
-  { key: 'comfortYawDeg', config: 'yawComfort', unit: 'deg' },      // 左右软边界（窗口半宽）
-  { key: 'aUp', config: 'edgeAUp', unit: 'raw' },                   // e^(−a·x) 的 a，1/°
-  { key: 'aDown', config: 'edgeADown', unit: 'raw' },
-  { key: 'aYaw', config: 'edgeAYaw', unit: 'raw' },
-  { key: 'wSens', config: 'edgeWSens', unit: 'raw' },               // 指数作用在灵敏度上的权重
-  { key: 'dSmooth', config: 'edgeDSmooth', unit: 'raw' },           // 指数作用在惯性上的增量（秒）
+  { key: 'softUpDeg', config: 'pitchComfort', unit: 'deg' },        // 抬头软边界
+  { key: 'softDownDeg', config: 'pitchDownComfort', unit: 'deg' },  // 低头软边界
+  { key: 'softYawDeg', config: 'yawComfort', unit: 'deg' },         // 左右软边界（窗口半宽）
+  { key: 'pullUpRate', config: 'pullUpRate', unit: 'raw' },         // 抬头回拽强度（度/秒）
+  { key: 'pullUpK', config: 'pullUpK', unit: 'raw' },               // 抬头回拽陡度（1/°）
+  { key: 'pullDownRate', config: 'pullDownRate', unit: 'raw' },
+  { key: 'pullDownK', config: 'pullDownK', unit: 'raw' },
+  { key: 'pullYawRate', config: 'pullYawRate', unit: 'raw' },
+  { key: 'pullYawK', config: 'pullYawK', unit: 'raw' },
+  { key: 'pullRestDeg', config: 'pullRestDeg', unit: 'raw' },        // 停靠余量（度）
 ];
 
 export class StoryLayer {
@@ -371,7 +373,7 @@ export class StoryLayer {
    *        目标一路涨；反推时得先把偷攒的那部分还清，画面才开始动（推 2 s 实测
    *        死区 397 px，约半个屏幕）。
    *     2. 它不区分"玩家推出来的"和"导演运镜给定的"——`look.set()` 的机位也会被夹。
-   *   现在左右和俯仰走同一套软边界 + 指数阻尼（scene/look-edge.js），
+   *   现在左右和俯仰走同一套软边界 + 回拽力（scene/look-limit.js），
    *   边界只体现为**阻力**，永远不存在"到点就不动"。
    */
   postLook() {

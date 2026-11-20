@@ -48,16 +48,16 @@ export const STORY = {
       bite: 0,
       label: '刚跌落 · 0 口',
       look: {
-        // ⚠ 2026-11-20 导演口径：**没有硬边界**。下面每一项都只是"阻力"，不是"墙"。
-        //   软边界（comfort*）是阻力从哪开始，a（a*）是阻力多陡，单位都是度 / 1/度。
-        //   公式：t = e^(−a·越界度数)；灵敏度 ×(1−wSens·(1−t))；惯性 +dSmooth·(1−t) 秒。
-        //   见 scene/look-edge.js 与 docs/STORY-CONFIG.md §2.1。
-        // 抬不起头：向上从 4° 就开始发沉；向下要到 −50° 才沉（碗在 −48°，必须够得着）
-        comfortDeg: 4, comfortDownDeg: -50, comfortYawDeg: 30,
-        aUp: 0.28, aDown: 0.28, aYaw: 0.28,   // 超 5° → t=0.25，超 10° → 0.06（越推越沉）
-        wSens: 1,             // 1 = 指数全作用在灵敏度上（= 旧 edgeK 的手感，逐帧一致）
-        dSmooth: 0.14,        // 再加"重量"：越界时平滑时间常数最多 +0.14 s
-        sensScale: 0.45,        // × CONFIG.look.sens
+        // ⚠ 2026-11-20 导演口径：**没有硬边界**。下面的软边界是"回拽从哪开始"，不是极限。
+        //   输入永远 1:1；越过软边界后，目标角每秒被拽回 `r0·(e^(k·e) − 1)` 度。
+        //   k 越大越"防快甩"（平衡点对输入速度越不敏感）。见 scene/look-limit.js。
+        // 平衡点（推得动 vs 拽得回）：慢推 120°/s → 13.9°，快甩 1500°/s → 20.2°（含软边界 4°）
+        softUpDeg: 4, softDownDeg: -50, softYawDeg: 30,
+        pullUpRate: 3.5, pullUpK: 0.40,     // 抬头：小越界 ≈1.4/s（= 第一幕那个数），越往上越硬
+        pullDownRate: 0, pullDownK: 0,      // 低头不设阻力（碗在 −48°，必须给得出去）
+        pullYawRate: 3.0, pullYawK: 0.50,   // 左右：慢推 → 37.4°，快甩 → 42.4°（看得见街，但停不住）
+        pullRestDeg: 1.0,                   // 停靠余量：拽到软边界外 1° 就停（不到 0，避免"贴边发抖"）
+        sensScale: 0.45,        // × CONFIG.look.sens。压低手速 = 顺带把平衡点也压下来
         smoothTime: 0.22,       // 比默认 0.09 沉一倍多，转头"发涩"
       },
       dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（>9 会糊成泥）
@@ -70,11 +70,13 @@ export const STORY = {
       bite: 1,
       label: '第 1 口 · 缓过来',
       look: {
-        // 第 1 口：窗口放宽（低头到 −60、左右到 ±80），阻力轻一些，仍然是"推得动但不轻快"
-        comfortDeg: 26, comfortDownDeg: -60, comfortYawDeg: 80,
-        aUp: 0.16, aDown: 0.16, aYaw: 0.16,
-        wSens: 1,
-        dSmooth: 0.10,
+        // 第 1 口：窗口放宽（低头到 −60、左右到 ±80），回拽变松，仍然是"推得动但不轻快"
+        // 平衡点（含软边界）：抬头 慢推 → 40.7°，快甩 → 49.1°；左右 慢推 → 93.6°，快甩 → 100.7°
+        softUpDeg: 26, softDownDeg: -60, softYawDeg: 80,
+        pullUpRate: 2.0, pullUpK: 0.30,
+        pullDownRate: 0, pullDownK: 0,
+        pullYawRate: 1.5, pullYawK: 0.35,
+        pullRestDeg: 1.0,
         sensScale: 0.70,
         smoothTime: 0.14,
       },
@@ -89,10 +91,12 @@ export const STORY = {
       label: '第 2 口 · 松下来',
       look: {
         // 第 2 口：恢复默认手感（只有到边缘才明显发沉）。左右不设窗口（360 = 不限）
-        comfortDeg: 40, comfortDownDeg: -70, comfortYawDeg: 360,
-        aUp: 0.12, aDown: 0.12, aYaw: 0.12,
-        wSens: 1,
-        dSmooth: 0.08,
+        // 平衡点（含软边界）：抬头 慢推 → 67.1°，快甩 → 81.1°（几乎不挡人）
+        softUpDeg: 40, softDownDeg: -70, softYawDeg: 360,
+        pullUpRate: 1.0, pullUpK: 0.18,
+        pullDownRate: 0, pullDownK: 0,
+        pullYawRate: 0, pullYawK: 0,        // 不设窗口 → 不需要回拽
+        pullRestDeg: 0.5,
         sensScale: 1, smoothTime: 0.09,
       },
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
@@ -106,10 +110,11 @@ export const STORY = {
       label: '第 3 口 · 暖起来',
       look: {
         // 第 3 口：与 S2 同（调参台拖 S2 会自动同步到 S3）
-        comfortDeg: 40, comfortDownDeg: -70, comfortYawDeg: 360,
-        aUp: 0.12, aDown: 0.12, aYaw: 0.12,
-        wSens: 1,
-        dSmooth: 0.08,
+        softUpDeg: 40, softDownDeg: -70, softYawDeg: 360,
+        pullUpRate: 1.0, pullUpK: 0.18,
+        pullDownRate: 0, pullDownK: 0,
+        pullYawRate: 0, pullYawK: 0,
+        pullRestDeg: 0.5,
         sensScale: 1, smoothTime: 0.09,
       },
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },

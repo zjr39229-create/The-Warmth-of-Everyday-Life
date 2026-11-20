@@ -1409,6 +1409,7 @@ async function boot() {
     lookProbe: (dx = 500, fps = 60) => {
       const y0 = look.yaw, p0 = look.pitch, yt0 = look.yawTarget;
       look.look(dx, 0, 1);
+      look.applyInputNow();           // 探针量的是"弹簧有多重"，所以输入 1:1 落位、不走回拽
       const target = look.yawTarget;
       const total = Math.abs(target - yt0);
       let n = 0;

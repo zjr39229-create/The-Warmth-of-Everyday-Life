@@ -48,13 +48,12 @@ console.log('\n[2] 逐级放开（单调性）');
     const a = st[i - 1].look, b = st[i].look;
     ok(b.sensScale >= a.sensScale - 1e-9, `${st[i].id} 灵敏度不降（${a.sensScale}→${b.sensScale}）`);
     ok(b.smoothTime <= a.smoothTime + 1e-9, `${st[i].id} 阻尼不增（${a.smoothTime}→${b.smoothTime}）`);
-    // 越界阻尼：a 越小越松（S0 最沉、S3 最轻），软边界同时逐级放宽
-    ok(b.aUp <= a.aUp + 1e-9, `${st[i].id} 抬头阻力不升（a ${a.aUp}→${b.aUp}）`);
-    ok(b.aYaw <= a.aYaw + 1e-9, `${st[i].id} 左右阻力不升（a ${a.aYaw}→${b.aYaw}）`);
-    ok(b.comfortDeg >= a.comfortDeg - 1e-9, `${st[i].id} 抬头软边界不缩（${a.comfortDeg}→${b.comfortDeg}）`);
-    ok(b.comfortDownDeg <= a.comfortDownDeg + 1e-9, `${st[i].id} 低头软边界不缩（${a.comfortDownDeg}→${b.comfortDownDeg}）`);
-    ok(b.comfortYawDeg >= a.comfortYawDeg - 1e-9, `${st[i].id} 左右窗口不放窄（${a.comfortYawDeg}→${b.comfortYawDeg}）`);
-    ok(b.dSmooth <= a.dSmooth + 1e-9, `${st[i].id} 惯性增量不升（${a.dSmooth}→${b.dSmooth}）`);
+    // 越界回拽：回拽强度/陡度逐级放松，软边界同时逐级放宽（S0 最沉、S3 最松）
+    ok(b.pullUpRate <= a.pullUpRate + 1e-9, `${st[i].id} 抬头回拽不加强（${a.pullUpRate}→${b.pullUpRate}）`);
+    ok(b.pullUpK <= a.pullUpK + 1e-9, `${st[i].id} 抬头陡度不增加（${a.pullUpK}→${b.pullUpK}）`);
+    ok(b.softUpDeg >= a.softUpDeg - 1e-9, `${st[i].id} 抬头软边界不缩（${a.softUpDeg}→${b.softUpDeg}）`);
+    ok(b.softDownDeg <= a.softDownDeg + 1e-9, `${st[i].id} 低头软边界不缩（${a.softDownDeg}→${b.softDownDeg}）`);
+    ok(b.softYawDeg >= a.softYawDeg - 1e-9, `${st[i].id} 左右窗口不放窄（${a.softYawDeg}→${b.softYawDeg}）`);
     ok(st[i].dof.maxCoc <= st[i - 1].dof.maxCoc, `${st[i].id} 虚化半径不增（${st[i - 1].dof.maxCoc}→${st[i].dof.maxCoc}）`);
     ok(st[i].audio.clarity >= st[i - 1].audio.clarity - 1e-9, `${st[i].id} 音频清晰度不降`);
     ok(st[i].vig.strength <= st[i - 1].vig.strength + 1e-9, `${st[i].id} 暗角强度不增`);
@@ -62,32 +61,37 @@ console.log('\n[2] 逐级放开（单调性）');
   ok(S.states[0].vig.pulse.amp > 0, 's0 有暗角脉冲');
   ok(S.states.slice(1).every((x) => !(x.vig.pulse.amp > 0)), 's1 起暗角脉冲归零');
 
-  // 视角参数：**每一态都必须把整套软边界 + a 写全**。
-  // 2026-11-20 的教训：s2 的 edgeK 漏写时，它静默退回旧硬帽，
-  // 正常视角下和"有阻尼"长得一模一样 —— 只能靠这里拦住。
+  // 视角参数：**每一态都必须把整套软边界 + 回拽参数写全**。
+  // 2026-11-20 的教训：s2 的阻尼参数漏写时它会静默退回"没有阻力"，
+  // 正常视角下和"有阻力"长得一模一样 —— 只能靠这里拦住。
+  const VIEW_FIELDS = ['softUpDeg', 'softDownDeg', 'softYawDeg', 'pullRestDeg', 'sensScale', 'smoothTime'];
+  const PULL_FIELDS = ['pullUpRate', 'pullUpK', 'pullDownRate', 'pullDownK', 'pullYawRate', 'pullYawK'];
   for (const x of st) {
     const L = x.look;
-    for (const k of ['comfortDeg', 'comfortDownDeg', 'comfortYawDeg', 'wSens', 'dSmooth']) {
+    for (const k of VIEW_FIELDS.concat(PULL_FIELDS)) {
       ok(Number.isFinite(L[k]), `${x.id} 有 ${k}`);
     }
-    for (const k of ['aUp', 'aDown', 'aYaw']) {
-      ok(Number.isFinite(L[k]) && L[k] > 0, `${x.id} 有 ${k}（>0，否则等于没开阻尼）`);
-    }
-    ok(L.wSens >= 0 && L.wSens <= 1, `${x.id} wSens 在 0..1（${L.wSens}）`);
-    ok(L.dSmooth >= 0 && L.dSmooth <= 0.4, `${x.id} dSmooth 在 0..0.4 s（${L.dSmooth}）`);
-    // 软边界必须"够宽"：抬头软边界不能低于俯仰的舒适视野，左右窗口不能窄到没法转头
-    ok(L.comfortYawDeg === 360 || L.comfortYawDeg >= 20, `${x.id} 左右窗口够用（${L.comfortYawDeg}°）`);
-    // 硬边界字段已删除 —— 留着就是死配置，会误导后面改数据的人
-    for (const k of ['pitchMinDeg', 'pitchMaxDeg', 'overshootDeg', 'yawRangeDeg', 'edgeK']) {
-      ok(!(k in L), `${x.id} 不再有已废弃的硬边界字段 ${k}`);
+    // 抬头必须真的有限制（S0 的"抬不起头"就靠它）
+    ok(L.pullUpRate > 0 && L.pullUpK > 0, `${x.id} 抬头回拽已开启（r0 ${L.pullUpRate} / k ${L.pullUpK}）`);
+    ok(L.pullRestDeg >= 0 && L.pullRestDeg <= 8, `${x.id} 停靠余量在 0..8°（${L.pullRestDeg}）`);
+    ok(L.smoothTime >= 0 && L.smoothTime <= 0.4, `${x.id} 平滑时间常数在 0..0.4 s（${L.smoothTime}）`);
+    ok(L.softYawDeg === 360 || L.softYawDeg >= 20, `${x.id} 左右窗口够用（${L.softYawDeg}°）`);
+    // 低头：要么不设阻力（0），要么软边界足够深（碗在 −48°）
+    ok(L.pullDownRate === 0 || L.softDownDeg <= -50,
+      `${x.id} 低头要么不设阻力、要么软边界在碗之下（r0 ${L.pullDownRate} / ${L.softDownDeg}°）`);
+    // 已废弃字段：留着就是死配置，会误导后面改数据的人
+    for (const k of ['pitchMinDeg', 'pitchMaxDeg', 'overshootDeg', 'yawRangeDeg', 'edgeK',
+      'comfortDeg', 'comfortDownDeg', 'comfortYawDeg', 'aUp', 'aDown', 'aYaw', 'wSens', 'dSmooth']) {
+      ok(!(k in L), `${x.id} 不再有已废弃字段 ${k}`);
     }
   }
-  // S0 要够得着碗（碗在 −48°）：低头软边界必须在 −50 以下，否则"够得着但全程发沉"
-  ok(S.states[0].look.comfortDownDeg <= -50,
-    's0 低头软边界在碗之下（碗在 −48°，s0 软边界 ' + S.states[0].look.comfortDownDeg + '°）');
-  ok(S.states[0].look.comfortYawDeg < 180, 's0 左右有窗口（转不到街上去）');
-  ok(S.states[3].look.comfortYawDeg >= 360, 's3 左右完全放开');
-  ok(S.states[3].look.aUp <= 0.12, 's3 抬头阻力恢复到最松');
+  // S0 要够得着碗（碗在 −48°）：低头软边界必须给到 −50 以下
+  ok(S.states[0].look.softDownDeg <= -50,
+    's0 低头软边界在碗之下（碗在 −48°，s0 软边界 ' + S.states[0].look.softDownDeg + '°）');
+  ok(S.states[0].look.softYawDeg < 180, 's0 左右有窗口（转不到街上去）');
+  ok(S.states[0].look.softUpDeg <= 8, 's0 抬头软边界很低（"抬不起头"）');
+  ok(S.states[3].look.softYawDeg >= 360, 's3 左右完全放开');
+  ok(S.states[3].look.pullUpRate <= S.states[0].look.pullUpRate, 's3 抬头回拽最松');
 }
 
 // --- 3. 闸门 ---

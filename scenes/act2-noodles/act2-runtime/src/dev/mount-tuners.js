@@ -544,7 +544,7 @@ export async function mountTuners(ctx) {
           } },
         ],
         footerButtons: [
-          { label: '三轴 a 同步', fn: () => S.syncAxes(root.sel, states) },
+          { label: '抬头 → 左右 同步', fn: () => S.syncAxes(root.sel, states) },
         ],
         onChange: () => {
           // 拖 S2 时同步到 S3（两段共用一套参数）；别的阶段什么也不做。
