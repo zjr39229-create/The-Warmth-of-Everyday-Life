@@ -457,6 +457,7 @@
           "lookOut": 1.4,
           "lookW": 1,
           "lookYawMax": 85,
+          "gazePace": 1,
           "lookNpcW": 1,
           "lookNpcUp": 0.1,
           "syncTo": "npc_yellow_jacket",
@@ -467,15 +468,15 @@
           "sequence": [
             [
               "phone",
-              14
+              10
             ],
             [
               "gaze",
-              12
+              24
             ],
             [
               "phone",
-              18
+              10
             ]
           ]
         }
@@ -1229,6 +1230,7 @@
           "lookHold": 2,
           "lookW": 1,
           "lookYawMax": 75,
+          "gazePace": 1,
           "segLabels": {
             "idle": "看阿姨",
             "gaze": "看NPC",
@@ -1237,15 +1239,15 @@
           "sequence": [
             [
               "idle",
-              14
+              10
             ],
             [
               "gaze",
-              12
+              24
             ],
             [
               "phone",
-              18
+              10
             ]
           ]
         }
