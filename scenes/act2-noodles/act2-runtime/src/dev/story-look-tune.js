@@ -4,11 +4,13 @@
 // 面板顶部一个下拉框选段，下面所有滑条直接改**数据表** `CONFIG.story.data.states[i].look`，
 // 拖一下下一帧就生效（StoryLayer.apply 每帧把 state.look 写进 CONFIG.look）。
 //
-// 单位约定：数据表里存的就是 `*Deg`（度）、`R`（1/秒），面板不做换算。
-//
-// ── 模型（2026-11-20 第四版：复现第一幕那条线性弹簧）────────────────────────
-//   输入永远 1:1，越过软边界后被拽回 `r × 越界量` 度/秒。
-//   平衡点 E* = 手速 ω / r —— **线性**：手快一倍就远一倍，没有天花板。
+// ── 模型（2026-11-20 第五版：一个圆心 + 四条半径 + 一个超椭圆 + 一股阻力）──────
+//   圆心 = "这一阶段该看的东西"，由 `centerRef` 从场景几何算出来
+//          （S0 = 充电宝、S1 起 = 面碗）。
+//   边界 = |Δyaw/左右半径|^p + |Δpitch/上下半径|^p = 1
+//          p=2 椭圆 / p=4 圆角矩形（默认）/ p≥64 ≈ 矩形（= 第四版分轴行为，留作 A/B）。
+//   边界之内完全没有力（1:1 纯跟随）；出了边界只有**一股**沿径向的弹簧，
+//   速率 r × 越界深度。平衡点 E* = 手速/r —— **线性，没有天花板**。
 //   想"防止快甩突破"用**灵敏度**（sensScale），不要加回到力上（那会重新出现平台）。
 //
 //   平滑 / 快档这四项也按状态走（导演要求"三个情节层各自调"）：
@@ -26,6 +28,12 @@ const STAGE_LABELS = {
   s2: 'S2 / S3 · 2–3 口（恢复）',
 };
 
+const CENTER_OPTIONS = [
+  { label: '充电宝（S0 默认）', value: 'charge' },
+  { label: '面碗（S1 起默认）', value: 'noodles' },
+  { label: '自定义（用下面的角度）', value: '' },
+];
+
 export const STAGE_LOOK_SCHEMA = {
   groups: [
     {
@@ -33,7 +41,8 @@ export const STAGE_LOOK_SCHEMA = {
       items: [
         { type: 'note',
           text: 'S2S3 = 第 2 口和第 3 口共用同一套参数（面板会把值同步成两份）。\n'
-              + '模型：输入 1:1 不变，越过软边界后目标角每秒被拽回 r × 越界量 度（第一幕那条线性弹簧）。\n'
+              + '模型：边界是一个超椭圆，圆心是"这一阶段该看的东西"。边界内 1:1 纯跟随，\n'
+              + '出界之后只有**一股**沿径向的力：每秒被拽回 r × 越界深度 度。\n'
               + '平衡点 = 手速 ÷ r：手快一倍就远一倍，**没有天花板**。' },
         { type: 'select', path: 'sel', label: '阶段', export: false,
           options: [{ label: STAGE_LABELS.s0, value: 's0' },
@@ -42,33 +51,44 @@ export const STAGE_LOOK_SCHEMA = {
       ],
     },
     {
-      name: '软边界 · 弹簧从哪开始（本阶段）',
+      name: '圆心 · 边界围着谁转（本阶段）',
       items: [
         { type: 'note',
-          text: '软边界之内完全没有阻力（1:1 纯跟随）。越过之后才开始被拽。\n'
-              + '这不是"极限"：超过它你还能继续转，只是要一直顶着那股力。' },
-        { path: 'look.softUpDeg', label: '抬头 · 软边界', min: -20, max: 89, step: 0.5, fmt: 1, unit: '°',
-          hint: '超过这个仰角开始被拽回' },
-        { path: 'look.softDownDeg', label: '低头 · 软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°',
-          hint: '碗在 −48°，S0 定在 −50；回拽 r 设 0 = 低头彻底不设阻力' },
-        { path: 'look.softYawDeg', label: '左右 · 软边界（半宽）', min: 0, max: 360, step: 5, fmt: 0, unit: '°',
-          hint: '围绕"进入第二幕时的朝向"对称；360 = 不设窗口（S2/S3 就是 360）' },
+          text: '圆心 = 玩家眼睛看向那件东西的方向。方位从场景几何算出来，不写死角度，\n'
+              + '所以桌椅挪一点也不会悄悄错。切阶段时圆心是**滑过去**的（跟着状态渐变）。\n'
+              + '想要"就以我现在看的方向为圆心"，点面板底部的按钮，它会切成自定义并写死角度。' },
+        { type: 'select', path: 'look.centerRef', label: '圆心', options: CENTER_OPTIONS,
+          hint: 'custom = 用 look.centerYawDeg / centerPitchDeg（底部按钮会写这两个数）' },
       ],
     },
     {
-      name: '回拽 · 弹簧多硬（本阶段）',
+      name: '四条半径 · 边界从哪开始（本阶段）',
       items: [
         { type: 'note',
-          text: 'r 就是第一幕那个 1.4/s 的位置：越界 10° → 每秒被拽回 10·r 度。\n'
-              + 'r 越大越"抬不起头"，但也越"一松手就弹回去"。0 = 该轴不设阻力。\n'
-              + '注意：线性弹簧下"快甩能到多远"是慢推的固定倍数（约 6~7 倍），\n'
-              + '想让快甩更收敛，请降**灵敏度**，不要加陡度（那会重新变成墙）。' },
-        { path: 'look.pullUpR', label: '抬头 · 回拽 r', min: 0, max: 60, step: 0.1, fmt: 1, unit: '1/s',
-          hint: '导演定稿：S0 9.9 / S1 3 / S2 1.4（1.4 = 第一幕原值）' },
-        { path: 'look.pullDownR', label: '低头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
-          hint: '默认 0：碗在下面，低头不该被拽回来' },
-        { path: 'look.pullYawR', label: '左右 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
-          hint: '开着它就能做"看得见街上，但一停就被拽回来"' },
+          text: '半径之内完全没有阻力（1:1 纯跟随）。越过之后才开始被拽。\n'
+              + '这不是"极限"：超过它你还能继续转，只是要一直顶着那股力。\n'
+              + '正轴方向上，这个模型和第四版的分轴模型**逐位一致**，所以正轴手感不会变。' },
+        { path: 'look.upDeg', label: '向上半径', min: 0, max: 170, step: 0.5, fmt: 1, unit: '°',
+          hint: '从圆心往上多少度开始被拽' },
+        { path: 'look.downDeg', label: '向下半径', min: 0, max: 170, step: 0.5, fmt: 1, unit: '°',
+          hint: '从圆心往下多少度开始被拽；给到 40° 以上基本等于"低头自由"' },
+        { path: 'look.yawLeftDeg', label: '向左半径', min: 0, max: 360, step: 1, fmt: 0, unit: '°' },
+        { path: 'look.yawRightDeg', label: '向右半径', min: 0, max: 360, step: 1, fmt: 0, unit: '°',
+          hint: '左右可以不对称；360 基本等于"不限"' },
+      ],
+    },
+    {
+      name: '回拽 / 形状（本阶段）',
+      items: [
+        { type: 'note',
+          text: '第五版起**只有一个 r**：边界只有一个，力也就只有一股。\n'
+              + '斜着推不会再出现"两股力叠加"（旧版斜推的合成阻力是正轴的 1.3~1.6 倍）。\n'
+              + '形状指数 p：2 = 正椭圆，4 = 圆角矩形（默认），≥64 ≈ 矩形。\n'
+              + 'p 越小，角上收得越圆（"碗"的感觉越强）；p 越大，越接近第四版的方框。' },
+        { path: 'look.pullR', label: '回拽速率 r', min: 0, max: 60, step: 0.1, fmt: 1, unit: '1/s',
+          hint: 'r × 越界深度 = 度/秒。0 = 整条边界不设阻力。1.4 = 第一幕原值' },
+        { path: 'look.shapeP', label: '形状指数 p', min: 2, max: 16, step: 0.5, fmt: 1,
+          hint: '2 = 椭圆 / 4 = 圆角矩形 / 8 以上接近矩形' },
       ],
     },
     {
@@ -76,7 +96,7 @@ export const STAGE_LOOK_SCHEMA = {
       items: [
         { type: 'note',
           text: '灵敏度会**同时**影响平衡点：手速降一半，能过去的度数也一起降（线性、可预期）。\n'
-              + '这是"S0 抬不起头"最省事的做法：软边界压低 + 灵敏度压低。' },
+              + '这是"S0 抬不起头"最省事的做法：半径压小 + 灵敏度压低。' },
         { path: 'look.sensScale', label: '灵敏度倍率', min: 0.1, max: 2, step: 0.01, fmt: 2, unit: '×',
           hint: '× CONFIG.look.sens（基准 0.002 rad/px）' },
         { path: 'look.smoothTime', label: '平滑时间常数', min: 0, max: 0.4, step: 0.005, fmt: 3, unit: 's',
@@ -87,8 +107,8 @@ export const STAGE_LOOK_SCHEMA = {
       name: '平滑 · 快档（本阶段）',
       items: [
         { type: 'note',
-          text: '手一快就切到 short 的时间常数（这两个数以前是全局的，现在每段各自一套）。\n'
-              + '想"边缘不变黏"，就把"平滑·大动作"调到和上面的基准一样。' },
+          text: '手一快就切到另一个时间常数（这两个数以前是全局的，现在每段各自一套）。\n'
+              + '想"边缘不变黏"，就把"平滑 · 大动作"调到和上面的基准一样。' },
         { path: 'look.smoothTimeFast', label: '平滑 · 大动作', min: 0, max: 0.4, step: 0.005, fmt: 3, unit: 's',
           hint: '甩视角时用的时间常数' },
         { path: 'look.fastSpeed', label: '快档阈值 · 角速度', min: 60, max: 2000, step: 10, fmt: 0, unit: '°/s' },
@@ -113,59 +133,67 @@ export function syncStage(sel, states) {
   states[3].look = { ...states[2].look };
 }
 
-/** [抬头 → 左右 同步]：把抬头的回拽速率抄到左右（一次调两个轴，省得拖两遍） */
-export function syncAxes(sel, states) {
+/**
+ * [圆心 = 当前朝向]：把这一段的圆心钉死成玩家现在看的方向。
+ *
+ * 为什么要这个按钮：`centerRef` 只能引用"场景里的某件东西"。想围着别的地方转
+ * （比如"就围着我刚看到的那扇窗户"）时，切到自定义 + 写死两个角度最省事。
+ */
+export function grabCenter(sel, states, view) {
   const s = states[stageIndex(sel, states.length)];
-  if (!s) return;
-  s.look.pullYawR = s.look.pullUpR;
+  if (!s || !view) return;
+  const D = 180 / Math.PI;
+  s.look.centerRef = '';
+  s.look.centerYawDeg = +(view.yaw * D).toFixed(2);
+  s.look.centerPitchDeg = +(view.pitch * D).toFixed(2);
   syncStage(sel, states);
 }
 
+const D2R = Math.PI / 180;
 const fmtDeg = (v) => (Number.isFinite(v) ? `${v.toFixed(1)}°` : '∞');
-const fmtExcess = (v) => (v <= 0 ? '0°' : v >= 1 ? `${v.toFixed(1)}°` : `${v.toFixed(2)}°`);
 
 /**
- * 每帧读数：把"弹簧现在多硬、推到哪儿就停"直接摊开。
+ * 每帧读数：把"圆心在哪、你在它的哪一侧、越界多少、往各方向推会停在哪"摊开。
  *
  * 两个参考手速：60°/s（慢慢看）、400°/s（用力甩）。
  * 线性弹簧下这两个数的比值恒等于 400/60 ≈ 6.7 —— 这就是"没有天花板"的直观证据：
  * r 只改变整体远近，不改变快慢的比例。
  */
-export function makeStageStatus(look, getStageName) {
+export function makeStageStatus(look, getStageName, getCenterLabel) {
   return () => {
     if (!look || !look.limitInfo) return '（情节层未启用？用 ?tune=stage 打开）';
     const i = look.limitInfo();
-    const CAP = 89.5;
     const lines = [];
-    const axis = (label, a) => {
-      if (!(a.r > 0)) {
-        lines.push(`${label} 软边界 ${fmtDeg(a.soft)}　<span class="warn">不设阻力（可一直转）</span>`);
-        return;
-      }
-      const rawSlow = a.soft + a.eqSlow;
-      const rawFlick = a.soft + a.eqFlick;
-      const slow = Math.min(rawSlow, CAP);
-      const flick = Math.min(rawFlick, CAP);
-      lines.push(
-        `${label} 软边界 ${fmtDeg(a.soft)}　越界 ${fmtExcess(a.excess)}　`
-        + `此刻回拽 <b>${a.pull.toFixed(1)}</b> °/s　r <b>${a.r.toFixed(1)}</b> /s`,
-      );
-      lines.push(
-        `　　慢推 60°/s → <b>${fmtDeg(slow)}</b>　快甩 400°/s → <b>${fmtDeg(flick)}</b>`
-        + (rawFlick > CAP ? '　<span class="warn">（已够到 ±89.5° 数学兜底）</span>' : ''),
-      );
-    };
+    const name = getCenterLabel ? getCenterLabel() : '';
     lines.push(`阶段 <b>${getStageName ? getStageName() : '?'}</b>　`
-      + `平滑 ${i.smoothTime.toFixed(3)} → 快档 ${i.smoothTimeFast.toFixed(3)} s`
-      + `（${i.fastSpeed}°/s 或 剩 ${i.fastRange}° 触发，dt≤${i.maxStep.toFixed(3)}）`);
-    axis('抬头', i.up);
-    axis('低头', i.down);
-    axis('左右', i.yaw);
-    lines.push(`俯仰 <b>${i.pitchRel.toFixed(1)}°</b>　`
-      + `朝向相对基准 <b>${i.yawRel.toFixed(1)}°</b>（基准 ${i.base.toFixed(1)}°）`);
-    if (i.pullPitch > 0.5 || i.pullYaw > 0.5) {
-      lines.push(`<span class="warn">回拽中：俯仰 ${i.pullPitch.toFixed(1)} / 左右 ${i.pullYaw.toFixed(1)} °/s</span>`);
+      + `圆心 <b>${name}</b> ${i.center.yaw.toFixed(1)}° / ${i.center.pitch.toFixed(1)}°`);
+    const side = i.rel.dx >= 0 ? '右' : '左';
+    const vert = i.rel.dy >= 0 ? '上' : '下';
+    lines.push(`你相对圆心 ${side} <b>${Math.abs(i.rel.dx).toFixed(1)}°</b> · `
+      + `${vert} <b>${Math.abs(i.rel.dy).toFixed(1)}°</b>`
+      + `　越界 <b>${i.pen > 0 ? i.pen.toFixed(2) + '°' : '0（边界内，没有力）'}</b>`);
+    lines.push(`半径 上 ${i.radii.up.toFixed(0)}° 下 ${i.radii.down.toFixed(0)}° `
+      + `左 ${i.radii.left.toFixed(0)}° 右 ${i.radii.right.toFixed(0)}°　`
+      + `p <b>${i.p.toFixed(1)}</b>　r <b>${i.r.toFixed(1)}</b> /s`);
+    if (i.r > 0) {
+      lines.push(`慢推 60°/s 停：上 +${(i.reach.up.slow - i.center.pitch).toFixed(1)}° `
+        + `下 −${(i.center.pitch - i.reach.down.slow).toFixed(1)}° `
+        + `左 ${i.reach.left.slow.toFixed(1)}° 右 ${i.reach.right.slow.toFixed(1)}°（从圆心量）`);
+      lines.push(`快甩 400°/s 停：上 +${(i.reach.up.flick - i.center.pitch).toFixed(1)}° `
+        + `下 −${(i.center.pitch - i.reach.down.flick).toFixed(1)}° `
+        + `左 ${i.reach.left.flick.toFixed(1)}° 右 ${i.reach.right.flick.toFixed(1)}°`);
+      lines.push(`绝对俯仰：抬头到 <b>${fmtDeg(i.reach.up.slow)}</b>（快甩 ${fmtDeg(i.reach.up.flick)}）`
+        + `　低头到 <b>${fmtDeg(i.reach.down.slow)}</b>`
+        + (i.reach.up.clipped || i.reach.down.clipped ? '　<span class="warn">（已够到 ±89.5° 数学兜底）</span>' : ''));
+    } else {
+      lines.push('<span class="warn">r = 0：整条边界不设阻力（只有 ±89.5° 数学兜底）</span>');
     }
+    if (i.pull > 0.05) {
+      lines.push(`<span class="warn">回拽中：${i.pull.toFixed(1)} °/s `
+        + `（俯仰 ${i.pullPitch.toFixed(1)} / 左右 ${i.pullYaw.toFixed(1)}）</span>`);
+    }
+    lines.push(`平滑 ${i.smoothTime.toFixed(3)} → 快档 ${i.smoothTimeFast.toFixed(3)} s`
+      + `（${i.fastSpeed}°/s 或 剩 ${i.fastRange}° 触发，dt≤${i.maxStep.toFixed(3)}）`);
     return lines.join('\n');
   };
 }

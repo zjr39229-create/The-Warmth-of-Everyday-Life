@@ -1,14 +1,14 @@
 // 视角限制的**纯数学**部分：不 import three、不碰 DOM，Node 里可直接单测。
 //
-// ── 模型（2026-11-20 第四版，导演口径："复现第一幕的逻辑就够了"）─────────────
+// ── 模型（2026-11-20 第五版，导演口径："一个圆心 + 四个极限 + 一个椭圆，只有一股阻力"）─
 //
-// 第一幕那段（`player.js:377`，虽然当年从没被赋过值）是：
+// 弹簧本身没变，还是第一幕那条（`player.js:377`）：
 //
 //     targetPitch -= (targetPitch - plim.max) * Math.min(1, 1.4 * dt);
 //
 // 写成微分方程就是**一阶线性弹簧**：
 //
-//     dE/dt = ω − r·E        E = 越界量（度），ω = 手的输入速度（度/秒），r = 回拽速率（1/秒）
+//     dE/dt = ω − r·E        E = 越界深度（度），ω = 手速沿外法向的分量（度/秒），r = 回拽速率（1/秒）
 //
 // 它有闭式解，所以一帧不管多长都能精确推进（不用欧拉步进、不会过冲、不会粘住）：
 //
@@ -16,10 +16,12 @@
 //
 // 三个直接后果，正好是导演要的：
 //   · **没有天花板**：E* 对 ω 是线性的 —— 手快 10 倍就多推 10 倍，不会"推到底就不动"。
-//     上一版用指数力，平衡点会饱和（120°/s→13.9°、1500°/s→20.2°），
-//     主观上就是"有一堵看不见的墙"。
 //   · **松手就弹回**：ω=0 时 E 以 r 的速率指数衰减，先快后慢（第一幕手感）。
-//   · **只作用在软边界外**：E ≤ 0 时完全没有力，软边界内是纯 1:1。
+//   · **只作用在边界外**：pen ≤ 0 时完全没有力，边界内是纯 1:1。
+//
+// 第五版和第四版的唯一区别：**边界从"每轴各一条"换成"一个超椭圆"**（superellipse）。
+// 这样一来越界深度只有一个标量、力的方向只有一个（沿径向），斜着推不会再出现
+// "两股力合成"和"平衡点偏轴"。细节见 superellipse 的注释。
 //
 // 输入本身永远 1:1（1 px = sens·1 px），这一点从第三版起就没变过，也不许变。
 //
@@ -90,28 +92,47 @@ export function relaxAxis(xDeg, omegaDeg, r, dt) {
 }
 
 /**
- * 越界量（度）· 有符号边界（俯仰用）：
- *   sign = +1 只管"高于 boundary"（抬头），−1 只管"低于"（低头）。
- * boundary 传 ±Infinity 表示这个方向不设软边界。
- */
-export function excessSigned(angleRad, boundaryRad, sign) {
-  const d = (angleRad - boundaryRad) * DEG;
-  if (!Number.isFinite(d)) return 0;
-  return sign > 0 ? Math.max(0, d) : Math.max(0, -d);
-}
-
-/**
- * 越界量（度）· 对称窗口（左右转头用）：
- * `deltaRad` 是**没取模**的相对角（相对基准朝向偏了多少），`softDeg` 是窗口半宽。
- * softDeg ≥ 360 或 ≤ 0 → 不设窗口（返回 0）。
+ * 超椭圆边界（第五版）：一个圆心 + 四个半径 + 一个形状指数，**只有一股阻力**。
  *
- * ⚠ 这里**故意不 wrap**：窗口的账本必须和控制器施加力的那本账是同一个坐标。
- *   早期版本这里 wrap 到 (−180, 180]，控制器却用没取模的距离算力，两边一打架，
- *   相对角一过 ±180° 越界量就变负 → 拉力静默失效（实测 224.7° 时显示 201°/s、
- *   实际施力 0）。现在两处都走这个函数，±180° 和整圈都只是普通刻度。
- *   想要"绕圈意义下的最短距离"请自己先 wrapDeg，别把两套坐标混在一起用。
+ *      |Δyaw / rYaw|^p + |Δpitch / rPitch|^p = 1
+ *
+ *   p = 2   正椭圆（导演 2026-11-20 提的形状）
+ *   p = 4   圆角矩形（默认：四角还能推到接近满幅，但已经没有"直角"）
+ *   p ≥ 64  ≈ 矩形（= 第四版"每轴各一条边界"的行为，留给 A/B）
+ *
+ * 为什么要把两颗一维弹簧换成一个二维边界（导演原话："这样就只有一个阻力了，
+ * 没有多个阻尼的冲突"）：
+ *   · 旧版每个轴各一条弹簧，斜着推的时候两股力**同时**出现，合成阻力比正轴大
+ *     1.29~1.59 倍，而平衡点却比正轴远 12.6%（S0 参数实测）—— 同一堵墙，
+ *     从哪个方向撞上去，"多远"和"多硬"都不一样，这就是手感不干净的根源。
+ *   · 旧版力的方向是**轴对齐**的：45° 斜推，平衡点会偏在你推的方向外 6°。
+ *     新版力永远沿"圆心 → 你"的径向，推哪边就顶哪边。
+ *   · 正轴方向上，新模型与旧版**逐位等价**（dx=0 时 q=|dy|/rPitch、pen=|dy|−rPitch），
+ *     所以已经调好的正轴手感不会被推翻，只有斜向会变。
+ *
+ * 越界深度按**径向**量（不是到椭圆的垂距）：`pen = len·(1 − 1/q)`。
+ * 径向量的好处是它和"手速沿外法向的分量"是同一个坐标，于是 relaxAxis 的解析解
+ * 可以原样复用，1:1 / 无天花板 / 帧率无关三条不变量全部保住。
+ * 垂距没有闭式解、而且在正轴上的导数不连续，不值得。
+ *
+ * @param {number} dxDeg 相对圆心的左右偏移（度，右为正；**不 wrap**，和施加力同一本账）
+ * @param {number} dyDeg 相对圆心的俯仰偏移（度，上为正）
+ * @param {{left:number,right:number,up:number,down:number}} radii 四个半径（度，均 ≥0）
+ * @param {number} p 形状指数（2=椭圆，4=圆角矩形，≥64≈矩形）
+ * @returns {{pen:number, ux:number, uy:number, q:number}}
+ *   pen = 越界深度（度，≥0，在边界内为 0）；(ux,uy) = 由圆心指向当前位置的单位向量
  */
-export function excessWindow(deltaRad, softDeg) {
-  if (!Number.isFinite(softDeg) || softDeg <= 0 || softDeg >= 360) return 0;
-  return Math.max(0, Math.abs(deltaRad * DEG) - softDeg);
+export function superellipse(dxDeg, dyDeg, radii, p = 4) {
+  const none = { pen: 0, ux: 0, uy: 0, q: 0 };
+  const len = Math.hypot(dxDeg, dyDeg);
+  if (!(len > 1e-9)) return none;                       // 正好在圆心上：没有方向，也没有力
+  const rx = dxDeg >= 0 ? radii.right : radii.left;
+  const ry = dyDeg >= 0 ? radii.up : radii.down;
+  const qx = rx > 1e-9 ? Math.abs(dxDeg) / rx : (Math.abs(dxDeg) > 1e-9 ? 1e9 : 0);
+  const qy = ry > 1e-9 ? Math.abs(dyDeg) / ry : (Math.abs(dyDeg) > 1e-9 ? 1e9 : 0);
+  let q;
+  if (!(p < 64)) q = Math.max(qx, qy);                  // 矩形（也兜住 p=Infinity）
+  else q = Math.pow(Math.pow(qx, p) + Math.pow(qy, p), 1 / p);
+  if (!(q > 1)) return { pen: 0, ux: dxDeg / len, uy: dyDeg / len, q };
+  return { pen: len * (1 - 1 / q), ux: dxDeg / len, uy: dyDeg / len, q };
 }

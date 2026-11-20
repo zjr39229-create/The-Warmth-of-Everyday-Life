@@ -48,11 +48,12 @@ console.log('\n[2] 逐级放开（单调性）');
     const a = st[i - 1].look, b = st[i].look;
     ok(b.sensScale >= a.sensScale - 1e-9, `${st[i].id} 灵敏度不降（${a.sensScale}→${b.sensScale}）`);
     ok(b.smoothTime <= a.smoothTime + 1e-9, `${st[i].id} 阻尼不增（${a.smoothTime}→${b.smoothTime}）`);
-    // 越界回拽：回拽速率逐级放松，软边界同时逐级放宽（S0 最沉、S3 最松）
-    ok(b.pullUpR <= a.pullUpR + 1e-9, `${st[i].id} 抬头回拽不加强（${a.pullUpR}→${b.pullUpR}）`);
-    ok(b.softUpDeg >= a.softUpDeg - 1e-9, `${st[i].id} 抬头软边界不缩（${a.softUpDeg}→${b.softUpDeg}）`);
-    ok(b.softDownDeg <= a.softDownDeg + 1e-9, `${st[i].id} 低头软边界不缩（${a.softDownDeg}→${b.softDownDeg}）`);
-    ok(b.softYawDeg >= a.softYawDeg - 1e-9, `${st[i].id} 左右窗口不放窄（${a.softYawDeg}→${b.softYawDeg}）`);
+    // 越界边界：回拽速率逐级放松，四条半径逐级放宽（S0 最沉、S3 最松）
+    ok(b.pullR <= a.pullR + 1e-9, `${st[i].id} 回拽不加强（${a.pullR}→${b.pullR}）`);
+    ok(b.upDeg >= a.upDeg - 1e-9, `${st[i].id} 抬头半径不缩（${a.upDeg}→${b.upDeg}）`);
+    ok(b.downDeg >= a.downDeg - 1e-9, `${st[i].id} 低头半径不缩（${a.downDeg}→${b.downDeg}）`);
+    ok(b.yawLeftDeg >= a.yawLeftDeg - 1e-9, `${st[i].id} 左偏半径不放窄（${a.yawLeftDeg}→${b.yawLeftDeg}）`);
+    ok(b.yawRightDeg >= a.yawRightDeg - 1e-9, `${st[i].id} 右偏半径不放窄（${a.yawRightDeg}→${b.yawRightDeg}）`);
     ok(st[i].dof.maxCoc <= st[i - 1].dof.maxCoc, `${st[i].id} 虚化半径不增（${st[i - 1].dof.maxCoc}→${st[i].dof.maxCoc}）`);
     ok(st[i].audio.clarity >= st[i - 1].audio.clarity - 1e-9, `${st[i].id} 音频清晰度不降`);
     ok(st[i].vig.strength <= st[i - 1].vig.strength + 1e-9, `${st[i].id} 暗角强度不增`);
@@ -62,37 +63,43 @@ console.log('\n[2] 逐级放开（单调性）');
 
   // 视角参数：**每一态都必须把整套参数写全**（含以前是全局的那四项平滑/快档）。
   // 2026-11-20 的教训：漏写会静默退回某一侧默认值，画面上和"有阻力"长得一模一样。
-  const VIEW_FIELDS = ['softUpDeg', 'softDownDeg', 'softYawDeg',
-    'pullUpR', 'pullDownR', 'pullYawR', 'sensScale', 'smoothTime',
-    'smoothTimeFast', 'fastSpeed', 'fastRange', 'maxStep'];
+  const VIEW_NUM = ['upDeg', 'downDeg', 'yawLeftDeg', 'yawRightDeg', 'pullR', 'shapeP', 'sensScale',
+    'smoothTime', 'smoothTimeFast', 'fastSpeed', 'fastRange', 'maxStep'];
   for (const x of st) {
     const L = x.look;
-    for (const k of VIEW_FIELDS) {
+    for (const k of VIEW_NUM) {
       ok(Number.isFinite(L[k]), `${x.id} 有 ${k}`);
     }
-    // 抬头必须真的有限制（S0 的"抬不起头"就靠它）
-    ok(L.pullUpR > 0, `${x.id} 抬头回拽已开启（r ${L.pullUpR} /s）`);
+    // 圆心是"看向哪件东西"的引用，由 StoryLayer 从场景几何解析（第五版起）
+    ok(typeof L.centerRef === 'string' && L.centerRef.length > 0,
+      `${x.id} 圆心是场景引用（${L.centerRef}）`);
+    ok(L.pullR > 0, `${x.id} 回拽已开启（r ${L.pullR} /s）`);
+    ok(L.shapeP >= 2 && L.shapeP <= 16, `${x.id} 形状指数在 2..16（${L.shapeP}）`);
+    ok(L.upDeg > 0 && L.downDeg > 0 && L.yawLeftDeg > 0 && L.yawRightDeg > 0,
+      `${x.id} 四条半径都为正（上${L.upDeg} 下${L.downDeg} 左${L.yawLeftDeg} 右${L.yawRightDeg}）`);
     ok(L.smoothTime >= 0 && L.smoothTime <= 0.4, `${x.id} 平滑时间常数在 0..0.4 s（${L.smoothTime}）`);
     ok(L.smoothTimeFast >= 0 && L.smoothTimeFast <= 0.4, `${x.id} 快档平滑在 0..0.4 s（${L.smoothTimeFast}）`);
     ok(L.maxStep > 0 && L.maxStep <= 0.1, `${x.id} dt 上限在 0..0.1 s（${L.maxStep}）`);
-    ok(L.softYawDeg === 360 || L.softYawDeg >= 20, `${x.id} 左右窗口够用（${L.softYawDeg}°）`);
-    // 低头：要么不设阻力（0），要么软边界足够深（碗在 −48°）
-    ok(L.pullDownR === 0 || L.softDownDeg <= -50,
-      `${x.id} 低头要么不设阻力、要么软边界在碗之下（r ${L.pullDownR} / ${L.softDownDeg}°）`);
     // 已废弃字段：留着就是死配置，会误导后面改数据的人
     for (const k of ['pitchMinDeg', 'pitchMaxDeg', 'overshootDeg', 'yawRangeDeg', 'edgeK',
       'comfortDeg', 'comfortDownDeg', 'comfortYawDeg', 'aUp', 'aDown', 'aYaw', 'wSens', 'dSmooth',
-      'pullUpRate', 'pullUpK', 'pullDownRate', 'pullDownK', 'pullYawRate', 'pullYawK', 'pullRestDeg']) {
+      'pullUpRate', 'pullUpK', 'pullDownRate', 'pullDownK', 'pullYawRate', 'pullYawK', 'pullRestDeg',
+      // 第四版的分轴软边界 / 分轴回拽（第五版合并成四半径 + 一个 r）
+      'softUpDeg', 'softDownDeg', 'softYawDeg', 'pullUpR', 'pullDownR', 'pullYawR']) {
       ok(!(k in L), `${x.id} 不再有已废弃字段 ${k}`);
     }
   }
-  // S0 要够得着碗（碗在 −48°）：低头软边界必须给到 −50 以下
-  ok(S.states[0].look.softDownDeg <= -50,
-    's0 低头软边界在碗之下（碗在 −48°，s0 软边界 ' + S.states[0].look.softDownDeg + '°）');
-  ok(S.states[0].look.softYawDeg < 180, 's0 左右有窗口（转不到街上去）');
-  ok(S.states[0].look.softUpDeg <= 8, 's0 抬头软边界很低（"抬不起头"）');
-  ok(S.states[3].look.softYawDeg >= 360, 's3 左右完全放开');
-  ok(S.states[3].look.pullUpR <= S.states[0].look.pullUpR, 's3 抬头回拽最松');
+  // 圆心：S0 围着充电宝、S1 起围着面碗（导演 2026-11-20 指定）
+  ok(S.states[0].look.centerRef === 'charge', 'S0 圆心 = 充电宝');
+  ok(S.states.slice(1).every((x) => x.look.centerRef === 'noodles'), 'S1 起圆心 = 面碗');
+  // S0 要"抬不起头"：向上半径很短；低头必须够得着碗（碗在 −48°，圆心在充电宝 ≈ −52°）
+  ok(S.states[0].look.upDeg <= 40,
+    's0 抬头半径很短（"抬不起头"，' + S.states[0].look.upDeg + '°）');
+  ok(S.states[0].look.downDeg >= 30,
+    's0 低头半径够看碗（' + S.states[0].look.downDeg + '°，圆心在 −52° 附近）');
+  ok(S.states[0].look.yawRightDeg < 90, 's0 左右有窗口（转不到街上去）');
+  ok(S.states[3].look.yawLeftDeg >= 180 && S.states[3].look.yawRightDeg >= 180, 's3 左右完全放开');
+  ok(S.states[3].look.pullR <= S.states[0].look.pullR, 's3 回拽最松');
 }
 
 // --- 3. 闸门 ---

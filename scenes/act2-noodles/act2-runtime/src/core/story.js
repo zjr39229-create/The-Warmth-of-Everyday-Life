@@ -51,20 +51,49 @@ function biteFactorAt(F, t) {
  * 加一个新旋钮只改这张表 + 数据表 + 面板 schema 各一行，不需要动 apply()。
  * 只列**每个状态都一定有**的字段：可选字段会造成"上一态写了、这一态没写，
  * 于是 CONFIG 里留着旧值"的半覆盖状态，那种 bug 在画面上极难定位。
+ *
+ * 第五版（2026-11-20）起，视角边界是**一个以"该阶段该看的东西"为圆心的超椭圆**：
+ * 四条半径 + 一个形状指数 + 一个回拽速率。圆心不在这张表里（它是一个"看哪件东西"
+ * 的引用，见 CENTER_REFS），因为它是场景几何，不是能拖的滑条。
  */
 const LOOK_FIELDS = [
-  { key: 'softUpDeg', config: 'pitchComfort', unit: 'deg' },        // 抬头软边界
-  { key: 'softDownDeg', config: 'pitchDownComfort', unit: 'deg' },  // 低头软边界
-  { key: 'softYawDeg', config: 'yawComfort', unit: 'deg' },         // 左右软边界（窗口半宽）
-  { key: 'pullUpR', config: 'pullUpR', unit: 'raw' },               // 抬头回拽速率（1/s）
-  { key: 'pullDownR', config: 'pullDownR', unit: 'raw' },
-  { key: 'pullYawR', config: 'pullYawR', unit: 'raw' },
+  // 圆心：由 centerRef 解析成两个角度，参与渐变（否则状态切换时圆心会瞬移一下）
+  { key: 'centerYawDeg', config: 'centerYaw', unit: 'deg' },
+  { key: 'centerPitchDeg', config: 'centerPitch', unit: 'deg' },
+  { key: 'upDeg', config: 'pitchUp', unit: 'deg' },          // 抬头半径
+  { key: 'downDeg', config: 'pitchDown', unit: 'deg' },      // 低头半径
+  { key: 'yawLeftDeg', config: 'yawLeft', unit: 'deg' },      // 左偏半径
+  { key: 'yawRightDeg', config: 'yawRight', unit: 'deg' },     // 右偏半径
+  { key: 'pullR', config: 'pullR', unit: 'raw' },            // 唯一回拽速率（1/s）
+  { key: 'shapeP', config: 'shapeP', unit: 'raw' },          // 2=椭圆 / 4=圆角矩形 / ≥64=矩形
   // 平滑 / 快档也按状态走：以前这四项是全局的，导演要求"三个情节层各自调"。
   { key: 'smoothTimeFast', config: 'smoothTimeFast', unit: 'raw' },
   { key: 'fastSpeed', config: 'fastSpeed', unit: 'raw' },
   { key: 'fastRange', config: 'fastRange', unit: 'raw' },
   { key: 'maxStep', config: 'maxStep', unit: 'raw' },
 ];
+
+/**
+ * 圆心引用表：状态里写 `centerRef: 'charge'`，这里把它解析成"玩家的眼睛看向那件东西"的方位。
+ *
+ * 为什么要走引用而不是把方位角写死在数据表里：
+ *   · 方位是**场景几何**推出来的，桌椅挪一点、眼位改一点，写死的数字就悄悄错了；
+ *   · 这里全是懒加载 + 缓存 —— 只在第一次用到时算一次，之后固定不变
+ *     （充电宝在充电动画里会向右滑几厘米；边界跟着滑会变成一个"会自己走的墙"）。
+ * 加一个新的圆心：在这张表里加一行即可，数据表和面板都不用改。
+ */
+const CENTER_REFS = {
+  /** 充电宝（S0：刚跌坐下来，注意力在桌面那块充电宝上） */
+  charge: (ctx) => {
+    const c = ctx.charge && ctx.charge.centers ? ctx.charge.centers() : null;
+    return c && c.power ? c.power : null;
+  },
+  /** 面碗（S1 起：注意力在自己的面上） */
+  noodles: (ctx) => {
+    const b = ctx.config && ctx.config.refs && ctx.config.refs.bowl;
+    return b ? ctx.V3(b) : null;                 // ctx.V3 = 数组 → Vector3（main 注入的工厂，不是类）
+  },
+};
 
 export class StoryLayer {
   /**
@@ -88,6 +117,9 @@ export class StoryLayer {
    */
   constructor(ctx) {
     this.ctx = ctx;
+    // 圆心缓存：centerRef → { yaw, pitch }（弧度）。懒加载，第一次用到时按当时的场景算一次。
+    // ⚠ 必须在 `this.cur = this.snapshotState(0)` **之前**建好：snapshotState 会解析 centerRef。
+    this._centerCache = {};
     this.S = ctx.story || STORY;
     this.active = true;
 
@@ -119,9 +151,6 @@ export class StoryLayer {
     this.listen = null;        // {slot, t0, dur, phase:'in'|'play'|'out', …}
     this.biteEndAt = {};       // 第 n 口结束的时刻（闸门 sinceBiteEndSec 用）
     this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
-    // 左右软边界的圆心：进入第二幕那一刻的朝向。全程不变（见 apply() 的注释）。
-    this._yawBase = ctx.view ? ctx.view.yaw : null;
-
     this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
     // 调参台"预览这一段"用：非 null 时表现层按这一段出，但剧情/闸门仍按真实进度
     this.previewIndex = null;
@@ -278,6 +307,47 @@ export class StoryLayer {
     }
   }
 
+  /**
+   * 圆心的方位（弧度）：玩家眼睛看向 `centerRef` 那件东西的方向。
+   *
+   * 懒加载 + 缓存：只在第一次用到时算一次，之后固定。
+   * 不每帧重算的理由是"边界不许自己走"—— 充电宝在充电动画里会向右滑几厘米，
+   * 跟着滑就会变成一堵会移动的墙。场景真的变了，用面板的[圆心=当前朝向]重钉一次。
+   *
+   * @returns {{yaw:number, pitch:number}|null} 解析不出来返回 null（调用方保持上一个值）
+   */
+  _centerFor(ref) {
+    const prev = this._centerCache[ref];
+    if (prev && prev.locked) return prev;
+    const ctx = this.ctx;
+    // 构造函数里会调一次 snapshotState，那时机位和道具还没就绪（eye 还是零向量），
+    // 那时候算出来的方位是错的。等第一帧（loop 跑起来）之后再解析。
+    if (!(this.clock > 0)) return null;
+    const pick = CENTER_REFS[ref];
+    const pos = pick ? pick(ctx) : null;
+    if (!pos || !ctx.view || !ctx.view.bearingTo) {
+      console.warn(`[look] 圆心引用「${ref}」解析不出来（缺少场景对象？），沿用上一个圆心`);
+      return null;
+    }
+    // 兜底 1：要看的那个东西不可能贴在眼睛上。距离太小 = 道具坐标还没就绪。
+    const dist = pos.distanceTo ? pos.distanceTo(ctx.view.eye) : 1;
+    if (!(dist > 0.2)) return null;
+    const b = ctx.view.bearingTo(pos);
+    if (!Number.isFinite(b.yaw) || !Number.isFinite(b.pitch)) return null;
+    // 兜底 2：道具坐标是异步加载的，加载前后方位会跳一次。**连续两次算出来一致才锁定**，
+    // 免得把"加载中的半成品位置"永久记住（这一条实测坑过：圆心跑到 0° 附近，
+    // 边界直接把镜头从座位上拽走）。
+    if (prev && Math.abs(prev.yaw - b.yaw) < 1e-3 && Math.abs(prev.pitch - b.pitch) < 1e-3) {
+      prev.locked = true;
+      return prev;
+    }
+    this._centerCache[ref] = { yaw: b.yaw, pitch: b.pitch, locked: false };
+    return this._centerCache[ref];
+  }
+
+  /** 丢掉圆心缓存（场景/机位改过之后想重新取一次，调参台的[圆心=当前朝向]也会顺手清） */
+  resetCenters() { this._centerCache = {}; }
+
   /** 每帧把参数下发到各子系统（在 director.update 之后、渲染之前调） */
   apply() {
     if (!this.active) return;
@@ -314,10 +384,6 @@ export class StoryLayer {
     config.look.sens = this._baseSens * (L.sensScale ?? 1);
     config.look.smoothTime = L.smoothTime ?? config.look.smoothTime;
     if (this.ctx.look) this.ctx.look.smoothTime = config.look.smoothTime;
-    // 左右软边界的圆心：进入第二幕那一刻的朝向，全程不动。
-    // （以前是在 postLook 里"第一次执行时抓一把"，结果 360° 那段每帧把基准清空，
-    //   玩家转一圈再回到窄窗口时基准会漂到当时的朝向上。）
-    if (Number.isFinite(this._yawBase)) config.look.yawBase = this._yawBase;
 
     // —— 景深 ——
     config.dof.maxCoc = this.cur.dof.maxCoc;
@@ -539,9 +605,23 @@ export class StoryLayer {
   /** 把某个状态的参数摊平成可插值的扁平对象 */
   snapshotState(i) {
     const s = this.S.states[clamp(i, 0, this.S.states.length - 1)];
+    const look = { ...s.look };
+    // 圆心：把 `centerRef`（"看哪件东西"）解析成两个角度数字。
+    // 解析成数字之后它就能和其它参数一起**渐变** —— 状态切换时圆心是滑过去的，
+    // 不是瞬移的（瞬移会让玩家在过渡那一瞬间被新边界拽一把）。
+    if (look.centerRef) {
+      const c = this._centerFor(look.centerRef);
+      if (c) {
+        // ⚠ 这里要的是**弧度 → 度**；本文件的 DEG 是"度 → 弧度"（见 apply() 的换算），
+        //   所以是除不是乘。乘反了圆心会跑到 0° 附近，边界直接把镜头拽回车头。
+        look.centerYawDeg = c.yaw / DEG;
+        look.centerPitchDeg = c.pitch / DEG;
+        delete look.centerRef;
+      }
+    }
     return {
       id: s.id,
-      look: { ...s.look },
+      look,
       dof: { ...s.dof },
       vig: { strength: s.vig.strength, pulseAmp: s.vig.pulse?.amp || 0, pulsePeriod: s.vig.pulse?.periodSec || 2.6 },
       audio: { clarity: s.audio.clarity },

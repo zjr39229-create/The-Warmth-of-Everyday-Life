@@ -529,9 +529,15 @@ export async function mountTuners(ctx) {
       };
       window.__stageTuner = openTuner(root, S.STAGE_LOOK_SCHEMA, {
         title: '视角限制 · 分阶段',
-        // 每帧读数：三轴的越界量 / a / t / 实际灵敏度，以及"平滑时间常数现在是多少"。
-        // 这一行就是"阻尼到底作用在谁身上"的答案（见 story-look-tune.js 的注释）。
-        status: S.makeStageStatus(look, () => (states[S.stageIndex(root.sel, states.length)] || {}).id || '?'),
+        // 每帧读数：圆心/半径/越界深度/此刻那股力，以及"往各方向推会停在哪"。
+        status: S.makeStageStatus(
+          look,
+          () => (states[S.stageIndex(root.sel, states.length)] || {}).id || '?',
+          () => {
+            const ref = (states[S.stageIndex(root.sel, states.length)] || {}).look?.centerRef;
+            return ref === 'charge' ? '充电宝' : ref === 'noodles' ? '面碗' : '自定义';
+          },
+        ),
         // 调参时必须能"立刻用手感验证"，但剧情还在 s0。这两个按钮只切**表现层**用哪一段，
         // 不动 bitesDone / 闸门 / 电量（见 StoryLayer.previewIndex）。
         buttons: [
@@ -545,7 +551,11 @@ export async function mountTuners(ctx) {
           } },
         ],
         footerButtons: [
-          { label: '抬头 → 左右 同步', fn: () => S.syncAxes(root.sel, states) },
+          // 圆心默认跟着"场景里的某件东西"走；想围着别处转就点这个，它会切成自定义并写死角度。
+          { label: '圆心 = 当前朝向', fn: () => {
+            S.grabCenter(root.sel, states, look && look.view);
+            window.__stageTuner?.sync?.();
+          } },
         ],
         onChange: () => {
           // 拖 S2 时同步到 S3（两段共用一套参数）；别的阶段什么也不做。

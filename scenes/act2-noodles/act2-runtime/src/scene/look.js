@@ -9,36 +9,39 @@
 // 为什么必须分开：`view.pitch` 每帧被主循环覆盖、`view.yaw` 又被 director 的
 // aim/dolly 与四个调试参数直接写。不先立中间层，平滑没法只作用于鼠标。
 //
-// ── 越界限制（2026-11-20 第四版，导演口径："复现第一幕的逻辑就够了"）─────────
-// 一句话：**输入永远 1:1；边界只是第一幕那条线性弹簧。**
+// ── 越界限制（2026-11-20 第五版，导演口径："一个圆心 + 四条极限，只有一股阻力"）──
+// 一句话：**输入永远 1:1；边界是一个以"该阶段该看的东西"为圆心的超椭圆，
+//         出了边界只有一股径向弹簧。**
 //
 //   look()     只累积 `mouse · sens`，不乘任何随越界变化的系数。
-//   _advance() 越过软边界后，目标角按 `r × 越界量` 度/秒被拽回
-//              （= 第一幕的 `target -= (target−max)·min(1, r·dt)`），
-//              并且和本帧输入**在同一个解析解里**推进（不是先加后减）。
+//   _advance() 把目标角（左右, 俯仰）当成平面上的一个点：
+//                · 在超椭圆里 → 纯 1:1，一点力都没有；
+//                · 出了超椭圆 → 沿"圆心 → 你"的径向，按 `r × 越界深度` 度/秒拽回，
+//                  并且和本帧输入**在同一个解析解里**推进（不是先加后减）。
+//              切向分量永远 1:1 —— 弹簧只吃径向那一份。
 //   平滑        相机用恒定 smoothTime 追目标 —— 不随越界变"黏"。
 //
-// 为什么是线性（第四版）：线性的平衡点是 `E* = ω/r`，手快 10 倍就远 10 倍，
-//   **没有天花板**。前几版（指数衰减输入 / 指数力 / 加停靠余量）都会让
-//   "再使劲也只多推一点点"，主观上就是一堵看不见的墙 —— 导演明确否掉了。
+// 为什么从"两颗一维弹簧"换成"一个二维边界"（第五版）：
+//   旧版每个轴各一条边界、各一个 r。斜着推的时候两股力同时出现，合成阻力比正轴
+//   大 1.29~1.59 倍，而平衡点反而比正轴远 12.6% —— 同一堵墙，"多远"和"多硬"都
+//   取决于你从哪个方向撞上去。而且力的方向是轴对齐的：45° 斜推会停在偏离推的方向
+//   6° 的位置上。换成超椭圆后越界深度只有一个标量、力的方向只有一条（径向）。
+//
+// 为什么还是线性（第四版起）：平衡点 `E* = ω/r`，手快 10 倍就远 10 倍，**没有天花板**。
 //
 // 分工：**弹簧负责"推不动"，smoothTime 负责"跟手"，±89.5° 只负责数学安全。**
 //
-// 三条不可动摇的约定（改代码时别破坏，测试会拦）：
+// 五条不可动摇的约定（改代码时别破坏，测试会拦）：
 //   1. look() 里不许出现任何与越界量有关的系数（1:1 是这套模型的立身之本）。
 //   2. 力和输入必须放进同一个解析解（relaxAxis）；"先加输入再减力"会在 60 fps
 //      下变成粘边界或锯齿（两种都实测过）。
 //   3. 硬夹只出现在 ±90° 的数学安全线，且只夹目标、永不夹输出（夹输出 = 死区）。
-//
-// 第四版之后补的两条（2026-11-20，都来自"贴边时偶尔卡一下"这个 bug）：
 //   4. 平滑器的"防过冲兜底"只许作用在**静止的目标**上。目标在动时它会把相机位置
 //      瞬移到目标、速度一帧清零 —— 就是那一下卡（细节见 smoothDamp 的注释）。
-//   5. 绕圈的角度（左右）**不许混用"取模后的方向 + 没取模的距离"**：越界量和方向必须
-//      出自同一个坐标，并且只把"越界量的变化量"写回目标角（圈数不能被重建掉）。
-//      旧写法在相对角 ±180° 之外会让拉力静默失效、整圈处逐帧震荡（见 _relaxDelta）。
+//   5. 边界只有一个：**不许再按轴各加一套阻力**。加轴 = 加半径，不是加弹簧；
+//      一旦同一方向出现两股力，"多远/多硬"就又开始依赖方向（第五版之前的老毛病）。
 import {
-  DEG, RAD, wrapDeg, pullRate, relaxAxis, equilibriumDeg,
-  excessSigned, excessWindow,
+  DEG, RAD, pullRate, relaxAxis, equilibriumDeg, superellipse,
 } from './look-limit.js';
 
 /**
@@ -95,6 +98,7 @@ export class LookController {
     this._yaw0 = yaw0;
     this.yawTarget = yaw0;
     this.pitchTarget = this._clampMath(pitch0);
+    this.pitch0 = pitch0;                    // 圆心的俯仰兜底（情节层没给 centerPitch 时用）
     this.yaw = this.yawTarget;
     this.pitch = this.pitchTarget;
     this.velYaw = 0;
@@ -104,7 +108,8 @@ export class LookController {
     this._inYaw = 0;                         // 本帧累积输入（弧度，分轴、带符号）
     this._inPitch = 0;
     this._sagHold = false;                   // 脚本镜头期间抑制回拽（同第一幕的 lookOverride 门禁）
-    this._pullPitch = 0;                     // 本帧俯仰实际承受的回拽（度/秒，调试读数）
+    this._pull = 0;                          // 本帧边界施加的回拽（度/秒，标量 —— 只有一股力）
+    this._pullPitch = 0;                     // 上面那股力在俯仰 / 左右上的分量（调试读数）
     this._pullYaw = 0;
     // sway 状态
     this.swayTime = 0;       // 独立时钟（按帧累加；pause 时 update 不调用 → 自然停）
@@ -119,59 +124,59 @@ export class LookController {
   // 全部带兜底：任何一个字段没配都不该炸，也不该悄悄换成另一套手感。
   // 数据表（story-data.js）写 CONFIG.look，本类每帧重新读 —— 拖滑条下一帧生效。
 
-  /** 抬头软边界（弧度）。没配 = 不设（Infinity）。 */
-  _softUp() { return Number.isFinite(this.cfg.pitchComfort) ? this.cfg.pitchComfort : Infinity; }
-  /** 低头软边界（弧度）。没配 → 兼容旧字段 pitchEdgeDown → 否则不设。 */
-  _softDown() {
-    const v = this.cfg.pitchDownComfort ?? this.cfg.pitchEdgeDown;
-    return Number.isFinite(v) ? v : -Infinity;
-  }
-  /** 左右软边界（弧度，窗口半宽）。没配 = 不设。 */
-  _softYaw() { return Number.isFinite(this.cfg.yawComfort) ? Math.abs(this.cfg.yawComfort) : Infinity; }
-  /** 左右软边界的圆心。情节层会写 CONFIG.look.yawBase（进入第二幕时的朝向）。 */
-  _yawBase() { return Number.isFinite(this.cfg.yawBase) ? this.cfg.yawBase : this._yaw0; }
-
-  /** 回拽速率（1/秒）。三个轴各一套，缺省 0 = 该轴不设阻力。 */
-  _pullCfg(axis) {
+  /** 圆心（弧度）。情节层按"该阶段该看的东西"写 CONFIG.look.centerYaw / centerPitch。 */
+  _center() {
     const c = this.cfg;
-    if (axis === 'up') return { r: c.pullUpR ?? 0 };
-    if (axis === 'down') return { r: c.pullDownR ?? 0 };
-    return { r: c.pullYawR ?? 0 };
+    return {
+      yaw: Number.isFinite(c.centerYaw) ? c.centerYaw : this._yaw0,
+      pitch: Number.isFinite(c.centerPitch) ? c.centerPitch : this.pitch0,
+    };
   }
+
+  /** 四条半径（弧度，均 ≥0；缺省 0 = 那个方向不设边界）。 */
+  _radii() {
+    const c = this.cfg;
+    return {
+      up: Math.max(0, c.pitchUp ?? 0),
+      down: Math.max(0, c.pitchDown ?? 0),
+      left: Math.max(0, c.yawLeft ?? 0),
+      right: Math.max(0, c.yawRight ?? 0),
+    };
+  }
+
+  /** 回拽速率（1/秒）。第五版起**只有一个**：边界只有一个，力也就只有一股。 */
+  _pullR() { return this.cfg.pullR ?? 0; }
+
+  /** 形状指数：2 = 椭圆，4 = 圆角矩形，≥64 ≈ 矩形。 */
+  _shapeP() { return Math.max(2, this.cfg.shapeP ?? 4); }
 
   /**
    * ±90° 的数学安全线：`fwd` 与 `UP` 平行会让 `right = cross(fwd, UP)` 退化成
    * 零向量、整个投影 NaN。这是**唯一**剩下的硬夹，而且只夹目标（永不夹输出）。
    *
-   * 注意：开了回拽之后它根本到不了 —— 回拽在 20° 越界时已经上万度/秒，
-   * 手速再快也顶不过（实测 S0 抬头封顶 ≈21°）。它只是数学兜底。
+   * 注意：开了回拽之后它基本到不了；它只是数学兜底。
    */
   _clampMath(p) {
     const g = (this.cfg.pitchGuardDeg ?? 89.5) * RAD;
     return Math.max(-g, Math.min(g, p));
   }
 
-  /** 当前俯仰的越界量：{ dir, deg }，dir 是被越界的那一侧（+1 上 / −1 下）。 */
-  _pitchExcess(p) {
-    const up = excessSigned(p, this._softUp(), +1);
-    if (up > 0) return { dir: +1, deg: up };
-    const dn = excessSigned(p, this._softDown(), -1);
-    if (dn > 0) return { dir: -1, deg: dn };
-    return { dir: 0, deg: 0 };
-  }
-
-  /** 当前朝向的越界量：{ dir, deg }，dir 是偏离基准的方向（±1）。
+  /**
+   * 当前目标角相对圆心的偏移 + 越界深度（唯一的一把尺子）。
    *
-   * 坐标必须和 `_advance()` 里施加力的那一本账完全一致（不 wrap 的相对角），
-   * 否则调参台会"报一个数、实际施另一个数"—— 旧版就是这样：相对 224.7° 时
-   * 面板显示 201°/s，实际是 0。
+   * 读数与施加力必须出自同一个函数（superellipse），否则调参台会出现
+   * "报一个数、实际施另一个数" —— 第四版就踩过一次。
+   *
+   * @returns {{dx:number, dy:number, pen:number, ux:number, uy:number, q:number}} 全是度
    */
-  _yawExcess(y) {
-    const soft = this._softYaw();
-    if (!Number.isFinite(soft)) return { dir: 0, deg: 0 };
-    const relRad = y - this._yawBase();
-    const deg = excessWindow(relRad, soft * DEG);
-    return deg > 0 ? { dir: Math.sign(relRad) || 1, deg } : { dir: 0, deg: 0 };
+  _excess() {
+    const c = this._center();
+    const dx = (this.yawTarget - c.yaw) * DEG;
+    const dy = (this.pitchTarget - c.pitch) * DEG;
+    const r = this._radii();
+    const radiiDeg = { left: r.left * DEG, right: r.right * DEG, up: r.up * DEG, down: r.down * DEG };
+    const e = superellipse(dx, dy, radiiDeg, this._shapeP());
+    return { dx, dy, pen: e.pen, ux: e.ux, uy: e.uy, q: e.q };
   }
 
   // ---------------------------------------------------------------- 输入
@@ -208,6 +213,7 @@ export class LookController {
     this._inAng = 0;
     this._inYaw = 0;
     this._inPitch = 0;
+    this._pull = 0;
     this._pullPitch = 0;
     this._pullYaw = 0;
     this.swayYaw = 0;
@@ -232,75 +238,48 @@ export class LookController {
 
   // ---------------------------------------------------------------- 推进
   /**
-   * 单轴：把「本帧输入」和「回拽力」放进同一个解析解（`relaxAxis`），
-   * 但只把**越界量的变化量**交回去，由调用方加到目标角上。
+   * 一帧推进：把 (左右, 俯仰) 当成平面上的一个点，超椭圆外面只有**一股**径向弹簧。
    *
-   * 为什么返回增量、而不是"新位置 = 边界 + 新越界量"：
-   *   左右是绕圈的角度。直接重建绝对位置有两个坑，都踩过：
-   *     1. 重建会把**累计圈数**丢掉 —— 目标角一次性跳 360°，平滑器会把画面甩一整圈；
-   *     2. 更隐蔽的是旧的写法混用了"取模后的方向 + 没取模的距离"
-   *        （`(y − pivot) · sign`），相对角一过 ±180° 越界量就变负 → 拉力**静默失效**
-   *        （实测相对 224.7° 时面板写着 201°/s，实际施力 0；累计满一圈后还会逐帧震荡）。
-   *   只交增量则两头都不碰：圈数归圈数，越界量归越界量；±180° 和整圈都只是普通刻度，
-   *   俯仰和左右也因此共用同一套代码（想加第三根轴/第三种边界不用再写一遍）。
-   *   而且 r ≤ 0 时它严格退化成 1:1（`relaxAxis` 走纯输入分支），1:1 不变量不受影响。
+   *   pen  = 越界深度（度，标量）；u = 由圆心指向当前位置的单位向量（也就是外法向）
+   *   ω    = 本帧手速沿 u 的分量（度/秒）—— 只有这一份进弹簧
+   *   pen1 = relaxAxis(pen, ω, r, dt)   ← 第四版那个闭式解，一行没改
    *
-   * @param {number} deltaRad  本帧该轴的输入（弧度，世界方向、带符号）
-   * @param {number} excessRad 本帧输入之前的越界量（弧度，**≥0**，沿 sign 方向量）
-   * @param {number} sign      +1/−1：越界方向（也定义了 excessRad 的正方向）
-   * @param {number} r         回拽速率（1/秒）；≤0 = 该轴不设阻力
-   * @returns {number} 本帧目标角要走的增量（弧度，世界方向）
+   *   Δ位置 = 本帧输入(1:1) + u · (pen1 − pen)
+   *
+   * 为什么只写增量（不重建"圆心 + 半径·方向"）：左右是绕圈的角度，重建会把累计圈数
+   * 丢掉（目标角一次性跳 360°，平滑器会把画面甩一整圈）。只写增量则圈数归圈数、
+   * 越界量归越界量，±180° 和整圈都只是普通刻度。
+   *
+   * 三个不变量都保住了：
+   *   · 切向 1:1（弹簧只吃径向那一份）；
+   *   · 力的方向永远沿径向（斜推再也不会"两股力合成"、也不会偏轴）；
+   *   · r ≤ 0 时严格退化成纯 1:1（relaxAxis 走纯输入分支）。
    */
-  _relaxDelta(deltaRad, excessRad, sign, r, dt) {
-    const xDeg = excessRad * DEG;
-    const omega = (deltaRad * sign / Math.max(dt, 1e-6)) * DEG;
-    return (relaxAxis(xDeg, omega, r, dt) - xDeg) * sign * RAD;
-  }
-
-  /** 两个轴各推一步。没有越界的一侧走纯 1:1。 */
   _advance(dt, dYaw, dPitch) {
-    // —— 俯仰：先判定在哪一侧（上 / 下 / 都在内侧） ——
-    let p = this.pitchTarget;
-    const up = this._softUp();
-    const dn = this._softDown();
-    if (p > up) {
-      p += this._relaxDelta(dPitch, p - up, +1, this._pullCfg('up').r, dt);
-    } else if (p < dn) {
-      p += this._relaxDelta(dPitch, dn - p, -1, this._pullCfg('down').r, dt);
-    } else {
-      p += dPitch;                                         // 软边界之内：纯 1:1
+    const ex = this._excess();
+    let y = this.yawTarget + dYaw;
+    let p = this.pitchTarget + dPitch;
+
+    if (ex.pen > 0) {
+      const r = this._pullR();
+      // 本帧输入在**径向**上的分量（度）。relaxAxis 的 ω 就是它 ——
+      // 解析解已经把这份输入算进去了，所以下面只补"弹簧额外造成的那一段"。
+      const dRad = (dYaw * DEG) * ex.ux + (dPitch * DEG) * ex.uy;
+      const omega = dRad / Math.max(dt, 1e-6);
+      const pen1 = relaxAxis(ex.pen, omega, r, dt);
+      const corr = (pen1 - ex.pen) - dRad;          // 扣掉输入本身，剩下的才是力做的事
+      y += ex.ux * corr * RAD;
+      p += ex.uy * corr * RAD;
     }
+
+    this.yawTarget = y;
     this.pitchTarget = this._clampMath(p);
 
-    // —— 左右：围绕基准朝向的对称窗口 ——
-    // `rel` 是**没取模**的相对角："往哪边走了多远"的账本，和俯仰那边量越界量的方式
-    // 完全一样（越界量 = |rel| − soft，方向 = sign(rel)），两轴共用 _relaxDelta。
-    //
-    // 旧版在这里混用了"取模后的方向 + 没取模的距离"，相对角一过 ±180° 就打架：
-    //   越界量算成负数 → 拉力**静默失效**（实测相对 224.7° 时面板写着 201°/s，
-    //   实际施力 0，玩家可以一路无阻力地转下去），推到整圈之后还会逐帧来回震荡。
-    // 现在越界量和方向出自同一个坐标，±180° 和整圈都只是普通刻度。
-    let y = this.yawTarget;
-    const soft = this._softYaw();
-    if (Number.isFinite(soft)) {
-      const relRad = y - this._yawBase();
-      const exDeg = excessWindow(relRad, soft * DEG);
-      if (exDeg > 0) {
-        const sign = Math.sign(relRad) || 1;
-        y += this._relaxDelta(dYaw, exDeg * RAD, sign, this._pullCfg('yaw').r, dt);
-      } else {
-        y += dYaw;
-      }
-    } else {
-      y += dYaw;
-    }
-    this.yawTarget = y;
-
-    // 读数：两个轴此刻实际在承受多大的回拽（度/秒）
-    const exP = this._pitchExcess(this.pitchTarget);
-    const exY = this._yawExcess(this.yawTarget);
-    this._pullPitch = exP.deg > 0 ? pullRate(exP.deg, this._pullCfg(exP.dir > 0 ? 'up' : 'down').r) : 0;
-    this._pullYaw = exY.deg > 0 ? pullRate(exY.deg, this._pullCfg('yaw').r) : 0;
+    // 读数：此刻边界在施加多大的回拽（度/秒，标量 —— 只有一股力）
+    const after = this._excess();
+    this._pull = after.pen > 0 ? pullRate(after.pen, this._pullR()) : 0;
+    this._pullPitch = this._pull * Math.abs(after.uy);
+    this._pullYaw = this._pull * Math.abs(after.ux);
   }
 
   /**
@@ -326,6 +305,7 @@ export class LookController {
     if (this._sagHold) {
       this.yawTarget += dYaw;
       this.pitchTarget = this._clampMath(this.pitchTarget + dPitch);
+      this._pull = 0;
       this._pullPitch = 0;
       this._pullYaw = 0;
     } else {
@@ -363,36 +343,53 @@ export class LookController {
   }
 
   /**
-   * 调参台 / 探针用：把"这股力现在多大、推到底会停在哪"摊开（度、度/秒）。
+   * 调参台 / 探针用：把"边界在哪、这股力现在多大、往某个方向推会停在哪"摊开。
    *
-   * 因为模型是线性的，`eq*` 就是 `ω / r` —— 手快 10 倍就远 10 倍，没有平台。
-   * 这也是"没有天花板"在面板上的直接证据：两列数字按速度**等比例**拉开。
+   * 第五版只有一个 r，所以四个方向共用同一个速率，只是半径不同：
+   *   某个方向上"顶着推会停在哪" = 圆心 + 半径 + ω/r（线性，没有平台）。
+   * 俯仰那条还要和 ±89.5° 的数学安全线取小 —— 面板会把这件事说清楚。
    */
   limitInfo() {
     const REF_SLOW = 60;     // 度/秒：慢慢看（面板上的"慢推"）
     const REF_FLICK = 400;   // 度/秒：用力甩一下（面板上的"快甩"）
-    const mk = (ex, axis, soft) => {
-      const { r } = this._pullCfg(axis);
+    const c = this._center();
+    const r = this._radii();
+    const pullR = this._pullR();
+    const ex = this._excess();
+    const capDeg = this.cfg.pitchGuardDeg ?? 89.5;
+    const eqSlow = equilibriumDeg(REF_SLOW, pullR);
+    const eqFlick = equilibriumDeg(REF_FLICK, pullR);
+    /** 俯仰方向：圆心 + 半径 + ω/r，再和 ±89.5° 的数学安全线取小 */
+    const pitchReach = (radiusDeg, sign) => {
+      const basePitch = c.pitch * DEG;
+      const slow = basePitch + sign * (radiusDeg + eqSlow);
+      const flick = basePitch + sign * (radiusDeg + eqFlick);
       return {
-        dir: ex.dir, excess: ex.deg, soft, r,
-        pull: pullRate(ex.deg, r),
-        eqSlow: equilibriumDeg(REF_SLOW, r),
-        eqFlick: equilibriumDeg(REF_FLICK, r),
+        slow: Math.max(-capDeg, Math.min(capDeg, slow)),
+        flick: Math.max(-capDeg, Math.min(capDeg, flick)),
+        clipped: Math.abs(flick) > capDeg,
       };
     };
-    const exUp = excessSigned(this.pitchTarget, this._softUp(), +1);
-    const exDn = excessSigned(this.pitchTarget, this._softDown(), -1);
-    const exY = this._yawExcess(this.yawTarget);
+    const up = r.up * DEG, down = r.down * DEG, left = r.left * DEG, right = r.right * DEG;
     return {
-      up: mk({ dir: exUp > 0 ? 1 : 0, deg: exUp }, 'up', this._softUp() * DEG),
-      down: mk({ dir: exDn > 0 ? -1 : 0, deg: exDn }, 'down', this._softDown() * DEG),
-      yaw: mk(exY, 'yaw', this._softYaw() * DEG),
-      soft: { up: this._softUp() * DEG, down: this._softDown() * DEG, yaw: this._softYaw() * DEG },
-      base: this._yawBase() * DEG,
-      yawRel: wrapDeg((this.yaw - this._yawBase()) * DEG),
-      pitchRel: this.pitch * DEG,
+      center: { yaw: c.yaw * DEG, pitch: c.pitch * DEG },
+      rel: { dx: ex.dx, dy: ex.dy },
+      pen: ex.pen,
+      dir: { ux: ex.ux, uy: ex.uy },
+      q: ex.q,
+      r: pullR,
+      p: this._shapeP(),
+      radii: { up, down, left, right },
+      pull: this._pull,
       pullPitch: this._pullPitch,
       pullYaw: this._pullYaw,
+      eq: { slow: eqSlow, flick: eqFlick },
+      reach: {
+        up: pitchReach(up, +1),
+        down: pitchReach(down, -1),
+        left: { slow: left + (Number.isFinite(eqSlow) ? eqSlow : 0), flick: left + (Number.isFinite(eqFlick) ? eqFlick : 0) },
+        right: { slow: right + (Number.isFinite(eqSlow) ? eqSlow : 0), flick: right + (Number.isFinite(eqFlick) ? eqFlick : 0) },
+      },
       smoothTime: this.smoothTime,
       smoothTimeFast: this.cfg.smoothTimeFast ?? this.smoothTime,
       fastSpeed: this.cfg.fastSpeed ?? 800,

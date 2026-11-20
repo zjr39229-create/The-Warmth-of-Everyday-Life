@@ -48,16 +48,18 @@ export const STORY = {
       bite: 0,
       label: '刚跌落 · 0 口',
       look: {
-        // ⚠ 导演 2026-11-20 定稿（?tune=stage 导出）。数值不要手改，要改请从面板导出。
-        //   输入永远 1:1；越过软边界后目标角每秒被拽回 `r × 越界量` 度（第一幕那条线性弹簧）。
-        //   平衡点 E* = 手速/r，**线性、没有天花板**。见 scene/look-limit.js。
-        // 本段读数（面板顶部会实时给同样的数）：
-        //   抬头 慢推 60°/s → -13.9°、快甩 400°/s → 20.4°
-        //   左右 慢推 60°/s → 27.5°、快甩 400°/s → 70.0°
-        softUpDeg: -20, softDownDeg: -50, softYawDeg: 20,
-        pullUpR: 9.9,         // 抬头：软边界压到水平线以下 + 高回拽 → 抬不起头
-        pullDownR: 0,         // 低头不设阻力（碗在 −48°，必须给得出去）
-        pullYawR: 8,          // 左右：看得见街，但停不住
+        // 圆心 = 充电宝（导演 2026-11-20 指定：S0 的注意力在桌面那块充电宝上）。
+        // 方位由 StoryLayer 按 `centerRef` 从场景几何算出来，这里不写死角度。
+        centerRef: 'charge',
+        // 四条半径（度，从圆心量起）。边界是超椭圆 |Δyaw/左右|^p + |Δpitch/上下|^p = 1。
+        // 半径之内完全没有力（1:1 纯跟随），出了边界只有**一股**沿径向的弹簧，
+        // 速率 r 乘越界深度；平衡点 E* = 手速/r，线性、没有天花板。
+        upDeg: 32,            // 相对充电宝：抬头 32°（≈ 绝对方位 −20°，和第四版一致）
+        downDeg: 40,          // 低头 40° → 到 −92°，被 ±89.5° 数学兜底接住 ⇒ 低头全程自由
+        yawLeftDeg: 38,       // 左偏 38°（≈ 30.6°，和第四版左边界一致）
+        yawRightDeg: 22,      // 右偏 22°
+        pullR: 9.9,           // 唯一的回拽速率：越大越"抬不起头"，越大越"一松手就弹回"
+        shapeP: 4,            // 4 = 圆角矩形；2 = 正椭圆；≥64 ≈ 矩形（第四版行为）
         sensScale: 0.15,      // 手速压到 15%：平衡点跟着一起压下来（线性）
         // ── 平滑 / 快档（每一态各自一套）──
         smoothTime: 0.35,     // 很沉：转头明显"发涩"
@@ -76,11 +78,14 @@ export const STORY = {
       bite: 1,
       label: '第 1 口 · 缓过来',
       look: {
-        // 第 1 口（导演定稿）：窗口放宽、灵敏度回到 40%、阻尼松一档
-        //   抬头 慢推 60°/s → 30.0°、快甩 400°/s → 143.3°（够到 ±89.5° 兜底）
-        //   左右 慢推 → 65.0°、快甩 → 235.0°（无上限）
-        softUpDeg: 10, softDownDeg: -60, softYawDeg: 35,
-        pullUpR: 3, pullDownR: 0, pullYawR: 2,
+        // 圆心 = 面碗（导演 2026-11-20 指定：第 1 口之后注意力回到自己碗里）。
+        centerRef: 'noodles',
+        upDeg: 56,            // 相对面碗：抬头 56° ≈ 绝对方位 +10°
+        downDeg: 40,          // 低头 40° ≈ −86°（被 ±89.5° 兜底接住）⇒ 低头全程自由
+        yawLeftDeg: 40,       // 左偏 40°
+        yawRightDeg: 80,      // 右偏 80°（玩家从开场朝向进来时落在圆心右侧约 43°）
+        pullR: 3,
+        shapeP: 4,
         sensScale: 0.4,
         smoothTime: 0.26,
         smoothTimeFast: 0.26,
@@ -98,10 +103,14 @@ export const STORY = {
       bite: 2,
       label: '第 2 口 · 松下来',
       look: {
-        // 第 2 口（导演定稿）：恢复默认手感。左右不设窗口（360 = 不限）
-        //   抬头 慢推 60°/s → 77.9°、快甩 400°/s → 够到 ±89.5° 兜底（本来就该能看天）
-        softUpDeg: 35, softDownDeg: -70, softYawDeg: 360,
-        pullUpR: 1.4, pullDownR: 0, pullYawR: 0,
+        // 圆心跟随面碗（与 S1 同）：恢复默认手感，左右基本放开
+        centerRef: 'noodles',
+        upDeg: 80,            // 抬头 80° ≈ 绝对方位 +35°（够到 ±89.5° 兜底，本来就该能看天）
+        downDeg: 40,          // 低头 40° ≈ −86°（低头基本自由）
+        yawLeftDeg: 180,      // 左右各 180° = 实际不限（p=4 时只有贴到上下极值才收窄）
+        yawRightDeg: 180,
+        pullR: 1.4,           // 1.4 = 第一幕原值
+        shapeP: 4,
         sensScale: 0.7,
         smoothTime: 0.16,
         smoothTimeFast: 0.16,
@@ -120,8 +129,9 @@ export const STORY = {
       label: '第 3 口 · 暖起来',
       look: {
         // 第 3 口（与 S2 同；调参台拖 S2 会自动同步到 S3）
-        softUpDeg: 35, softDownDeg: -70, softYawDeg: 360,
-        pullUpR: 1.4, pullDownR: 0, pullYawR: 0,
+        centerRef: 'noodles',
+        upDeg: 80, downDeg: 40, yawLeftDeg: 180, yawRightDeg: 180,
+        pullR: 1.4, shapeP: 4,
         sensScale: 0.7,
         smoothTime: 0.16,
         smoothTimeFast: 0.16,
