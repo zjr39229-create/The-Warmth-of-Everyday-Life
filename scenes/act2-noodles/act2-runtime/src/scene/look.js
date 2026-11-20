@@ -29,13 +29,34 @@
 //   2. 力和输入必须放进同一个解析解（relaxAxis）；"先加输入再减力"会在 60 fps
 //      下变成粘边界或锯齿（两种都实测过）。
 //   3. 硬夹只出现在 ±90° 的数学安全线，且只夹目标、永不夹输出（夹输出 = 死区）。
+//
+// 第四版之后补的两条（2026-11-20，都来自"贴边时偶尔卡一下"这个 bug）：
+//   4. 平滑器的"防过冲兜底"只许作用在**静止的目标**上。目标在动时它会把相机位置
+//      瞬移到目标、速度一帧清零 —— 就是那一下卡（细节见 smoothDamp 的注释）。
+//   5. 绕圈的角度（左右）**不许混用"取模后的方向 + 没取模的距离"**：越界量和方向必须
+//      出自同一个坐标，并且只把"越界量的变化量"写回目标角（圈数不能被重建掉）。
+//      旧写法在相对角 ±180° 之外会让拉力静默失效、整圈处逐帧震荡（见 _relaxDelta）。
 import {
   DEG, RAD, wrapDeg, pullRate, relaxAxis, equilibriumDeg,
   excessSigned, excessWindow,
 } from './look-limit.js';
 
-/** 临界阻尼弹簧。返回 [新位置, 新速度]。smoothTime 越小越快。 */
-function smoothDamp(cur, target, vel, smoothTime, dt) {
+/**
+ * 临界阻尼弹簧。返回 [新位置, 新速度]。smoothTime 越小越快。
+ *
+ * `targetStill`：本帧目标角**一动没动**（由调用方逐轴算好传进来）。
+ *   它就是 Unity 原文那条"数值防过冲"兜底的开关（2026-11-20 修 bug）：
+ *   · 目标静止 → 保留兜底。这时 `out = target; newVel = 0` 的含义是**到达**：
+ *     位置和速度本来就该停在那儿，看不出跳变。
+ *   · 目标在动 → 必须不夹。软边界外的弹簧每帧都在推目标，而相机比目标慢得多
+ *     （S0：r=9.9 → 目标时间常数 0.10 s；smoothTime 0.35 s → 相机 ω≈5.7 rad/s），
+ *     相机穿过目标一带而过是二阶系统的正常动量。硬钉回去等于"位置瞬移到目标 +
+ *     速度一帧清零"，主观上就是贴边时偶尔卡一下。
+ *   实测（S0 参数、60 Hz、贴边推）：旧行为每 100 s 命中 30 次，每次都把 20~45°/s
+ *   的速度一帧清零、位置跳 0.1~0.8°；而且**全部 45/45 次都发生在目标在动的帧上**，
+ *   目标静止时一次都没触发 —— 所以按"目标静止"这个条件收窄，恰好一刀切干净。
+ */
+function smoothDamp(cur, target, vel, smoothTime, dt, targetStill = true) {
   const omega = 2 / Math.max(smoothTime, 1e-4);
   const x = omega * dt;
   const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
@@ -43,7 +64,7 @@ function smoothDamp(cur, target, vel, smoothTime, dt) {
   const temp = (vel + omega * change) * dt;
   let newVel = (vel - omega * temp) * exp;
   let out = target + (change + temp) * exp;
-  if ((target - cur) * (out - target) > 0) {   // 数值防过冲
+  if (targetStill && (target - cur) * (out - target) > 0) {   // 数值防过冲（只对静止的目标）
     out = target;
     newVel = 0;
   }
@@ -139,13 +160,18 @@ export class LookController {
     return { dir: 0, deg: 0 };
   }
 
-  /** 当前朝向的越界量：{ dir, deg }，dir 是偏离基准的方向（±1）。 */
+  /** 当前朝向的越界量：{ dir, deg }，dir 是偏离基准的方向（±1）。
+   *
+   * 坐标必须和 `_advance()` 里施加力的那一本账完全一致（不 wrap 的相对角），
+   * 否则调参台会"报一个数、实际施另一个数"—— 旧版就是这样：相对 224.7° 时
+   * 面板显示 201°/s，实际是 0。
+   */
   _yawExcess(y) {
     const soft = this._softYaw();
     if (!Number.isFinite(soft)) return { dir: 0, deg: 0 };
-    const d = wrapDeg((y - this._yawBase()) * DEG);
-    const deg = excessWindow(d * RAD, soft * DEG);
-    return deg > 0 ? { dir: Math.sign(d) || 1, deg } : { dir: 0, deg: 0 };
+    const relRad = y - this._yawBase();
+    const deg = excessWindow(relRad, soft * DEG);
+    return deg > 0 ? { dir: Math.sign(relRad) || 1, deg } : { dir: 0, deg: 0 };
   }
 
   // ---------------------------------------------------------------- 输入
@@ -206,22 +232,29 @@ export class LookController {
 
   // ---------------------------------------------------------------- 推进
   /**
-   * 单轴：把「本帧输入速率」和「回拽力」放进同一个解析解（`relaxAxis`）。
+   * 单轴：把「本帧输入」和「回拽力」放进同一个解析解（`relaxAxis`），
+   * 但只把**越界量的变化量**交回去，由调用方加到目标角上。
    *
-   * 回拽就是第一幕那条线性弹簧：`dE/dt = ω − r·E`，平衡点 `E* = ω/r`。
-   * 线性意味着**没有天花板** —— 手快一倍就多推一倍，不会"推到底就不动"。
+   * 为什么返回增量、而不是"新位置 = 边界 + 新越界量"：
+   *   左右是绕圈的角度。直接重建绝对位置有两个坑，都踩过：
+   *     1. 重建会把**累计圈数**丢掉 —— 目标角一次性跳 360°，平滑器会把画面甩一整圈；
+   *     2. 更隐蔽的是旧的写法混用了"取模后的方向 + 没取模的距离"
+   *        （`(y − pivot) · sign`），相对角一过 ±180° 越界量就变负 → 拉力**静默失效**
+   *        （实测相对 224.7° 时面板写着 201°/s，实际施力 0；累计满一圈后还会逐帧震荡）。
+   *   只交增量则两头都不碰：圈数归圈数，越界量归越界量；±180° 和整圈都只是普通刻度，
+   *   俯仰和左右也因此共用同一套代码（想加第三根轴/第三种边界不用再写一遍）。
+   *   而且 r ≤ 0 时它严格退化成 1:1（`relaxAxis` 走纯输入分支），1:1 不变量不受影响。
    *
-   * @param {number} cur      本帧输入之前的目标角（弧度）
-   * @param {number} deltaRad 本帧该轴的输入（弧度，带符号）
-   * @param {number} softRad  这一侧的软边界（弧度）
-   * @param {number} sign     +1 = 越界方向为正，−1 = 为负
-   * @returns {number} 本帧结束时的目标角（弧度）
+   * @param {number} deltaRad  本帧该轴的输入（弧度，世界方向、带符号）
+   * @param {number} excessRad 本帧输入之前的越界量（弧度，**≥0**，沿 sign 方向量）
+   * @param {number} sign      +1/−1：越界方向（也定义了 excessRad 的正方向）
+   * @param {number} r         回拽速率（1/秒）；≤0 = 该轴不设阻力
+   * @returns {number} 本帧目标角要走的增量（弧度，世界方向）
    */
-  _limitAxis(cur, deltaRad, softRad, sign, r, dt) {
-    const xDeg = (cur - softRad) * sign * DEG;             // 输入前的越界量（可为负）
+  _relaxDelta(deltaRad, excessRad, sign, r, dt) {
+    const xDeg = excessRad * DEG;
     const omega = (deltaRad * sign / Math.max(dt, 1e-6)) * DEG;
-    const x1 = relaxAxis(xDeg, omega, r, dt);
-    return softRad + x1 * sign * RAD;
+    return (relaxAxis(xDeg, omega, r, dt) - xDeg) * sign * RAD;
   }
 
   /** 两个轴各推一步。没有越界的一侧走纯 1:1。 */
@@ -231,23 +264,30 @@ export class LookController {
     const up = this._softUp();
     const dn = this._softDown();
     if (p > up) {
-      p = this._limitAxis(p, dPitch, up, +1, this._pullCfg('up').r, dt);
+      p += this._relaxDelta(dPitch, p - up, +1, this._pullCfg('up').r, dt);
     } else if (p < dn) {
-      p = this._limitAxis(p, dPitch, dn, -1, this._pullCfg('down').r, dt);
+      p += this._relaxDelta(dPitch, dn - p, -1, this._pullCfg('down').r, dt);
     } else {
       p += dPitch;                                         // 软边界之内：纯 1:1
     }
     this.pitchTarget = this._clampMath(p);
 
-    // —— 左右：围绕基准朝向的对称窗口（两侧同一个 soft，方向靠 dir 带） ——
+    // —— 左右：围绕基准朝向的对称窗口 ——
+    // `rel` 是**没取模**的相对角："往哪边走了多远"的账本，和俯仰那边量越界量的方式
+    // 完全一样（越界量 = |rel| − soft，方向 = sign(rel)），两轴共用 _relaxDelta。
+    //
+    // 旧版在这里混用了"取模后的方向 + 没取模的距离"，相对角一过 ±180° 就打架：
+    //   越界量算成负数 → 拉力**静默失效**（实测相对 224.7° 时面板写着 201°/s，
+    //   实际施力 0，玩家可以一路无阻力地转下去），推到整圈之后还会逐帧来回震荡。
+    // 现在越界量和方向出自同一个坐标，±180° 和整圈都只是普通刻度。
     let y = this.yawTarget;
     const soft = this._softYaw();
     if (Number.isFinite(soft)) {
-      const base = this._yawBase();
-      const relDeg = wrapDeg((y - base) * DEG);
-      if (Math.abs(relDeg) > soft * DEG) {
-        const dir = Math.sign(relDeg) || 1;
-        y = this._limitAxis(y, dYaw, base + dir * soft, dir, this._pullCfg('yaw').r, dt);
+      const relRad = y - this._yawBase();
+      const exDeg = excessWindow(relRad, soft * DEG);
+      if (exDeg > 0) {
+        const sign = Math.sign(relRad) || 1;
+        y += this._relaxDelta(dYaw, exDeg * RAD, sign, this._pullCfg('yaw').r, dt);
       } else {
         y += dYaw;
       }
@@ -281,6 +321,8 @@ export class LookController {
     this._inAng = 0;
 
     // 1.5) 目标角推进：输入速率 + 回拽力一起解（脚本镜头期间跳过回拽）
+    const prevPitchTarget = this.pitchTarget;
+    const prevYawTarget = this.yawTarget;
     if (this._sagHold) {
       this.yawTarget += dYaw;
       this.pitchTarget = this._clampMath(this.pitchTarget + dPitch);
@@ -289,6 +331,10 @@ export class LookController {
     } else {
       this._advance(d, dYaw, dPitch);
     }
+    // 本帧目标有没有动 —— 决定平滑器要不要做"防过冲"（见 smoothDamp 的注释）。
+    // 逐轴分开算：俯仰被弹簧拽着走的时候，左右可能正好静止，不能一刀切。
+    const pitchStill = this.pitchTarget === prevPitchTarget;
+    const yawStill = this.yawTarget === prevYawTarget;
 
     // 2) 平滑（时间常数与本帧越界量**无关** —— 手感不会在边界处"变黏"）
     if (this.smoothTime <= 0) {
@@ -302,8 +348,8 @@ export class LookController {
       const kRemain = Math.min(1, remainDeg / (this.cfg.fastRange ?? 15));
       const k = Math.max(kSpeed, kRemain);
       const st = this.smoothTime + ((this.cfg.smoothTimeFast ?? this.smoothTime) - this.smoothTime) * k;
-      const [ny, vy] = smoothDamp(this.yaw, this.yawTarget, this.velYaw, st, d);
-      const [np, vp] = smoothDamp(this.pitch, this.pitchTarget, this.velPitch, st, d);
+      const [ny, vy] = smoothDamp(this.yaw, this.yawTarget, this.velYaw, st, d, yawStill);
+      const [np, vp] = smoothDamp(this.pitch, this.pitchTarget, this.velPitch, st, d, pitchStill);
       this.yaw = ny; this.velYaw = vy;
       this.pitch = np; this.velPitch = vp;
     }

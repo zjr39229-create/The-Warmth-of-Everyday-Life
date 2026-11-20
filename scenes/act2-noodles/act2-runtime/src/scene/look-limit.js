@@ -81,9 +81,12 @@ export function relaxAxis(xDeg, omegaDeg, r, dt) {
   const wOut = Math.max(0, omegaDeg);
   const wIn = Math.min(0, omegaDeg);
   const eStar = wOut / r;                                  // 平衡点（ω=0 → 0）
+  // 数值上限只压**力**（和 pullRate 的封顶口径一致），不压**位置**：
+  // 超过 EXCESS_CAP 的那一截原样带过去。否则它会在一帧里塌回上限附近 ——
+  // 实测 1500° / r=0.01 会一步掉到 1000.8°，等于把玩家的输入吃掉 500°。
   const x = Math.min(EXCESS_CAP, xDeg);
   const decayed = eStar + (x - eStar) * Math.exp(-r * dt);  // 解析解
-  return decayed + wIn * dt;
+  return decayed + (xDeg - x) + wIn * dt;
 }
 
 /**
@@ -99,11 +102,16 @@ export function excessSigned(angleRad, boundaryRad, sign) {
 
 /**
  * 越界量（度）· 对称窗口（左右转头用）：
- * `deltaRad` 是相对基准朝向的差（自动 wrap），`softDeg` 是窗口半宽。
+ * `deltaRad` 是**没取模**的相对角（相对基准朝向偏了多少），`softDeg` 是窗口半宽。
  * softDeg ≥ 360 或 ≤ 0 → 不设窗口（返回 0）。
+ *
+ * ⚠ 这里**故意不 wrap**：窗口的账本必须和控制器施加力的那本账是同一个坐标。
+ *   早期版本这里 wrap 到 (−180, 180]，控制器却用没取模的距离算力，两边一打架，
+ *   相对角一过 ±180° 越界量就变负 → 拉力静默失效（实测 224.7° 时显示 201°/s、
+ *   实际施力 0）。现在两处都走这个函数，±180° 和整圈都只是普通刻度。
+ *   想要"绕圈意义下的最短距离"请自己先 wrapDeg，别把两套坐标混在一起用。
  */
 export function excessWindow(deltaRad, softDeg) {
   if (!Number.isFinite(softDeg) || softDeg <= 0 || softDeg >= 360) return 0;
-  const d = Math.abs(wrapDeg(deltaRad * DEG));
-  return Math.max(0, d - softDeg);
+  return Math.max(0, Math.abs(deltaRad * DEG) - softDeg);
 }

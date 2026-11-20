@@ -27,8 +27,10 @@ console.log('\n[1] wrapDeg');
   ok(near(wrapDeg(190), -170), 'wrapDeg(190)=−170');
   ok(near(wrapDeg(-190), 170), 'wrapDeg(−190)=170');
   ok(near(wrapDeg(765), 45), 'wrapDeg(765)=45');
-  ok(near(excessWindow(300 * RAD, 30), excessWindow(-60 * RAD, 30)), '绕一圈后窗口越界量一致');
-  ok(near(excessWindow(400 * RAD, 30), 10), '超过 360° 的朝向按 wrap 算（400 → 40 → 越界 10）');
+  ok(near(excessWindow(20 * RAD, 30), 0), '窗口内没有越界量');
+  ok(near(excessWindow(300 * RAD, 30), 270), '不 wrap：300° 就是越界 270°（和施加力的那本账同一坐标）');
+  ok(near(excessWindow(400 * RAD, 30), 370), '超过整圈继续累加（400 → 越界 370）');
+  ok(near(excessWindow(90 * RAD, 360), 0), 'softDeg ≥ 360 = 不设窗口');
 }
 
 // --- 2. 回拽力：线性 ---
@@ -84,6 +86,9 @@ console.log('\n[4] relaxAxis（解析解，帧率无关）');
   ok(back < 10 - 1, `往回推是原速（10° → ${back.toFixed(2)}°）`);
   // 软边界里侧完全无力
   ok(near(relaxAxis(-3, 60, 10, 1 / 60), -3 + 1), '里侧：1 帧 60°/s = +1°，不受弹簧影响');
+  // 数值上限只压力、不压位置（否则超过上限的那一截会被一帧吃掉 → 输入白给）
+  ok(relaxAxis(1500, 60, 0.01, 1 / 60) > 1500, `超过上限的部分原样带过去（1500° 不会塌回上限）`);
+  ok(near(relaxAxis(1200, 0, 10, 1 / 60), 200 + 1000 * Math.exp(-10 / 60), 1e-9), '力只作用在前 EXCESS_CAP 度（和 pullRate 的封顶口径一致）');
 }
 
 // --- 5. 控制器级 ---
@@ -220,6 +225,148 @@ console.log('\n[5] LookController：1:1 + 线性弹簧');
     ok(near(i.smoothTimeFast, 0.14), 'limitInfo 带出每段的快档平滑时间常数');
     ok(near(i.maxStep, 0.05), 'limitInfo 带出每段的 dt 上限');
     ok(i.down.r === 0 && i.down.eqSlow === Infinity, '低头不设阻力 → Infinity');
+  }
+}
+
+// --- 6. 平滑器：兜底只对静止目标生效（2026-11-20 "贴边偶尔卡一下"的根因） ---
+console.log('\n[6] 平滑器：防过冲兜底只对静止目标生效');
+{
+  // S0 同参（sensScale 0.15 → sens 0.0003）
+  const cfg0 = {
+    sens: 0.002 * 0.15, smoothTime: 0.35, smoothTimeFast: 0.35,
+    fastSpeed: 500, fastRange: 15, maxStep: 0.05,
+    pitchComfort: -20 * RAD, pitchDownComfort: -50 * RAD, yawComfort: 20 * RAD,
+    pullUpR: 9.9, pullDownR: 0, pullYawR: 8, pitchGuardDeg: 89.5,
+  };
+  const mk = (over = {}) => {
+    const cfg = { ...cfg0, ...over };
+    const view = { yaw: 0, pitch: -48 * RAD };
+    return { look: new LookController(view, cfg, 0, -48 * RAD), view, cfg };
+  };
+  const PX_PER_DEG = 1 / (cfg0.sens * DEG);
+
+  // (a) 贴边推 6 s（手速起伏 + 周期松手）：一次"钉住 + 速度清零"都不许有。
+  //     夹子的指纹 = 出参精确等于目标、且内部速度精确为 0（见 smoothDamp 注释）。
+  {
+    const { look } = mk();
+    let pinsOnMoving = 0, maxJerk = 0, prevV = 0, prevPitch = look.pitch;
+    for (let i = 0; i < 360; i++) {
+      const t = i / 60;
+      const s = 0.55 + 0.45 * Math.sin(t * 2.7) + 0.25 * Math.sin(t * 11.3);
+      const slack = (i % 47) < 6 ? 0.12 : 1;
+      const omega = Math.max(0.05, s) * 260 * slack;          // 度/秒
+      const prevT = look.pitchTarget;
+      look.look(0, -(omega * PX_PER_DEG) / 60, 1);
+      look.update(1 / 60, { sway: false });
+      const pinned = look.pitch === look.pitchTarget && look.velPitch === 0;
+      if (pinned && look.pitchTarget !== prevT) pinsOnMoving++;
+      const v = ((look.pitch - prevPitch) * 60) * DEG;
+      if (i) maxJerk = Math.max(maxJerk, Math.abs(v - prevV));
+      prevV = v; prevPitch = look.pitch;
+    }
+    ok(pinsOnMoving === 0, `目标在动时兜底命中 ${pinsOnMoving} 次（修复前 6 s 约 2~3 次；命中 = 速度被一帧清零）`);
+    ok(maxJerk < 120, `帧间速度变化 ≤ ${maxJerk.toFixed(0)}°/s（没有硬停）`);
+  }
+
+  // (b) 静止目标：兜底还在 —— 相机朝目标高速冲过去，输出不许越过目标
+  {
+    const { look } = mk();
+    look.pitchTarget = -30 * RAD;        // 带内 → 目标静止（不会被弹簧拽走）
+    look.pitch = -40 * RAD;
+    look.velPitch = 400 * RAD;           // 朝目标猛冲（旧兜底的适用场景）
+    let overshoot = 0, moved = 0;
+    for (let i = 0; i < 40; i++) {
+      look.update(1 / 60, { sway: false });
+      overshoot = Math.max(overshoot, (look.pitch - look.pitchTarget) * DEG);
+      moved = Math.max(moved, Math.abs(look.pitch + 40 * RAD) * DEG);
+    }
+    ok(moved > 1, `静止目标确实被追上了（走了 ${moved.toFixed(1)}°）`);
+    ok(overshoot <= 1e-9, `静止目标不过冲（最大越过 ${overshoot.toExponential(1)}°）`);
+  }
+
+  // (c) 逐轴分开判断：俯仰被弹簧拽着走（pitchStill=false）时，
+  //     静止的左右仍必须享受兜底 —— 不能一刀切、也不能串轴。
+  {
+    const { look } = mk();
+    look.yawTarget = 5 * RAD; look.yaw = 4 * RAD; look.velYaw = 100 * RAD;  // 朝静止目标冲
+    look.pitchTarget = 0;                                   // 越界 → 每帧都被拽
+    let yawOver = 0;
+    for (let i = 0; i < 60; i++) {
+      look.update(1 / 60, { sway: false });
+      yawOver = Math.max(yawOver, (look.yaw - look.yawTarget) * DEG);
+    }
+    ok(yawOver <= 1e-9, `俯仰在被拽的同时，静止的左右仍不过冲（最大越过 ${yawOver.toExponential(1)}°）`);
+    ok(look.pitchTarget * DEG < -1, `俯仰同时确实在被弹簧往回拽（到 ${(look.pitchTarget * DEG).toFixed(1)}°）`);
+  }
+}
+
+// --- 7. 左右：±180° 不是断点（2026-11-20 第二个 bug） ---
+console.log('\n[7] 左右 360°：越界量和方向必须出自同一个坐标');
+{
+  const cfgY = {
+    sens: 0.002 * 0.4, smoothTime: 0.26, smoothTimeFast: 0.26,
+    fastSpeed: 550, fastRange: 20, maxStep: 0.05,
+    pitchComfort: 10 * RAD, pitchDownComfort: -60 * RAD, yawComfort: 35 * RAD,
+    pullUpR: 3, pullDownR: 0, pullYawR: 2, pitchGuardDeg: 89.5,
+  };
+  const mkY = (over = {}) => {
+    const cfg = { ...cfgY, ...over };
+    const view = { yaw: 0, pitch: 0 };
+    const look = new LookController(view, cfg, 0, 0);
+    look.smoothTime = 0;          // 只看目标角本身
+    return { look, view, cfg };
+  };
+  const PX = 1 / (cfgY.sens * DEG);
+  const push = (look) => { look.look((380 * PX) / 60, 0, 1); look.update(1 / 60, { sway: false }); };
+
+  // (a) 相对 250°：拉力还在、而且真的在往回拽。
+  //     旧实现把越界量算成 −(250+35) → 负数 → 静默失效（面板却显示 201°/s）。
+  {
+    const { look } = mkY();
+    look.yawTarget = 250 * RAD;
+    const before = look.yawTarget;
+    look.update(1 / 60, { sway: false });
+    const moved = (look.yawTarget - before) * DEG;
+    ok(look._pullYaw > 200, `相对 250° 时回拽 ${look._pullYaw.toFixed(0)}°/s（≈ r·215，旧实现是 0）`);
+    ok(moved < -1, `并且真的在往回拽：一帧 ${moved.toFixed(2)}°（旧实现恒为 0）`);
+  }
+
+  // (b) 弱阻力下一路推过整圈：单调、无跳变、圈数保留。
+  //     这条锁的是"别用重建绝对位置的办法修 bug"（那样会丢圈数 / 跳 360°）。
+  {
+    const { look } = mkY({ pullYawR: 0.05 });
+    let mono = true, maxStep = 0, prev = look.yawTarget, steps = [];
+    for (let i = 0; i < 200; i++) {                 // 380°/s × 200 帧 ≈ 800°
+      push(look);
+      const d = (look.yawTarget - prev) * DEG;
+      steps.push(d);
+      if (d < -1e-9) mono = false;
+      maxStep = Math.max(maxStep, Math.abs(d));
+      prev = look.yawTarget;
+    }
+    const total = look.yawTarget * DEG;
+    ok(mono && steps.every((d) => d > 0), '过 360° 全程单调（没有一帧倒退）');
+    ok(maxStep < 8, `单帧最大位移 ${maxStep.toFixed(2)}°（没有 360° 跳变）`);
+    ok(total > 360, `累计圈数保留（yawTarget = ${total.toFixed(0)}°，没有被重建清零）`);
+  }
+
+  // (c) 强阻力：停在 soft + ω/r = 35 + 190 = 225° 并稳住（旧实现过了 180° 就没阻力，
+  //     会一路转到整圈再开始逐帧来回震荡）
+  {
+    const { look } = mkY({ pullYawR: 2 });
+    for (let i = 0; i < 300; i++) push(look);
+    const rel = look.yawTarget * DEG;
+    ok(rel > 200 && rel < 250, `停在 ${rel.toFixed(0)}°（窗 35° + ω/r 190° = 225°）`);
+    let prev = look.yawTarget, mono = true, maxStep = 0;
+    for (let i = 0; i < 90; i++) {                  // 松手 1.5 s
+      look.update(1 / 60, { sway: false });
+      const d = (look.yawTarget - prev) * DEG;
+      if (d > 1e-9) mono = false;
+      maxStep = Math.max(maxStep, Math.abs(d));
+      prev = look.yawTarget;
+    }
+    ok(mono, '松手后单调回落到窗口（没有逐帧来回震荡）');
+    ok(maxStep < 8, `回落时单帧最大位移 ${maxStep.toFixed(2)}°`);
   }
 }
 
