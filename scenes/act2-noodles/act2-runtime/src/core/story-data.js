@@ -86,11 +86,12 @@ export const STORY = {
         pulseAmp: 1,        // 吃多少 DOF 脉冲（1=全吃，0=不吃）。配方在 STORY.pulse.dof
       },
       vig: {
-        // 压多黑：电量 0% → 5% 线性（超过 5% 取 5% 的值），和脉冲时长同一套映射
-        strength: { from: 1.00, to: 0.85 },
+        // 压多黑：电量 0% → 5% 线性（超过 5% 取 5% 的值），和脉冲时长同一套映射。
+        // 1.5 > 1：边缘会被压过暖黑、直接截到纯黑（导演 2026-11-21 定稿 1.5 → 0.9）
+        strength: { from: 1.50, to: 0.90 },
         spanBattery: 5,
         inner: 0.60,        // 从半径多少开始压；1.0 = 屏幕边缘，越小隧道越窄
-        pulse: { amp: 1.0 },    // 呼吸深度：从最黑往下松多少（1.0 ⇒ 松到全亮）
+        pulse: { amp: 0.90 },   // 呼吸深度：从最黑往下松（0.9 ⇒ 1.5 ↔ 0.15）
       },
       audio: { clarity: 0.05, filter: 'muffled' },      // 只出 street 一条 bed，且闷
       interactions: ['powerbank', 'bowl'],
