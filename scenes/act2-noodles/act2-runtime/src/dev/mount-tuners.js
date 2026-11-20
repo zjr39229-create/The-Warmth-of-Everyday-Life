@@ -466,6 +466,17 @@ export async function mountTuners(ctx) {
       ],
     });
   }
+  // ?gait=check：步态指标探针（见 dev/gait-check.js）。和 ?gait=old 不冲突
+  // （后者只认字面量 'old'），可以叠：?gait=check 单开，或者 ?tune=walk&gait=check 一起。
+  if (QS.get('gait') === 'check') {
+    try {
+      const GC = await importFresh('./gait-check.js');
+      const gaitCheck = GC.mountGaitCheck({ layout, QS });
+      window.__gaitCheck = gaitCheck;
+    } catch (e) {
+      console.error('[gait=check] 指标探针挂载失败（场景照常运行）：', e);
+    }
+  }
   // ?tune=walk[&npc=<props id>]：街上走路 NPC 的调参台（2026-11-21 重写，见 dev/walk-tune.js）。
   //
   // 面板是**自给自足**的一整块：选人 / 时间周期 / 起终点 / 步态 / 导出，全在 walk-tune.js 里，
@@ -505,6 +516,9 @@ export async function mountTuners(ctx) {
         get vig() { return states[S.stageIndex(root.sel, states.length)].vig; },
         // 脉冲配方是**全局一份**（景深 + 暗角共用），所以不挂在某一段下面
         pulse: (CONFIG.story && CONFIG.story.data && CONFIG.story.data.pulse) || {},
+        // 吃面明暗包络也是**全局一份**（在 battery 下面，不随段）
+        bite: (CONFIG.story && CONFIG.story.data && CONFIG.story.data.battery
+          && CONFIG.story.data.battery.biteLight) || {},
         global: CONFIG.look,
       };
       window.__stageTuner = openTuner(root, S.STAGE_LOOK_SCHEMA, {
@@ -546,11 +560,70 @@ export async function mountTuners(ctx) {
       });
     }
   }
+  // ?tune=charge：充电动画编排台（2026-11-21）。
+  // schema 在 dev/charge-tune.js；配方写的是 CONFIG.chargeChoreo —— ChargeChoreo 每帧按签名
+  // 重建，所以拖滑条**下一帧就变**，不用重播。时间轴滑块是独立 root + export:false，
+  // 拖它 = 定格（state 不推进），点 [播放一遍] 解除定格。
+  // ⚠ 没加 ?charge=1 时这里会提示"时间线没建起来" —— 面板自己不会替你改开关。
+  if (QS.get('tune') === 'charge') {
+    const [{ openTuner }, S] = await Promise.all([
+      importFresh('./tuner.js'), importFresh('./charge-tune.js'),
+    ]);
+    const getCharge = () => (window.__act2 && window.__act2.charge) || null;
+    // 开台先把镜头对准充电宝（默认机位是低头看碗，充电宝在画框下沿）
+    if (!QS.has('yaw') && !QS.has('pitch')) {
+      const c = getCharge();
+      if (c) {
+        try {
+          const b = view.bearingTo(c.centers().power);
+          look.set(b.yaw, b.pitch - 0.06);
+        } catch (e) { /* 机位算不出来就保持原样 */ }
+      }
+    }
+    window.__chargeTuner = openTuner(CONFIG, S.CHARGE_SCHEMA, {
+      title: 'CHARGE 充电编排',
+      status: S.makeChargeStatus(getCharge),
+      onChange: (path) => {
+        const c = getCharge();
+        if (!c) return;
+        if (path === 'scrubT' || path === '*') {
+          // 拖时间轴 → 定格；拖配方 → 只让画面重算（scoped 为空 = 不动定格）
+          if (path === 'scrubT') c.scrubSec = S.CHARGE_SCRUB.scrubT;
+        }
+      },
+      decorate: (out) => S.decorateChargeInfo(out, getCharge),
+      footerButtons: [
+        { label: '播放一遍', fn: () => {
+          const c = getCharge();
+          if (c) { c.scrubSec = null; c.restart(performance.now()); }
+          window.__chargeTuner?.sync?.();
+        } },
+        { label: '定格 0 s', fn: () => {
+          const c = getCharge();
+          if (c) { S.CHARGE_SCRUB.scrubT = 0; c.scrubSec = 0; window.__chargeTuner?.sync?.(); }
+        } },
+        { label: '复位配方', fn: () => {
+          if (CONFIG.chargeChoreo && window.__chargeDefaults) {
+            S.resetChargeChoreo(window.__chargeDefaults);
+            window.__chargeTuner?.sync?.();
+          }
+        } },
+        { label: '对准充电宝', fn: () => {
+          const c = getCharge();
+          if (!c) return;
+          try {
+            const b = view.bearingTo(c.centers().power);
+            look.set(b.yaw, b.pitch - 0.06);
+          } catch (e) { /* ignore */ }
+        } },
+      ],
+    });
+  }
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
   const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
-    'npcplace', 'auntie', 'cook',
+    'npcplace', 'auntie', 'cook', 'charge',
     // 下面两个不是"调参台"意义上的 tune：interaction = 情节层开关，stage = 情节层 + 分阶段视角台。
     'interaction', 'stage'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {

@@ -18,13 +18,84 @@
 import * as THREE from 'three';
 import { emit, EVENTS } from '../core/bus.js';
 
+/**
+ * 交互的**时间锁**（2026-11-21）：连续点两下不该出两份效果。
+ *
+ * 三层门，越往下越严：
+ *   ① 单体冷却 perItem：同一件东西 N 秒内只能点一次（抽纸/加料靠这个防连点）
+ *   ② 全局锁   lockSec：触发任何一次之后，**所有**交互静默一小会儿 ——
+ *      玩家点完碗立刻转头点纸巾，在现实里是"手忙不过来"的，画面上也该有个停顿
+ *   ③ enabled（闸门/剧情）：谁"现在能不能点"，那是情节层的活，和这条时间锁无关
+ *
+ * 关键取舍：锁住的期间**焦点也算不出来** —— 于是白 outline、宋体提示、外壳的
+ * 'act2-focus' 事件全都自然消失。这比"能聚焦但点了没反应"清楚得多（后者像卡了）。
+ * 锁到期的瞬间发 INTERACT_READY，外壳想让白环抖一下就有钩子。
+ */
+const DEFAULT_LOCK = { lockSec: 0.9, perItemSec: 1.6 };
+
 export class Interactables {
-  constructor() {
+  constructor(opts = {}) {
     this.items = [];
     this.focus = null;
     this.highlights = new Set();   // 光球吸附点亮（独立于玩家焦点）
     this.view = null;              // 最近一帧的 View（anchors/投影用）
     this.viewport = { w: 1, h: 1 };
+    // 时间锁
+    this.lockSec = opts.lockSec ?? DEFAULT_LOCK.lockSec;
+    this.perItemSec = opts.perItemSec ?? DEFAULT_LOCK.perItemSec;
+    this.nowMs = 0;                // 由 update() 写入（毫秒）
+    this.lockUntil = 0;
+    this.itemUntil = new Map();    // id → 到期毫秒
+    this.lastLockId = null;
+    this._lockEmitted = false;     // 这一次锁只发一次 INTERACT_LOCK
+    this.lockedCount = 0;          // 统计：被挡掉的点击次数（调参/验收读）
+  }
+
+  /** 调整时间锁（0 = 关掉）。CONFIG.interaction 在 boot 里注进来，调参台也能改 */
+  setLock({ lockSec, perItemSec } = {}) {
+    if (Number.isFinite(lockSec)) this.lockSec = Math.max(0, lockSec);
+    if (Number.isFinite(perItemSec)) this.perItemSec = Math.max(0, perItemSec);
+    return this;
+  }
+
+  /** 立刻解掉所有锁（切幕/开场/调试用） */
+  clearLock() {
+    this.lockUntil = 0;
+    this.itemUntil.clear();
+    this._lockEmitted = false;
+    this.lastLockId = null;
+    return this;
+  }
+
+  /** 这一刻还能不能动（id 省略 = 只看全局锁） */
+  isLocked(id) {
+    const now = this.nowMs;
+    if (now < this.lockUntil) return true;
+    if (id != null) {
+      const u = this.itemUntil.get(id);
+      if (u && now < u) return true;
+    }
+    return false;
+  }
+
+  /** 还剩多少毫秒才解锁（自动验收/外壳反馈用） */
+  lockLeftMs(id) {
+    const now = this.nowMs;
+    let left = Math.max(0, this.lockUntil - now);
+    if (id != null) {
+      const u = this.itemUntil.get(id);
+      if (u) left = Math.max(left, u - now);
+    }
+    return left;
+  }
+
+  /** 触发成功之后就上锁（内部） */
+  _arm(id) {
+    const now = this.nowMs;
+    this.lockUntil = now + this.lockSec * 1000;
+    if (id != null) this.itemUntil.set(id, now + this.perItemSec * 1000);
+    this.lastLockId = id ?? null;
+    this._lockEmitted = false;
   }
 
   register(item) {
@@ -79,14 +150,31 @@ export class Interactables {
 
   /**
    * 每帧调用：算焦点（视线夹角最小且 <= angle）。
+   * 锁住的期间**不产生焦点** —— 白框/提示/事件一起消失（见文件头的时间锁说明）。
+   * @param {object} view
+   * @param {{w:number,h:number}} [viewport]
+   * @param {number} [nowMs] 不传就用 performance.now()
    * @returns 焦点 item 或 null
    */
-  update(view, viewport) {
+  update(view, viewport, nowMs) {
     if (view) this.view = view;
     if (viewport) this.viewport = viewport;
+    this.nowMs = Number.isFinite(nowMs) ? nowMs
+      : (typeof performance !== 'undefined' ? performance.now() : this.nowMs);
+
+    // 锁到期那一刻发一次"解锁"（外壳可以拿它做一点反馈；没订阅也没副作用）
+    const locked = this.isLocked();
+    if (!locked && this.lastLockId !== null && this._lockEmitted === false && this.lockUntil > 0
+        && this.nowMs >= this.lockUntil) {
+      emit(EVENTS.INTERACT_READY, { id: this.lastLockId });
+      this.lockUntil = 0;
+      this._lockEmitted = true;
+    }
+
     let best = null, bestAng = Infinity;
     for (const it of this.items) {
       if (!it.enabled) continue;
+      if (this.isLocked(it.id)) continue;         // ← 时间锁：连焦点都不给
       const ang = this.view ? this.view.angleTo(it.anchor) : 180;
       if (ang <= it.angle && ang < bestAng) { best = it; bestAng = ang; }
     }
@@ -112,15 +200,30 @@ export class Interactables {
     if (typeof window !== 'undefined' && window.__act2 && window.__act2.intro && window.__act2.intro.active) return false;
     const f = this.focus;
     if (!f || !f.enabled || typeof f.onActivate !== 'function') return false;
+    if (this.isLocked(f.id)) {
+      // 锁期内即使还握着焦点也不许触发（focus 每帧会被清掉，但同一帧内可能还没轮到）
+      this.lockedCount++;
+      emit(EVENTS.INTERACT_LOCK, { id: f.id, leftMs: Math.round(this.lockLeftMs(f.id)),
+        lockMs: Math.round(this.lockSec * 1000), perItemMs: Math.round(this.perItemSec * 1000) });
+      return false;
+    }
+    this._arm(f.id);
     f.onActivate();
     return true;
   }
 
-  /** 按 id 直接触发（外壳光球点选/测试用；同样受入场门禁与 enabled 约束） */
+  /** 按 id 直接触发（外壳光球点选/测试用；同样受入场门禁、enabled 与时间锁约束） */
   activateById(id) {
     if (typeof window !== 'undefined' && window.__act2 && window.__act2.intro && window.__act2.intro.active) return false;
     const it = this.get(id);
     if (!it || !it.enabled || typeof it.onActivate !== 'function') return false;
+    if (this.isLocked(id)) {
+      this.lockedCount++;
+      emit(EVENTS.INTERACT_LOCK, { id, leftMs: Math.round(this.lockLeftMs(id)),
+        lockMs: Math.round(this.lockSec * 1000), perItemMs: Math.round(this.perItemSec * 1000) });
+      return false;
+    }
+    this._arm(id);
     it.onActivate();
     return true;
   }
@@ -145,8 +248,9 @@ export class Interactables {
   }
 
   /**
-   * 光球飞行落点列表：{ id, worldPos, screenPos, label, enabled }
+   * 光球飞行落点列表：{ id, worldPos, screenPos, label, enabled, locked }
    * 外壳拿到 screenPos 后自己决定悬浮/吸附动画。
+   * locked = 这一件正在冷却（还在表里，但点了不会有反应）—— 外壳想变灰就靠它。
    */
   anchors(view = this.view, viewport = this.viewport) {
     return this.items
@@ -154,8 +258,22 @@ export class Interactables {
       .map((it) => ({
         id: it.id,
         label: it.label,
+        locked: this.isLocked(it.id),
+        lockLeftMs: Math.round(this.lockLeftMs(it.id)),
         worldPos: it.anchor.toArray(),
         screenPos: this.project(it.anchor, view, viewport),
       }));
+  }
+
+  /** 时间锁的读数（调参台/自动验收读这一个） */
+  lockInfo() {
+    return {
+      lockSec: this.lockSec,
+      perItemSec: this.perItemSec,
+      locked: this.isLocked(),
+      leftMs: Math.round(this.lockLeftMs()),
+      blocked: this.lockedCount,
+      cooling: [...this.itemUntil].filter(([, u]) => u > this.nowMs).map(([id]) => id),
+    };
   }
 }

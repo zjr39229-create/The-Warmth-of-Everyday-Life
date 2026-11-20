@@ -15,7 +15,7 @@ import { setGaitForceOld } from './rig/motions/index.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
-import { Layout, basisFromYaw } from './scene/layout.js';
+import { Layout } from './scene/layout.js';
 import { ProxyShadow } from './scene/proxy-shadow.js';
 import { GroundReflection } from './gfx/reflection.js';
 import { BinNoodles } from './scene/noodles.js';
@@ -57,9 +57,12 @@ const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
 // 情节交互层的总开关：`?tune=interaction` = 启用情节层；
 // `?tune=stage` = 情节层 + 分阶段视角调参台（调四个状态的视角参数必须让层跑起来才看得见）。
+// `?story=1` = 只要情节层、不要面板（自动验收/出图用：少一块 DOM，也少一次面板模块加载）。
+// `?story=0` = 就算 tune=interaction/stage 也强制关掉（A/B 对照"有情节层 / 没有"）。
 // 不创建时本文件的所有新分支都是死代码，NPC / 光照 / 调参台继续按原样工作。
 // 将来 NPC 改完，把这里改成默认 true（或把它写进 CONFIG）即可，别处不用动。
-const STORY_MODE = QS.get('tune') === 'interaction' || QS.get('tune') === 'stage';
+const STORY_MODE = QS.has('story') ? QS.get('story') !== '0'
+  : (QS.get('tune') === 'interaction' || QS.get('tune') === 'stage');
 // 情节层依赖充电（"心力"只有充电宝这一个入口，且第一口面要求电量 ≥3%）。
 // 但 NPC 施工期间 CONFIG.charge.enabled 被关掉了 —— 这里只对情节模式强制打开，
 // 默认模式仍然完全听 CONFIG 的（关着就是关着）。
@@ -1013,7 +1016,7 @@ async function boot() {
   // ---------------------------------------------------------------- B：可交互物注册表
   // 碗 / 蒸汽 / 纸巾 / 料碟 的注册在 scene/interactions.js；
   // 这里只把状态机和几个锚点注进去，返回的纸屑/撒料特效交给 loop 逐帧驱动。
-  interact = new Interactables();
+  interact = new Interactables(CONFIG.interaction || {});
   {
     const fx = registerTableInteractions({
       interact, layout, stage, state, startEat, startGaze, BOWL_POS, STEAM_POS,
@@ -1081,25 +1084,25 @@ async function boot() {
   if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);   // 出图调试
 
   // ---------------------------------------------------------------- C：充电宝 / 手机时间线
-  // 独立状态机（不进 director）：点击 → 手机接上 → 右移 → 等真实 2 分钟 → 白色粒子高光。
-  // ---------------------------------------------------------------- C：充电宝 / 手机时间线
-  // ⚠ **当前停用**（CONFIG.charge.enabled = false）：用户还没让做"充电"这出交互。
-  //   停用时：手机和充电宝就是桌面上两件普通静物（都走运行时受光 + AO，位置用 ?tune=place 调）。
-  //   要恢复：把 CONFIG.charge.enabled 改回 true —— 下面的时间线、粒子高光、两个交互原样还在。
+  // 独立状态机（不进 director）：点击 → 六个节拍的编排（升起/倾斜/就位/转回/落桌/下倒）
+  //   → 等真实 2 分钟 → 白色粒子高光。编排本身在 scene/charge-choreo.js，这里只接线。
+  // ⚠ 默认仍是停用（CONFIG.charge.enabled = false）：手机和充电宝就是桌面上两件普通静物。
+  //   打开的三条路：① CONFIG.charge.enabled = true；② 情节模式（main 顶部会强制打开）；
+  //                 ③ 加 ?charge=1（出图/验收用，不动 config）。
   const pwrRec = layout.getRec('PWR');
   const phnRec = layout.getRec('PHN');
-  const chargeOn = !!(CONFIG.charge && CONFIG.charge.enabled);
+  // ?charge=1 临时打开充电（不动 config，出图/验收用）
+  const chargeOn = QS.has('charge') ? QS.get('charge') !== '0'
+    : !!(CONFIG.charge && CONFIG.charge.enabled);
   if (pwrRec && phnRec && chargeOn) {
-    const { r } = basisFromYaw(pwrRec.pr.yaw, UP);
-    const slideDir = r.clone().multiplyScalar(-1);              // 屏幕右 ≈ 桌面 -r
     const chargeSec = QS.has('chargeSec') ? Math.max(0, +QS.get('chargeSec')) : 120;
     sparkle = makeChargeSparkle(pwrRec);
     stage.add(sparkle, 'prop');
     charge = new ChargeTimeline({
       chargeMs: chargeSec * 1000,
       up: UP,
-      slideDir,
-      slideDist: 0.085,                                       // 右移到桌侧（约 8.5 cm，屏幕上 ~80px）
+      // 编排配方：CONFIG.chargeChoreo 的**引用**（调参台拖滑条下一帧生效，不用重建）
+      choreo: CONFIG.chargeChoreo,
       onReady: () => {
         interact.setEnabled('phone', true);
         // 出图调试：到点后按 ?highlight=<id> 强制点亮（boot 时 phone 还没 enable，会被 no-op）
@@ -1109,7 +1112,13 @@ async function boot() {
       },
     });
     charge.bind({ power: pwrRec, phone: phnRec, sparkle });
-
+    window.__chargeDefaults = { ...CONFIG.chargeChoreo };   // 调参台[复位配方]用
+    const m = charge.choreo ? charge.choreo.metrics() : null;
+    if (m) {
+      console.log(`[charge] 编排 ${m.totalSec}s · 升起 ${(m.riseH * 1000).toFixed(1)}mm · `
+        + `倾斜 ${m.tiltDeg}°（想要 ${m.tiltDegWant}°${m.tiltCapped ? '，被升起预算收小' : ''}）· `
+        + `最后下倒 ${m.tipDeg}° · 远端落地 ${(m.farEdgeH * 1000).toFixed(2)}mm`);
+    }
     if (QS.has('chargeAuto')) {
       setTimeout(() => {
         if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
@@ -1340,6 +1349,8 @@ async function boot() {
       // 调试直达：?storyState=2&battery=30 —— 四段出图 / 自动走查用，默认 0（不影响正常启动）
       startState: QS.has('storyState') ? +QS.get('storyState') : 0,
       startBattery: QS.has('battery') ? +QS.get('battery') : NaN,
+      // ?biteLight=0：关掉"吃面前后的明暗过渡"（A/B 对照用）
+      biteLightOff: QS.get('biteLight') === '0',
       dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
       dofOff: (id) => dofFocusOff(id),
       getSaucerUses: () => window.__saucerUses || 0,
@@ -1657,7 +1668,7 @@ function loop(now) {
     }
     // 会动的 NPC：锚点跟着 rig 实例的原点走（和上面 charge 同步左右声道锚点是同一个道理）
     if (talk) talk.updateAnchors();
-    interact.update(view, { w: innerWidth, h: innerHeight });
+    interact.update(view, { w: innerWidth, h: innerHeight }, performance.now());
     const f = (state.busy || state.ending) ? null : interact.focus;
     if (!HIDE_PROMPT) {
       // U23：label 为空（NPC）时不显示提示框；NPC 靠 outline 微亮作为"可点"的暗示

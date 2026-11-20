@@ -255,14 +255,33 @@ export const STORY = {
       keys: null,                     // mode:'curve' 时才用，格式同 anchors
     },
 
-    // 吃面时的「吃满系数」：乘在上面三个值上（导演口径：叠加在亮度暖度上）
-    biteFactor: {
-      amp: 0.06,                  // 吃满时 ×1.06
-      rampTo: 'eat:done',         // 点击【吃面】→ eat:done（3.6 s）平滑涨到满
-      holdTo: 'eat:free',         // 保持到镜头回正（5.2 s）
-      releaseSec: 1.3,            // 之后 1.3 s 落回 1.0（和回位同步）
+    // 吃面前后的「明暗过渡」（2026-11-21 重做，替代原来的 biteFactor 乘法系数）。
+    //
+    // 导演要的是"吃面前后的明暗过渡"，原来那个 ×1.06 的乘法系数在画面上等于没有：
+    // bright 0.9 × 1.06 = 0.954，只涨 5%，还被 5.7 s 的状态渐变盖住。
+    // 现在改成**加性包络**，三个锚点、三段时长，全部可调：
+    //   ① pre     点击 → 前倾那 0.6 s：先**压暗**（脸凑到碗上，光被自己挡住）
+    //   ② peak    吃进去那一下**冲高**（热气扑脸 + 碗里的油光）
+    //   ③ 保持到 eat:free（镜头回正，5.2 s），再用 settleSec 落回 settle
+    // 数值是**增量**（加到电量映射出来的 bright/warmth/lift 上），不是倍率 ——
+    // 这样"暗多少/亮多少"在面板上是可直接读的绝对量，和电量那条线互不干扰。
+    biteLight: {
+      pre:     { sec: 0.6, bright: -0.100, warmth: -0.020, lift: -0.050 },
+      peak:    { sec: 2.2, bright: +0.120, warmth: +0.060, lift: +0.050 },
+      settle:  { sec: 1.3, bright: +0.000, warmth: +0.000, lift: +0.000 },
       appliesTo: ['bright', 'warmth', 'lift'],
-      note: '它是**乘法系数**，不是加电量：电量决定底色，它是"吃这一口那一下"的瞬时增强。',
+      note: 'settle 默认回零 = "吃这一口的亮只在这一口里"；把它给正数就是"吃完永久亮一点"'
+          + '（不会累积：每次咬都是从 0 重新走一遍包络）。',
+    },
+
+    // 旧的乘法系数（保留成"只读兼容"：story.js 只用 biteLight，不再读这个）
+    biteFactor: {
+      amp: 0.06,
+      rampTo: 'eat:done',
+      holdTo: 'eat:free',
+      releaseSec: 1.3,
+      appliesTo: ['bright', 'warmth', 'lift'],
+      note: '⚠ 2026-11-21 起**不再生效**，被上面的 biteLight 取代（乘法 6% 在画面上看不见）。',
     },
 
     note: '收支核算：充电 30 + 三口面 12 + 加料 0.5 + 聆听 18 = 60.5%（比"2 分钟正好 60%"多 0.5%）。'

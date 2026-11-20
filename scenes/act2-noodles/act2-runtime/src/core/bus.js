@@ -23,4 +23,9 @@ export const EVENTS = {
   ENDING_BEGIN: 'ending:begin',
   ENDING_DONE: 'ending:done',
   READY: 'ready',
+  // 交互时间锁（见 scene/interact.js）：{ id, leftMs, lockMs, perItemMs }
+  // 用途：外壳想给"手太快了"一点反馈（抖一下准星白环 / 播一声轻响）时挂在这里；
+  // 不挂也没有任何副作用 —— 锁本身是"看不见的门"，只影响能不能聚焦/触发。
+  INTERACT_LOCK: 'interact:lock',
+  INTERACT_READY: 'interact:ready',
 };

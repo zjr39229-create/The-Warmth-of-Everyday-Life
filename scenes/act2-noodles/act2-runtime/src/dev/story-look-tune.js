@@ -191,6 +191,29 @@ export const STAGE_LOOK_SCHEMA = {
           hint: '0 → 这个值 线性；超过就夹在"电量5"那一端的值' },
       ],
     },
+    {
+      name: '吃面明暗过渡（全局，不随段）',
+      items: [
+        { type: 'note',
+          text: '点击【吃面】→ 先**压暗**（前倾、脸挡住光）→ 吃进去那一下**冲高** → 保持到镜头回正\n'
+              + '→ 再落回。数值是**加到**电量映射上的增量（不是倍率），所以"暗多少"是可读的绝对量。\n'
+              + '原来那个 ×1.06 的乘法系数在画面上等于没有，2026-11-21 换成这个包络。' },
+        { path: 'bite.pre.sec', label: '压暗用时', min: 0.1, max: 2, step: 0.05, fmt: 2, unit: 's' },
+        { path: 'bite.pre.bright', label: '压暗 · 亮度', min: -0.4, max: 0, step: 0.005, fmt: 3,
+          hint: '负值 = 比电量底色更暗。−0.10 ≈ 暗一成' },
+        { path: 'bite.pre.warmth', label: '压暗 · 暖度', min: -0.2, max: 0.2, step: 0.005, fmt: 3 },
+        { path: 'bite.pre.lift', label: '压暗 · 暗部', min: -0.2, max: 0.2, step: 0.005, fmt: 3 },
+        { path: 'bite.peak.sec', label: '冲到最亮用时', min: 0.2, max: 4, step: 0.05, fmt: 2, unit: 's' },
+        { path: 'bite.peak.bright', label: '最亮 · 亮度', min: 0, max: 0.4, step: 0.005, fmt: 3,
+          hint: '0.12 ≈ 比电量底色亮一成二。和上面"压暗"的差值就是这一口的明暗落差' },
+        { path: 'bite.peak.warmth', label: '最亮 · 暖度', min: -0.2, max: 0.3, step: 0.005, fmt: 3 },
+        { path: 'bite.peak.lift', label: '最亮 · 暗部', min: -0.2, max: 0.3, step: 0.005, fmt: 3 },
+        { path: 'bite.settle.sec', label: '落回用时', min: 0.2, max: 3, step: 0.05, fmt: 2, unit: 's' },
+        { path: 'bite.settle.bright', label: '落回到 · 亮度', min: -0.1, max: 0.2, step: 0.005, fmt: 3,
+          hint: '0 = 回到电量底色（推荐，不累积）；正数 = "吃完永久亮一点"' },
+        { path: 'bite.settle.warmth', label: '落回到 · 暖度', min: -0.1, max: 0.2, step: 0.005, fmt: 3 },
+      ],
+    },
   ],
 };
 
@@ -294,6 +317,16 @@ export function makeStageStatus(look, getStageName, getCenterLabel, getInfo) {
       lines.push(`暗角 压多黑 <b>${v.from}</b>→<b>${v.to}</b>（电量推到 ${Math.round((v.u ?? 0) * 100)}%`
         + ` ⇒ 底 <b>${v.base}</b>）　起点 ${v.inner.toFixed(2)}　呼吸 ×${v.pulseAmp}`
         + (v.pulse ? `（k ${v.pulse.k.toFixed(2)} → 下发 <b>${v.pulse.total.toFixed(2)}</b>）` : ''));
+    }
+    // —— 吃面明暗：此刻的包络增量 + 真正进了 channels 的值 ——
+    if (inf && inf.biteLight) {
+      const b = inf.biteLight, c = inf.channels || {};
+      lines.push(`吃面明暗 <b>${b.on ? b.phase : '已关（?biteLight=0）'}</b>`
+        + (b.t != null ? `（点击后 ${b.t.toFixed(2)} s）` : '')
+        + `　增量 亮 ${b.bright >= 0 ? '+' : ''}${b.bright}`
+        + ` 暖 ${b.warmth >= 0 ? '+' : ''}${b.warmth}`
+        + ` 暗部 ${b.lift >= 0 ? '+' : ''}${b.lift}`
+        + `　⇒ 下发 亮 <b>${c.bright ?? '—'}</b> 暖 ${c.warmth ?? '—'} 暗部 ${c.lift ?? '—'}`);
     }
     return lines.join('\n');
   };

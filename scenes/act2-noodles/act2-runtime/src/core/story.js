@@ -21,6 +21,7 @@ import { pulse01, pulseEnv, pulseTiming } from './pulse.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (p) => p * p * (3 - 2 * p);
 
 /** 一次函数：把电量 B 映射成 { bright, warmth, lift }（斜率由两个锚点现算） */
@@ -33,18 +34,61 @@ function mapBattery(map, b) {
   return out;
 }
 
-/** 吃满系数：点击 → rampTo 涨到 (1+amp) → holdTo 保持 → releaseSec 落回 1 */
-function biteFactorAt(F, t) {
-  const amp = F.amp ?? 0;
-  const up = 3.6;     // 与 CONFIG.eat.end 对齐（eat:done）
-  const hold = 5.2;   // 与 eat:free 对齐（一口总时长）
-  const rel = F.releaseSec ?? 1.3;
-  if (t <= 0) return 1;
-  if (t < up) return 1 + amp * smooth(t / up);
-  if (t < hold) return 1 + amp;
-  if (t < hold + rel) return 1 + amp * (1 - smooth((t - hold) / rel));
-  return 1;
+/**
+ * 吃面前后的**明暗包络**（2026-11-21）：返回 { bright, warmth, lift } 三个**增量**。
+ *
+ * 时间轴（t = 从点击【吃面】起的秒数；一点面都没吃时 t<0）：
+ *     0 ──pre.sec──▶ pre（压暗）──peak.sec──▶ peak（冲高）
+ *        ──保持到 eat:free──▶ 再用 settle.sec 落到 settle
+ *
+ * 为什么是加性增量而不是乘一个系数：乘法 6% 在画面上等于没有（0.9→0.954），
+ * 而"再亮一点/再暗一点"这种判断，导演说的就是绝对量。加性还能和电量那条线各管各的。
+ *
+ * @param {object} B 数据表里的 battery.biteLight
+ * @param {number} t       从"点击吃面"起的秒数（负数 = 还没吃）
+ * @param {number|null} releaseT  eat:free 那一刻（同样是"从点击起"的秒）；null = 还没到
+ * @returns {{bright:number,warmth:number,lift:number,phase:string}}
+ */
+export function biteLightAt(B, t, releaseT) {
+  const zero = { bright: 0, warmth: 0, lift: 0, phase: 'idle' };
+  if (!B || !(t >= 0)) return zero;
+  const pre = B.pre || { sec: 0.6 };
+  const peak = B.peak || { sec: 2.2 };
+  const settle = B.settle || { sec: 1.3 };
+  const ch = ['bright', 'warmth', 'lift'];
+  const at = (k, w) => {
+    const o = { phase: '' };
+    for (const c of ch) o[c] = (k[c] || 0) * w;
+    return o;
+  };
+  const preSec = Math.max(1e-3, pre.sec ?? 0.6);
+  const peakSec = Math.max(1e-3, peak.sec ?? 2.2);
+  const setSec = Math.max(1e-3, settle.sec ?? 1.3);
+  if (t < preSec) {                       // ① 往下压
+    const o = at(pre, smooth(t / preSec));
+    o.phase = 'pre';
+    return o;
+  }
+  if (t < preSec + peakSec) {              // ② 从"压暗"冲到"最亮"
+    const k = smooth((t - preSec) / peakSec);
+    const o = { phase: 'peak' };
+    for (const c of ch) o[c] = (pre[c] || 0) + ((peak[c] || 0) - (pre[c] || 0)) * k;
+    return o;
+  }
+  const holdStart = preSec + peakSec;
+  if (releaseT == null || t < releaseT) {  // ③ 保持
+    const o = at(peak, 1, 'hold');
+    o.phase = 'hold';
+    return o;
+  }
+  // ⚠ 这个 smooth 是**不带夹的**多项式：p>1 会变成负数，于是 k<0、增量反过来往外推
+  //   （实测：落回结束后 env 从 0 又爬到 0.24，比峰值还高）。所以每段都要先 clamp01。
+  const k = smooth(clamp01((t - releaseT) / setSec));   // ④ 落回 settle
+  const o = { phase: 'settle' };
+  for (const c of ch) o[c] = (peak[c] || 0) + ((settle[c] || 0) - (peak[c] || 0)) * k;
+  return o;
 }
+
 
 /**
  * 每状态的视角参数 → CONFIG.look 的映射表（单位一律在这里换算）。
@@ -163,6 +207,12 @@ export class StoryLayer {
     this.pendingGains = [];    // 加料等一次性增益，按 dur 铺开
     this.chargeStarted = false;
 
+    // 吃面明暗包络（2026-11-21）：起点在"点击吃面"，落点由 eat:free 定
+    this.biteLightT0 = -1;
+    this.biteReleaseAt = null;
+    this.biteEnv = { bright: 0, warmth: 0, lift: 0, phase: 'idle' };
+    this.biteLightOn = !(ctx.biteLightOff === true);   // ?biteLight=0 → 关（A/B）
+
     // 状态渐变
     this.blend = null;         // {from, to, t0, dur}
     this.cur = this.snapshotState(0);   // 当前（插值后）参数
@@ -240,11 +290,14 @@ export class StoryLayer {
   }
 
   // ---------------------------------------------------------------- 事件入口
-  /** 点击【吃面】那一刻（main.startEat 里调）：开始"吃满系数"和状态渐变 */
+  /** 点击【吃面】那一刻（main.startEat 里调）：开始"吃满系数"、明暗包络和状态渐变 */
   onBiteStart() {
     const B = this.S.battery;
     const dur = 5.2;   // CONFIG.eat 一口总时长；写死在这里是为了不反向依赖 config
     this.biteRamp = { amount: (B.gains.bite && B.gains.bite.amount) || 0, dur, t0: this.clock };
+    // 明暗过渡的起点（每一口都从 0 重新走一遍包络，不会累积）
+    this.biteLightT0 = this.clock;
+    this.biteReleaseAt = null;
     const next = clamp(this.stateIndex + 1, 0, this.S.states.length - 1);
     this.blend = {
       from: { ...this.cur },
@@ -254,12 +307,13 @@ export class StoryLayer {
     };
   }
 
-  /** 一口吃完（eat:free）：推进状态、起蒸汽台阶 */
+  /** 一口吃完（eat:free）：推进状态、起蒸汽台阶、让明暗包络开始落回 */
   onBiteEnd() {
     this.bitesDone = Math.min(this.S.advance.max, this.bitesDone + 1);
     this.stateIndex = clamp(this.bitesDone, 0, this.S.states.length - 1);
     this.biteEndAt[this.bitesDone] = this.clock;
     this.biteRamp = null;
+    if (this.biteLightT0 >= 0) this.biteReleaseAt = this.clock;
     const S = this.S.steam;
     const step = (S.steps || []).find((s) => s.afterBite === this.bitesDone);
     if (step) this._rampSteam(step.to, step.sec);
@@ -403,15 +457,21 @@ export class StoryLayer {
     // previewIndex：调参台的"预览这一段"——只改视角参数用哪一段，不推进剧情/闸门。
     if (!this.blend) this.cur = this.snapshotState(this.previewIndex ?? this.stateIndex);
 
-    // —— 亮度 / 暖度 / 暗部：电量一次函数 × 吃满系数 ——
+    // —— 亮度 / 暖度 / 暗部：电量一次函数 **+** 吃面明暗包络 ——
     // ending 之后交给结尾推镜的 mood 关键帧，本层不再写，否则会把泛白那一下按平。
     if (!state.ending) {
       const m = mapBattery(S.battery.map, this.battery);
-      const f = biteFactorAt(S.battery.biteFactor, this.biteRamp ? this.clock - this.biteRamp.t0 : 99);
-      const apply = S.battery.biteFactor.appliesTo || [];
-      channels.bright = m.bright * (apply.includes('bright') ? f : 1);
-      channels.warmth = clamp(m.warmth * (apply.includes('warmth') ? f : 1), 0, 1);
-      channels.lift = clamp(m.lift * (apply.includes('lift') ? f : 1), 0, 1);
+      // 吃面明暗过渡：加性增量（见 biteLightAt 的注释）。?biteLight=0 可整段关掉做 A/B。
+      const BL = S.battery.biteLight;
+      const tBite = this.biteLightT0 >= 0 ? this.clock - this.biteLightT0 : -1;
+      const relT = this.biteReleaseAt == null ? null : this.biteReleaseAt - this.biteLightT0;
+      const env = this.biteLightOn && BL ? biteLightAt(BL, tBite, relT)
+        : { bright: 0, warmth: 0, lift: 0, phase: 'off' };
+      const use = (c) => !BL || !BL.appliesTo || BL.appliesTo.includes(c);
+      this.biteEnv = env;
+      channels.bright = Math.max(0, m.bright + (use('bright') ? env.bright : 0));
+      channels.warmth = clamp(m.warmth + (use('warmth') ? env.warmth : 0), 0, 1);
+      channels.lift = clamp(m.lift + (use('lift') ? env.lift : 0), 0, 1);
     }
 
     // —— 视角限制（写进 CONFIG.look，LookController 每帧读同一个对象） ——
@@ -762,6 +822,21 @@ export class StoryLayer {
       bright: +m.bright.toFixed(3),
       warmth: +m.warmth.toFixed(3),
       lift: +m.lift.toFixed(3),
+      // 吃面明暗过渡：这是"此刻加了多少"（加到上面三个数上的增量）
+      biteLight: {
+        phase: this.biteEnv ? this.biteEnv.phase : 'idle',
+        bright: +(this.biteEnv ? this.biteEnv.bright : 0).toFixed(3),
+        warmth: +(this.biteEnv ? this.biteEnv.warmth : 0).toFixed(3),
+        lift: +(this.biteEnv ? this.biteEnv.lift : 0).toFixed(3),
+        t: this.biteLightT0 >= 0 ? +(this.clock - this.biteLightT0).toFixed(2) : null,
+        on: !!this.biteLightOn,
+      },
+      // 真正进了 channels 的值（= 电量映射 + 增量），断言"画面到底多亮"读这两个
+      channels: {
+        bright: +(this.ctx.channels ? this.ctx.channels.bright : 0).toFixed(3),
+        warmth: +(this.ctx.channels ? this.ctx.channels.warmth : 0).toFixed(3),
+        lift: +(this.ctx.channels ? this.ctx.channels.lift : 0).toFixed(3),
+      },
       steam: +this.steamNow.toFixed(2),
       // 景深：这三行是"这一段到底糊不糊"的唯一读数（面板和自动断言都读它）
       dof: {

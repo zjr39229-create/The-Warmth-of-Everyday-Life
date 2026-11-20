@@ -64,6 +64,9 @@
 | 改暗角脉冲 | `states[0].vig.pulse.{amp,periodSec,shape}` |
 | 改蒸汽三档 | `steam.steps[]` / `steam.afterLastBite` |
 | 改亮/暖的斜率 | `battery.map.anchors[1].at`（见 §3） |
+| 改吃面那一下的明暗 | `battery.biteLight.{pre,peak,settle}`（见 §3 末；面板 `?tune=stage`） |
+| 改"点完之后多久才能再点" | `CONFIG.interaction.{lockSec,perItemSec}`（见 §2.5，**不在** STORY 里） |
+| 改充电动画的节拍/角度 | `CONFIG.chargeChoreo`（面板 `?tune=charge`，见 `docs/CHARGE-ANIM.md`） |
 
 ### 2.1 视角限制：一个圆心 + 四条半径 + 超椭圆 + 一股阻力（2026-11-20 第五版）
 
@@ -305,6 +308,29 @@ E(t)  = E* + (E0 − E*)·e^(−r·t)          E* = ω / r
   顶部读数一行 `暗角 压多黑 1→0.85（电量推到 0% ⇒ 底 1）起点 0.60 呼吸 ×1（k … → 下发 …）`。
 - 回归：默认模式（不开情节层）仍是 `uVig 0.60 / inner 0.85`，与改前一致。
 
+### 2.5 连续交互的时间锁（2026-11-21）
+
+**不在 STORY 表里**，在 `CONFIG.interaction`（`scene/interact.js` 实现）：
+
+```js
+interaction: { lockSec: 0.9, perItemSec: 1.6 }
+```
+
+| 参数 | 含义 | 体感 |
+|---|---|---|
+| `lockSec` | 触发**任何**一次之后，全场静默多少秒 | 0.9 = 手脚之间有个呼吸，不像连发 |
+| `perItemSec` | 同一件东西多久之内只能点一次 | 1.6 = 抽纸/加料按不出连击 |
+
+- 三层门，各管各的：① 单体冷却 ② 全局锁 ③ `enabled`（闸门/剧情）。
+  **时间锁只回答"手能不能动"**，"谁现在能不能点"仍然由 `STORY.gates` 说了算。
+- 锁住的期间**焦点也算不出来** —— 于是白 outline、宋体提示、外壳的 `act2-focus` 事件
+  一起消失。这比"能聚焦但点了没反应"清楚得多（后者像卡了）。
+- 事件：`interact:lock`（想挡一下时）/ `interact:ready`（解锁那一刻），见 `core/bus.js`。
+- 读数：`__act2.interact.lockInfo()` → `{ lockSec, perItemSec, locked, leftMs, blocked, cooling[] }`；
+  光球落点 `anchors()` 也带了 `locked` / `lockLeftMs`，外壳想让那一颗变灰就有依据。
+- 实测（`.tmp/probe-three.mjs 2`）：第一下成功、紧接着同件被挡、锁期内换一件也被挡、
+  1.6 s 后恢复、`blocked` 计数递增、锁期内 `focus === null`。
+
 ---
 
 ## 3. 电量 → 亮/暖：一次函数（重点）
@@ -337,14 +363,35 @@ lift   = 0.000 + 0.002571429 × B
   想让"第三口结束就达到现在的暖度"，把 `anchors[1].at` 从 70 改成 30，**代码一行不用动**。
 - `mode: 'curve'` + `keys[]` 是留给以后的扩展位（关键帧），现在不用。
 
-**吃满系数**（叠加在上面三个值上，乘法）：
+**吃面前后的明暗过渡**（2026-11-21 重做：**加性包络**，替代原来的 `biteFactor` 乘法系数）：
 
 ```js
-biteFactor: { amp: 0.06, rampTo: 'eat:done', holdTo: 'eat:free', releaseSec: 1.3,
-              appliesTo: ['bright', 'warmth', 'lift'] }
+biteLight: {
+  pre:    { sec: 0.6, bright: -0.100, warmth: -0.020, lift: -0.050 },  // 前倾：先压暗
+  peak:   { sec: 2.2, bright: +0.120, warmth: +0.060, lift: +0.050 },  // 吃进去：冲高
+  settle: { sec: 1.3, bright:  0.000, warmth:  0.000, lift:  0.000 },  // 落回（0 = 不累积）
+  appliesTo: ['bright', 'warmth', 'lift'],
+}
 ```
 
-点击【吃面】→ 3.6 s 涨到 ×1.06 → 保持到 5.2 s（镜头回正）→ 1.3 s 落回 1.0。
+| 时刻（点击【吃面】起） | 增量（bright） | 实拍读数（电量 20%） |
+|---|---:|---:|
+| 0（吃之前） | 0 | 0.789 |
+| 0.6 s（前倾到底） | −0.10 | **0.691**（暗下去） |
+| 2.8 s（吃进去） | +0.12 | **0.922**（亮起来） |
+| 保持到 eat:free（5.2 s） | +0.12 | 0.922 |
+| +1.3 s 落回 | 0 | 0.802（= 电量底色，已比吃之前高 0.013） |
+
+- **是增量不是倍率**：老版 `×1.06` 在 0.9 的底色上只涨 0.054，还被 5.7 s 的状态渐变盖住，
+  画面上等于没有（导演原话"明暗过渡"）。现在落差 0.22，一条曲线就能读出来。
+- 三个通道各自给数，`appliesTo` 之外的不动。
+- `settle` 默认回零 = "这一口的亮只在这一口里"；给正数就是"吃完永久亮一点"（**不会累积**：
+  每次咬都从 0 重新走一遍包络）。
+- 落回段用的是**不带夹**的 smoothstep，所以代码里先 `clamp01` 再走 —— 否则时间一过
+  多项式变负、增量会反向外推（实测曾从 0 爬到 0.24，比峰值还高）。`test/bite-light.test.mjs`
+  的 [2] 钉了这条回归。
+- `?biteLight=0` 整段关掉（A/B 用）。
+- 旧的 `biteFactor` 字段还在数据表里，但**不再生效**（只留作对照说明）。
 
 ---
 

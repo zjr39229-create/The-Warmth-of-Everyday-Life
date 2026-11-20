@@ -1,0 +1,170 @@
+// 充电动画调参台（?tune=charge）—— 纯数据 schema，面板本体是 dev/tuner.js。
+//
+// 面板分两半：
+//   上半 = **配方**（CONFIG.chargeChoreo，拖了下一帧就变，因为 ChargeChoreo 每帧按签名重建）；
+//   下半 = **时间轴**（只给这块面板用，`root` 是独立对象 + export:false，不会混进 [复制 JSON]）。
+//
+// 注意：本面板里的数字**不是**独立可调的"观感旋钮"，它们之间有几何约束，代码会兜底：
+//   · 倾斜角要更高 → 升起必须更高，超预算（maxRiseH）就自动把角度收小（状态栏会红字告诉你）；
+//   · 最后一拍默认 'auto'（解到远端正好落地），关掉 tipAuto 才用 tipDeg 那个数；
+//   · 手机与充电宝**恒共面 / 长边恒平行**，这不是参数，是参数化保证的 —— 想在画面里看到
+//     "贴不齐"，只能改 align / gap / along。
+import { CONFIG } from '../core/config.js';
+
+/** 时间轴滑块的宿主（export:false，不进导出的 JSON） */
+export const CHARGE_SCRUB = { scrubT: 0 };
+
+export const CHARGE_SCHEMA = {
+  groups: [
+    {
+      name: '对齐 / 间距',
+      items: [
+        { type: 'note',
+          text: '手机先飞到"与充电宝上表面共面、边界线平行"的位置（这一段是刚性参数化的，\n'
+              + '所以全程共面、长边恒平行 —— 画面里贴不齐只能靠下面三个数）。' },
+        { path: 'chargeChoreo.align', label: '贴哪条边', type: 'select',
+          options: [{ value: 'parallel', label: '平行（长边贴长边）' },
+                    { value: 'perpendicular', label: '垂直（长边贴短边）' }],
+          hint: 'parallel：手机长边贴在充电宝长边上（默认）。perpendicular 转 90°。' },
+        { path: 'chargeChoreo.gap', label: '边到边间隙', min: 0, max: 0.02, step: 0.001, fmt: 3, scale: 1,
+          hint: '米。0 会让两片点云在接缝处深度打架，留 1~3 mm。' },
+        { path: 'chargeChoreo.along', label: '沿边错位', min: -0.05, max: 0.05, step: 0.002, fmt: 3,
+          hint: '米。0 = 两件的东西中线对齐；正值往共享边的 + 方向挪。' },
+        { path: 'chargeChoreo.hover', label: '悬空高度', min: 0, max: 0.004, step: 0.0002, fmt: 4,
+          hint: '米。手机底面离充电宝上表面多少（躲共面 z-fighting，1 mm 以内看不见）。' },
+      ],
+    },
+    {
+      name: '升起（两件同步）',
+      items: [
+        { type: 'note',
+          text: '导演要"升起较小的高度"。但倾斜时充电宝的远侧下角会往桌面里扎，\n'
+              + '所以升起有个下限（状态栏里的"需要"）；预算 maxRiseH 一卡住，倾斜角自动让路。' },
+        { path: 'chargeChoreo.riseH', label: '升起', min: 0, max: 0.06, step: 0.001, fmt: 3,
+          hint: '米。太小会被自动顶到"够用 + 余量"。' },
+        { path: 'chargeChoreo.maxRiseH', label: '升起预算', min: 0.005, max: 0.08, step: 0.001, fmt: 3,
+          hint: '米。倾斜角再大也不超过这个高度 —— 超了就自动收小角度。' },
+        { path: 'chargeChoreo.clearMargin', label: '离桌余量', min: 0, max: 0.02, step: 0.001, fmt: 3,
+          hint: '米。最低角离桌面至少留这么多。' },
+        { path: 'chargeChoreo.flyArc', label: '飞行抛物弧', min: 0, max: 0.06, step: 0.002, fmt: 3,
+          hint: '米。手机飞过去时额外抬起的弧顶；穿不穿充电宝另有几何兜底，不用靠这个。' },
+      ],
+    },
+    {
+      name: '倾斜（绕共享边那条虚拟轴）',
+      items: [
+        { path: 'chargeChoreo.tiltDeg', label: '倾斜角', min: 0, max: 45, step: 0.5, fmt: 1,
+          hint: '度。正 = 抬手机那一侧（充电宝远侧往桌面上压）。' },
+        { path: 'chargeChoreo.tiltSec', label: '倾斜用时', min: 0.1, max: 3, step: 0.05, fmt: 2 },
+        { path: 'chargeChoreo.untiltSec', label: '转回用时', min: 0.1, max: 3, step: 0.05, fmt: 2 },
+      ],
+    },
+    {
+      name: '就位（手机下移贴上去）',
+      items: [
+        { path: 'chargeChoreo.seatIn', label: '往里挪', min: 0, max: 0.03, step: 0.001, fmt: 3,
+          hint: '米。沿（已倾斜的）平面往充电宝里挪这么多 = "手机下部与充电宝上部接触"。' },
+        { path: 'chargeChoreo.seatSec', label: '就位用时', min: 0.1, max: 2, step: 0.05, fmt: 2 },
+      ],
+    },
+    {
+      name: '落桌 / 最后下倒',
+      items: [
+        { path: 'chargeChoreo.landSec', label: '落桌用时', min: 0.2, max: 3, step: 0.05, fmt: 2 },
+        { path: 'chargeChoreo.tipAuto', label: '角度自动', type: 'check',
+          hint: '开 = 解到"手机远端正好落在桌面上"（推荐）。关掉才用下面的手给角度。' },
+        { path: 'chargeChoreo.tipDeg', label: '下倒角', min: 0, max: 45, step: 0.5, fmt: 1,
+          hint: '度。只有"角度自动"关掉时才生效。' },
+        { path: 'chargeChoreo.tipSec', label: '下倒用时', min: 0.1, max: 3, step: 0.05, fmt: 2 },
+      ],
+    },
+    {
+      name: '节拍 / 缓动',
+      items: [
+        { path: 'chargeChoreo.riseSec', label: '升起用时', min: 0.2, max: 3, step: 0.05, fmt: 2,
+          hint: '手机飞行与升起同长（这一段是"同时"发生的）。' },
+        { path: 'chargeChoreo.ease', label: '缓动', type: 'select',
+          options: [{ value: 'smooth', label: 'smooth（默认）' }, { value: 'in', label: 'in' },
+                    { value: 'out', label: 'out' }, { value: 'linear', label: 'linear' }] },
+      ],
+    },
+    {
+      name: '时间轴（只看，不导出）',
+      items: [
+        { type: 'note',
+          text: '拖这个滑块 = 定格在第 N 秒（状态机不动：不推进充电、不触发充满）。\n'
+              + '点 [播放一遍] 解除定格，从头跑一次真实动画。' },
+        { path: 'scrubT', root: CHARGE_SCRUB, export: false,
+          label: '定格到', min: 0, max: 8, step: 0.02, fmt: 2,
+          hint: '秒。总时长 = 六拍之和（状态栏有）。' },
+      ],
+    },
+  ],
+};
+
+/** 每帧状态栏：把"这一帧到底在干什么"和几何体检摊开，红字 = 需要动手了 */
+export function makeChargeStatus(getCharge) {
+  return () => {
+    const C = getCharge && getCharge();
+    if (!C || !C.choreo) {
+      return '<span class="warn">充电时间线没建起来</span>：\n'
+        + '· CONFIG.charge.enabled 是 false 且没加 ?charge=1；或\n'
+        + '· PWR / PHN 不是 local-space 物件（缺 uBasis/uOrigin）。';
+    }
+    const m = C.choreo.metrics();
+    const p = C.pose;
+    const mm = (v) => (v * 1000).toFixed(1);
+    const lines = [];
+    lines.push(`状态 <b>${C.state}</b>　节拍 <b>${p ? p.phase : '—'}</b>`
+      + `　已播 <b>${C.playT.toFixed(2)}</b> / ${m.totalSec} s`
+      + (C.scrubSec !== null ? '　<span class="warn">定格中</span>' : ''));
+    lines.push(`此刻 θ <b>${p ? (p.theta * 180 / Math.PI).toFixed(1) : '—'}°</b>`
+      + `　最后下倒 <b>${p ? (p.tip * 180 / Math.PI).toFixed(1) : '—'}°</b>`
+      + `（目标 ${m.tipDeg}°）`);
+    lines.push(`升起 <b>${mm(m.riseH)} mm</b> = max(配方 ${mm(C.cfg.riseH)}，需要 ${mm(m.riseNeed)} + 余量)`
+      + `　预算 ${mm(m.riseBudget)} mm`);
+    lines.push(`倾斜 <b>${m.tiltDeg}°</b>（想要 ${m.tiltDegWant}°）`
+      + `　手机行程 <b>${mm(m.phoneTravel)} mm</b>　贴边 ${m.align}`);
+    lines.push(`最终：远端离桌 <b>${mm(m.farEdgeH)} mm</b>`
+      + `　近端 <b>${mm(m.nearEdgeH)} mm</b>`
+      + `　（充电宝厚 ${mm(m.topH)} mm，所以近端就该停在这附近）`);
+    if (m.tiltCapped) {
+      lines.push(`<span class="warn">倾斜角被升起预算收小了</span>：想要 ${m.tiltDegWant}° → 实际 ${m.tiltDeg}°。`
+        + '想更斜就把 maxRiseH 调大（升得更高），或者接受现在这个角度。');
+    }
+    if (Math.abs(m.farEdgeH) > 0.0015) {
+      lines.push(`<span class="warn">远端没落在桌面上</span>（差 ${mm(m.farEdgeH)} mm）：`
+        + '要么把"角度自动"打开，要么把下倒角调到' + `${m.tipDeg}°` + '附近。');
+    }
+    if (m.nearEdgeH <= 0.001) {
+      lines.push('<span class="warn">近端贴到桌面了</span>：手机等于整片掉下来 —— 把"往里挪"调小一点。');
+    }
+    if (C.cfg.hover <= 0) lines.push('<span class="warn">悬空高度是 0</span>：两片共面会在接缝处打架（深度闪烁）。');
+    return lines.join('\n');
+  };
+}
+
+/** 时间轴的宿主对象（mount-tuners 里把这个递给 openTuner 的 root 之外的地方用） */
+export function chargeScrubRoot() { return CHARGE_SCRUB; }
+
+/** [复制 JSON] 里额外带一份"算出来的体检"，方便对账（不是配置，别贴回 config） */
+export function decorateChargeInfo(out, getCharge) {
+  const C = getCharge && getCharge();
+  if (!C || !C.choreo) return out;
+  const m = C.choreo.metrics();
+  out._computed = {
+    总时长秒: m.totalSec,
+    实际倾斜角: m.tiltDeg,
+    升起米: m.riseH,
+    最后下倒角: m.tipDeg,
+    最终远端离桌米: m.farEdgeH,
+    最终近端离桌米: m.nearEdgeH,
+  };
+  return out;
+}
+
+/** 复位配方到出厂值（面板按钮用） */
+export function resetChargeChoreo(defaults) {
+  for (const k of Object.keys(defaults)) CONFIG.chargeChoreo[k] = defaults[k];
+  return CONFIG.chargeChoreo;
+}

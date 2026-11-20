@@ -210,12 +210,17 @@ console.log('\n[5] 电量 → 亮/暖（一次函数）');
   ok(at('warmth', 100) > at('warmth', 60), 'warmth 超过 70% 后继续长');
   ok(M.clamp && M.clamp.min === 0, '电量下限夹到 0');
 
-  // 吃满系数
-  const F = S.battery.biteFactor;
-  ok(F.amp > 0 && F.amp < 0.3, `吃满系数 ×${1 + F.amp}（轻轻一亮，不是闪光）`);
-  ok(F.appliesTo.includes('bright') && F.appliesTo.includes('warmth'), '吃满系数叠在亮度和暖度上');
-  ok(F.rampTo === 'eat:done' && F.holdTo === 'eat:free', '吃满系数：eat:done 涨满、eat:free 后回落');
-  ok(F.releaseSec > 0, '回落有过渡，不是瞬间归零');
+  // 吃面明暗过渡（2026-11-21：乘法系数换成加性包络，见 core/story.js 的 biteLightAt）
+  const BL = S.battery.biteLight;
+  ok(!!BL, '有 biteLight（吃面明暗包络）');
+  ok(BL.pre.bright < 0, `前倾段压暗 ${BL.pre.bright}（负值）`);
+  ok(BL.peak.bright > 0.1, `吃进去那段提亮 +${BL.peak.bright}（够看得见）`);
+  ok(BL.peak.bright - BL.pre.bright > 0.2,
+    `明暗落差 ${(BL.peak.bright - BL.pre.bright).toFixed(3)} > 0.2（乘法 6% 那版就是"看不见"）`);
+  ok(BL.pre.sec > 0.2 && BL.pre.sec <= 1.2, `压暗 ${BL.pre.sec}s，落在前倾那一段里`);
+  ok(BL.settle.sec > 0.2, `落回有 ${BL.settle.sec}s 过渡`);
+  ok(BL.appliesTo.includes('bright') && BL.appliesTo.includes('warmth'), '叠在亮度和暖度上');
+  ok(BL.settle.bright === 0, 'settle 回零 = "这一口的亮只在这一口里"（不累积）');
 }
 
 // --- 6. 聆听 ---

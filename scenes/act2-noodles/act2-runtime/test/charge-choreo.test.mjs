@@ -1,0 +1,292 @@
+// scene/charge-choreo.js 的自检 —— 纯几何，node 直接跑：node test/charge-choreo.test.mjs
+//
+// 为什么值得单测：这套动画的错**不会报错**，只会"看着别扭"—— 共面差 2 mm 是看不见的，
+// 但手机从充电宝里穿出来、充电宝角插进桌面、最后远端悬在半空 3 cm，这三种都是靠肉眼
+// 反复看截图才能发现的。这里把导演口述的那几条**几何**关系逐条钉成断言：
+//
+//   ① 1~5 拍里两件东西是刚体：永远共面、长边永远平行（不是数值凑的，是参数化保证的）
+//   ② 倾斜时充电宝任何一角都不许低于桌面（riseH 的自动补偿真的够）
+//   ③ 最后一拍 'auto' 必须让手机远端**正好**落在桌面上（不是"差不多"）
+//   ④ 手机全程不许低于桌面；飞行拍不许从充电宝里穿过去
+//
+// 尺寸用 C_props.json 那份实测值（充电宝 150×69×22.1 mm / 手机 78.4×162.9×11 mm）：
+// 换资产以后这些数会变，但这份测试断言的是**关系**（共面/平行/不穿模），不是具体毫米数，
+// 所以换个尺寸照样该过。
+
+import {
+  ChargeChoreo, CHARGE_CHOREO_DEFAULTS, resolveTip,
+  m3cols, m3I, m3MulV, m3TMulV, m3Mul, m3RotAxis, axisAngleFromM3,
+} from '../src/scene/charge-choreo.js';
+
+let fails = 0;
+const ok = (cond, msg, extra) => {
+  if (!cond) { fails++; console.log('  ✗', msg, extra ?? ''); } else console.log('  ✓', msg);
+};
+const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+// ---------------------------------------------------------------- 夹具
+// 真场景的 up（Y 朝下，所以 up 的第二分量是负的）—— 故意用它，不换成 (0,1,0)：
+// 现实中"水平面"就是这张桌子，用简化坐标会漏掉"轴不水平"这类错误。
+const UP = (() => {
+  const v = [0.006258409919355812, -0.9921369857137043, -0.12500013553675077];
+  const l = Math.hypot(...v);
+  return v.map((x) => x / l);
+})();
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const colOf = (m, i) => [m[i * 3], m[i * 3 + 1], m[i * 3 + 2]];
+
+/** 与 scene/layout.js 的 basisFromYaw 完全同一套（列 = r, -f, up） */
+function basisFromYaw(yawDeg) {
+  const a = yawDeg * Math.PI / 180;
+  let f = [Math.sin(a), 0, Math.cos(a)];
+  f = f.map((v, i) => v - UP[i] * dot(f, UP));
+  const fl = Math.hypot(...f); f = f.map((v) => v / fl);
+  const r = [UP[1] * f[2] - UP[2] * f[1], UP[2] * f[0] - UP[0] * f[2], UP[0] * f[1] - UP[1] * f[0]];
+  const rl = Math.hypot(...r);
+  return m3cols(r.map((v) => v / rl), f.map((v) => -v), UP);
+}
+
+const PWR = {
+  id: 'PWR',
+  origin: [3.1625, 0.7509, -0.5195], yaw: 146,
+  bbox: [-0.075, -0.0345, 0, 0.075, 0.0345, 0.0221],
+};
+const PHN = {
+  id: 'PHN',
+  origin: [3.3109, 0.7334, -0.3731], yaw: 223,
+  bbox: [-0.0392, -0.0815, 0, 0.0392, 0.0815, 0.011],
+};
+const fixture = (cfg = {}) => new ChargeChoreo({
+  up: UP,
+  power: { origin: PWR.origin, basis: basisFromYaw(PWR.yaw), bbox: PWR.bbox },
+  phone: { origin: PHN.origin, basis: basisFromYaw(PHN.yaw), bbox: PHN.bbox },
+  cfg: { ...CHARGE_CHOREO_DEFAULTS, ...cfg },
+});
+
+/** 位姿 → 盒子 8 个角的世界坐标 */
+function corners(pose, bb) {
+  const [x0, y0, z0, x1, y1, z1] = bb;
+  const out = [];
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+    out.push(add(pose.o, m3MulV(pose.b, [x, y, z])));
+  }
+  return out;
+}
+const hAbove = (p, tbl) => dot(sub(p, tbl), UP);
+
+console.log('\n[1] 矩阵工具：正交、右手、旋转 2π 回到原位');
+{
+  const B = basisFromYaw(146);
+  const c0 = colOf(B, 0), c1 = colOf(B, 1), c2 = colOf(B, 2);
+  ok(near(dot(c0, c1), 0, 1e-12) && near(dot(c0, c2), 0, 1e-12) && near(dot(c1, c2), 0, 1e-12),
+    '三根轴两两正交');
+  ok(near(dot(c0, c0), 1, 1e-12) && near(dot(c2, c2), 1, 1e-12), '都是单位长度');
+  const cr = [c0[1] * c1[2] - c0[2] * c1[1], c0[2] * c1[0] - c0[0] * c1[2], c0[0] * c1[1] - c0[1] * c1[0]];
+  ok(near(dot(cr, c2), 1, 1e-9), '右手系（x × y = z）');
+  const AXV = [0.8273, -0.0651, 0.558];
+  const AX = AXV.map((v) => v / Math.hypot(...AXV));
+  const R = m3RotAxis(AX, 0.35);
+  ok(near(dot(colOf(R, 0), colOf(R, 1)), 0, 1e-12), 'Rodrigues 输出仍是正交基');
+  ok(near(m3Mul(R, m3RotAxis(AX, -0.35))[0], 1, 1e-12), 'R(θ)·R(−θ) = I');
+  ok(m3RotAxis([1, 0, 0], 0).every((v, i) => v === m3I()[i]), 'θ=0 逐位返回单位阵');
+  const aa = axisAngleFromM3(R);
+  const back = m3RotAxis(aa.axis, aa.angle);
+  let mx = 0;
+  for (let i = 0; i < 9; i++) mx = Math.max(mx, Math.abs(back[i] - R[i]));
+  ok(mx < 1e-9, '旋转矩阵 ⇄ 轴角 往返一致', mx.toExponential(1));
+  ok(near(axisAngleFromM3(m3I()).angle, 0), '单位阵的轴角 = 0（不会 nan）');
+}
+
+console.log('\n[2] 起点：t=0 与 props.json 摆位逐位一致');
+{
+  const ch = fixture();
+  const p = ch.at(0);
+  ok(p.phase === 'rise' && p.k === 0, 't=0 在 rise 拍的开头');
+  let d = 0;
+  for (let i = 0; i < 3; i++) d = Math.max(d, Math.abs(p.power.o[i] - PWR.origin[i]));
+  ok(d < 1e-12, '充电宝还在原位', d.toExponential(1));
+  d = 0;
+  for (let i = 0; i < 3; i++) d = Math.max(d, Math.abs(p.phone.o[i] - PHN.origin[i]));
+  ok(d < 1e-12, '手机还在原位', d.toExponential(1));
+  const B0 = basisFromYaw(PHN.yaw);
+  let mb = 0;
+  for (let i = 0; i < 9; i++) mb = Math.max(mb, Math.abs(p.phone.b[i] - B0[i]));
+  ok(mb < 1e-12, '手机朝向没被改动', mb.toExponential(1));
+}
+
+console.log('\n[3] 1~5 拍：共面 + 长边平行（刚体，逐帧成立）');
+{
+  const ch = fixture();
+  const pl = ch.plan;
+  let worstCoplanar = 0, worstParallel = 0, worstGap = 0;
+  for (let i = 0; i <= 200; i++) {
+    // 只扫 1~5 拍：飞行拍（rise）本来就不共面，最后一拍（tip）故意离开这个平面
+    const t = ch.cfg.riseSec
+      + (ch.totalSec - ch.cfg.riseSec - ch.cfg.tipSec) * (i / 200);
+    const p = ch.at(t);
+    // ★ 共面要相对**充电宝此刻**的上表面量，不能拿 rest 时的平面：
+    //   转起来以后法向跟着转，拿世界平面量会得到"差 2.8 cm"这种假警报。
+    const n = colOf(p.power.b, 2);                                  // 此刻的上表面法向
+    const topNow = add(p.power.o, m3MulV(p.power.b, [pl.pb.cx, pl.pb.cy, pl.pb.z1]));
+    const q = p.phone.o;                                            // 手机底面中心
+    const dist = dot(sub(q, topNow), n) - (ch.cfg.hover || 0);
+    worstCoplanar = Math.max(worstCoplanar, Math.abs(dist));
+    worstGap = Math.min(worstGap, dot(sub(q, topNow), n));
+    // 平行：手机长轴（局部 y）× 充电宝长轴（局部 x）＝ ±1
+    const yq = colOf(p.phone.b, 1), xp = colOf(p.power.b, 0);
+    worstParallel = Math.max(worstParallel, Math.abs(Math.abs(dot(yq, xp)) - 1));
+  }
+  ok(worstCoplanar < 1e-9, '手机底面与充电宝上表面恒共面（偏差只等于 hover）', worstCoplanar.toExponential(1));
+  ok(worstParallel < 1e-9, '手机长边与充电宝长边恒平行', worstParallel.toExponential(1));
+  ok(worstGap >= -1e-12, '手机没有陷进充电宝', worstGap.toExponential(1));
+}
+
+console.log('\n[4] 倾斜时充电宝不许穿桌面');
+{
+  for (const tiltDeg of [10, 20, 30, 45]) {
+    const ch = fixture({ tiltDeg });
+    const pl = ch.plan;
+    let lowest = Infinity;
+    for (let i = 0; i <= 120; i++) {
+      const p = ch.at(ch.totalSec * (i / 120) * 0.85);   // 只扫 1~5 拍（tip 之前）
+      for (const c of corners(p.power, PWR.bbox)) lowest = Math.min(lowest, hAbove(c, pl.botC));
+    }
+    ok(lowest >= -1e-12, `tilt ${tiltDeg}°：充电宝最低角 ≥ 桌面`, lowest.toExponential(2));
+  }
+  const ch = fixture();
+  ok(ch.plan.riseH > ch.plan.need, 'riseH 被自动顶到"够用 + 余量"',
+    `${ch.plan.riseH.toFixed(4)} > ${ch.plan.need.toFixed(4)}`);
+  ok(near(ch.plan.riseH, Math.max(ch.cfg.riseH, ch.plan.need + ch.cfg.clearMargin), 1e-12),
+    'riseH = max(配方里的 riseH, 需要的高度 + 余量)');
+  // 反例：把余量抬到 0、riseH 给 0 —— 自动补偿仍然应该顶住（这条防"以后有人把 max 写回固定值"）
+  const tight = fixture({ riseH: 0, clearMargin: 0 });
+  let lo2 = Infinity;
+  for (let i = 0; i <= 80; i++) {
+    const p = tight.at(tight.totalSec * (i / 80) * 0.85);
+    for (const c of corners(p.power, PWR.bbox)) lo2 = Math.min(lo2, hAbove(c, tight.plan.botC));
+  }
+  ok(lo2 >= -1e-9, 'riseH=0 / 余量=0 也不会穿桌面（自动补偿兜住）', lo2.toExponential(2));
+}
+
+console.log('\n[5] 最后一拍：手机远端正好落地');
+{
+  const ch = fixture();
+  const m = ch.metrics();
+  ok(Math.abs(m.farEdgeH) < 2e-4, "'auto' 让远端离桌面 < 0.2 mm", m.farEdgeH.toExponential(2));
+  ok(m.nearEdgeH > 0.01, '近端仍搭在充电宝上（不是整片掉到桌面）', m.nearEdgeH.toFixed(4));
+  ok(m.tipDeg > 5 && m.tipDeg < 45, `自动角度在合理范围（实测 ${m.tipDeg}°）`);
+  // 手给角度时就用给的（前提是关掉"角度自动"）
+  ok(near(ch.plan.tip * 180 / Math.PI, ch.metrics().tipDeg, 0.01), '默认 tipAuto=开 → 用解出来的角');
+  const ch2 = fixture({ tipAuto: false, tipDeg: 5 });
+  ok(near(ch2.plan.tip * 180 / Math.PI, 5, 1e-9), 'tipAuto=关 + tipDeg=5 → 按 5° 来');
+  ok(ch2.metrics().farEdgeH > 0.005, '5° 不够落地（远端还悬着）—— 说明 auto 不是摆设',
+    ch2.metrics().farEdgeH.toFixed(4));
+}
+
+console.log('\n[6] 全程：两件都不许比"开局那张桌面"更低；手机上不许穿过充电宝');
+{
+  const ch = fixture();
+  const pl = ch.plan;
+  // 桌面基准 = 充电宝底面；但 props.json 摆位本身有约 9 µm 的误差（手机比桌面低一点点），
+  // 所以基准取"手机开局的高度"和 0 里更低的那个 —— 断言的是"动画不许把它按得更低"。
+  const restH = dot(sub(PHN.origin, pl.botC), UP);
+  let lowPhone = Infinity, lowPwr = Infinity;
+  for (let i = 0; i <= 400; i++) {
+    const p = ch.at(ch.totalSec * (i / 400));
+    for (const c of corners(p.phone, PHN.bbox)) lowPhone = Math.min(lowPhone, hAbove(c, pl.botC));
+    for (const c of corners(p.power, PWR.bbox)) lowPwr = Math.min(lowPwr, hAbove(c, pl.botC));
+  }
+  ok(lowPhone >= Math.min(restH, 0) - 1e-9, '手机全程不比开局低（摆位那 9 µm 不算动画的账）',
+    lowPhone.toExponential(2));
+  ok(lowPwr >= -1e-9, '充电宝全程不低于桌面', lowPwr.toExponential(2));
+
+  // 穿插：把充电宝当 OBB，逐帧把手机 8 个角变进去看有没有落在盒子里。
+  // 角点法漏"棱穿面"，但这套动画两片都是平板、朝向只差一个绕轴旋转，角点够用。
+  const inside = (pt, pose, bb, eps) => {
+    const l = m3TMulV(pose.b, sub(pt, pose.o));
+    return l[0] > bb[0] + eps && l[0] < bb[3] - eps
+        && l[1] > bb[1] + eps && l[1] < bb[4] - eps
+        && l[2] > bb[2] + eps && l[2] < bb[5] - eps;
+  };
+  let hits = 0, firstHit = null;
+  for (let i = 0; i <= 600; i++) {
+    const p = ch.at(ch.totalSec * (i / 600));
+    for (const c of corners(p.phone, PHN.bbox)) {
+      if (inside(c, p.power, PWR.bbox, 1e-4)) {
+        hits++;
+        if (!firstHit) firstHit = { t: +(p.t * 1).toFixed(3), phase: p.phase };
+      }
+    }
+  }
+  ok(hits === 0, '手机任何一个角都没进过充电宝的盒子（不穿插）', firstHit ? JSON.stringify(firstHit) : '');
+}
+
+console.log('\n[7] resolveTip：解出来的角度真的把点放到 -drop');
+{
+  for (const g of [
+    { u: 0.0784, h: 0, drop: 0.0221 },
+    { u: 0.0704, h: 0.0008, drop: 0.0221 },
+    { u: 0.1629, h: 0, drop: 0.03 },
+    { u: 0.02, h: 0.001, drop: 0.002 },
+  ]) {
+    const a = resolveTip('auto', g);              // 正数
+    const h1 = g.u * Math.sin(-a) + g.h * Math.cos(-a);
+    ok(near(h1, -g.drop, 1e-9), `u=${g.u} h=${g.h} drop=${g.drop} → φ=${(a * 180 / Math.PI).toFixed(2)}°`, h1.toFixed(6));
+  }
+  ok(near(resolveTip(12, { u: 1, h: 0, drop: 1 }), 12 * Math.PI / 180, 1e-12), '给定角度时直接返回（度→弧度）');
+  ok(resolveTip('auto', { u: 0.01, h: 0, drop: 5 }) * 180 / Math.PI <= 89.0001,
+    'drop 大到够不着时夹在 89°（不会 NaN / 反转）');
+}
+
+console.log('\n[8] 节拍表与配方热更新');
+{
+  const ch = fixture();
+  ok(ch.phases.map((p) => p.id).join(',') === 'rise,tilt,seat,untilt,land,tip', '六个节拍按导演的顺序');
+  ok(near(ch.totalSec, 0.9 + 0.7 + 0.6 + 0.7 + 1.1 + 0.9, 1e-9), '总时长 = 各拍之和', ch.totalSec);
+  for (let i = 1; i < ch.phases.length; i++) {
+    ok(near(ch.phases[i].t0, ch.phases[i - 1].t0 + ch.phases[i - 1].dur, 1e-9),
+      `${ch.phases[i].id} 紧接上一拍结束`);
+  }
+  ok(ch.phaseAt(1e9).id === 'tip' || ch.phaseAt(1e9).id === 'done', '超时后停在最后一拍');
+  // 热更新：改配方 → 下一帧重建（调参台拖滑条靠这条）
+  const t0 = ch.totalSec;
+  ch.cfg.tiltDeg = 35;
+  ch.rebuild();
+  ok(ch.plan.tip !== undefined && ch.totalSec === t0, '改 tiltDeg 只重算几何，不改总时长');
+  ok(ch.plan.riseH > 0.0145, '倾斜更狠 → 升起更高', ch.plan.riseH.toFixed(4));
+  ch.cfg.tiltSec = 1.5;
+  ch.rebuild();
+  ok(near(ch.totalSec, t0 + 0.8, 1e-9), '改 tiltSec 总时长跟着变', ch.totalSec);
+  // 不改配方时 rebuild() 不重建（靠签名，不是靠调用次数）
+  const planRef = ch.plan;
+  ch.rebuild();
+  ok(ch.plan === planRef, '配方没变时 rebuild 是空操作');
+}
+
+console.log('\n[9] 两种对齐都能跑；倾斜都被升起预算夹住');
+{
+  const a = fixture({ align: 'parallel' });
+  const b = fixture({ align: 'perpendicular' });
+  ok(Math.abs(a.metrics().farEdgeH) < 2e-4, 'parallel 正好落地');
+  ok(Math.abs(b.metrics().farEdgeH) < 2e-4, 'perpendicular 也正好落地');
+  const xp = colOf(a.plan.Bq, 1), xq = colOf(b.plan.Bq, 1);
+  ok(Math.abs(Math.abs(dot(xp, colOf(a.power.basis, 0))) - 1) < 1e-9, 'parallel：手机长轴 ∥ 充电宝长边');
+  ok(Math.abs(dot(xq, colOf(b.power.basis, 0))) < 1e-9, 'perpendicular：手机长轴 ⊥ 充电宝长边');
+  ok(a.plan.riseH <= a.cfg.maxRiseH + 1e-12, '升起不超过预算', a.plan.riseH.toFixed(4));
+  ok(!a.metrics().tiltCapped, `15° 在预算内（实测 ${a.metrics().tiltDeg}°）`);
+  const big = fixture({ tiltDeg: 40 });
+  ok(big.metrics().tiltCapped, `40° 超预算 → 自动收小到 ${big.metrics().tiltDeg}°`);
+  ok(big.plan.riseH <= big.cfg.maxRiseH + 1e-12, '收小以后升起没超预算', big.plan.riseH.toFixed(4));
+  let lo = Infinity;
+  for (let i = 0; i <= 120; i++) {
+    const p = big.at(big.totalSec * (i / 120) * 0.85);
+    for (const c of corners(p.power, PWR.bbox)) lo = Math.min(lo, hAbove(c, big.plan.botC));
+  }
+  ok(lo >= -1e-9, '收小以后照样不穿桌面', lo.toExponential(2));
+}
+
+console.log(fails ? `\n✗ ${fails} 项没过\n` : '\n✓ 全部通过\n');
+process.exit(fails ? 1 : 0);
