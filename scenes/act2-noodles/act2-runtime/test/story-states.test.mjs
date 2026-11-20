@@ -56,7 +56,7 @@ console.log('\n[2] 逐级放开（单调性）');
     ok(b.yawRightDeg >= a.yawRightDeg - 1e-9, `${st[i].id} 右偏半径不放窄（${a.yawRightDeg}→${b.yawRightDeg}）`);
     ok(st[i].dof.maxCoc <= st[i - 1].dof.maxCoc, `${st[i].id} 虚化半径不增（${st[i - 1].dof.maxCoc}→${st[i].dof.maxCoc}）`);
     ok(st[i].audio.clarity >= st[i - 1].audio.clarity - 1e-9, `${st[i].id} 音频清晰度不降`);
-    ok(st[i].vig.strength <= st[i - 1].vig.strength + 1e-9, `${st[i].id} 暗角强度不增`);
+    ok(st[i].vig.strength.from <= st[i - 1].vig.strength.from + 1e-9, `${st[i].id} 暗角强度不增`);
   }
   ok(S.states[0].vig.pulse.amp > 0, 's0 有暗角脉冲');
   ok(S.states.slice(1).every((x) => !(x.vig.pulse.amp > 0)), 's1 起暗角脉冲归零');
@@ -337,18 +337,21 @@ console.log('\n[10] 景深 / 脉冲');
   const vk = (o) => Object.keys(o).sort().join(',');
   const vsets = S.states.map((s) => vk({ ...s.vig, pulse: JSON.stringify(s.vig.pulse) }));
   ok(vsets.every((k) => k === vsets[0]), `四段的 vig 键完全一致（${vsets[0]}）`);
-  const vs = S.states.map((s) => s.vig.strength);
+  const vs = S.states.map((s) => s.vig.strength.from);
   ok(vs[0] > vs[1] && vs[1] > vs[2], `暗角越吃越松：${vs.join(' → ')}（S3 ${vs[3]}）`);
-  ok(vs.every((v) => v >= 0 && v <= 1), '四段底数都在 0..1');
+  ok(vs.every((v) => v >= 0 && v <= 2), '四段底数都在 0..2（>1 = 边缘压到纯黑）');
+  const vt = S.states.map((s) => s.vig.strength.to);
+  ok(vt.every((v) => v >= 0 && v <= 2), '四段的"电量终点值"都在 0..2');
+  ok(vt[0] <= vs[0], `S0 压多黑随电量**放开**（${vs[0]} → ${vt[0]}）`);
+  ok(S.states.every((s) => s.vig.spanBattery > 0), '四段都有电量映射终点');
   const vi = S.states.map((s) => s.vig.inner);
   ok(vi[0] < vi[1], `S0 的隧道更窄：inner ${vi[0]} < ${vi[1]}`);
   const vamp = S.states.map((s) => s.vig.pulse?.amp ?? 0);
   ok(vamp[0] > 0 && vamp.slice(1).every((a) => a === 0), `呼吸只在 S0：${vamp.join(' / ')}`);
   ok(vamp[0] <= 1, `呼吸幅度 ${vamp[0]} 不超过 1（再多等于关掉暗角）`);
-  // 呼吸是"从最黑往下松"：S0 的摆动深度 = strength × amp，要够明显
-  const depth = S.states[0].vig.strength * vamp[0];
-  ok(depth >= 0.3, `S0 呼吸深度 ${depth.toFixed(2)}（strength ${S.states[0].vig.strength} × amp ${vamp[0]}）`);
-  ok(S.states[0].vig.strength <= 1, 'S0 的底数不超过 1（超过就是全黑）');
+  // 呼吸是"从最黑往下松"：S0 的摆动深度 = 压多黑 × amp，要够明显
+  const depth = S.states[0].vig.strength.from * vamp[0];
+  ok(depth >= 0.3, `S0 呼吸深度 ${depth.toFixed(2)}（压多黑 ${S.states[0].vig.strength.from} × amp ${vamp[0]}）`);
 }
 
 console.log(fails === 0 ? '\n全部通过 ✅\n' : `\n${fails} 项失败 ❌\n`);

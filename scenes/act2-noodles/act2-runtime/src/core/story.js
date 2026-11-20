@@ -487,7 +487,12 @@ export class StoryLayer {
     // 形状默认 'breathe'（余弦，和旧暗角公式逐位一致）；想跟景深一样一明一暗就改 'blink'。
     if (stage && stage.post && stage.post.setVignette) {
       const VP = (this.S.pulse && this.S.pulse.vig) || {};
-      const base = clamp(this.cur.vig.strength ?? 0, 0, 1);
+      // 压多黑：电量 0% → spanBattery 线性，超过就夹在终点（和脉冲时长同一套逻辑）
+      const span = Math.max(1e-3, this.cur.vig.spanBattery ?? 5);
+      const uB = clamp(this.battery / span, 0, 1);
+      const sFrom = this.cur.vig.strengthFrom ?? 0;
+      const sTo = this.cur.vig.strengthTo ?? sFrom;
+      const base = clamp(sFrom + (sTo - sFrom) * uB, 0, 2);   // 允许 > 1：边缘直接压到纯黑
       const amp = clamp(this.cur.vig.pulseAmp ?? 0, 0, 1);
       let vigEff = base;
       this.pulseVig = null;
@@ -502,8 +507,8 @@ export class StoryLayer {
           duty: tm ? tm.duty : 0.5,
           edge: VP.edge ?? (P && P.edge) ?? 0.12,
         });
-        // ★ 呼吸是**从最黑往下**走：k=1 = 吸到最黑（= strength），k=0 = 松到 strength×(1−amp)。
-        //   这样 strength 可以给到 0.9、amp 给到 0.4 也不会被 1.0 削平（以前是往上加，撞顶就没了）。
+        // ★ 呼吸是**从最黑往下**走：k=1 = 吸到最黑（= base），k=0 = 松到 base×(1−amp)。
+        //   这样 base 可以给到 1 以上、amp 给到 1 也不会被削平（以前是往上加，撞顶就没了）。
         vigEff = base * (1 - amp * (1 - k));
         this.pulseVig = {
           k: +k.toFixed(3), amp: +amp.toFixed(2), offset: off,
@@ -513,10 +518,11 @@ export class StoryLayer {
       }
       stage.post.setVignette({
         on: true,
-        strength: clamp(vigEff, 0, 1),
+        strength: clamp(vigEff, 0, 2),
         inner: clamp(this.cur.vig.inner ?? config.vig.inner, 0, 2), outer: config.vig.outer,
         centerX: 0.5, centerY: 0.5, tint: config.vig.tint,
       });
+      this.vigState = { from: +sFrom.toFixed(3), to: +sTo.toFixed(3), u: +uB.toFixed(2), base: +base.toFixed(3) };
     }
 
     // —— 音频清晰度 ——
@@ -731,7 +737,10 @@ export class StoryLayer {
       look,
       dof: { ...s.dof },
       vig: {
-        strength: s.vig.strength,
+        // 压多黑：电量 0% → 5% 线性（和脉冲时长同一套映射）
+        strengthFrom: s.vig.strength.from,
+        strengthTo: s.vig.strength.to,
+        spanBattery: s.vig.spanBattery ?? 5,
         // inner 每段一套（S0 的隧道更窄）；没写就回落到全局 CONFIG.vig.inner
         inner: s.vig.inner ?? (this.ctx.config ? this.ctx.config.vig.inner : 0.85),
         pulseAmp: s.vig.pulse?.amp || 0,
@@ -764,7 +773,7 @@ export class StoryLayer {
         pulseTiming: this._pulseTiming,
       },
       vig: {
-        base: +(this.cur.vig.strength ?? 0).toFixed(3),   // 该段的底数
+        ...(this.vigState || {}),   // { from, to, u, base }：压多黑这条线的两端 + 此刻推到哪
         inner: +(this.cur.vig.inner ?? 0).toFixed(3),     // 隧道从哪里开始压
         pulseAmp: +(this.cur.vig.pulseAmp ?? 0).toFixed(3),
         pulse: this.pulseVig,   // { k, amp, offset, period, total }；total = 真正下发给 shader 的 uVig

@@ -86,9 +86,11 @@ export const STORY = {
         pulseAmp: 1,        // 吃多少 DOF 脉冲（1=全吃，0=不吃）。配方在 STORY.pulse.dof
       },
       vig: {
-        strength: 0.90,     // 吸到最黑那一刻的值（导演 2026-11-21 定：0.9 + 隧道 0.5）
-        inner: 0.50,        // 从半径多少开始压；1.0 = 屏幕边缘，越小隧道越窄
-        pulse: { amp: 0.40 },   // 呼吸深度：从最黑往下松多少（0.4 ⇒ 0.54 ↔ 0.90）
+        // 压多黑：电量 0% → 5% 线性（超过 5% 取 5% 的值），和脉冲时长同一套映射
+        strength: { from: 1.00, to: 0.85 },
+        spanBattery: 5,
+        inner: 0.60,        // 从半径多少开始压；1.0 = 屏幕边缘，越小隧道越窄
+        pulse: { amp: 1.0 },    // 呼吸深度：从最黑往下松多少（1.0 ⇒ 松到全亮）
       },
       audio: { clarity: 0.05, filter: 'muffled' },      // 只出 street 一条 bed，且闷
       interactions: ['powerbank', 'bowl'],
@@ -127,7 +129,7 @@ export const STORY = {
         smooth: 0.26,
         pulseAmp: 0,
       },
-      vig: { strength: 0.58, inner: 0.85, pulse: { amp: 0 } },      // 呼吸在这一态归零
+      vig: { strength: { from: 0.58, to: 0.58 }, spanBattery: 5, inner: 0.85, pulse: { amp: 0 } },      // 呼吸在这一态归零
       audio: { clarity: 0.40, filter: 'soft' },          // street + kitchen
       interactions: ['bowl', 'saucer', 'tissue'],
     },
@@ -165,7 +167,7 @@ export const STORY = {
         smooth: 0.20,
         pulseAmp: 0,
       },
-      vig: { strength: 0.54, inner: 0.85, pulse: { amp: 0 } },
+      vig: { strength: { from: 0.54, to: 0.54 }, spanBattery: 5, inner: 0.85, pulse: { amp: 0 } },
       audio: { clarity: 0.72, filter: 'clear' },         // + voices
       interactions: ['bowl', 'saucer', 'tissue', 'listen'],
     },
@@ -199,7 +201,7 @@ export const STORY = {
         smooth: 0.20,
         pulseAmp: 0,
       },
-      vig: { strength: 0.50, inner: 0.85, pulse: { amp: 0 } },   // 吃完最亮最暖，边缘几乎不压
+      vig: { strength: { from: 0.50, to: 0.50 }, spanBattery: 5, inner: 0.85, pulse: { amp: 0 } },   // 吃完最亮最暖，边缘几乎不压
       audio: { clarity: 1.0, filter: 'clear' },          // + music
       // 面已经吃完：面条不再进列表；转场交互（凝视）由 gates + actTransition 控制
       interactions: ['saucer', 'tissue', 'listen', 'steam'],

@@ -179,12 +179,16 @@ export const STAGE_LOOK_SCHEMA = {
           text: '暗角 = 屏幕边缘那圈暖黑。两条轴：**压多黑**（strength）和**从哪儿开始压**（inner）。\n'
               + 'inner 越小，隧道越窄（S0 就是靠这个 + 更黑，做出"视野被挤住"）。\n'
               + '呼吸（pulseAmp）：和景深共用同一个时钟，默认**错开半拍** —— 景深最清楚的那一刻暗角最黑。' },
-        { path: 'vig.strength', label: '压多黑（最黑那一刻）', min: 0, max: 1, step: 0.01, fmt: 2,
-          hint: '呼吸吸到最黑时的值，也是上限：给到 1.0 就是边缘全黑' },
+        { path: 'vig.strength.from', label: '压多黑 · 电量0', min: 0, max: 2, step: 0.01, fmt: 2,
+          hint: '超过 1 = 边缘直接压到纯黑（梯度变硬，颜色会往暖黑再挤一点）' },
+        { path: 'vig.strength.to', label: '压多黑 · 电量5', min: 0, max: 2, step: 0.01, fmt: 2,
+          hint: '比初始值小 = 电越多视野越放得开' },
         { path: 'vig.inner', label: '从哪儿开始压', min: 0.2, max: 1.6, step: 0.01, fmt: 2,
           hint: '1.0 = 屏幕边缘；0.5 ≈ 从画面中间就开始压（隧道很窄）' },
         { path: 'vig.pulse.amp', label: '吃多少呼吸', min: 0, max: 1, step: 0.01, fmt: 2,
-          hint: '呼吸**从最黑往下**松：0.4 ⇒ 0.54 ↔ 0.90；1.0 = 松到全亮' },
+          hint: '呼吸**从最黑往下**松：0.4 ⇒ 松到 60%；1.0 = 松到全亮' },
+        { path: 'vig.spanBattery', label: '电量映射终点', min: 1, max: 20, step: 0.5, fmt: 1, unit: '%',
+          hint: '0 → 这个值 线性；超过就夹在"电量5"那一端的值' },
       ],
     },
   ],
@@ -203,7 +207,11 @@ export function syncStage(sel, states) {
   states[3].look = { ...states[2].look };
   if (states[2].dof) states[3].dof = { ...states[2].dof };
   if (states[2].vig) {
-    states[3].vig = { ...states[2].vig, pulse: { ...(states[2].vig.pulse || {}) } };
+    states[3].vig = {
+      ...states[2].vig,
+      strength: { ...states[2].vig.strength },
+      pulse: { ...(states[2].vig.pulse || {}) },
+    };
   }
 }
 
@@ -283,8 +291,8 @@ export function makeStageStatus(look, getStageName, getCenterLabel, getInfo) {
     // —— 暗角读数：底数 / 隧道起点 / 此刻真正下发的值 ——
     if (inf && inf.vig) {
       const v = inf.vig;
-      lines.push(`暗角 底 <b>${v.base.toFixed(2)}</b>　起点 <b>${v.inner.toFixed(2)}</b>　`
-        + `呼吸 ×${v.pulseAmp}`
+      lines.push(`暗角 压多黑 <b>${v.from}</b>→<b>${v.to}</b>（电量推到 ${Math.round((v.u ?? 0) * 100)}%`
+        + ` ⇒ 底 <b>${v.base}</b>）　起点 ${v.inner.toFixed(2)}　呼吸 ×${v.pulseAmp}`
         + (v.pulse ? `（k ${v.pulse.k.toFixed(2)} → 下发 <b>${v.pulse.total.toFixed(2)}</b>）` : ''));
     }
     return lines.join('\n');
