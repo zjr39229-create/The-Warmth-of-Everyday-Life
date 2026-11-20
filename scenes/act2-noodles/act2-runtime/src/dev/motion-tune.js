@@ -192,7 +192,9 @@ export const MOTION_TUNE = {
               '0 = 关（用自然解）。嫌举手机那只手肘太夹（角太小）就把它拖大。' },
       { path: 'phoneElbow', label: '手·肘角（大臂/小臂）', min: 0, max: 180, step: 1, fmt: 0, unit: '°',
         hint: '0 = 关。举手机那只手的肘关节角度：越大越"张开"、手离肩越远（手机也跟着被推远）。' +
-              '当前实测值在状态行 debugState().elbowDeg' },
+              '⚠ 它填的是**解 IK 时**的角度；「手·肘弯」在那之后还会再折一次 —— ' +
+              '所以**实测 ≈ 这个值 − 手·肘弯**（例：92 − 14 = 78°）。' +
+              'console 里 debugState().elbowDeg 是实测值，两行一对就知道差多少' },
       { type: 'note', text: '── 手机（左手举起来时）──' },
       { path: 'phoneFwd', label: '手机·往前', min: 0, max: 0.45, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'phoneSide', label: '手机·往外', min: -0.10, max: 0.25, step: 0.005, fmt: 3, unit: 'm',
