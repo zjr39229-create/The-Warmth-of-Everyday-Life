@@ -64,6 +64,28 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
   }
 
   /**
+   * 「坐在某把椅子上」的那具：at 由**椅子**推出来（和 layout._applySeatRef 同一个公式）。
+   * 为什么这里还要再算一遍：拖朝向滑条时如果只转不挪，人是绕着脚底转的 —— 屁股会甩出凳子
+   * （实测：转 180° 屁股离凳心 0.70 m，画面上就是"坐在空气里"）。
+   * 按椅子重算以后，无论转多少度、凳子被挪到哪，屁股始终在凳面上。
+   * 找不到那把椅子（改错 id / 还没建出来）→ 返回 null，调用方退回原来的基准点。
+   */
+  function seatAnchor(pr, yawDeg) {
+    const s = pr && pr.seat;
+    if (!s || !s.id) return null;
+    const c = layout && layout.getRec ? layout.getRec(s.id) : null;
+    const cat = c && c.pr && c.pr.at;
+    if (!Array.isArray(cat)) return null;
+    const back = Number.isFinite(s.back) ? s.back : 0.28;
+    const side = Number.isFinite(s.side) ? s.side : 0;
+    const { r, f } = basisFromYaw(Number.isFinite(yawDeg) ? yawDeg : (Number(pr.yaw) || 0), UP);
+    return new THREE.Vector3(
+      cat[0] + f.x * back + r.x * side,
+      cat[1] + f.y * back + r.y * side,
+      cat[2] + f.z * back + r.z * side);
+  }
+
+  /**
    * @param {{u?:number, v?:number, z?:number, yaw?:number, id?:string, sel?:string}} o
    *   u/v 沿场景自己的两条轴（米，见 main.js 的 _shiftDirW/_shiftFwdW），
    *   z 沿**世界上方向**（米，正 = 抬高；用来把脚踩到地面上），yaw 是**绝对**朝向角
@@ -72,14 +94,17 @@ export function makeNpcPlacement({ layout, axes, look, view }) {
     const id = o.id || (o.sel) || null;
     if (!id || !select(id)) return null;
     const b = base.get(id);
+    const r0 = byId(id);
+    const yaw = Number.isFinite(o.yaw) ? o.yaw : b.yaw;
     const A = (axes && axes()) || null;
-    const at = b.at.clone();
+    // 有 seat 的：基准点跟着**当前朝向**从椅子重算（转多少度屁股都在凳面上）
+    const at = (r0 && seatAnchor(r0.pr, yaw)) || b.at.clone();
     if (A) {
       if (o.u) at.addScaledVector(A.u, o.u);
       if (o.v) at.addScaledVector(A.v, o.v);
     }
     if (o.z) at.addScaledVector(UP, o.z);
-    const r = place(id, at, Number.isFinite(o.yaw) ? o.yaw : b.yaw);
+    const r = place(id, at, yaw);
     return r;
   }
 

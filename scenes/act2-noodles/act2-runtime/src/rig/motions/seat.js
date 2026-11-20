@@ -27,7 +27,7 @@
 import * as THREE from 'three';
 import { solveLeg, solveArm } from '../ik.js';
 import { UP as WORLD_UP } from '../../core/config.js';
-import { currentEye } from '../eye.js';
+import { currentEye, lookTarget } from '../eye.js';
 
 export const SEAT_DEFAULTS = {
   // ── 坐姿几何（凳面 0.30 m；seatH 是**髋关节**高度 = 凳面 + 髋半径）
@@ -88,6 +88,12 @@ export const SEAT_DEFAULTS = {
   talkMode: 0,        // 0 = 看镜头（厚袄小伙的旧行为，逐字不变），1 = 朝 talkYaw 说话
   talkYaw: 28,        // 度，+ = 她的左手边
   talkPitch: -4,      // 度，+ = 抬头
+  // ── 发呆时望着谁（黄袄姑娘：煮面阿姨）
+  //    不写死抬头角：每帧按 id 取那具 NPC 的**头**在世界里的位置（rig/eye.js 的 lookTarget），
+  //    再换算成"头 → 那个人"的 yaw/pitch。阿姨挪位、换人、动作都不影响它自己找得着。
+  lookNpc: '',        // NPC 的 props id；空 = 老行为（只用 headDown 这个固定角）
+  lookNpcUp: 0.10,    // 瞄头骨根部再往上多少米（≈ 脸的位置；0.10 大约在眉心）
+  lookNpcW: 1,        // 0..1 强度（拖到 0 = 完全不看，退回 headDown）
   // ── 序列轮播：每一项 = [变体名, 秒]
   sequence: [['idle', 14], ['phone', 12], ['gaze', 18]],
   sequenceBlend: 0.6, // 换段插值时长（秒）
@@ -132,6 +138,8 @@ export class SeatMotion {
     this._vE = new THREE.Vector3();
     this._aim = { yaw: 0, pitch: 0 };
     this._aimNow = { yaw: 0, pitch: 0 };   // 上一帧实测的"看镜头"角度（intent 用它，差一帧看不出来）
+    this._aimNpc = { yaw: 0, pitch: 0 };   // 上一帧实测的"看某个 NPC 的头"角度（发呆段用）
+    this._aimNpcT = new THREE.Vector3();   // 那个头的世界坐标（+ 抬高）
     this._it = { lean: 0, twist: 0, headTurn: 0, headDown: 0, pitch: 0, lookW: 0, phone: 0 };
     this._seg = { index: 0, variant: 'idle', t: 0 };
 
@@ -202,6 +210,8 @@ export class SeatMotion {
     this._lastLeft.set(0, 0, 0);
     this._aimNow.yaw = 0;
     this._aimNow.pitch = 0;
+    this._aimNpc.yaw = 0;
+    this._aimNpc.pitch = 0;
 
     this._headIdx = sk.bone('Head');
     this._neckIdx = sk.bone('Neck');
@@ -260,31 +270,52 @@ export class SeatMotion {
     return prev;
   }
 
-  /** 「头 → 眼睛」在模型空间的方向，拆成 yaw/pitch（度）。
-   *  yaw > 0 = 朝他的左手边转（模型 +x），pitch > 0 = 抬头。
+  /** 把"目标点 → 头"拆成模型空间的 yaw/pitch（度），写进 out。
+   *  yaw > 0 = 朝她的左手边转（模型 +x），pitch > 0 = 抬头。
    *  模型→世界的基和 layout / npc-place 的 uBasis 完全一致：x→right, y→−fwd, z→worldUp。 */
-  _aimAtEye(sk, inst) {
+  _solveAim(target, out, sk, inst) {
     const p = this.p;
-    // 说话模式：不追眼位，直接按模型空间的固定角（+ = 她的左手边）
-    if (p.talkMode) {
-      this._aim.yaw = clamp(p.talkYaw, -p.lookYawMax, p.lookYawMax);
-      this._aim.pitch = clamp(p.talkPitch, -p.lookPitchMax, p.lookPitchMax);
-      return this._aim;
-    }
-    const eye = currentEye();
-    if (!eye || this._headIdx < 0) return null;
-    const d = this._vA.copy(eye).sub(inst.origin);
+    const d = this._vA.set(target.x, target.y, target.z).sub(inst.origin);
     const f = inst.fwd;
     const right = this._vB.crossVectors(WORLD_UP, f);      // = layout 的 basisFromYaw().r
     const lx = d.dot(right), ly = -d.dot(f), lz = d.dot(WORLD_UP);
     const head = sk.pos(this._headIdx, this._vC);
     const vx = lx - head.x, vy = ly - head.y, vz = lz - head.z;
-    const horiz = Math.hypot(vx, vy);
     const yaw = Math.atan2(vx, -vy) * 180 / Math.PI;
-    const pitch = Math.atan2(vz, Math.max(1e-4, horiz)) * 180 / Math.PI;
-    this._aim.yaw = clamp(yaw, -p.lookYawMax, p.lookYawMax);
-    this._aim.pitch = clamp(pitch, -p.lookPitchMax, p.lookPitchMax);
-    return this._aim;
+    const pitch = Math.atan2(vz, Math.max(1e-4, Math.hypot(vx, vy))) * 180 / Math.PI;
+    out.yaw = clamp(yaw, -p.lookYawMax, p.lookYawMax);
+    out.pitch = clamp(pitch, -p.lookPitchMax, p.lookPitchMax);
+    return out;
+  }
+
+  /** 每帧把**两套目标**都算一遍（这一帧的姿势定了以后）：
+   *    _aimNow  = 张望/交谈那一段用的（看镜头 或 固定角 talkYaw）
+   *    _aimNpc  = 发呆那一段用的（看某个 NPC 的头 —— 黄袄姑娘 → 煮面阿姨）
+   *  分开算是因为两段的"看哪儿"完全不是一件事：只留一套的话，
+   *  talkMode 一开就把"望阿姨"顶掉了（2026-11-20 第一版就是这么错的）。 */
+  _aimAtEye(sk, inst) {
+    const p = this.p;
+    if (this._headIdx < 0) return null;
+    // ① 发呆段：看某个人的头（角度每帧现算，不写死抬头角）
+    if (p.lookNpc) {
+      const t = lookTarget(p.lookNpc);
+      if (t) {
+        this._aimNpcT.set(
+          t.x + WORLD_UP.x * p.lookNpcUp,
+          t.y + WORLD_UP.y * p.lookNpcUp,
+          t.z + WORLD_UP.z * p.lookNpcUp);
+        this._solveAim(this._aimNpcT, this._aimNpc, sk, inst);
+      }
+    }
+    // ② 张望/交谈段：说话模式走固定角，否则看镜头（厚袄小伙的旧行为，逐字不变）
+    if (p.talkMode) {
+      this._aimNow.yaw = clamp(p.talkYaw, -p.lookYawMax, p.lookYawMax);
+      this._aimNow.pitch = clamp(p.talkPitch, -p.lookPitchMax, p.lookPitchMax);
+    } else {
+      const eye = currentEye();
+      if (eye) this._solveAim(eye, this._aimNow, sk, inst);
+    }
+    return this._aimNow;
   }
 
   /** 这一帧"想干什么"（角度 / 手的目标 / 看镜头的权重）。纯读，不改骨架。 */
@@ -302,6 +333,20 @@ export class SeatMotion {
     if (variant === 'phone') {
       it.headDown = p.phoneDown;
       it.phone = 1;
+      return it;
+    }
+    if (variant === 'idle') {
+      // 发呆时望着某个人（黄袄姑娘 → 煮面阿姨）。
+      // 角度用上一帧实测的 _aimNpc（"头 → 那个人的头"），**不是**写死的抬头角；
+      // 那个人挪位/换动作，这里下一帧自己就跟上了。lookNpc 为空 = 老行为（只用 headDown）。
+      const w = p.lookNpc ? clamp(p.lookNpcW, 0, 1) : 0;
+      if (w > 0) {
+        const yaw = this._aimNpc.yaw * w;
+        it.twist = clamp(yaw * 0.4, -p.gazeTwistMax, p.gazeTwistMax);
+        it.headTurn = yaw - it.twist;
+        it.pitch = this._aimNpc.pitch * w;
+        it.headDown = lerp(p.headDown, 0, w);     // 看人不低头
+      }
       return it;
     }
     if (variant !== 'gaze') return it;      // idle：就是前倾发呆
@@ -525,6 +570,8 @@ export class SeatMotion {
       phoneW: +this.phoneW.toFixed(3),
       phoneW2: +this.phoneW2.toFixed(3),
       talk: !!this.p.talkMode,
+      lookNpc: this.p.lookNpc || '',
+      aimNpc: { yaw: +this._aimNpc.yaw.toFixed(1), pitch: +this._aimNpc.pitch.toFixed(1) },
       headIdx: this._headIdx,
     };
   }

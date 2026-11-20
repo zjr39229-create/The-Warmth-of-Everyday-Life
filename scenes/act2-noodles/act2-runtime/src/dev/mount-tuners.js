@@ -193,17 +193,25 @@ export async function mountTuners(ctx) {
     ]);
     const SEL_KEY = 'act2.npcPlace.sel';
     const ids = npcPlace.list();
+    // 下拉框里除了所有蒙皮 NPC，还有一项「用户（镜头）」= 调玩家自己的眼位（u/v/z 同轴）。
+    // 它没有 rig、没有动作，所以下面每个"按 id 找实例"的地方都要先把它挡掉。
+    const isUserSel = () => CONFIG.npcPlace.sel === N.USER_ID;
     const remembered = () => { try { return localStorage.getItem(SEL_KEY); } catch { return null; } };
     const forced = TUNE_NAME === 'cook' ? 'npc_noodle_cook' : null;
     const want = forced || QS.get('npc') || QS.get('npcsel') || remembered();
-    CONFIG.npcPlace.sel = (want && ids.includes(want))
+    CONFIG.npcPlace.sel = (want && (ids.includes(want) || want === N.USER_ID))
       ? want
       : (ids.includes('npc_auntie') ? 'npc_auntie' : (ids[0] || null));
     const remember = () => {
       try { localStorage.setItem(SEL_KEY, String(CONFIG.npcPlace.sel || '')); } catch { /* 无痕模式 */ }
     };
-    npcPlace.select(CONFIG.npcPlace.sel);
-    const cur = () => npcPlace.byId(CONFIG.npcPlace.sel);
+    /** 眼睛偏移 → 真正挪眼位（main.js 的 applyShift 会带上 view 和派生状态） */
+    const applyUser = () => {
+      const s = CONFIG.eyeShift || {};
+      applyShift(s.along || 0, s.across || 0, 'view', s.up || 0);
+    };
+    if (!isUserSel()) npcPlace.select(CONFIG.npcPlace.sel);
+    const cur = () => (isUserSel() ? null : npcPlace.byId(CONFIG.npcPlace.sel));
     const motionOf = () => {
       const r = cur();
       return (r && r.instance && r.instance.motion) || null;
@@ -211,60 +219,77 @@ export async function mountTuners(ctx) {
     /** 换人：朝向滑条跟着这个 NPC 现在的角度走（不拖就不动） */
     const grabYaw = () => {
       const r = cur();
-      CONFIG.npcPlace.yaw = r ? (Number(r.pr.yaw) || 0) : 0;
+      if (!r) return;                 // 「用户（镜头）」没有朝向
+      CONFIG.npcPlace.yaw = Number(r.pr.yaw) || 0;
     };
-    const applyPlace = () => npcPlace.apply({
-      id: CONFIG.npcPlace.sel,
-      u: CONFIG.npcPlace.u || 0,
-      v: CONFIG.npcPlace.v || 0,
-      z: CONFIG.npcPlace.z || 0,
-      yaw: CONFIG.npcPlace.yaw,
-    });
+    const applyPlace = () => {
+      if (isUserSel()) { applyUser(); return; }
+      npcPlace.apply({
+        id: CONFIG.npcPlace.sel,
+        u: CONFIG.npcPlace.u || 0,
+        v: CONFIG.npcPlace.v || 0,
+        z: CONFIG.npcPlace.z || 0,
+        yaw: CONFIG.npcPlace.yaw,
+      });
+    };
     grabYaw();
     applyPlace();
     // 开台就把镜头对准它：默认机位是低头看碗的，NPC 往往正好在画外，
     // 不给一个起点的话第一眼就是"面板有、人找不到"。
-    if (!QS.has('yaw') && !QS.has('pitch')) npcPlace.aim(CONFIG.npcPlace.sel);
+    if (!isUserSel() && !QS.has('yaw') && !QS.has('pitch')) npcPlace.aim(CONFIG.npcPlace.sel);
 
     let npcTuner = null;
     let gen = 0;                  // 第几代面板：只有最新那一代的 status 才有资格触发重建
     const build = () => {
       const myGen = ++gen;
       const mo = motionOf();      // 这份面板是为哪个 motion 对象渲染的
+      const user = isUserSel();
       if (npcTuner) npcTuner.destroy();
-      npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list(), mo), {
-        title: `NPC 摆位 / 动作 · ${N.npcLabel(CONFIG.npcPlace.sel)}`,
+      npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list(), mo, { isUser: user }), {
+        title: user
+          ? `NPC 摆位 / 动作 · ${N.USER_LABEL}`
+          : `NPC 摆位 / 动作 · ${N.npcLabel(CONFIG.npcPlace.sel)}`,
         status: N.makeNpcPlaceStatus(npcPlace, () => {
           // 自检：选中的那具换了、面板却没重建 → 立刻重建一次。
           // 正常路径是 onChange('npcPlace.sel')，这里只是兜底：任何一条漏掉的换人路径
           //（脚本改 CONFIG.npcPlace.sel、别人调 npcPlace.select…）都不会留下
           // "面板上是上一个人的旋钮、看起来完全正常"这种状态。gen 挡住旧面板的重复触发。
-          if (gen === myGen && motionOf() !== mo) build();
+          if (gen === myGen && !isUserSel() && motionOf() !== mo) build();
           const m = motionOf();
           return m && m.debugState ? m.debugState() : null;
-        }),
+        }, () => [view.eye.x, view.eye.y, view.eye.z]),
         // 动作参数直接写进 motion.p（item.root 指过去），只有"轮播时长"那一组走 setSequence，
         // 由 motion-tune.js 里的适配器自己完成 —— 所以这里不需要再推一次。
         onChange: (path) => {
           const p = String(path || '');
           if (p.endsWith('npcPlace.sel')) {
-            npcPlace.select(CONFIG.npcPlace.sel);
+            if (!isUserSel()) npcPlace.select(CONFIG.npcPlace.sel);
             remember();
             grabYaw();
-            build();                       // 动作组整套换掉
+            build();                       // 动作组整套换掉（用户模式没有动作组）
             return;
           }
+          if (p.startsWith('eyeShift') || p === '*') { if (isUserSel()) applyUser(); }
+          if (isUserSel()) return;
           if (!p || p === '*' || p.startsWith('npcPlace')) applyPlace();
         },
         // 导出时把当前动作的参数一起带上：{ npcPlace:{...}, motion:{ name, ...旋钮 } }
         decorate: (out) => {
+          if (isUserSel()) return;         // 用户模式只导出 eyeShift
           const snap = M.motionSnapshot(motionOf());
           if (snap) out.motion = snap;
         },
-        footerButtons: [
-          { label: '对准它', fn: () => npcPlace.aim(CONFIG.npcPlace.sel) },
-          { label: '归零 u/v', fn: () => { CONFIG.npcPlace.u = 0; CONFIG.npcPlace.v = 0; applyPlace(); } },
-        ],
+        footerButtons: user
+          ? [
+              { label: '归零（回默认眼位）', fn: () => {
+                  CONFIG.eyeShift.along = 0; CONFIG.eyeShift.across = 0; CONFIG.eyeShift.up = 0;
+                  applyUser();
+                } },
+            ]
+          : [
+              { label: '对准它', fn: () => npcPlace.aim(CONFIG.npcPlace.sel) },
+              { label: '归零 u/v', fn: () => { CONFIG.npcPlace.u = 0; CONFIG.npcPlace.v = 0; applyPlace(); } },
+            ],
       });
       window.__npcPlaceTuner = npcTuner;
     };

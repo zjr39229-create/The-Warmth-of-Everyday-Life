@@ -163,6 +163,15 @@ export const MOTION_TUNE = {
       { path: 'talkYaw', label: '交谈·朝哪边', min: -90, max: 90, step: 1, fmt: 0, unit: '°',
         hint: '正 = 她的左手边。黄袄姑娘的左边是 npc_phone_01，28° 左右正对' },
       { path: 'talkPitch', label: '交谈·抬头', min: -30, max: 30, step: 0.5, fmt: 1, unit: '°' },
+      { type: 'note',
+        text: '── 发呆时望着谁（lookNpc，写的是 props 里那个 NPC 的 id）──\n' +
+              '这一项的**角度每帧现算**：取那个人的头骨位置，再换算成「她的头 → 那个人」的 yaw/pitch。\n' +
+              '所以那个人挪位、换动作、换人，她下一帧自己就跟上，不需要在这里填角度。\n' +
+              '要换个人就把 props 的 lookNpc 改成别的 id（比如 npc_noodle_cook / npc_phone_01）。\n' +
+              '下面两个是微调：强度 0 = 完全不看（退回「头·发呆低头」那个固定角），抬高 = 瞄头骨往上多少。' },
+      { path: 'lookNpcW', label: '望着·强度', min: 0, max: 1, step: 0.01, fmt: 2 },
+      { path: 'lookNpcUp', label: '望着·抬高', min: -0.20, max: 0.50, step: 0.01, fmt: 3, unit: 'm',
+        hint: '相对那具 NPC 的头骨根部再往上多少（0.10 ≈ 眉心）。看着像在盯她脑门就调大' },
     ],
   },
 };

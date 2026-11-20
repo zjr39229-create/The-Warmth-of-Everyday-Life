@@ -73,7 +73,7 @@ python -m http.server 8123 --bind 127.0.0.1
 | `?cameraShot=1` | 第三批调试：进相机 1.6s 后自动按快门 |
 | `?tune=pink` / `?tune=place` | **任意静物摆位台**：下拉选中哪件就调哪件（u/v 沿桌面两轴 + **高度 z** + 绝对朝向），[复制 JSON] 里的 `at` 直接贴回 `props.json` |
 | `?tune=child` | 幼童调参台（朝向 / 坐姿 / 手 / 光影对比 / 影子倍率），**自动带上动作状态标识** |
-| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段。选中谁记得住（`localStorage`），也可以用 `?npc=npc_hoodie` 直接指定；面板第一行印「当前：谁 / 哪个动作 / schema 版本」 |
+| `?tune=npcplace`（别名 `?tune=auntie`） | **蒙皮 NPC 的摆位台**：下拉选任一具 → u/v + 绝对朝向，实时可见；下半部分“动作”那一组按**选中那具正在跑的动作**渲染（阿姨 = 擦柜台/发呆/看客人，卫衣 = 插兜/掏手机），加新动作只要在 `dev/motion-tune.js` 登记一段。选中谁记得住（`localStorage`），也可以用 `?npc=npc_hoodie` 直接指定；面板第一行印「当前：谁 / 哪个动作 / schema 版本」。下拉框最后一项 **「用户（镜头）」** = 调玩家自己的眼位（同样 u/v/z 三根轴，写 `CONFIG.eyeShift` 并立刻 `applyShift`），不必再开 `?tune=place` |
 | `?mhud=child` | 只挂「他现在在演什么」的实时标识（发呆 / 吃手指 / 四处张望），不起面板 |
 | `?pick=1` | 只开准星拾取：按 P 把准星对着的场景点打出来（修场景点云用） |
 | `?tune=lit` / `?tune=refl` / `?tune=dof` / `?tune=vig` / `?tune=veh` | 静物受光 / 地面湿反射 / 景深 / 暗角 / 校车起点 的调参台 |
@@ -574,9 +574,17 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=cook
 
 | 段 | 默认 | 做什么 |
 |---|---|---|
-| `idle` | 14 s | 前倾 16°、双手搭腿、望着煮面阿姨发呆（`headDown` 只有 4° —— 18° 会变成盯着地面） |
+| `idle` | 14 s | 前倾 16°、双手搭腿、**望着煮面阿姨**（角度每帧现算，见下） |
 | `phone` | 12 s | 前倾低头，**左手先掏出手机，右手 `phoneBothDelay` 0.35 s 后跟上**，双手捧手机打字 |
 | `gaze` | 18 s | 先左右张望，再转头**朝她左边的 `npc_phone_01`** 做交谈状，停 2 s |
+
+**「望着煮面阿姨」不是写死的抬头角。** `props` 里写 `"lookNpc": "npc_noodle_cook"`，
+`rig/eye.js` 多了一路 `lookTarget(id)`（main.js 注入：按 id 取那具 NPC 的**头骨**在世界里的位置，
+变换与 `uBasis` 同序），`seat.js` 每帧算「她的头 → 那个人（+`lookNpcUp` 0.10 m 到脸）」的
+yaw/pitch 再拆给 Spine/Neck/Head。阿姨挪位、换人、换动作，下一帧自己就跟上：
+实测把煮面阿姨的世界坐标挪 +0.5 m，她这一段的读数从 `转头 -0.7° / 抬 15.8°` 变成
+`-7.3° / 13.4°`。调参台状态行会把这行实时读数印出来（`望着 npc_noodle_cook 转头 … 抬 …`）。
+`lookNpcW` 拖到 0 就退回原来的固定低头角。
 
 - 动作和前一位厚袄小伙**共用 `src/rig/motions/seat.js`**，加了两组开关，默认值保证他逐帧不变：
   * 双手手机：`phoneBothW`（右手往手机上凑多少，0 = 他原来的单手看）、`phoneBothDelay`
@@ -591,6 +599,9 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=cook
 - **座位是椅子推导的，不是手写 at**：`props` 里写 `"seat": { "id": "S02_B", "back": 0.4188 }`，
   `layout._applySeatRef()` 用 `at = 凳心 + 朝前 × back` 算出来。凳子和人是一对，谁被拖动都带着另一个走。
   ⚠ 别手动改 `at`（会被覆盖），要挪她就拖凳子或者改 `back`。
+  **拖「绝对朝向」也不会把自己甩出凳子**：`scene/npc-place.js` 的 `apply()` 遇到带 `seat` 的
+  NPC 会按**新朝向**从椅子重算锚点（`seatAnchor()`）—— 不这样的话人绕着脚底转，转 180° 屁股
+  离凳心 0.70 m，画面上就是"坐在空气里"（2026-11-20 实测过）。厚袄小伙也走这条，一起受益。
 - 烘焙：`tools/bake_rig.py --id npc_yellow_jacket --glb …/act2_yellow_jacket/yellow_jacket_act2_color0_v001.glb
   --neutral …/neutral_rest.json --spacing 0.013 --lit`（空表：他的绑定姿势本来就是低 A-pose，
   用成人那份 `neutral.json` 会把手再转 74°）。

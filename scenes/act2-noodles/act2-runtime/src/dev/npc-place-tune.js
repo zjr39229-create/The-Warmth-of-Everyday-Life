@@ -45,24 +45,65 @@ export const SCHEMA_REV = (() => {
   } catch { return '无版本'; }
 })();
 
-export function makeNpcPlaceSchema(idsFn, motion = null) {
+/** 下拉框里代表"玩家自己"的那一项。和 ?tune=place 用同一个 id，不会和 props 里的物件撞。 */
+export const USER_ID = '@user';
+export const USER_LABEL = '用户（镜头）';
+
+/**
+ * @param {() => string[]} idsFn 场景里所有蒙皮 NPC 的 id
+ * @param {object|null} motion  选中那具正在跑的动作（决定"动作"那一组）
+ * @param {{isUser?: boolean}} [opts] isUser=true → 渲染"眼睛"那一套滑条（选中 USER_ID 时）
+ */
+export function makeNpcPlaceSchema(idsFn, motion = null, opts = {}) {
   // 面板「当前在调谁」摆第一行：换人整块重建，所以这段文字永远和下面的旋钮同源。
   const sel = (CONFIG.npcPlace && CONFIG.npcPlace.sel) || null;
   const mo = (motion && motion.name) || '（无动作）';
+  const isUser = !!opts.isUser;
+  const selGroup = {
+    name: isUser ? '选中（用户 / NPC）' : '选中 NPC',
+    items: [
+      { type: 'note',
+        text: isUser
+          ? `当前：${USER_LABEL}　（不是 NPC —— 下面挪的是**你自己的眼睛**）\n` +
+            `场景里 10 具 NPC 都还在这儿，选回任意一具就回到摆位/动作 · schema ${SCHEMA_REV}`
+          : `当前：${npcLabel(sel)}（${sel || '—'}）　动作 ${mo}\n` +
+            `下面所有旋钮都只作用在这具 NPC 上 · schema ${SCHEMA_REV}` },
+      { type: 'select', path: 'npcPlace.sel', label: '对象',
+        options: () => [USER_ID, ...idsFn()].map((id) => ({
+          value: id, label: id === USER_ID ? USER_LABEL : npcLabel(id),
+        })),
+        hint: '换一个：u/v 归零、朝向取它当前的角度（不拖就不动），' +
+              '动作那一组整套换成这个人自己的旋钮。选「用户（镜头）」= 调你自己的眼位。' },
+    ],
+  };
+
+  // 选中"用户"：位置三滑条改写成 eyeShift（沿场景同样的两条轴 + 世界 UP），没有动作组
+  if (isUser) {
+    return {
+      groups: [
+        selGroup,
+        {
+          name: '用户（镜头）· 眼睛挪到哪',
+          items: [
+            { type: 'note',
+              text: 'u / v / z 和 NPC 那三个滑条**同轴**：u = 沿店面前排、v = 进深、z = 沿世界 UP。\n' +
+                    '挪的是眼睛的位置（不是转头）：视线方向不变，相当于人自己移动了半步。\n' +
+                    '这份偏移落在 CONFIG.eyeShift 里，[复制 JSON] 会带出 eyeShift 段。' },
+            { path: 'eyeShift.along', label: '沿店 u', min: -1.5, max: 1.5, step: 0.005, fmt: 3, unit: 'm',
+              hint: '正 = 往原来拼桌那一侧横着挪' },
+            { path: 'eyeShift.across', label: '进深 v', min: -1.5, max: 1.5, step: 0.005, fmt: 3, unit: 'm',
+              hint: '正 = 往柜台 / 远离碗；负 = 往自己怀里收' },
+            { path: 'eyeShift.up', label: '高度 Z', min: -1.0, max: 1.0, step: 0.005, fmt: 3, unit: 'm',
+              hint: '沿**世界 UP** 抬/降（不是世界 y —— 地面有 7° 倾角）' },
+          ],
+        },
+      ],
+    };
+  }
+
   return {
     groups: [
-      {
-        name: '选中 NPC',
-        items: [
-          { type: 'note',
-            text: `当前：${npcLabel(sel)}（${sel || '—'}）　动作 ${mo}\n` +
-                  `下面所有旋钮都只作用在这具 NPC 上 · schema ${SCHEMA_REV}` },
-          { type: 'select', path: 'npcPlace.sel', label: 'NPC',
-            options: () => idsFn().map((id) => ({ value: id, label: npcLabel(id) })),
-            hint: '换一个：u/v 归零、朝向取它当前的角度（不拖就不动），' +
-                  '动作那一组整套换成这个人自己的旋钮。' },
-        ],
-      },
+      selGroup,
       {
         name: '位置（沿场景两条轴，米）',
         items: [
@@ -90,9 +131,20 @@ export function makeNpcPlaceSchema(idsFn, motion = null) {
 }
 
 /** 每帧状态：位置读数 + 当前在演哪一段（"没演"和"演了太小"要能分开） */
-export function makeNpcPlaceStatus(placement, probe) {
+export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
   return () => {
     const id = CONFIG.npcPlace && CONFIG.npcPlace.sel;
+    // 选中"用户"：报眼睛现在在哪 + 三个偏移，别让人以为自己挪了某个 NPC
+    if (id === USER_ID) {
+      const e = eyeInfo ? eyeInfo() : null;
+      const s = CONFIG.eyeShift || {};
+      const lines = [`<b>${USER_LABEL}</b>　本轮不调 NPC`];
+      if (e) lines.push(`眼睛 at (${e[0].toFixed(3)}, ${e[1].toFixed(3)}, ${e[2].toFixed(3)})`);
+      lines.push(`偏移 u <b>${(s.along || 0).toFixed(3)}</b> / v <b>${(s.across || 0).toFixed(3)}</b>` +
+                 ` / Z <b>${(s.up || 0).toFixed(3)}</b> m`);
+      lines.push('这份在 CONFIG.eyeShift（[复制 JSON] 会带出来），不写 props.json');
+      return lines.join('\n');
+    }
     const i = placement && id ? placement.info(id) : null;
     const d = probe ? probe(id) : null;
     const lines = [];
@@ -109,6 +161,10 @@ export function makeNpcPlaceStatus(placement, probe) {
       // 坐姿那位额外报「看镜头」的角度与权重 —— 这是唯一"算出来"的量，最需要眼见为实
       if (typeof d.lookW === 'number' && d.aim) {
         lines.push(`看你 ${(d.lookW * 100).toFixed(0)}%　转头 ${d.aim.yaw}° / 抬 ${d.aim.pitch}°`);
+      }
+      // 发呆时"望着某个人"：角度每帧算，所以把它的实时读数也摆出来（挪了那个人立刻变）
+      if (d.lookNpc && d.aimNpc) {
+        lines.push(`望着 ${d.lookNpc}　转头 <b>${d.aimNpc.yaw}</b>° / 抬 <b>${d.aimNpc.pitch}</b>°`);
       }
       // 煮面阿姨（cook）才有：手落到台面之下了没有 / 胳膊够不够得着 / 镜头在她哪一侧
       if (typeof d.handZ === 'number') {

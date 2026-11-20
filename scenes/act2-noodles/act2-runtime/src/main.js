@@ -6,7 +6,7 @@
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
-import { setEyeSource } from './rig/eye.js';
+import { setEyeSource, setLookTargetSource } from './rig/eye.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
@@ -70,6 +70,26 @@ setEyeSource(() => view.eye);
 const EYE_OVERRIDE = QS.has('eye') ? V3(QS.get('eye').split(',').map(Number)) : null;
 const stage = new Stage(canvas);
 const layout = new Layout(stage, UP, emit);
+
+// 「望着场景里另一个人」的注入点（见 rig/eye.js）：按 id 取那具 NPC 的**头**在世界里的位置。
+// 为什么不留固定抬头角：黄袄姑娘发呆时要看煮面阿姨，阿姨一挪位/换人，写死的角度就废了。
+// 变换和 proxy-shadow / uBasis 完全一致：world = origin + r·x + (−f)·y + UP·z（模型空间 Z 上）。
+const _lookHead = new THREE.Vector3();
+const _lookRight = new THREE.Vector3();
+setLookTargetSource((id) => {
+  const r = layout.getRec(id);
+  const inst = r && r.instance;
+  if (!inst || !inst.sk) return null;
+  const hi = inst.sk.bone('Head');
+  if (hi < 0) return null;
+  const p = inst.sk.pos(hi, _lookHead);          // 模型空间（头骨根部）
+  _lookRight.crossVectors(UP, inst.fwd).normalize();
+  return {
+    x: inst.origin.x + _lookRight.x * p.x - inst.fwd.x * p.y + UP.x * p.z,
+    y: inst.origin.y + _lookRight.y * p.x - inst.fwd.y * p.y + UP.y * p.z,
+    z: inst.origin.z + _lookRight.z * p.x - inst.fwd.z * p.y + UP.z * p.z,
+  };
+});
 
 // 后期 / bloom 调试参数（A/B 用）：
 //   ?post=0            严格直出（关掉离屏与 bloom），用于"改前"对照
