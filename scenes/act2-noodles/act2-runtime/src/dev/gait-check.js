@@ -108,7 +108,7 @@ export function mountGaitCheck({ layout, QS }) {
         footW: { L: new THREE.Vector3(), R: new THREE.Vector3() },
         hips: new THREE.Vector3(), hipAz: NaN, shAz: NaN,
         arms: [0, 0], knees: [0, 0], travel: inst.travel || 0, speed: inst.speed || 0,
-        st: inst.state,
+        st: inst.state, gw: inst.gazeW || 0,
       };
       if (fL >= 0) this.toWorld(fr.footW.L, sk.pos(fL, _p), u);
       if (fR >= 0) this.toWorld(fr.footW.R, sk.pos(fR, _p), u);
@@ -158,9 +158,9 @@ export function mountGaitCheck({ layout, QS }) {
       const F = ALL.filter((f) => f.st === 'walk');
       if (F.length < 6) return null;
       const t0 = F[0].t, dt = F[F.length - 1].t - t0;   // 只用 walk 段的跨度（别把停步时间算进步频）
-      const p2p = (get) => {
+      const p2p = (get, arr = F) => {
         let lo = Infinity, hi = -Infinity;
-        for (const f of F) { const v = get(f); if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+        for (const f of arr) { const v = get(f); if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
         return hi > lo ? hi - lo : 0;
       };
       // 脚滑：按**支撑段**量（同一只脚连续 contact 的一整段）。
@@ -200,8 +200,12 @@ export function mountGaitCheck({ layout, QS }) {
       const hx = p2p((f) => f.hips.x);
       // 扭转 = 髋线方位 − 肩线方位。先减去首帧当基准，避免 ±180° 回绕把 p2p 撑爆。
       const wrap180 = (d) => { let x = d; while (x > 180) x -= 360; while (x < -180) x += 360; return x; };
-      const bHip = F[0].hipAz, bSh = F[0].shAz;
-      const twist = p2p((f) => wrap180((f.hipAz - bHip) - (f.shAz - bSh)));
+      // 髋肩扭转：**排除转头看人的那些帧**（gaze 会把 Chest 转 15%，扭转变大是"在看人"，
+      // 不是走姿问题）。安静帧不足 6 帧才退回全部帧。
+      const calm = F.filter((f) => (f.gw || 0) < 0.2);
+      const FT = calm.length >= 6 ? calm : F;
+      const bHip = FT[0].hipAz, bSh = FT[0].shAz;
+      const twist = p2p((f) => wrap180((f.hipAz - bHip) - (f.shAz - bSh)), FT);
       const arm = Math.max(p2p((f) => f.arms[0]), p2p((f) => f.arms[1]));
       // 膝关节：**触地瞬间**（接触上升沿）取一次；摆动相取最大
       let kc = 0, nkc = 0, ks = 0;

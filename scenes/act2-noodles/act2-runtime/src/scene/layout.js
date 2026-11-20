@@ -604,6 +604,13 @@ export class Layout {
     const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
       if (it.isRig) {                                // 蒙皮 NPC：姿势由 motion 决定
+        // ★ 2026-11-21：**一具 NPC 的 motion 抛异常，不许把整个主循环带走**。
+        //   起因：改 gait.js 的采样结构时漏了一个局部变量（`i0 is not defined`），
+        //   每帧从 updateFrames 抛出去 → 整个画面停在那，别人的探针读数全部作废。
+        //   motion 是"每个人一份"的，写错一个不该停掉整幕。这里兜住：
+        //   打一次完整报错、之后闭嘴，连续 3 次失败就把这具停用（场景其余照常）。
+        if (it._rigBroken) continue;
+        try {
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
         it.pts.userData.fade = it.instance.fade;
@@ -671,6 +678,18 @@ export class Layout {
           if (!frozen) it.trail.capture(t);     // 记下"此刻站在哪"，粒子出生后就不再跟随
           it.trail.update(t, frozen ? 0 : strength);
         }
+        } catch (e) {
+          // 见上面那段：声音只出一次，连挂 3 帧才停用
+          it._rigErr = (it._rigErr || 0) + 1;
+          if (it._rigErr === 1) {
+            console.error(`[layout] ${it.pr && it.pr.id} 的 motion 更新失败（场景其余照常跑）：`, e);
+          } else if (it._rigErr === 3) {
+            it._rigBroken = true;
+            console.error(`[layout] ${it.pr && it.pr.id} 连续 3 帧更新失败，已停用这一具（不影响其它 NPC）`);
+          }
+          continue;
+        }
+        it._rigErr = 0;
         continue;
       }
       if (!it.clips) continue;                       // 只有 owner 带 clips
