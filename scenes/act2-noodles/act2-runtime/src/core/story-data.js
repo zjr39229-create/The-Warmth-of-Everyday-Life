@@ -48,17 +48,22 @@ export const STORY = {
       bite: 0,
       label: '刚跌落 · 0 口',
       look: {
-        // ⚠ 2026-11-20 导演口径：**没有硬边界**。下面的软边界是"回拽从哪开始"，不是极限。
-        //   输入永远 1:1；越过软边界后，目标角每秒被拽回 `r0·(e^(k·e) − 1)` 度。
-        //   k 越大越"防快甩"（平衡点对输入速度越不敏感）。见 scene/look-limit.js。
-        // 平衡点（推得动 vs 拽得回）：慢推 120°/s → 13.9°，快甩 1500°/s → 20.2°（含软边界 4°）
+        // ⚠ 2026-11-20 导演口径：**没有硬边界**。软边界只是"弹簧从哪开始"。
+        //   输入永远 1:1；越过软边界后目标角每秒被拽回 `r × 越界量` 度（第一幕那条线性弹簧）。
+        //   平衡点 E* = 手速/r：手快一倍就远一倍，**不会推到底就不动**。
+        //   见 scene/look-limit.js。
+        // 默认值下：慢推 60°/s → 越界 6°，快甩 400°/s → 越界 40°（抬头 4° 起算）
         softUpDeg: 4, softDownDeg: -50, softYawDeg: 30,
-        pullUpRate: 3.5, pullUpK: 0.40,     // 抬头：小越界 ≈1.4/s（= 第一幕那个数），越往上越硬
-        pullDownRate: 0, pullDownK: 0,      // 低头不设阻力（碗在 −48°，必须给得出去）
-        pullYawRate: 3.0, pullYawK: 0.50,   // 左右：慢推 → 37.4°，快甩 → 42.4°（看得见街，但停不住）
-        pullRestDeg: 1.0,                   // 停靠余量：拽到软边界外 1° 就停（不到 0，避免"贴边发抖"）
-        sensScale: 0.45,        // × CONFIG.look.sens。压低手速 = 顺带把平衡点也压下来
-        smoothTime: 0.22,       // 比默认 0.09 沉一倍多，转头"发涩"
+        pullUpR: 10,          // 抬头回拽速率（1/s）。r 越大越"抬不起头"
+        pullDownR: 0,         // 低头不设阻力（碗在 −48°，必须给得出去）
+        pullYawR: 8,          // 左右：慢推 → 37.5°，快甩 → 80°（看得见街，但停不住）
+        sensScale: 0.45,      // × CONFIG.look.sens。压低手速 = 把两个平衡点一起压下来
+        // ── 平滑 / 快档（每一态各自一套）──
+        smoothTime: 0.22,     // 比默认 0.09 沉一倍多，转头"发涩"
+        smoothTimeFast: 0.14, // 手快时切到它（比 0.22 利索，但不至于轻快）
+        fastSpeed: 800,       // 输入角速度超过它（度/秒）就全用 fast
+        fastRange: 15,        // 剩余角度超过它（度）也用 fast
+        maxStep: 0.05,        // dt 上限（秒）
       },
       dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（>9 会糊成泥）
       vig: { strength: 0.62, pulse: { amp: 0.20, periodSec: 2.6, shape: 'breathe' } },
@@ -70,15 +75,16 @@ export const STORY = {
       bite: 1,
       label: '第 1 口 · 缓过来',
       look: {
-        // 第 1 口：窗口放宽（低头到 −60、左右到 ±80），回拽变松，仍然是"推得动但不轻快"
-        // 平衡点（含软边界）：抬头 慢推 → 40.7°，快甩 → 49.1°；左右 慢推 → 93.6°，快甩 → 100.7°
+        // 第 1 口：窗口放宽（低头 −60、左右 ±80），回拽变松，仍然是"推得动但不轻快"
+        // 慢推 60°/s → 抬头越界 15°（绝对 41°）、左右 20°（绝对 100°）
         softUpDeg: 26, softDownDeg: -60, softYawDeg: 80,
-        pullUpRate: 2.0, pullUpK: 0.30,
-        pullDownRate: 0, pullDownK: 0,
-        pullYawRate: 1.5, pullYawK: 0.35,
-        pullRestDeg: 1.0,
+        pullUpR: 4, pullDownR: 0, pullYawR: 3,
         sensScale: 0.70,
         smoothTime: 0.14,
+        smoothTimeFast: 0.11,
+        fastSpeed: 800,
+        fastRange: 15,
+        maxStep: 0.05,
       },
       dof: { maxCoc: 8, farDist: 8.0, smooth: 0.25 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },   // 脉冲在这一态归零
@@ -91,13 +97,15 @@ export const STORY = {
       label: '第 2 口 · 松下来',
       look: {
         // 第 2 口：恢复默认手感（只有到边缘才明显发沉）。左右不设窗口（360 = 不限）
-        // 平衡点（含软边界）：抬头 慢推 → 67.1°，快甩 → 81.1°（几乎不挡人）
+        // r = 1.4 就是第一幕那个数：慢推 60°/s 只越界 43°，基本不挡人
         softUpDeg: 40, softDownDeg: -70, softYawDeg: 360,
-        pullUpRate: 1.0, pullUpK: 0.18,
-        pullDownRate: 0, pullDownK: 0,
-        pullYawRate: 0, pullYawK: 0,        // 不设窗口 → 不需要回拽
-        pullRestDeg: 0.5,
-        sensScale: 1, smoothTime: 0.09,
+        pullUpR: 1.4, pullDownR: 0, pullYawR: 0,
+        sensScale: 1,
+        smoothTime: 0.09,
+        smoothTimeFast: 0.09,
+        fastSpeed: 800,
+        fastRange: 15,
+        maxStep: 0.05,
       },
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
@@ -111,11 +119,13 @@ export const STORY = {
       look: {
         // 第 3 口：与 S2 同（调参台拖 S2 会自动同步到 S3）
         softUpDeg: 40, softDownDeg: -70, softYawDeg: 360,
-        pullUpRate: 1.0, pullUpK: 0.18,
-        pullDownRate: 0, pullDownK: 0,
-        pullYawRate: 0, pullYawK: 0,
-        pullRestDeg: 0.5,
-        sensScale: 1, smoothTime: 0.09,
+        pullUpR: 1.4, pullDownR: 0, pullYawR: 0,
+        sensScale: 1,
+        smoothTime: 0.09,
+        smoothTimeFast: 0.09,
+        fastSpeed: 800,
+        fastRange: 15,
+        maxStep: 0.05,
       },
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },

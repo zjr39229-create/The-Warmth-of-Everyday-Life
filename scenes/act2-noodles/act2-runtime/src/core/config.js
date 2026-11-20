@@ -45,18 +45,16 @@ export const CONFIG = {
     // ── 软边界：回拽从哪开始 ──
     pitchComfort: 40 * Math.PI / 180,        // 抬头软边界
     pitchDownComfort: -60 * Math.PI / 180,   // 低头软边界（情节层按状态覆盖）
-    // ── 回拽：r0（度/秒）× e^(k·越界度)。0 = 该轴不设阻力 ──
+    // ── 回拽：第一幕那条线性弹簧。`r`（1/秒）× 越界量 = 度/秒。0 = 该轴不设阻力 ──
     // 默认全 0：默认模式（非情节）就是"纯 ±89.5° 夹子"，和第一幕的最终做法一致。
-    // 情节层按状态覆盖（S0 的"抬不起头"就是靠这套参数做出来的）。
-    pullUpRate: 0, pullUpK: 0,
-    pullDownRate: 0, pullDownK: 0,
-    pullYawRate: 0, pullYawK: 0,
-    pullRestDeg: 0.5,       // 停靠余量（度）：拽到软边界外侧这么多度就停，不再往里拽
+    // 情节层按状态覆盖（S0 的"抬不起头"就是把 r 调大做出来的）。
+    // 线性的好处：平衡点 E* = ω/r，手快一倍就远一倍，**没有天花板**。
+    pullUpR: 0, pullDownR: 0, pullYawR: 0,
     pitchGuardDeg: 89.5,    // ±90° 数学安全线（唯一剩下的夹子，只夹目标）
-    // S2 平滑：临界阻尼（Unity SmoothDamp 同款），帧率无关。
-    // smoothTime = 0 时退回 S1 的"立刻跟随"（?smooth=0 可随时 A/B）。
+    // 平滑与快档：下面是**默认值**，情节层每一态都可以各自覆盖（?tune=stage 里调）。
+    // smoothTime = 0 时退回"立刻跟随"（?smooth=0 可随时 A/B）。
     smoothTime: 0.09,       // 基准（秒）：小动作的"重量"
-    smoothTimeFast: 0.09,   // 大动作时间常数（定稿与基准相同：甩视角也不抢速度，靠 smoothDamp 自己收敛）
+    smoothTimeFast: 0.09,   // 大动作时间常数（手一快就切到它）
     fastSpeed: 800,         // 输入角速度阈值（度/秒）：超过就全用 fast
     fastRange: 15,          // 剩余角度阈值（度）：剩得越多越用 fast（单次大甩也受益）
     maxStep: 0.05,          // dt clamp（秒）：切后台/掉帧回来时不让一帧吃掉整段

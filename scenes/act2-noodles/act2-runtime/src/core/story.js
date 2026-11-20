@@ -56,13 +56,14 @@ const LOOK_FIELDS = [
   { key: 'softUpDeg', config: 'pitchComfort', unit: 'deg' },        // 抬头软边界
   { key: 'softDownDeg', config: 'pitchDownComfort', unit: 'deg' },  // 低头软边界
   { key: 'softYawDeg', config: 'yawComfort', unit: 'deg' },         // 左右软边界（窗口半宽）
-  { key: 'pullUpRate', config: 'pullUpRate', unit: 'raw' },         // 抬头回拽强度（度/秒）
-  { key: 'pullUpK', config: 'pullUpK', unit: 'raw' },               // 抬头回拽陡度（1/°）
-  { key: 'pullDownRate', config: 'pullDownRate', unit: 'raw' },
-  { key: 'pullDownK', config: 'pullDownK', unit: 'raw' },
-  { key: 'pullYawRate', config: 'pullYawRate', unit: 'raw' },
-  { key: 'pullYawK', config: 'pullYawK', unit: 'raw' },
-  { key: 'pullRestDeg', config: 'pullRestDeg', unit: 'raw' },        // 停靠余量（度）
+  { key: 'pullUpR', config: 'pullUpR', unit: 'raw' },               // 抬头回拽速率（1/s）
+  { key: 'pullDownR', config: 'pullDownR', unit: 'raw' },
+  { key: 'pullYawR', config: 'pullYawR', unit: 'raw' },
+  // 平滑 / 快档也按状态走：以前这四项是全局的，导演要求"三个情节层各自调"。
+  { key: 'smoothTimeFast', config: 'smoothTimeFast', unit: 'raw' },
+  { key: 'fastSpeed', config: 'fastSpeed', unit: 'raw' },
+  { key: 'fastRange', config: 'fastRange', unit: 'raw' },
+  { key: 'maxStep', config: 'maxStep', unit: 'raw' },
 ];
 
 export class StoryLayer {

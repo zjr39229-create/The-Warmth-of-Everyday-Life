@@ -30,18 +30,16 @@ export const LOOK_SCHEMA = {
       items: [
         { type: 'note',
           text: '⚠ 2026-11-20：硬边界（pitchMin / pitchMax / 最多超出）已**全部删除**；\n'
-              + '输入永远 1:1，边界只表现为一股把目标角拽回软边界的力。\n'
+              + '输入永远 1:1，边界只是第一幕那条线性弹簧：`r × 越界量` 度/秒。\n'
+              + '平衡点 = 手速 ÷ r —— 手快一倍就远一倍，没有天花板。\n'
               + '第二幕四段各自的参数在 ?tune=stage 里调；这里改的是**默认模式**的底数。\n'
               + '默认全 0 = 只有 ±89.5° 的数学夹子（和第一幕最终做法一致）。' },
         { path: 'look.pitchComfort', label: '抬头软边界', min: 0, max: 89, step: 0.5, fmt: 1, unit: '°', scale: D2R,
           hint: '超过它开始被拽回。定稿 ≈40°' },
         { path: 'look.pitchDownComfort', label: '低头软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R },
-        { path: 'look.pullUpRate', label: '抬头 · 回拽 r0', min: 0, max: 20, step: 0.1, fmt: 1, unit: '°/s',
-          hint: '0 = 不设阻力。第一幕那个 1.4/s ≈ r0 3.5 × k 0.4' },
-        { path: 'look.pullUpK', label: '抬头 · 陡度 k', min: 0, max: 1.2, step: 0.005, fmt: 3, unit: '1/°',
-          hint: '越大越"防快甩"' },
-        { path: 'look.pullRestDeg', label: '停靠余量', min: 0, max: 8, step: 0.1, fmt: 1, unit: '°',
-          hint: '拽到软边界外侧这么多度就停；0 = 一直拽到边界上' },
+        { path: 'look.pullUpR', label: '抬头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
+          hint: '0 = 不设阻力。第一幕原值是 1.4' },
+        { path: 'look.pullDownR', label: '低头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s' },
       ],
     },
     {

@@ -9,24 +9,25 @@
 // 为什么必须分开：`view.pitch` 每帧被主循环覆盖、`view.yaw` 又被 director 的
 // aim/dolly 与四个调试参数直接写。不先立中间层，平滑没法只作用于鼠标。
 //
-// ── 越界限制（2026-11-20 第三版 "V3"，导演拍板）────────────────────────────
-// 一句话：**输入永远 1:1，边界只体现为一股把目标角往回拽的力。**
+// ── 越界限制（2026-11-20 第四版，导演口径："复现第一幕的逻辑就够了"）─────────
+// 一句话：**输入永远 1:1；边界只是第一幕那条线性弹簧。**
 //
 //   look()     只累积 `mouse · sens`，不乘任何随越界变化的系数。
-//   _advance() 越过软边界后，目标角按 `r0·(e^(k·e) − 1)` 度/秒被拽回，
-//             而且和本帧输入**在同一个解析解里**推进（不是先加后减）。
-//   平滑        相机用恒定的 smoothTime 追目标 —— 不随越界变"黏"。
+//   _advance() 越过软边界后，目标角按 `r × 越界量` 度/秒被拽回
+//              （= 第一幕的 `target -= (target−max)·min(1, r·dt)`），
+//              并且和本帧输入**在同一个解析解里**推进（不是先加后减）。
+//   平滑        相机用恒定 smoothTime 追目标 —— 不随越界变"黏"。
 //
-// 为什么放弃前两版：
-//   · 指数衰减输入 = 推 100 px 只走 0.4 px，体感是"鼠标坏了"，本质仍是墙；
-//   · 越界加惯性   = 在角度上加延迟，那是"手眼不同步"，最容易晕；
-//   · 两个机制叠在同一个量上，任何一个的毛病都会被另一个掩盖。
-//   现在分工干净：**力负责"推不动"，弹簧负责"跟手"，夹子只负责数学安全。**
+// 为什么是线性（第四版）：线性的平衡点是 `E* = ω/r`，手快 10 倍就远 10 倍，
+//   **没有天花板**。前几版（指数衰减输入 / 指数力 / 加停靠余量）都会让
+//   "再使劲也只多推一点点"，主观上就是一堵看不见的墙 —— 导演明确否掉了。
+//
+// 分工：**弹簧负责"推不动"，smoothTime 负责"跟手"，±89.5° 只负责数学安全。**
 //
 // 三条不可动摇的约定（改代码时别破坏，测试会拦）：
 //   1. look() 里不许出现任何与越界量有关的系数（1:1 是这套模型的立身之本）。
 //   2. 力和输入必须放进同一个解析解（relaxAxis）；"先加输入再减力"会在 60 fps
-//      下变成粘边界或 20° 锯齿（两种都实测过）。
+//      下变成粘边界或锯齿（两种都实测过）。
 //   3. 硬夹只出现在 ±90° 的数学安全线，且只夹目标、永不夹输出（夹输出 = 死区）。
 import {
   DEG, RAD, wrapDeg, pullRate, relaxAxis, equilibriumDeg,
@@ -109,14 +110,13 @@ export class LookController {
   /** 左右软边界的圆心。情节层会写 CONFIG.look.yawBase（进入第二幕时的朝向）。 */
   _yawBase() { return Number.isFinite(this.cfg.yawBase) ? this.cfg.yawBase : this._yaw0; }
 
-  /** 回拽参数（度/秒、1/°）。三个轴各一套，缺省 0 = 该轴不设阻力。 */
+  /** 回拽速率（1/秒）。三个轴各一套，缺省 0 = 该轴不设阻力。 */
   _pullCfg(axis) {
     const c = this.cfg;
-    if (axis === 'up') return { r0: c.pullUpRate ?? 0, k: c.pullUpK ?? 0 };
-    if (axis === 'down') return { r0: c.pullDownRate ?? 0, k: c.pullDownK ?? 0 };
-    return { r0: c.pullYawRate ?? 0, k: c.pullYawK ?? 0 };
+    if (axis === 'up') return { r: c.pullUpR ?? 0 };
+    if (axis === 'down') return { r: c.pullDownR ?? 0 };
+    return { r: c.pullYawR ?? 0 };
   }
-  _dead() { return this.cfg.pullRestDeg ?? 0; }
 
   /**
    * ±90° 的数学安全线：`fwd` 与 `UP` 平行会让 `right = cross(fwd, UP)` 退化成
@@ -208,16 +208,19 @@ export class LookController {
   /**
    * 单轴：把「本帧输入速率」和「回拽力」放进同一个解析解（`relaxAxis`）。
    *
+   * 回拽就是第一幕那条线性弹簧：`dE/dt = ω − r·E`，平衡点 `E* = ω/r`。
+   * 线性意味着**没有天花板** —— 手快一倍就多推一倍，不会"推到底就不动"。
+   *
    * @param {number} cur      本帧输入之前的目标角（弧度）
    * @param {number} deltaRad 本帧该轴的输入（弧度，带符号）
    * @param {number} softRad  这一侧的软边界（弧度）
    * @param {number} sign     +1 = 越界方向为正，−1 = 为负
    * @returns {number} 本帧结束时的目标角（弧度）
    */
-  _limitAxis(cur, deltaRad, softRad, sign, r0, k, dt) {
+  _limitAxis(cur, deltaRad, softRad, sign, r, dt) {
     const xDeg = (cur - softRad) * sign * DEG;             // 输入前的越界量（可为负）
     const omega = (deltaRad * sign / Math.max(dt, 1e-6)) * DEG;
-    const x1 = relaxAxis(xDeg, omega, r0, k, this._dead(), dt);
+    const x1 = relaxAxis(xDeg, omega, r, dt);
     return softRad + x1 * sign * RAD;
   }
 
@@ -228,11 +231,9 @@ export class LookController {
     const up = this._softUp();
     const dn = this._softDown();
     if (p > up) {
-      const { r0, k } = this._pullCfg('up');
-      p = this._limitAxis(p, dPitch, up, +1, r0, k, dt);
+      p = this._limitAxis(p, dPitch, up, +1, this._pullCfg('up').r, dt);
     } else if (p < dn) {
-      const { r0, k } = this._pullCfg('down');
-      p = this._limitAxis(p, dPitch, dn, -1, r0, k, dt);
+      p = this._limitAxis(p, dPitch, dn, -1, this._pullCfg('down').r, dt);
     } else {
       p += dPitch;                                         // 软边界之内：纯 1:1
     }
@@ -246,8 +247,7 @@ export class LookController {
       const relDeg = wrapDeg((y - base) * DEG);
       if (Math.abs(relDeg) > soft * DEG) {
         const dir = Math.sign(relDeg) || 1;
-        const { r0, k } = this._pullCfg('yaw');
-        y = this._limitAxis(y, dYaw, base + dir * soft, dir, r0, k, dt);
+        y = this._limitAxis(y, dYaw, base + dir * soft, dir, this._pullCfg('yaw').r, dt);
       } else {
         y += dYaw;
       }
@@ -259,10 +259,8 @@ export class LookController {
     // 读数：两个轴此刻实际在承受多大的回拽（度/秒）
     const exP = this._pitchExcess(this.pitchTarget);
     const exY = this._yawExcess(this.yawTarget);
-    const pc = this._pullCfg(exP.dir > 0 ? 'up' : 'down');
-    const yc = this._pullCfg('yaw');
-    this._pullPitch = exP.deg > 0 ? pullRate(exP.deg, pc.r0, pc.k, this._dead()) : 0;
-    this._pullYaw = exY.deg > 0 ? pullRate(exY.deg, yc.r0, yc.k, this._dead()) : 0;
+    this._pullPitch = exP.deg > 0 ? pullRate(exP.deg, this._pullCfg(exP.dir > 0 ? 'up' : 'down').r) : 0;
+    this._pullYaw = exY.deg > 0 ? pullRate(exY.deg, this._pullCfg('yaw').r) : 0;
   }
 
   /**
@@ -321,20 +319,19 @@ export class LookController {
   /**
    * 调参台 / 探针用：把"这股力现在多大、推到底会停在哪"摊开（度、度/秒）。
    *
-   * 关键是 `eq*` 两项：以那个速度推、最后会停在哪的**解析解**。
-   * 导演要的"防止快甩突破"，看的就是 `eqFlick` 那一列 —— 想压小就加 k。
+   * 因为模型是线性的，`eq*` 就是 `ω / r` —— 手快 10 倍就远 10 倍，没有平台。
+   * 这也是"没有天花板"在面板上的直接证据：两列数字按速度**等比例**拉开。
    */
   limitInfo() {
-    const REF_SLOW = 120;    // 度/秒：日常慢慢看
-    const REF_FLICK = 1500;  // 度/秒：用力甩一下
-    const dead = this._dead();
+    const REF_SLOW = 60;     // 度/秒：慢慢看（面板上的"慢推"）
+    const REF_FLICK = 400;   // 度/秒：用力甩一下（面板上的"快甩"）
     const mk = (ex, axis, soft) => {
-      const { r0, k } = this._pullCfg(axis);
+      const { r } = this._pullCfg(axis);
       return {
-        dir: ex.dir, excess: ex.deg, soft, r0, k,
-        pull: pullRate(ex.deg, r0, k, dead),
-        eqSlow: equilibriumDeg(REF_SLOW, r0, k, dead),
-        eqFlick: equilibriumDeg(REF_FLICK, r0, k, dead),
+        dir: ex.dir, excess: ex.deg, soft, r,
+        pull: pullRate(ex.deg, r),
+        eqSlow: equilibriumDeg(REF_SLOW, r),
+        eqFlick: equilibriumDeg(REF_FLICK, r),
       };
     };
     const exUp = excessSigned(this.pitchTarget, this._softUp(), +1);
@@ -350,8 +347,11 @@ export class LookController {
       pitchRel: this.pitch * DEG,
       pullPitch: this._pullPitch,
       pullYaw: this._pullYaw,
-      dead,
       smoothTime: this.smoothTime,
+      smoothTimeFast: this.cfg.smoothTimeFast ?? this.smoothTime,
+      fastSpeed: this.cfg.fastSpeed ?? 800,
+      fastRange: this.cfg.fastRange ?? 15,
+      maxStep: this.cfg.maxStep ?? 0.05,
     };
   }
 

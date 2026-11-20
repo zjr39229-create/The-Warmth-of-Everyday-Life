@@ -4,14 +4,15 @@
 // 面板顶部一个下拉框选段，下面所有滑条直接改**数据表** `CONFIG.story.data.states[i].look`，
 // 拖一下下一帧就生效（StoryLayer.apply 每帧把 state.look 写进 CONFIG.look）。
 //
-// 单位约定：数据表里存的就是 `*Deg`（度）、`Rate`（度/秒）、`K`（1/°），面板不做换算。
+// 单位约定：数据表里存的就是 `*Deg`（度）、`R`（1/秒），面板不做换算。
 //
-// ── 模型（2026-11-20 第三版）──────────────────────────────────────────────
-//   输入永远 1:1，边界只表现为一股把目标角往回拽的力：
-//     pull(e) = r0 · (e^(k·(e − dead)) − 1)   度/秒
-//   平衡点（推得动 vs 拽得回）：e* = dead + ln(1 + ω/r0) / k
-//     ω = 手的输入速度。k 越大，e* 对 ω 越不敏感 = 越"防快甩"。
-//   面板底部会直接把"慢推 / 快甩分别能过去多少度"算给你看。
+// ── 模型（2026-11-20 第四版：复现第一幕那条线性弹簧）────────────────────────
+//   输入永远 1:1，越过软边界后被拽回 `r × 越界量` 度/秒。
+//   平衡点 E* = 手速 ω / r —— **线性**：手快一倍就远一倍，没有天花板。
+//   想"防止快甩突破"用**灵敏度**（sensScale），不要加回到力上（那会重新出现平台）。
+//
+//   平滑 / 快档这四项也按状态走（导演要求"三个情节层各自调"）：
+//   smoothTime（基准）、smoothTimeFast（手快时切到的）、fastSpeed / fastRange（切换阈值）、maxStep。
 //
 // 怎么用：
 //   http://…/act2-noodles/act2-runtime/index.html?tune=stage
@@ -32,8 +33,8 @@ export const STAGE_LOOK_SCHEMA = {
       items: [
         { type: 'note',
           text: 'S2S3 = 第 2 口和第 3 口共用同一套参数（面板会把值同步成两份）。\n'
-              + '模型：输入 1:1 不变，越过软边界后目标角每秒被拽回 r0·(e^(k·越界) − 1) 度。\n'
-              + '**没有硬边界**：越界了仍然推得动，只是推得越远、拽得越狠。' },
+              + '模型：输入 1:1 不变，越过软边界后目标角每秒被拽回 r × 越界量 度（第一幕那条线性弹簧）。\n'
+              + '平衡点 = 手速 ÷ r：手快一倍就远一倍，**没有天花板**。' },
         { type: 'select', path: 'sel', label: '阶段', export: false,
           options: [{ label: STAGE_LABELS.s0, value: 's0' },
                     { label: STAGE_LABELS.s1, value: 's1' },
@@ -41,11 +42,11 @@ export const STAGE_LOOK_SCHEMA = {
       ],
     },
     {
-      name: '软边界 · 回拽从哪开始（本阶段）',
+      name: '软边界 · 弹簧从哪开始（本阶段）',
       items: [
         { type: 'note',
           text: '软边界之内完全没有阻力（1:1 纯跟随）。越过之后才开始被拽。\n'
-              + '这些都不是"极限"：超过它们你还能继续转，只是要一直顶着那股力。' },
+              + '这不是"极限"：超过它你还能继续转，只是要一直顶着那股力。' },
         { path: 'look.softUpDeg', label: '抬头 · 软边界', min: -20, max: 89, step: 0.5, fmt: 1, unit: '°',
           hint: '超过这个仰角开始被拽回' },
         { path: 'look.softDownDeg', label: '低头 · 软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°',
@@ -55,38 +56,27 @@ export const STAGE_LOOK_SCHEMA = {
       ],
     },
     {
-      name: '回拽 · 抬头 / 低头（本阶段）',
+      name: '回拽 · 弹簧多硬（本阶段）',
       items: [
         { type: 'note',
-          text: 'r0 决定"慢慢看的时候多重"，k 决定"快甩能冲多远"。\n'
-              + 'k 越大，快甩的平衡点越接近慢推的平衡点 —— 这就是"防止快甩突破"。' },
-        { path: 'look.pullUpRate', label: '抬头 · 回拽强度 r0', min: 0, max: 20, step: 0.1, fmt: 1, unit: '°/s',
-          hint: '小越界时的回拽速度；0 = 抬头不设阻力。第一幕那个 1.4/s 相当于 r0·k' },
-        { path: 'look.pullUpK', label: '抬头 · 陡度 k', min: 0, max: 1.2, step: 0.005, fmt: 3, unit: '1/°',
-          hint: 'k 0.40 / r0 3.5 → 慢推只到软边界外 9.9°、快甩 16.2°；k 0.15 → 慢推 31°、快甩 62°' },
-        { path: 'look.pullDownRate', label: '低头 · 回拽强度 r0', min: 0, max: 20, step: 0.1, fmt: 1, unit: '°/s',
+          text: 'r 就是第一幕那个 1.4/s 的位置：越界 10° → 每秒被拽回 10·r 度。\n'
+              + 'r 越大越"抬不起头"，但也越"一松手就弹回去"。0 = 该轴不设阻力。\n'
+              + '注意：线性弹簧下"快甩能到多远"是慢推的固定倍数（约 6~7 倍），\n'
+              + '想让快甩更收敛，请降**灵敏度**，不要加陡度（那会重新变成墙）。' },
+        { path: 'look.pullUpR', label: '抬头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
+          hint: 'S0 用 10、S1 用 4、S2 用 1.4（= 第一幕原值）' },
+        { path: 'look.pullDownR', label: '低头 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
           hint: '默认 0：碗在下面，低头不该被拽回来' },
-        { path: 'look.pullDownK', label: '低头 · 陡度 k', min: 0, max: 1.2, step: 0.005, fmt: 3, unit: '1/°' },
-        { path: 'look.pullRestDeg', label: '停靠余量', min: 0, max: 8, step: 0.1, fmt: 1, unit: '°',
-          hint: '拽到软边界外侧这么多度就停（不拽到 0，避免贴边发抖）；0 = 一直拽到边界上' },
-      ],
-    },
-    {
-      name: '回拽 · 左右（本阶段）',
-      items: [
-        { type: 'note',
-          text: '左右没有"物理极限"（转头可以一直转），所以只靠这股力。\n'
-              + '开着它就能做"看得见街上，但一停就被拽回来"。' },
-        { path: 'look.pullYawRate', label: '左右 · 回拽强度 r0', min: 0, max: 20, step: 0.1, fmt: 1, unit: '°/s' },
-        { path: 'look.pullYawK', label: '左右 · 陡度 k', min: 0, max: 1.2, step: 0.005, fmt: 3, unit: '1/°' },
+        { path: 'look.pullYawR', label: '左右 · 回拽 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
+          hint: '开着它就能做"看得见街上，但一停就被拽回来"' },
       ],
     },
     {
       name: '灵敏度 / 平滑（本阶段）',
       items: [
         { type: 'note',
-          text: '灵敏度会**同时**影响平衡点：手速降一半，能过去的度数也一起降。\n'
-              + '这是"S0 抬不起头"的第二种做法（第一种是把 k 加大）。' },
+          text: '灵敏度会**同时**影响平衡点：手速降一半，能过去的度数也一起降（线性、可预期）。\n'
+              + '这是"S0 抬不起头"最省事的做法：软边界压低 + 灵敏度压低。' },
         { path: 'look.sensScale', label: '灵敏度倍率', min: 0.1, max: 2, step: 0.01, fmt: 2, unit: '×',
           hint: '× CONFIG.look.sens（基准 0.002 rad/px）' },
         { path: 'look.smoothTime', label: '平滑时间常数', min: 0, max: 0.4, step: 0.005, fmt: 3, unit: 's',
@@ -94,14 +84,16 @@ export const STAGE_LOOK_SCHEMA = {
       ],
     },
     {
-      name: '全局（不随阶段变）',
+      name: '平滑 · 快档（本阶段）',
       items: [
-        { type: 'note', text: '下面这几项写在 CONFIG.look 上，四段共用 —— 情节层不会覆盖它们。' },
-        { path: 'global.smoothTimeFast', label: '平滑·大动作', min: 0, max: 0.3, step: 0.005, fmt: 3, unit: 's',
-          hint: '甩视角时用的时间常数（手一快就切到它）。想"边缘不变黏"，就让它和基准一样' },
-        { path: 'global.fastSpeed', label: '快档阈值·角速度', min: 60, max: 2000, step: 10, fmt: 0, unit: '°/s' },
-        { path: 'global.fastRange', label: '快档阈值·剩余角', min: 1, max: 60, step: 1, fmt: 0, unit: '°' },
-        { path: 'global.maxStep', label: 'dt 上限', min: 0.01, max: 0.1, step: 0.005, fmt: 3, unit: 's',
+        { type: 'note',
+          text: '手一快就切到 short 的时间常数（这两个数以前是全局的，现在每段各自一套）。\n'
+              + '想"边缘不变黏"，就把"平滑·大动作"调到和上面的基准一样。' },
+        { path: 'look.smoothTimeFast', label: '平滑 · 大动作', min: 0, max: 0.4, step: 0.005, fmt: 3, unit: 's',
+          hint: '甩视角时用的时间常数' },
+        { path: 'look.fastSpeed', label: '快档阈值 · 角速度', min: 60, max: 2000, step: 10, fmt: 0, unit: '°/s' },
+        { path: 'look.fastRange', label: '快档阈值 · 剩余角', min: 1, max: 60, step: 1, fmt: 0, unit: '°' },
+        { path: 'look.maxStep', label: 'dt 上限', min: 0.01, max: 0.1, step: 0.005, fmt: 3, unit: 's',
           hint: '切后台/掉帧回来时，一帧最多吃掉多少时间' },
       ],
     },
@@ -121,12 +113,11 @@ export function syncStage(sel, states) {
   states[3].look = { ...states[2].look };
 }
 
-/** [抬头 → 左右 同步]：把抬头的回拽参数抄到左右（一次调两个轴，省得拖两遍） */
+/** [抬头 → 左右 同步]：把抬头的回拽速率抄到左右（一次调两个轴，省得拖两遍） */
 export function syncAxes(sel, states) {
   const s = states[stageIndex(sel, states.length)];
   if (!s) return;
-  s.look.pullYawRate = s.look.pullUpRate;
-  s.look.pullYawK = s.look.pullUpK;
+  s.look.pullYawR = s.look.pullUpR;
   syncStage(sel, states);
 }
 
@@ -134,35 +125,39 @@ const fmtDeg = (v) => (Number.isFinite(v) ? `${v.toFixed(1)}°` : '∞');
 const fmtExcess = (v) => (v <= 0 ? '0°' : v >= 1 ? `${v.toFixed(1)}°` : `${v.toFixed(2)}°`);
 
 /**
- * 每帧读数：把"这股力现在有多大、推到底会停在哪"直接摊开。
+ * 每帧读数：把"弹簧现在多硬、推到哪儿就停"直接摊开。
  *
- * 括号里是**绝对角度**（软边界 + 越界量）—— 导演真正关心的是"抬头最多到几度"，
- * 而不是"越界了几度"。这个换算放在面板里做，免得每次心算。
+ * 两个参考手速：60°/s（慢慢看）、400°/s（用力甩）。
+ * 线性弹簧下这两个数的比值恒等于 400/60 ≈ 6.7 —— 这就是"没有天花板"的直观证据：
+ * r 只改变整体远近，不改变快慢的比例。
  */
 export function makeStageStatus(look, getStageName) {
   return () => {
     if (!look || !look.limitInfo) return '（情节层未启用？用 ?tune=stage 打开）';
     const i = look.limitInfo();
+    const CAP = 89.5;
     const lines = [];
     const axis = (label, a) => {
-      const off = !(a.r0 > 0) || !(a.k > 0);
-      if (off) {
+      if (!(a.r > 0)) {
         lines.push(`${label} 软边界 ${fmtDeg(a.soft)}　<span class="warn">不设阻力（可一直转）</span>`);
         return;
       }
-      const absSlow = a.soft + a.eqSlow;
-      const absFlick = a.soft + a.eqFlick;
+      const rawSlow = a.soft + a.eqSlow;
+      const rawFlick = a.soft + a.eqFlick;
+      const slow = Math.min(rawSlow, CAP);
+      const flick = Math.min(rawFlick, CAP);
       lines.push(
         `${label} 软边界 ${fmtDeg(a.soft)}　越界 ${fmtExcess(a.excess)}　`
-        + `此刻回拽 <b>${a.pull.toFixed(1)}</b> °/s`,
+        + `此刻回拽 <b>${a.pull.toFixed(1)}</b> °/s　r <b>${a.r.toFixed(1)}</b> /s`,
       );
       lines.push(
-        `　　推得住：慢推 → ${fmtDeg(absSlow)}　快甩 → <b>${fmtDeg(absFlick)}</b>`
-        + `（越界 ${fmtDeg(a.eqSlow)} / ${fmtDeg(a.eqFlick)}）`,
+        `　　慢推 60°/s → <b>${fmtDeg(slow)}</b>　快甩 400°/s → <b>${fmtDeg(flick)}</b>`
+        + (rawFlick > CAP ? '　<span class="warn">（已够到 ±89.5° 数学兜底）</span>' : ''),
       );
     };
-    lines.push(`阶段 <b>${getStageName ? getStageName() : '?'}</b>　停靠余量 ${i.dead.toFixed(1)}°　`
-      + `平滑 <b>${i.smoothTime.toFixed(3)}</b> s（恒定）`);
+    lines.push(`阶段 <b>${getStageName ? getStageName() : '?'}</b>　`
+      + `平滑 ${i.smoothTime.toFixed(3)} → 快档 ${i.smoothTimeFast.toFixed(3)} s`
+      + `（${i.fastSpeed}°/s 或 剩 ${i.fastRange}° 触发，dt≤${i.maxStep.toFixed(3)}）`);
     axis('抬头', i.up);
     axis('低头', i.down);
     axis('左右', i.yaw);
