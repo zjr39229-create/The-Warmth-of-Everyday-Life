@@ -160,6 +160,18 @@ export const MOTION_TUNE = {
         hint: '把头摆回正前方用多少秒。1.2 = 比原来慢 0.6 s' },
       { path: 'turnDelay', label: '摆头·延后', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's',
         hint: '比段边界晚多久才开始摆。两具配对时它就是"比他/她晚多少秒"' },
+      { type: 'note',
+        text: '── 手臂放下 / 举起（各一对时间轴）──\n' +
+              '「放下」= 进手机目标更低的那一段，「举起」= 进更高的那一段（按 phoneUp / voicePhoneUp 判）。\n' +
+              '0 = 不启用，退回换段插值（0.6 s）。灰外套小伙要「手机放下来的同时头也低下去」：\n' +
+              '把「手放下·过渡」和上面的「低头·过渡」填成同一个数、两个 Delay 都填 0，\n' +
+              '两条曲线就从同一个段边界起算、用同样长的时间走完，读起来是一个连贯动作。' },
+      { path: 'handDownSmooth', label: '手臂·放下过渡', min: 0, max: 5, step: 0.1, fmt: 1, unit: 's',
+        hint: '从"举着"到"放下"用多少秒。填 0 = 0.6 s（会显得"手一下就掉了"）' },
+      { path: 'handDownDelay', label: '手臂·放下延后', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's' },
+      { path: 'handUpSmooth', label: '手臂·举起过渡', min: 0, max: 5, step: 0.1, fmt: 1, unit: 's',
+        hint: '从"放下"到"举起来"用多少秒' },
+      { path: 'handUpDelay', label: '手臂·举起延后', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's' },
       { type: 'note', text: '── 手（都搭在腿上，右手全程不动）──' },
       { path: 'restThighUp', label: '手·离腿高', min: -0.02, max: 0.15, step: 0.005, fmt: 3, unit: 'm',
         hint: '手搭腿的位置：髋↔膝中点再抬高多少。0 上下就是"手心贴着大腿"' },
@@ -171,6 +183,16 @@ export const MOTION_TUNE = {
         hint: '绕小臂轴翻手掌（不改手的位置）：IK 常把手背解成朝前，看着像在拍腿。±25° 就够' },
       { path: 'elbowBend', label: '手·肘弯', min: 0, max: 45, step: 1, fmt: 0, unit: '°',
         hint: '手放腿上时两骨 IK 会把手臂解成一条直线，靠它在肘部再折一下' },
+      { type: 'note',
+        text: '「手·肘角」和上面那根「手·肘弯」不是一回事：\n' +
+              '肘弯 = 解完 IK 之后再掰小臂一个角（手会被带离目标点，手放腿上时用）；\n' +
+              '肘角 = **直接指定肘关节的角度**（大臂与小臂的夹角，180° = 伸直）——' +
+              '两骨 IK 里这个角由「手到肩的距离」唯一决定，所以它实际是把**手机目标**沿\n' +
+              '「肩 → 手机」方向推远/拉近到该角度对应的距离上，**方向仍由「手机·往前/往外/上下」决定**。\n' +
+              '0 = 关（用自然解）。嫌举手机那只手肘太夹（角太小）就把它拖大。' },
+      { path: 'phoneElbow', label: '手·肘角（大臂/小臂）', min: 0, max: 180, step: 1, fmt: 0, unit: '°',
+        hint: '0 = 关。举手机那只手的肘关节角度：越大越"张开"、手离肩越远（手机也跟着被推远）。' +
+              '当前实测值在状态行 debugState().elbowDeg' },
       { type: 'note', text: '── 手机（左手举起来时）──' },
       { path: 'phoneFwd', label: '手机·往前', min: 0, max: 0.45, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'phoneSide', label: '手机·往外', min: -0.10, max: 0.25, step: 0.005, fmt: 3, unit: 'm',
@@ -193,10 +215,11 @@ export const MOTION_TUNE = {
       { path: 'voiceLean', label: '语音·前倾', min: 0, max: 35, step: 0.5, fmt: 1, unit: '°',
         hint: '和「上身·前倾」分开：语音段通常比低头看手机时直一点' },
       { path: 'voiceSpeakAmp', label: '语音·手部起伏', min: 0, max: 0.03, step: 0.001, fmt: 3, unit: 'm',
-        hint: '说话时手上下小幅动。0 = 完全静止（会像举着块石头）' },
+        hint: '默认 0 = **手不上下晃**（2026-11-20 用户定：最多留呼吸感，静止也完全可以）。' +
+              '呼吸感本来就有：手机目标是挂在胸腔上的，胸腔一起伏它就跟着轻轻动' },
       { path: 'voiceSpeakHz', label: '语音·起伏频率', min: 0.2, max: 5, step: 0.1, fmt: 1, unit: 'Hz' },
       { path: 'voiceNod', label: '语音·点头幅度', min: 0, max: 8, step: 0.1, fmt: 1, unit: '°',
-        hint: '和手同频的小点头，读起来是"在讲话"' },
+        hint: '默认 0 = 不点头' },
       { type: 'note',
         text: '── 转向谁（张望那一段的最后）──\n' +
               '这几根管的是"转过去、停住、再转回来"，**目标是谁由 talkMode 决定**：\n' +

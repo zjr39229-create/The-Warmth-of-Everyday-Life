@@ -76,11 +76,25 @@ export const SEAT_DEFAULTS = {
   voiceHeadDown: 2,     // 目视前方：几乎不低头（负 = 微微抬）
   voiceHeadTurn: 0,
   voiceLean: 12,        // 比看手机时略直一点（"略微前倾"）
-  // 说话时手和头的微小起伏（0 = 完全静止）。语音输入读起来是"在讲话"，
-  // 完全不动会像举着块石头；幅度要小，大了就变成抖。
-  voiceSpeakAmp: 0.006, // 手上下起伏（米）
+  // 说话时手和头的微小起伏（0 = 完全静止）。用户 2026-11-20 定：**不要上下晃**，
+  // "最多保持呼吸感的浮动就够了，相对静止也完全没问题" —— 所以默认 0，真要一点点动再开。
+  // 手的呼吸感本来就有：手机目标是挂在 Chest 上的，胸腔一起伏它就跟着轻轻动，不用另加。
+  voiceSpeakAmp: 0,     // 手上下起伏（米）
   voiceSpeakHz: 1.6,    // 起伏频率（Hz）
-  voiceNod: 1.2,        // 说话时点头幅度（度）
+  voiceNod: 0,          // 说话时点头幅度（度）
+  // ── 手肘角度（大臂与小臂的夹角，度）
+  //   两骨 IK 里**肘角由"手到肩的距离"唯一决定**：手钉在哪儿，肘就是那个角。
+  //   所以这一根实际控制的是"手沿『肩 → 手机目标』方向离肩多远"，方向仍由 phoneFwd/Side/Up 决定。
+  //   0 = 关（用手臂自己的自然解，逐帧不变）。
+  phoneElbow: 0,
+  // ── 手臂放下 / 举起各自一对时间轴（和低头/抬头同一套路）
+  //   用户 2026-11-20：「语音结束手放下来太快」+「手机放下来的同时头也同步低下去，两者过渡时长一致」。
+  //   → 把 handDownSmooth 和 headLowSmooth 填同一个数、两个 Delay 都填 0，两个动作就是同一条曲线。
+  //   0 = 不启用，退回 sequenceBlend（0.6 s）。
+  handDownSmooth: 0,    // 手放下用多少秒（进"手机更低"的那一段）
+  handDownDelay: 0,     // 手放下延后多少秒（从段边界算）
+  handUpSmooth: 0,      // 手举起用多少秒（进"手机更高"的那一段）
+  handUpDelay: 0,
   // ── 右手**跟上来**一起拿手机（黄袄姑娘的"双手打字"；厚袄小伙是 0 = 右手留在腿上）
   phoneBothW: 0,      // 0..1：右手往手机上凑多少
   phoneBothDelay: 0.35, // 左手举起后多久右手才动（秒）—— 同时抬会像机械臂
@@ -193,6 +207,7 @@ export class SeatMotion {
     this._vC = new THREE.Vector3();
     this._vD = new THREE.Vector3();
     this._vE = new THREE.Vector3();
+    this._vS = new THREE.Vector3();     // 左肩（phoneElbow 那一段用）
     this._aim = { yaw: 0, pitch: 0 };
     this._aimNow = { yaw: 0, pitch: 0 };   // 上一帧实测的"看镜头"角度（intent 用它，差一帧看不出来）
     this._aimNpc = { yaw: 0, pitch: 0 };   // 上一帧实测的"看某个 NPC 的头"角度（发呆段用）
@@ -210,6 +225,8 @@ export class SeatMotion {
     this._prevLeft = new THREE.Vector3();
     this._lastHand = new THREE.Vector3();
     this._lastLeft = new THREE.Vector3();
+    this._lastUp = 0;        // 上一帧手机目标的高低（换段时冻结成 _prevUp）
+    this._prevUp = 0;
     this._segIndex = -1;
     this._blend = 1;
 
@@ -269,6 +286,8 @@ export class SeatMotion {
     this._lastHead.lean = this.p.lean;
     this._lastHand.set(0, 0, 0);
     this._lastLeft.set(0, 0, 0);
+    this._lastUp = 0;      // 第一段没有"上一段"可比，所以从 0 起步（两个 Ramp 都按 dur>0 才生效）
+    this._prevUp = 0;
     this._aimNow.yaw = 0;
     this._aimNow.pitch = 0;
     this._aimNpc.yaw = 0;
@@ -303,6 +322,7 @@ export class SeatMotion {
         this._prevHead.pitch = this._lastHead.pitch;
         this._prevHead.down = this._lastHead.down;
         this._prevHead.twist = this._lastHead.twist;
+        this._prevUp = this._lastUp;     // 手机目标的高低：判"这段是把手放下还是举起"
         this._blend = 0;
       } else {
         this._blend = 1;
@@ -595,6 +615,7 @@ export class SeatMotion {
     // ① 意图 → 换段插值（头不能比手先瞬移）
     const it = this._intent(variant, vt, dur);
     let lean = it.lean, twist = it.twist, turn = it.headTurn, down = it.headDown, pitch = it.pitch;
+    let kHand = null;
     if (seg) {
       // 前倾角优先走它自己那条时间轴（回正 / 下倾各有延迟+渐变，见 _leanEnvelope）；
       // 没开（两个 Smooth 都是 0）时才用旧的换段插值 —— 厚袄小伙逐帧不变。
@@ -617,6 +638,15 @@ export class SeatMotion {
         : this._rampK(seg.tc, seg.start, p.headUpSmooth, p.headUpDelay);
       down = lerp(pDown, down, kDown !== null ? kDown : k);
       pitch = lerp(this._prevHead.pitch, pitch, k);
+      // 手臂放下 / 举起也各有一对时间轴：按"这一段的手机目标比换段那一刻**更低还是更高**"选方向。
+      //   灰外套小伙要的效果是「手机放下来的同时头也低下去，两条过渡一样长」——
+      //   把 handDownSmooth 和 headLowSmooth 填同一个数、两个 Delay 都填 0，
+      //   两条曲线就从同一个段边界起算、用同样长的时间走完，读起来是一个连贯动作。
+      //   0 = 不启用（退回 sequenceBlend）。
+      const lower = it.pUp < this._prevUp - 1e-6;
+      kHand = lower
+        ? this._rampK(seg.tc, seg.start, p.handDownSmooth, p.handDownDelay)
+        : this._rampK(seg.tc, seg.start, p.handUpSmooth, p.handUpDelay);
     }
 
     // ② 骨盆：退到凳心 + 抬到凳面高度
@@ -680,6 +710,24 @@ export class SeatMotion {
       .addScaledVector(FWD, it.pFwd)
       .addScaledVector(RIGHT, it.pSide)
       .addScaledVector(UPL, it.pUp);
+    // 手肘角度（可选）：两骨 IK 里肘角由"手到肩的距离"唯一决定 —— 想改肘角就得改距离。
+    //   所以这一根把手机目标**沿『肩 → 目标』方向**推到"该肘角对应的距离"上，方向不变
+    //   （方向仍由 phoneFwd/Side/Up 决定）。0 = 关，用自然解。
+    if (p.phoneElbow > 0) {
+      const ua = sk.bone('UpperArm.L'), la = sk.bone('LowerArm.L'), hd = sk.bone('Hand.L');
+      if (ua >= 0 && la >= 0 && hd >= 0) {
+        const S = sk.pos(ua, this._vS);
+        const L1 = S.distanceTo(sk.pos(la, this._vA));
+        const L2 = sk.pos(la, this._vB).distanceTo(sk.pos(hd, this._vA));
+        const c = Math.cos(Math.PI * clamp(p.phoneElbow, 5, 180) / 180);
+        const want = Math.sqrt(Math.max(1e-6, L1 * L1 + L2 * L2 - 2 * L1 * L2 * c));
+        const d = clamp(want, Math.abs(L1 - L2) + 1e-3, (L1 + L2) * 0.995);
+        const dir = this._vA.copy(this._phoneT).sub(S);
+        if (dir.lengthSq() > 1e-9) {
+          this._phoneT.copy(S).addScaledVector(dir.normalize(), d);
+        }
+      }
+    }
     // 右手的目标 = 手机中心再朝**她的右手边**挪一点（两只手夹着同一块屏幕）
     this._phoneT2.copy(this._phoneT)
       .addScaledVector(RIGHT, -p.phoneR2Side)
@@ -701,10 +749,11 @@ export class SeatMotion {
     }
 
     const tgtR = this._tgt;
-    if (seg) tgtR.copy(this._prevHand).lerp(rawR, k); else tgtR.copy(rawR);
+    const kH = kHand !== null ? kHand : k;
+    if (seg) tgtR.copy(this._prevHand).lerp(rawR, kH); else tgtR.copy(rawR);
     const armOver = solveArm(sk, 'R', tgtR, 0);
     const tgtL = this._lt;
-    if (seg) tgtL.copy(this._prevLeft).lerp(rawL, k); else tgtL.copy(rawL);
+    if (seg) tgtL.copy(this._prevLeft).lerp(rawL, kH); else tgtL.copy(rawL);
     const armOver2 = solveArm(sk, 'L', tgtL, 0);
 
     // ⑥ 肘部再折一个角：两骨 IK 的肘角由"肩到手"的距离决定，手放大腿时那个距离正好
@@ -715,9 +764,25 @@ export class SeatMotion {
     // ⑦ 手掌朝向：绕小臂轴自转（不改腕的位置，只改掌心朝哪）
     if (p.handRoll) { this._handRoll(sk, 'R', p.handRoll); this._handRoll(sk, 'L', p.handRoll); }
 
+    // 量一下这一帧左臂解出来的肘角（大臂 ↔ 小臂 的夹角，180° = 伸直）：
+    //   给调试/状态行看，也是"手肘角度"那根滑条的对表口径（它填的是这个角）。
+    {
+      const ua = sk.bone('UpperArm.L'), la = sk.bone('LowerArm.L'), hd = sk.bone('Hand.L');
+      if (ua >= 0 && la >= 0 && hd >= 0) {
+        const S = sk.pos(ua, this._vS), E = sk.pos(la, this._vB), H = sk.pos(hd, this._vA);
+        const ax = S.x - E.x, ay = S.y - E.y, az = S.z - E.z;
+        const bx = H.x - E.x, by = H.y - E.y, bz = H.z - E.z;
+        const na = Math.sqrt(ax * ax + ay * ay + az * az);
+        const nb = Math.sqrt(bx * bx + by * by + bz * bz);
+        const c = (na > 1e-6 && nb > 1e-6) ? (ax * bx + ay * by + az * bz) / (na * nb) : 1;
+        this.elbowDeg = Math.acos(Math.max(-1, Math.min(1, c))) * 180 / Math.PI;
+      }
+    }
+
     // ⑦ 记下这一帧实际应用的值：下一段换进来时当插值起点
     this._lastHand.copy(tgtR);
     this._lastLeft.copy(tgtL);
+    this._lastUp = it.pUp;           // 手机目标的高低：下一段换进来时判"放下还是举起"
     this._lastHead.turn = turn;
     this._lastHead.pitch = pitch;
     this._lastHead.down = down;
@@ -792,6 +857,11 @@ export class SeatMotion {
       aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
       phoneW: +this.phoneW.toFixed(3),
       phoneW2: +this.phoneW2.toFixed(3),
+      // 这一帧左臂实际解出来的肘角（大臂与小臂的夹角；180 = 伸直）。「手·肘角」滑条填的就是它
+      elbowDeg: +(+this.elbowDeg || 0).toFixed(1),
+      elbowOn: Number(this.p.phoneElbow) > 0,
+      handDownOn: Number(this.p.handDownSmooth) > 0,
+      handUpOn: Number(this.p.handUpSmooth) > 0,
       talk: !!this.p.talkMode,
       lookNpc: this.p.lookNpc || '',
       talkNpc: this.p.talkNpc || '',
