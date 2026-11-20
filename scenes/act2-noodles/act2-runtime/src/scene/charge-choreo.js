@@ -83,10 +83,14 @@ export const CHARGE_CHOREO_DEFAULTS = {
   riseSec: 0.9,
   tiltSec: 0.7, tiltDeg: 8,
   seatSec: 0.6, seatIn: 0.008,
-  untiltSec: 0.7,
-  landSec: 1.1,
-  tipSec: 0.9, tipAuto: true, tipDeg: 8,   // tipAuto = 解到"远端正好落地"；关掉才用 tipDeg
-  ease: 'smooth',                // 'smooth' | 'in' | 'out' | 'linear'
+  // ↓ 尾段三段（转回 / 落桌 / 手机下倒）**重叠**进行，不是一拍接一拍：
+  //   untilt 从 seat 结束那刻起跑；land / tip 各晚 landLag / tipLag 起跑。
+  //   时长给得比"顺序版"长，因为它们同时在跑（导演："适当延长时间就好了"）。
+  untiltSec: 1.3,
+  landSec: 1.6, landLag: 0.15,
+  tipSec: 1.8, tipLag: 0.45,
+  tipAuto: true, tipDeg: 8,   // tipAuto = 解到"上部落到桌面"；关掉才用 tipDeg
+  ease: 'smooth',             // 'smooth' | 'in' | 'out' | 'linear'
 };
 
 // ---------------------------------------------------------------- 小向量 / 矩阵工具
@@ -223,7 +227,8 @@ export class ChargeChoreo {
     const c = this.cfg;
     let s = String(c.align) + '|' + String(c.tipDeg);
     const keys = ['gap', 'along', 'hover', 'riseH', 'maxRiseH', 'clearMargin', 'flyArc',
-      'riseSec', 'tiltSec', 'tiltDeg', 'seatSec', 'seatIn', 'untiltSec', 'landSec', 'tipSec'];
+      'riseSec', 'tiltSec', 'tiltDeg', 'seatSec', 'seatIn',
+      'untiltSec', 'landSec', 'landLag', 'tipSec', 'tipLag'];
     for (const k of keys) s += '|' + (Number(c[k]) || 0);
     return s;
   }
@@ -340,6 +345,7 @@ export class ChargeChoreo {
 
     this.plan = {
       pb, qb, axis, d, dp, topC, botC, drop, seam0, glue0, qTarget, Bq, relRot, riseH, tip, need,
+      farU,                                  // 充电宝远侧底棱到共享边的距离（防穿桌面用）
       tiltDegUsed: usedDeg, tiltDegWant: wantDeg, side: best.a, spec, alignKey,
       // 手机底面「靠充电宝那条棱」与「远端那条棱」在手机局部坐标里的位置。
       // 两个数值的位置随 align 变：短边贴边时是 ±hy，长边贴边时是 ±hx。
@@ -356,21 +362,59 @@ export class ChargeChoreo {
       ['land', Math.max(0.01, cfg.landSec)],
       ['tip', Math.max(0.01, cfg.tipSec)],
     ];
+    // ★ 前三个节拍**顺序**排（起势要一拍一拍读清楚），后三个**重叠**排 ——
+    //   导演 2026-11-21："手机下移与充电宝上部接触之后，整体旋转、整体下移、手机相对整体旋转
+    //   完全可以同时进行，适当延长时间就好了。起始时间可以略微错开，但一定要有动作时间的重合。"
+    //   所以 untilt 从 seat 结束那刻起，land / tip 各自晚 landLag / tipLag 起跑，
+    //   三段用**更长**的时长（不重叠的话同样时长会显得赶）。
+    //
+    //   三段之间没有任何"接上"的假设：每一段都是"自己的 k 从 0 走到 1"，
+    //   最终姿态由 (θ, A 高度, φ) 三个量各自按自己的 k 合成 —— 见 at()。
+    //   所以哪怕把 lag 调成 0（完全同时开始）或者调成负的（提前），画面也照样连续。
     let t = 0;
-    this.phases = seq.map(([id, dur]) => { const p = { id, t0: t, dur }; t += dur; return p; });
-    this.totalSec = t;
+    const startOf = {};
+    this.phases = seq.map(([id, dur]) => {
+      const isTail = id === 'untilt' || id === 'land' || id === 'tip';
+      const p = { id, t0: isTail ? undefined : t, dur, tail: isTail };
+      if (!isTail) t += dur;
+      startOf[id] = p;
+      return p;
+    });
+    // 尾巴三段：untilt 紧接 seat；land / tip 按 lag 错开（lag 可以是负数 = 更早开始）
+    const tSeatEnd = this.phases[2].t0 + this.phases[2].dur;
+    this.phases[3].t0 = tSeatEnd;
+    this.phases[4].t0 = tSeatEnd + (cfg.landLag || 0);
+    this.phases[5].t0 = tSeatEnd + (cfg.tipLag || 0);
+    // 总时长 = 所有节拍里最晚结束的那个
+    this.totalSec = Math.max(...this.phases.map((p) => p.t0 + p.dur));
+    this._beatOf = Object.fromEntries(this.phases.map((p) => [p.id, p]));
+    // 重叠窗口（读数用）：三段同时在动的时间区间
+    const ov = this.phases.slice(3);
+    this.overlap = {
+      from: Math.max(...ov.map((p) => p.t0)),
+      to: Math.min(...ov.map((p) => p.t0 + p.dur)),
+    };
   }
 
-  /** 节拍（id / 本拍进度 0..1 / 全局秒数） */
+  /** 某一拍在 t 时刻的进度 0..1（不在自己的窗口里就是 0 或 1） */
+  _prog(beat, t) {
+    if (!beat) return 0;
+    if (beat.dur <= 0) return t >= beat.t0 ? 1 : 0;
+    return clamp((t - beat.t0) / beat.dur, 0, 1);
+  }
+
+  /** 节拍标签（重叠之后"当前在哪一拍"不再唯一）：
+   *  @returns {{id, k, t, active: string[]}}  id = 最晚开始且已经起跑的那一拍（用于状态栏文案） */
   phaseAt(t) {
     this.rebuild();
     const T = clamp(t, 0, this.totalSec);
-    for (const p of this.phases) {
-      if (T < p.t0 + p.dur || p === this.phases[this.phases.length - 1]) {
-        return { id: p.id, k: clamp((T - p.t0) / p.dur, 0, 1), t: T };
-      }
-    }
-    return { id: 'done', k: 1, t: T };
+    const active = this.phases.filter((p) => {
+      const k = this._prog(p, T);
+      return k > 0 && k < 1;
+    }).map((p) => p.id);
+    let cur = this.phases[0];
+    for (const p of this.phases) if (T >= p.t0) cur = p;
+    return { id: cur.id, k: this._prog(cur, T), t: T, active };
   }
 
   /** 最终静止位姿（充上电之后一直停在这里；也用于"充满"那一帧的读数） */
@@ -399,71 +443,65 @@ export class ChargeChoreo {
     const ph = this.phaseAt(t);
     const pl = this.plan;
     const id = ph.id, k = ph.k;
+    const P_ = (name) => E(this._prog(this._beatOf[name], ph.t));
 
-    // 每拍结束时的固定值（下面按拍覆盖）
-    let A = pl.seam0;              // 锚点（共享边中点的世界位置）
-    let theta = 0;                 // 整对的转角
-    let glueK = 0;                 // seatIn 的比例（0..1）
-    let riseK = 0;                 // 离地高度比例
-    let tipK = 0;                  // 最后一拍的比例
+    // ★ 三个量各自按自己的进度合成，而不是"当前在第几拍"——这就是重叠的全部秘诀：
+    //    thetaK : 0 → 1（tilt）→ 0（untilt）        整对的转角
+    //    riseK  : 0 → 1（rise）→ 0（land）           锚点离地高度比例
+    //    glueK  : 0 → 1（seat）                     手机沿平面往里挪
+    //    tipK   : 0 → 1（tip）                      手机**相对整对**的下倒
+    //   三段同时跑时，四个量互相独立地推进，合成出来就是"转、落、倒一起发生"。
+    const thetaK = Math.max(0, P_('tilt') - P_('untilt'));
+    const riseK = clamp(P_('rise') - P_('land'), 0, 1);
+    const glueK = P_('seat');
+    const tipK = P_('tip');
 
-    switch (id) {
-      case 'rise':   riseK = E(k); break;
-      case 'tilt':   riseK = 1; theta = pl.tiltDegUsed * DEG * E(k); break;
-      case 'seat':   riseK = 1; theta = pl.tiltDegUsed * DEG; glueK = E(k); break;
-      case 'untilt': riseK = 1; theta = pl.tiltDegUsed * DEG * (1 - E(k)); glueK = 1; break;
-      case 'land':   theta = 0; glueK = 1; riseK = 1 - E(k); break;
-      case 'tip':    glueK = 1; tipK = E(k); break;
-      default:       glueK = 1; tipK = 1; break;      // done / 超出总时长
-    }
+    const theta = pl.tiltDegUsed * DEG * thetaK;
+    const phi = pl.tip * tipK;                 // 相对整对的下倒角（正 = 往下）
+    const psi = theta - phi;                   // 手机在**世界**里的净转角（两个旋转同轴，直接相减）
 
-    // ① 整对的刚体变换：绕共享边那条线转 θ
-    const R = m3RotAxis(pl.axis, theta);
-    A = add(pl.seam0, mul(up, pl.riseH * riseK));
+    // ① 锚点 A：升起高度 = 名义高度；再被"最低角不许插进桌面"顶住
+    //    （倾斜下落同时进行时，名义高度可能已经比"够用"低 —— 这一句保证它永远不穿桌）
+    let lift = pl.riseH * riseK;
+    const needNow = Math.max(0, pl.farU * Math.sin(Math.abs(theta)) - pl.drop * (1 - Math.cos(theta)));
+    lift = Math.max(lift, needNow);
+    const A = add(pl.seam0, mul(up, lift));
 
     o.theta = theta;
-    o.tip = pl.tip * tipK;
+    o.tip = phi;
     o.k = k;
     o.phase = id;
+    o.active = ph.active;
+    o.lift = lift;
 
-    // 充电宝：不是"另外算一个位置"，而是**同一个刚体**的一部分
+    // 充电宝：绕共享边那条线转 θ（只有 θ，没有 φ）
+    const R = m3RotAxis(pl.axis, theta);
     writePose(o.power, add(A, m3MulV(R, sub(this.power.origin, pl.seam0))), m3Mul(R, this.power.basis));
 
-    // ② 手机：先按"坐在座里"算（飞行拍另行插值），再叠最后一拍的原地旋转
+    // ② 手机：座位偏移按 ψ 转（θ 与 −φ 同轴 ⇒ R(θ)·R(−φ) = R(θ−φ)）
     const glue = mul(pl.d, -((cfg.seatIn || 0) * glueK));
-    const phoneAnchor = add(A, m3MulV(R, add(pl.glue0, glue)));
-    const phoneBasis = m3Mul(R, pl.Bq);
+    const Rs = m3RotAxis(pl.axis, psi);
 
-    if (id === 'rise') {
+    if (ph.t < this.phases[0].dur) {
       // 飞行拍：位置从"原来的桌上位置" lerp 到"座里"，朝向按轴角从原朝向转到目标朝向。
       // 抬一个抛物线弧（flyArc）—— 直线插值会让手机贴着桌面滑过去，像被拖把推着。
-      const s = E(k);
-      const qt = sub(Q0pos(this), pl.seam0);        // 起点 → 锚点（不含升起）
-      const from = add(pl.seam0, qt);
+      const s = P_('rise');
+      const from = this.phone.origin;               // 起点 = props 摆位
+      const target = add(A, m3MulV(Rs, add(pl.glue0, glue)));
       let p = [
-        from[0] + (phoneAnchor[0] - from[0]) * s,
-        from[1] + (phoneAnchor[1] - from[1]) * s,
-        from[2] + (phoneAnchor[2] - from[2]) * s,
+        from[0] + (target[0] - from[0]) * s,
+        from[1] + (target[1] - from[1]) * s,
+        from[2] + (target[2] - from[2]) * s,
       ];
       p = add(p, mul(up, (cfg.flyArc || 0) * Math.sin(Math.PI * s)));
       const rr = pl.relRot;
-      const spin = rr.angle * s;
-      writePose(o.phone, p, m3Mul(m3RotAxis(rr.axis, spin), this.phone.basis));
+      writePose(o.phone, p, m3Mul(m3RotAxis(rr.axis, rr.angle * s), this.phone.basis));
     } else {
-      writePose(o.phone, phoneAnchor, phoneBasis);
-    }
-
-    // ③ 最后一拍：以共享边为轴，把手机**原地**往下转（远端落到桌面上）
-    if (tipK > 0) {
-      const Rt = m3RotAxis(pl.axis, -pl.tip * tipK);   // 负 = 手机那一侧往下
-      const p = add(A, m3MulV(Rt, sub(o.phone.o, A)));
-      writePose(o.phone, p, m3Mul(Rt, o.phone.b));
-    } else {
-      // 跳过充电宝的"防穿插"：手机从桌子另一头飞过来时会**横跨**充电宝的头顶。
-      // 光靠一条抛物线弧猜高度不保险（尺寸一改就穿），所以这里按几何算：
-      // 只要有任何一个角落在充电宝的足迹里、且低于它的上表面，就整片抬到刚好越过。
-      // 抬多高由两块盒子的实际尺寸决定，没有魔法数字。
-      this._liftOverPower(o.phone, o.power);
+      const phoneAnchor = add(A, m3MulV(Rs, add(pl.glue0, glue)));
+      writePose(o.phone, phoneAnchor, m3Mul(Rs, pl.Bq));
+      // 防穿插：手机在"就位"之前会**横跨**充电宝头顶，光靠抛物弧猜高度不保险，
+      // 这里按两块盒子的实际尺寸算"要抬多高"（tip 已经在往桌上倒，就不抬了）。
+      if (tipK <= 0) this._liftOverPower(o.phone, o.power);
     }
 
     // 共享边中点（调试/调参台画点用）
@@ -562,9 +600,6 @@ function writePose(dst, p, m) {
   dst.o[0] = p[0]; dst.o[1] = p[1]; dst.o[2] = p[2];
   for (let i = 0; i < 9; i++) dst.b[i] = m[i];
 }
-
-/** 手机的原始桌面位置（飞行起点） */
-function Q0pos(ch) { return ch.phone.origin; }
 
 /**
  * 最后一拍的角度。

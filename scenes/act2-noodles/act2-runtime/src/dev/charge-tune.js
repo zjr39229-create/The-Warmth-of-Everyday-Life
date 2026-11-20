@@ -72,14 +72,28 @@ export const CHARGE_SCHEMA = {
       ],
     },
     {
-      name: '落桌 / 最后下倒',
+      name: '尾段 · 三段重叠（导演 2026-11-21）',
       items: [
-        { path: 'chargeChoreo.landSec', label: '落桌用时', min: 0.2, max: 3, step: 0.05, fmt: 2 },
+        { type: 'note',
+          text: '手机下移接触之后：**整体转回 + 整体落下 + 手机相对整体下倒** 三段**同时**进行，\n'
+              + '只把起始时间错开一点点（lag）。所以要"动作时间有重合" —— 一接一个会显得僵。\n'
+              + '时长给得比顺序版长，因为它们同时在跑。状态栏会报重叠窗口与"此刻几段在动"。' },
+        { path: 'chargeChoreo.untiltSec', label: '转回时长', min: 0.2, max: 4, step: 0.05, fmt: 2 },
+        { path: 'chargeChoreo.landSec', label: '落下时长', min: 0.2, max: 4, step: 0.05, fmt: 2 },
+        { path: 'chargeChoreo.landLag', label: '落下 · 晚多少起跑', min: -0.5, max: 1.5, step: 0.05, fmt: 2,
+          hint: '秒。0 = 和"转回"同时起跑；负值 = 更早（给得太晚就跟顺序版一样僵）' },
+        { path: 'chargeChoreo.tipSec', label: '下倒时长', min: 0.2, max: 4, step: 0.05, fmt: 2 },
+        { path: 'chargeChoreo.tipLag', label: '下倒 · 晚多少起跑', min: -0.5, max: 1.5, step: 0.05, fmt: 2,
+          hint: '秒。出厂 0.45：等它开始倒的时候，整对已经转回一半、快落定了' },
+      ],
+    },
+    {
+      name: '落桌 / 最后下倒 · 角度',
+      items: [
         { path: 'chargeChoreo.tipAuto', label: '角度自动', type: 'check',
-          hint: '开 = 解到"手机远端正好落在桌面上"（推荐）。关掉才用下面的手给角度。' },
+          hint: '开 = 解到"手机上部正好落在桌面上"（推荐）。关掉才用下面的手给角度。' },
         { path: 'chargeChoreo.tipDeg', label: '下倒角', min: 0, max: 45, step: 0.5, fmt: 1,
           hint: '度。只有"角度自动"关掉时才生效。' },
-        { path: 'chargeChoreo.tipSec', label: '下倒用时', min: 0.1, max: 3, step: 0.05, fmt: 2 },
       ],
     },
     {
@@ -118,13 +132,20 @@ export function makeChargeStatus(getCharge) {
     const m = C.choreo.metrics();
     const p = C.pose;
     const mm = (v) => (v * 1000).toFixed(1);
+    const ov = C.choreo.overlap;
     const lines = [];
     lines.push(`状态 <b>${C.state}</b>　节拍 <b>${p ? p.phase : '—'}</b>`
-      + `　已播 <b>${C.playT.toFixed(2)}</b> / ${m.totalSec} s`
+      + (p && p.active && p.active.length > 1
+        ? `　<span class="warn">同时在动：${p.active.join(' + ')}</span>` : '')
+      + `　已播 <b>${C.playT.toFixed(2)}</b> / ${C.choreo.totalSec.toFixed(2)} s`
       + (C.scrubSec !== null ? '　<span class="warn">定格中</span>' : ''));
     lines.push(`此刻 θ <b>${p ? (p.theta * 180 / Math.PI).toFixed(1) : '—'}°</b>`
-      + `　最后下倒 <b>${p ? (p.tip * 180 / Math.PI).toFixed(1) : '—'}°</b>`
-      + `（目标 ${m.tipDeg}°）`);
+      + `（相对桌面）　下倒 φ <b>${p ? (p.tip * 180 / Math.PI).toFixed(1) : '—'}°</b>`
+      + `（相对整对，目标 ${m.tipDeg}°）　离地 ${p ? mm(p.lift || 0) : '—'} mm`);
+    if (ov) {
+      lines.push(`尾段重叠窗口 <b>${ov.from.toFixed(2)} → ${ov.to.toFixed(2)} s</b>`
+        + `（${(ov.to - ov.from).toFixed(2)} s 里"转回 + 落下 + 下倒"同时在动）`);
+    }
     lines.push(`升起 <b>${mm(m.riseH)} mm</b> = max(配方 ${mm(C.cfg.riseH)}，需要 ${mm(m.riseNeed)} + 余量)`
       + `　预算 ${mm(m.riseBudget)} mm`);
     lines.push(`倾斜 <b>${m.tiltDeg}°</b>（想要 ${m.tiltDegWant}°）`

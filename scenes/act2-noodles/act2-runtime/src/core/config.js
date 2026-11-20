@@ -428,10 +428,13 @@ export const CONFIG = {
     riseSec: 0.9,        // 各拍时长（秒）
     tiltSec: 0.7, tiltDeg: 8,
     seatSec: 0.6, seatIn: 0.008,   // 手机沿平面往充电宝里挪多少（米）= "下部与上部接触"
-    untiltSec: 0.7,
-    landSec: 1.1,
-    tipSec: 0.9, tipAuto: true, tipDeg: 8,   // 'auto' = 正好让上部落到桌面；关掉才用 tipDeg
-    ease: 'smooth',                // 'smooth' | 'in' | 'out' | 'linear'
+    // ↓ 尾段三段**重叠**（导演 2026-11-21）：转回 / 落桌 / 手机相对整对下倒同时进行，
+    //   起始各自错开 landLag / tipLag，动作时间必须有重合 —— 否则"一个接一个"很僵。
+    untiltSec: 1.3,
+    landSec: 1.6, landLag: 0.15,
+    tipSec: 1.8, tipLag: 0.45,
+    tipAuto: true, tipDeg: 8,   // 'auto' = 正好让上部落到桌面；关掉才用 tipDeg
+    ease: 'smooth',             // 'smooth' | 'in' | 'out' | 'linear'
   },
   // 吃完之后的"凝视"阶段
   gaze: {    steamAngle: 7,        // 准星离灶口 7° 内出「E 凝视」（4.5 m 处约 55 cm）

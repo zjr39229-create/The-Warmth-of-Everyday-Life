@@ -241,25 +241,48 @@ console.log('\n[7] resolveTip：解出来的角度真的把点放到 -drop');
     'drop 大到够不着时夹在 89°（不会 NaN / 反转）');
 }
 
-console.log('\n[8] 节拍表与配方热更新');
+console.log('\n[8] 节拍表（前三个顺序、后三个重叠）与配方热更新');
 {
   const ch = fixture();
+  const C = ch.cfg;
   ok(ch.phases.map((p) => p.id).join(',') === 'rise,tilt,seat,untilt,land,tip', '六个节拍按导演的顺序');
-  ok(near(ch.totalSec, 0.9 + 0.7 + 0.6 + 0.7 + 1.1 + 0.9, 1e-9), '总时长 = 各拍之和', ch.totalSec);
-  for (let i = 1; i < ch.phases.length; i++) {
-    ok(near(ch.phases[i].t0, ch.phases[i - 1].t0 + ch.phases[i - 1].dur, 1e-9),
-      `${ch.phases[i].id} 紧接上一拍结束`);
+  const tRise = ch.phases[0], tTilt = ch.phases[1], tSeat = ch.phases[2];
+  const tUn = ch.phases[3], tLand = ch.phases[4], tTip = ch.phases[5];
+  ok(near(tTilt.t0, tRise.t0 + tRise.dur, 1e-9), 'tilt 紧接 rise');
+  ok(near(tSeat.t0, tTilt.t0 + tTilt.dur, 1e-9), 'seat 紧接 tilt');
+  ok(near(tUn.t0, tSeat.t0 + tSeat.dur, 1e-9), 'untilt 紧接 seat');
+  ok(near(tLand.t0, tUn.t0 + C.landLag, 1e-9), `land 晚 ${C.landLag}s 起跑（不是接在 untilt 之后）`);
+  ok(near(tTip.t0, tUn.t0 + C.tipLag, 1e-9), `tip 晚 ${C.tipLag}s 起跑`);
+  ok(tLand.t0 < tUn.t0 + tUn.dur, 'land 在 untilt 还没结束时就已经开始 ⇒ 有重叠');
+  ok(tTip.t0 < tUn.t0 + tUn.dur, 'tip 也在 untilt 结束前开始');
+  ok(near(ch.totalSec, Math.max(tUn.t0 + tUn.dur, tLand.t0 + tLand.dur, tTip.t0 + tTip.dur), 1e-9),
+    '总时长 = 三个尾段里最晚结束的那个', ch.totalSec);
+  ok(near(ch.overlap.from, tTip.t0, 1e-9) && near(ch.overlap.to, tUn.t0 + tUn.dur, 1e-9),
+    `三段同时在动的窗口 [${ch.overlap.from.toFixed(2)}, ${ch.overlap.to.toFixed(2)}] s`);
+  ok(ch.overlap.to - ch.overlap.from >= 0.3, '重叠窗口 ≥ 0.3 s（不然还是"接二连三"）',
+    (ch.overlap.to - ch.overlap.from).toFixed(2));
+  // 三段确实同时在跑：扫一遍，找出"三拍都是 0<k<1"的时刻
+  let triple = 0;
+  for (let i = 0; i <= 400; i++) {
+    const t = (ch.totalSec * i) / 400;
+    const act = ch.phaseAt(t).active;
+    if (act.includes('untilt') && act.includes('land') && act.includes('tip')) triple++;
   }
-  ok(ch.phaseAt(1e9).id === 'tip' || ch.phaseAt(1e9).id === 'done', '超时后停在最后一拍');
+  ok(triple > 0, `有 ${triple} 个采样点是"转回+落桌+下倒"同时进行`);
+  ok(ch.phaseAt(0).id === 'rise' && ch.phaseAt(1e9).id === 'tip', '首尾的标签节拍对');
   // 热更新：改配方 → 下一帧重建（调参台拖滑条靠这条）
   const t0 = ch.totalSec;
   ch.cfg.tiltDeg = 35;
   ch.rebuild();
   ok(ch.plan.tip !== undefined && ch.totalSec === t0, '改 tiltDeg 只重算几何，不改总时长');
-  ok(ch.plan.riseH > 0.0145, '倾斜更狠 → 升起更高', ch.plan.riseH.toFixed(4));
+  ok(ch.plan.riseH > 0.0239, '倾斜更狠 → 升起更高', ch.plan.riseH.toFixed(4));
   ch.cfg.tiltSec = 1.5;
   ch.rebuild();
   ok(near(ch.totalSec, t0 + 0.8, 1e-9), '改 tiltSec 总时长跟着变', ch.totalSec);
+  ch.cfg.tipLag = 0;
+  ch.rebuild();
+  ok(near(ch.overlap.from, Math.max(ch.phases[3].t0, ch.phases[4].t0), 1e-9),
+    'tipLag=0（三段一起起跑）也能跑，窗口自动重算');
   // 不改配方时 rebuild() 不重建（靠签名，不是靠调用次数）
   const planRef = ch.plan;
   ch.rebuild();
@@ -322,6 +345,61 @@ console.log('\n[10] 上/下是哪条边（导演 2026-11-21 更正：宽，不�
     return near(loc[1], 0, 1) ? (bb[3] - bb[0]) : (bb[4] - bb[1]);
   };
   ok(near(edgeLen(w.plan.farLocal), 0.0784, 1e-9), 'width 的远端棱长 = 手机宽度 78.4 mm');
+}
+
+console.log('\n[11] 尾段重叠：手机"相对整体旋转"成立，且重叠不许把东西按进桌子');
+{
+  const ch = fixture();
+  const pl = ch.plan;
+  // ① "手机相对整体旋转"的数学形式：两块板与桌面的**有符号夹角**之差 = φ。
+  //    （两件的法向都在 (d, up) 张成的那个竖直平面里，所以角度可以直接相减；
+  //      别去比较 phone.b·power.bᵀ —— 两件的局部坐标系本来就不一样，那里含一个常数的对齐旋转。）
+  const tStart = ch.cfg.riseSec;
+  const span = ch.totalSec - tStart;
+  const tiltOf = (pose) => {
+    const n = colOf(pose.b, 2);
+    return Math.atan2(dot(n, pl.d), dot(n, UP));
+  };
+  let worstRel = 0;
+  for (let i = 0; i <= 300; i++) {
+    const p = ch.at(tStart + (span * i) / 300);
+    // 注意 tiltOf() 的符号：绕 axis 转 θ 时 up → up·cosθ − d·sinθ，所以读出来是 −θ。
+    const dTilt = tiltOf(p.phone) - tiltOf(p.power);      // = (−ψ) − (−θ) = φ
+    worstRel = Math.max(worstRel, Math.abs(dTilt - p.tip));
+    // 手机自己的绝对角必须 = −(θ − φ)
+    worstRel = Math.max(worstRel, Math.abs(tiltOf(p.phone) + (p.theta - p.tip)));
+  }
+  ok(worstRel < 1e-6, '手机相对充电宝 = 绕共享边转 φ（"手机相对整体旋转"）', worstRel.toExponential(1));
+
+  // ② 重叠（转 + 落 + 倒同时进行）最容易穿，全时间轴扫一遍
+  let lowPwr = Infinity, lowPhn = Infinity, lowFar = Infinity;
+  for (let i = 0; i <= 500; i++) {
+    const p = ch.at(tStart + (span * i) / 500);
+    for (const c of corners(p.power, PWR.bbox)) lowPwr = Math.min(lowPwr, hAbove(c, pl.botC));
+    for (const c of corners(p.phone, PHN.bbox)) lowPhn = Math.min(lowPhn, hAbove(c, pl.botC));
+    lowFar = Math.min(lowFar, hAbove(ch.farEdge(p), pl.botC));
+  }
+  ok(lowPwr >= -1e-9, '充电宝最低角全程 ≥ 桌面（升起高度被"够用"顶住）', lowPwr.toExponential(2));
+  ok(lowPhn >= -1e-9, '手机最低角全程 ≥ 桌面', lowPhn.toExponential(2));
+  ok(lowFar >= -1e-9, '手机远端不会提前扎进桌子', lowFar.toExponential(2));
+
+  // ③ 重叠之后"落地"仍然成立
+  const fin = ch.at(ch.totalSec);
+  ok(Math.abs(hAbove(ch.farEdge(fin), pl.botC)) < 2e-4, '最终远端仍在桌面上');
+  ok(hAbove(ch.nearEdge(fin), pl.botC) > 0.01, '最终近端仍搭在充电宝上');
+
+  // ④ 单调性：倾斜结束之后 θ 只回正、φ 只增大（重叠不该引入抖动）
+  let lastTheta = Infinity, badTheta = 0, lastPhi = -Infinity, badPhi = 0;
+  for (let i = 0; i <= 400; i++) {
+    const t = (ch.totalSec * i) / 400;
+    if (t < ch.phases[1].t0 + ch.phases[1].dur) continue;
+    const p = ch.at(t);
+    if (p.theta > lastTheta + 1e-9) badTheta++;
+    if (p.tip < lastPhi - 1e-9) badPhi++;
+    lastTheta = p.theta; lastPhi = p.tip;
+  }
+  ok(badTheta === 0, 'θ 从倾斜结束起单调回正（没有回弹）');
+  ok(badPhi === 0, 'φ 单调增大（下倒不抖）');
 }
 
 console.log(fails ? `\n✗ ${fails} 项没过\n` : '\n✓ 全部通过\n');
