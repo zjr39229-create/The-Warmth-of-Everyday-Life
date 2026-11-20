@@ -1263,6 +1263,11 @@ const place = makePlacementTools({
    （和"该不该亮"分开存：`userData.wantVisible` 归清晰度系统，`fade` 归时间窗，
    两边不再互相覆盖）。同时 `initWindow()` 让"窗口外"开机就是 `state='wait' / fade=0`，
    不再有"全亮站在出生点 1.2 s"的开场。
+   ⚠ 那道门**必须同时看 `pr.visible`**：`applyClarity` 对 `visible: false` 的物件是
+   `continue`（显隐交给剧情状态机），所以它的 `wantVisible` 永远是 undefined；只看
+   wantVisible 会把停用的旧 boss 重新点亮（2026-11-21「又看见老版煮面 boss 的重影」
+   就是这道门的锅）。现在每帧读 `pr.visible`，顺带让运行时改 `pr.visible` 的代码立刻生效。
+   `npc_boss`（旧版煮面老板）已从 props.json 删除，`data/rig/npc_boss*` 资产留在盘上。
 
 ### 调参台 `?tune=walk`（2026-11-21 重写）
 

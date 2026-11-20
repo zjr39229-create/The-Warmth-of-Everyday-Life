@@ -254,31 +254,6 @@
       "role": "vehicle"
     },
     {
-      "id": "npc_boss",
-      "visible": false,
-      "space": "local",
-      "at": [
-        5.14,
-        0.8331,
-        2.6
-      ],
-      "yaw": 145,
-      "dotPx": 9,
-      "role": "npc",
-      "rig": "./data/rig/npc_boss.rig.json",
-      "bin": "./data/rig/npc_boss.bin",
-      "skin": "./data/rig/npc_boss.skin.bin",
-      "motion": {
-        "name": "stir",
-        "params": {}
-      },
-      "lintRole": "npc_upper",
-      "note": "老板：灶台后，程序化搅锅（右手握长勺画圈、左手撑台），偶发抬头 + 事件可强制抬头。cutBelowModel=1.12：柜台沿以下的点运行时丢弃 —— 长勺下半截看起来就\"伸到柜台后面\"了。",
-      "shadow": 0,
-      "cutBelowModel": 1.12,
-      "_parked": "2026-11-20 由 npc_noodle_cook 接替煮面位（模型/动作都换了）。数据全部留档：把这一行的 visible 改回 true（或删掉 visible）就回来。"
-    },
-    {
       "id": "npc_noodle_cook",
       "space": "local",
       "at": [

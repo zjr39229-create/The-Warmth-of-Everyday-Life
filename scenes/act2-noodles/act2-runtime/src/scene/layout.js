@@ -586,8 +586,15 @@ export class Layout {
         //   着色器里那条逐点丢弃已经改成 `>=`（uFade=0 一个点都不留），但"没上场"是
         //   二值状态、不是过渡 —— 没必要为了"看不见"每帧提交 8 层 × 1.5 万点。
         //   这一条同时保证：将来谁再动 fade 的数学，也不可能在出生点漏下几颗点。
-        const visRig = it.instance.fade > 0.002;
-        it.pts.visible = visRig && it.pts.userData.wantVisible !== false;
+        // ⚠ 这里必须同时看 **pr.visible**：`applyClarity` 对 `visible: false` 的物件是
+        //   `continue`（显隐交给剧情状态机），所以它的 `wantVisible` 一直是 undefined；
+        //   只看 wantVisible 的话，被停用的旧 boss 会被这道门**重新点亮**（用户 2026-11-21
+        //   报的"又看见老版煮面 boss 的重影"就是它）。每帧读 pr.visible 也顺带让运行时
+        //   改 pr.visible 的代码（charge.js 那类）立刻生效。
+        const visRig = it.instance.fade > 0.002
+          && it.pr.visible !== false
+          && it.pts.userData.wantVisible !== false;
+        it.pts.visible = visRig;
 
         // 手里的小挂件：位置/朝向直接从"这一帧的手骨"取，权重由 motion 给
         // （loiter 掏手机时 phoneW 从 0 淡到 1；别的 motion 没有这个字段，就恒为 1）。
