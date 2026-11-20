@@ -6,11 +6,12 @@
 //   ① node 可以直接 import 它做自检（test/story-states.test.mjs），不用跑浏览器；
 //   ② 以后想把它换成 fetch 一份 JSON，只要导出同名对象即可，代码不用动。
 //
-// 设计口径（2026-11-20 与导演对齐，见 docs/STORY-CONFIG.md）：
+// 设计口径（2026-11-20 与导演对齐，见 docs/STORY-CONFIG.md 与 肥鱼记忆库/第二幕交互规划.md）：
 //   · 三口面 = 三道闸门：状态 s0→s3 由「已经吃了几口」推进；
-//   · 电量 = 心力：充电 + 吃面 + 加料 + 聆听 都在回血；亮/暖 = 电量曲线 × 吃面脉冲；
-//   · 状态切换是**渐变**：从点击【吃面】那一刻开始，到镜头回正后 0.5 s 结束；
-//   · 电量 60% 是 2→3 幕硬缝合转场的条件（由队内他人接手，本幕不发任何事件）。
+//   · 电量 = 心力：充电 + 吃面 + 加料 + 聆听 都在回血；
+//   · 亮/暖/暗部 = **电量的一次函数**（两个锚点定斜率），吃面另乘一个「吃满系数」；
+//   · 状态切换是**渐变**：从点击【吃面】开始，到镜头回正后 0.5 s 结束；
+//   · 电量 60% **只解锁「转场交互」**（现在用【凝视】占位），玩家点了才真正转场。
 //
 // 约定：所有 *_Deg / *_Sec 的单位写在字段名里；null = 不限制。
 
@@ -26,7 +27,7 @@ export const STORY = {
   },
 
   // 状态之间的过渡窗口（导演口径：不是突变的一帧）
-  transition: {
+  stateBlend: {
     startOn: 'bite:click',                       // 点击【吃面】那一刻
     endAfter: { event: 'eat:free', sec: 0.5 },   // 镜头回正（eat:free）再 0.5 s
     ease: 'smoothstep',
@@ -54,7 +55,7 @@ export const STORY = {
         smoothTime: 0.22,       // 比默认 0.09 沉一倍多，转头"发涩"
         yawRangeDeg: 30,        // 相对初始朝向左后 30°，看不见街上的 NPC
       },
-      dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（近 7 是硬上限，>9 会糊成泥）
+      dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（>9 会糊成泥）
       vig: { strength: 0.62, pulse: { amp: 0.20, periodSec: 2.6, shape: 'breathe' } },
       audio: { clarity: 0.05, filter: 'muffled' },      // 只出 street 一条 bed，且闷
       interactions: ['powerbank', 'bowl'],
@@ -103,7 +104,7 @@ export const STORY = {
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
       audio: { clarity: 1.0, filter: 'clear' },          // + music
-      // 面已经吃完：面条不再进列表；蒸汽满了才可凝视（见 gates）
+      // 面已经吃完：面条不再进列表；转场交互（凝视）由 gates + actTransition 控制
       interactions: ['saucer', 'tissue', 'listen', 'steam'],
     },
   ],
@@ -119,40 +120,57 @@ export const STORY = {
       ratePerSec: 0.25,          // 320 s × 0.25 = 80%
       milestone80Sec: 320,
       irreversible: true,
-      note: '2 分钟正好 30%。只充电不交互，5 分钟（300 s）= 75%，也能满足 60% 的转场条件。',
+      note: '2 分钟正好 30%。只充电不交互，5 分钟（300 s）= 75%，也能过 60% 的转场线。',
     },
 
     // 其它来源（都要求"缓慢增加"，不许一步跳）
     gains: {
-      bite:   { amount: 4,    spread: 'bite-window' },              // 一口 5.2 s 内匀速涨 4%，不吃在 0.6 s 里一口吞
+      bite:   { amount: 4,    spread: 'bite-window' },              // 一口 5.2 s 内匀速涨 4%
       saucer: { amount: 0.1,  spread: 'sec', sec: 2.0 },             // 加一次料 0.1%（5 次 = 0.5%）
       tissue: { amount: 0 },                                        // 纸巾不加（只是抚慰，不回复心力）
       listen: { total: 18, distribute: 'even-over-slots', spread: 'listen-audio' },  // 5 槽 → 每槽 3.6%
     },
 
-    // 2→3 幕硬缝合的阈值（转场由队内他人接手；本幕只把电量算到这个数）
+    // 电量 60%：**只解锁「转场交互」**，解锁不等于转场（见 actTransition）
     transitionAt: 60,
 
-    // 电量 → 亮/暖/暗部（这是**唯一**的亮度真相；吃面的那一下另乘一个脉冲）
-    // 锚点线性插值；at 是电量百分数。
-    curve: [
-      { at: 0,   bright: 0.70, warmth: 0.00, lift: 0.00 },   // 刚跌落
-      { at: 12,  bright: 0.78, warmth: 0.06, lift: 0.05 },   // 一口面之后
-      { at: 30,  bright: 0.90, warmth: 0.16, lift: 0.12 },   // 两口面之后
-      { at: 45,  bright: 0.98, warmth: 0.24, lift: 0.18 },
-      { at: 60,  bright: 1.05, warmth: 0.30, lift: 0.22 },   // = 旧 mood 表的 b3mid，转场那一刻
-      { at: 100, bright: 1.15, warmth: 0.42, lift: 0.34 },   // 听完全部 + 充满电的极限
-    ],
+    // —— 电量 → 亮/暖/暗部：一次函数（导演口径：算斜率，不要曲线表） ——
+    // 两个锚点：
+    //   电量 0%  → 现在的入场观感            bright 0.700 / warmth 0.000 / lift 0.000
+    //   电量 70% → 现在「第三口面结束」的观感  bright 1.010 / warmth 0.250 / lift 0.180
+    // 70 是**映射标签**，不是"第三口吃完那一刻的实际电量"（那时只有 ~30%）；
+    // 想要"第三口结束就达到现在的暖度"，把下面的 at: 70 改成 at: 30 即可，代码不用动。
+    map: {
+      mode: 'linear',            // 'linear' = 用 anchors 算斜率；'curve' = 用 keys 关键帧（扩展位，暂不用）
+      anchors: [
+        { at: 0,  bright: 0.700, warmth: 0.000, lift: 0.000 },
+        { at: 70, bright: 1.010, warmth: 0.250, lift: 0.180 },
+      ],
+      // 由 anchors 现算，不落盘（这里写出来是给不跑代码的人看）：
+      //   bright = 0.700 + 0.004428571 × B
+      //   warmth = 0.000 + 0.003571429 × B
+      //   lift   = 0.000 + 0.002571429 × B
+      //   B=60 → 0.966 / 0.214 / 0.154；B=100 → 1.143 / 0.357 / 0.257
+      clamp: { min: 0, max: null },   // 上限不夹：>70 继续线性长（电量本身在 100 处封顶）
+      keys: null,                     // mode:'curve' 时才用，格式同 anchors
+    },
 
-    // 吃面那一口的瞬时脉冲：最终亮 = 电量曲线 × 脉冲
-    bitePulse: { gain: 1.06, inSec: 0.6, outSec: 1.3 },
+    // 吃面时的「吃满系数」：乘在上面三个值上（导演口径：叠加在亮度暖度上）
+    biteFactor: {
+      amp: 0.06,                  // 吃满时 ×1.06
+      rampTo: 'eat:done',         // 点击【吃面】→ eat:done（3.6 s）平滑涨到满
+      holdTo: 'eat:free',         // 保持到镜头回正（5.2 s）
+      releaseSec: 1.3,            // 之后 1.3 s 落回 1.0（和回位同步）
+      appliesTo: ['bright', 'warmth', 'lift'],
+      note: '它是**乘法系数**，不是加电量：电量决定底色，它是"吃这一口那一下"的瞬时增强。',
+    },
 
     note: '收支核算：充电 30 + 三口面 12 + 加料 0.5 + 聆听 18 = 60.5%（比"2 分钟正好 60%"多 0.5%）。'
         + '若要严格 60.0%，把加料改成 0.08%/次，或把聆听总盘子改成 17.5%。',
   },
 
   // ---------------------------------------------------------------- 3. 闸门（谁能点 / 什么时候）
-  // 未解锁时的表现（导演口径）：既不高亮白框，也不出现【吃面】交互键 —— 等于不存在。
+  // 未解锁时的表现（导演口径）：既不高亮白框，也不出现交互键 —— 等于不存在。
   gates: [
     { id: 'bowl-1', item: 'bowl', bite: 1, when: [{ batteryAtLeast: 3 }, { sinceEntrySec: 10 }],
       note: '充 12 s（3%）且入场满 10 s' },
@@ -163,7 +181,9 @@ export const STORY = {
     { id: 'saucer', item: 'saucer', when: [{ stateAtLeast: 's1' }] },
     { id: 'tissue', item: 'tissue', when: [{ stateAtLeast: 's1' }] },
     { id: 'listen', item: 'listen', when: [{ stateAtLeast: 's2' }] },
-    { id: 'steam',  item: 'steam',  when: [{ steamAtLeast: 0.98 }], note: '蒸汽满了才给【凝视】' },
+    // 转场交互（占位：凝视）：电量 60% 且蒸汽满。60% 只解锁，不等于转场。
+    { id: 'transition', item: 'steam', when: [{ batteryAtLeast: 60 }, { steamAtLeast: 0.98 }],
+      note: '两项都要：电量到 60%（心力够）且蒸汽满（画面准备好了）' },
   ],
   gateSchema: {
     // 条件 DSL —— 落地时由 evaluateGate(when, ctx) 解释，加新条件只要加一个分支
@@ -174,7 +194,18 @@ export const STORY = {
     steamAtLeast: '蒸汽通道 >= v（0..1）',
   },
 
-  // ---------------------------------------------------------------- 4. 聆听（NPC 多轮）
+  // ---------------------------------------------------------------- 4. 转场交互（占位）
+  // 60% 解锁的那个交互。现在用【凝视】实现，队内转场负责人接手后只换 impl。
+  actTransition: {
+    interactId: 'steam',        // 复用现有的 steam 交互项（outline/提示已通）
+    label: '凝 视',
+    impl: 'gaze',               // 'gaze' = 现有的推镜+泛白+ending:done；将来可换成别的
+    owner: '队内转场负责人（本幕不实现 2→3 幕的转场本身）',
+    onTrigger: 'ending',        // 触发后交给谁：ending（现有效果）
+    note: '电量 60% 只解锁这个交互；玩家点了才走。替换实现 = 改 impl + onTrigger 两个字段。',
+  },
+
+  // ---------------------------------------------------------------- 5. 聆听（NPC 多轮）
   listen: {
     camera: {
       lockGain: 1.6,        // dofFocusOn 的虚化放大倍率
@@ -198,7 +229,7 @@ export const STORY = {
         + '音频由队内同学做；文件没到之前，聆听按 3 s 静默占位（不阻塞流程）。',
   },
 
-  // ---------------------------------------------------------------- 5. 蒸汽 / 凝视
+  // ---------------------------------------------------------------- 6. 蒸汽
   steam: {
     // 每吃完一口抬一档（从该口 eat:free 起，sec 秒内涨上去）
     steps: [
@@ -207,8 +238,16 @@ export const STORY = {
     ],
     // 第三口之后：30% → 100% 缓慢淡入
     afterLastBite: { from: 0.30, to: 1.00, sec: 9.0, ease: 'smoothstep' },
-    gazeAtLeast: 0.98,
-    note: '旧的 gaze.steamIdle(0.55) 与 ending 里 steam→1.0 的 ramp 会被这张表接管；'
-        + '「凝视」本身仍走现有效果（推镜 + 泛白 + ending:done 事件）。',
+    note: '旧的 gaze.steamIdle(0.55) 与 ending 里 steam→1.0 的 ramp 会被这张表接管。',
+  },
+
+  // ---------------------------------------------------------------- 7. UI（占位）
+  ui: {
+    battery: {
+      show: true,
+      where: 'hud',             // 'hud' = 先塞进左上角文本；'bar' = 将来做细电量条
+      format: '{value}%',       // 占位；UI 由导演后续接手
+      note: '电量 = 心力，需要被看见，否则"回血"只有画面变亮一条反馈。',
+    },
   },
 };

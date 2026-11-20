@@ -1,9 +1,9 @@
-// 情节交互数据表（STORY）的自检 —— 纯 node，不依赖浏览器 / three / props 之外的任何东西。
+// 情节交互数据表（STORY）的自检 —— 纯 node，不依赖浏览器 / three。
 // 跑法：node test/story-states.test.mjs
 //
 // 为什么要有这个文件：
 //   数据表最大的风险不是写错一个数，而是**自相矛盾**（闸门引用不存在的物件、
-//   状态顺序反了、电量收支对不上、聆听指向一具不存在的 NPC）。
+//   状态顺序反了、电量收支对不上、聆听指向一具不存在的 NPC、线性映射的斜率算错）。
 //   这些在浏览器里都不会报错，只会"看起来没生效"。这里一次性钉死。
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -35,8 +35,8 @@ console.log('\n[1] 状态机');
   }
   ok(S.advance.on === 'eat:free', '状态推进挂在 eat:free（镜头回正）');
   ok(S.advance.max === 3, '最大 3 口');
-  ok(S.transition.startOn === 'bite:click', '过渡从点击【吃面】开始');
-  ok(S.transition.endAfter.event === 'eat:free' && near(S.transition.endAfter.sec, 0.5),
+  ok(S.stateBlend.startOn === 'bite:click', '过渡从点击【吃面】开始');
+  ok(S.stateBlend.endAfter.event === 'eat:free' && near(S.stateBlend.endAfter.sec, 0.5),
     '过渡在 eat:free 之后 0.5 s 结束');
 }
 
@@ -84,9 +84,17 @@ console.log('\n[3] 闸门');
   ok(bowlGates[2].when.some((c) => c.sinceBiteEndSec === 20 && c.of === 2), '第三口 = 第二口结束后 20 s');
   ok(S.gates.some((g) => g.item === 'listen' && g.when.some((c) => c.stateAtLeast === 's2')),
     '聆听在 s2（吃完两口）解锁');
-  ok(S.gates.some((g) => g.item === 'steam' && g.when.some((c) => near(c.steamAtLeast, S.steam.gazeAtLeast))),
-    '凝视门槛与 steam.gazeAtLeast 一致');
-  // 状态表里写的 interactions 必须被某一态真的允许（避免"解锁了但表里没有"）
+
+  // 转场交互：电量 60% + 蒸汽满，两个都要
+  const tr = S.gates.find((g) => g.id === 'transition');
+  ok(!!tr, '有转场交互的闸门');
+  ok(tr && tr.item === S.actTransition.interactId, '闸门 item 与 actTransition.interactId 一致');
+  ok(tr && tr.when.some((c) => c.batteryAtLeast === 60), '转场交互要电量 >= 60%');
+  ok(tr && tr.when.some((c) => c.steamAtLeast >= 0.9), '转场交互要蒸汽满');
+  ok(S.actTransition.impl === 'gaze', '转场交互目前用凝视占位');
+  ok(typeof S.actTransition.owner === 'string' && S.actTransition.owner.length > 0, '转场交互标了接手人');
+
+  // 状态表里写的 interactions 必须被某一态真的允许
   for (const g of S.gates) {
     if (g.item === 'powerbank') continue;
     const allowed = S.states.some((s) => s.interactions.includes(g.item));
@@ -97,7 +105,7 @@ console.log('\n[3] 闸门');
 }
 
 // --- 4. 电量收支 ---
-console.log('\n[4] 电量（心力）');
+console.log('\n[4] 电量（心力）收支');
 {
   const B = S.battery;
   const c = B.charge;
@@ -116,24 +124,60 @@ console.log('\n[4] 电量（心力）');
   ok(B.gains.tissue.amount === 0, '纸巾不加电量');
   const total = bite + saucer + listen;
   ok(near(total, 30.5, 0.51), `交互总计 ≈ 30%（实算 ${total}%）`);
-
-  // 曲线：at 递增、三通道不减
-  const curve = B.curve;
-  for (let i = 1; i < curve.length; i++) {
-    ok(curve[i].at > curve[i - 1].at, `curve at 递增（${curve[i - 1].at}→${curve[i].at}）`);
-    ok(curve[i].bright >= curve[i - 1].bright, `curve bright 不降（@${curve[i].at}）`);
-    ok(curve[i].warmth >= curve[i - 1].warmth, `curve warmth 不降（@${curve[i].at}）`);
-    ok(curve[i].lift >= curve[i - 1].lift, `curve lift 不降（@${curve[i].at}）`);
-  }
-  ok(curve[0].bright >= 0.6 && curve[0].bright <= 0.8, `起点亮度 ${curve[0].bright} 落在"暗但看得见"区间`);
-  ok(curve.some((p) => p.at === B.transitionAt), `curve 里有转场阈值 ${B.transitionAt}% 的锚点`);
-  ok(B.bitePulse.gain > 1 && B.bitePulse.gain < 1.3, `吃面脉冲 ×${B.bitePulse.gain}（该是"轻轻一亮"）`);
-  ok(B.transitionAt === 60, '转场阈值 60%');
   ok(B.start === 0, '第二幕从 0% 起（第一幕手机已耗尽）');
+  ok(B.transitionAt === 60, '转场阈值 60%');
 }
 
-// --- 5. 聆听 ---
-console.log('\n[5] 聆听');
+// --- 5. 电量 → 亮/暖：一次函数 ---
+console.log('\n[5] 电量 → 亮/暖（一次函数）');
+{
+  const M = S.battery.map;
+  ok(M.mode === 'linear', `映射模式 = linear（${M.mode}）`);
+  ok(Array.isArray(M.anchors) && M.anchors.length === 2, '两个锚点');
+  const [A, Bp] = M.anchors;
+  ok(A.at === 0, '锚点 1 在 0%');
+  ok(Bp.at === 70, '锚点 2 在 70%（导演口径：70 不设 60）');
+  ok(near(A.bright, 0.700) && near(A.warmth, 0) && near(A.lift, 0), '0% = 现在的入场观感');
+  ok(near(Bp.bright, 1.010) && near(Bp.warmth, 0.250) && near(Bp.lift, 0.180),
+    '70% = 现在第三口面结束的观感（b3post）');
+
+  // 斜率（代码里现算，这里验算一遍）
+  const k = (ch) => (Bp[ch] - A[ch]) / (Bp.at - A.at);
+  ok(near(k('bright'), 0.004428571, 1e-9), `bright 斜率 = ${k('bright').toFixed(9)} /%`);
+  ok(near(k('warmth'), 0.003571429, 1e-9), `warmth 斜率 = ${k('warmth').toFixed(9)} /%`);
+  ok(near(k('lift'), 0.002571429, 1e-9), `lift 斜率 = ${k('lift').toFixed(9)} /%`);
+
+  // 取几个点验算，写进文档里的数值必须一致
+  const at = (ch, b) => A[ch] + k(ch) * (b - A.at);
+  const cases = [
+    [0, 0.700, 0.000, 0.000],
+    [12, 0.753, 0.043, 0.031],
+    [30, 0.833, 0.107, 0.077],
+    [60, 0.966, 0.214, 0.154],
+    [70, 1.010, 0.250, 0.180],
+    [100, 1.143, 0.357, 0.257],
+  ];
+  for (const [b, br, wa, li] of cases) {
+    ok(Math.abs(at('bright', b) - br) <= 0.001
+      && Math.abs(at('warmth', b) - wa) <= 0.001
+      && Math.abs(at('lift', b) - li) <= 0.001,
+      `B=${b}% → ${at('bright', b).toFixed(3)} / ${at('warmth', b).toFixed(3)} / ${at('lift', b).toFixed(3)}`);
+  }
+  // 单调
+  ok(at('bright', 100) > at('bright', 70) && at('bright', 70) > at('bright', 0), 'bright 随电量单调增');
+  ok(at('warmth', 100) > at('warmth', 60), 'warmth 超过 70% 后继续长');
+  ok(M.clamp && M.clamp.min === 0, '电量下限夹到 0');
+
+  // 吃满系数
+  const F = S.battery.biteFactor;
+  ok(F.amp > 0 && F.amp < 0.3, `吃满系数 ×${1 + F.amp}（轻轻一亮，不是闪光）`);
+  ok(F.appliesTo.includes('bright') && F.appliesTo.includes('warmth'), '吃满系数叠在亮度和暖度上');
+  ok(F.rampTo === 'eat:done' && F.holdTo === 'eat:free', '吃满系数：eat:done 涨满、eat:free 后回落');
+  ok(F.releaseSec > 0, '回落有过渡，不是瞬间归零');
+}
+
+// --- 6. 聆听 ---
+console.log('\n[6] 聆听');
 {
   const L = S.listen;
   ok(L.slots.length === 5, `5 个聆听槽（实际 ${L.slots.length}）`);
@@ -154,13 +198,12 @@ console.log('\n[5] 聆听');
     ok(rigIds.has(s.npc), `槽 ${s.id} 的 npc「${s.npc}」存在且是蒙皮 NPC`);
     ok(/\.ogg$/.test(s.audio || ''), `槽 ${s.id} 指到 .ogg`);
   }
-  // 老板有两轮
   const boss = L.slots.filter((s) => s.npc === 'npc_boss').length;
   ok(boss === 2, `老板有 2 轮（实际 ${boss}）`);
 }
 
-// --- 6. 蒸汽 / 凝视 ---
-console.log('\n[6] 蒸汽');
+// --- 7. 蒸汽 ---
+console.log('\n[7] 蒸汽');
 {
   const V = S.steam;
   ok(V.steps.length === 2, '两条抬档（第 1、2 口）');
@@ -169,11 +212,13 @@ console.log('\n[6] 蒸汽');
   ok(near(V.afterLastBite.from, V.steps[1].to), '第三口从 30% 起');
   ok(near(V.afterLastBite.to, 1.0), '第三口后到 100%');
   ok(V.afterLastBite.sec >= 5, `过渡够慢（${V.afterLastBite.sec} s）`);
-  ok(V.gazeAtLeast < 1 && V.gazeAtLeast >= 0.9, '凝视门槛接近满（不至于 99% 卡住）');
+  // 凝视门槛现在挂在 transition 闸门里
+  const tr = S.gates.find((g) => g.id === 'transition');
+  ok(tr && tr.when.some((c) => c.steamAtLeast >= 0.9), '蒸汽满仍是转场交互的前置');
 }
 
-// --- 7. 音频清晰度与既有 4 条 bed 对齐 ---
-console.log('\n[7] 音频清晰度对齐');
+// --- 8. 音频清晰度与既有 4 条 bed 对齐 ---
+console.log('\n[8] 音频清晰度对齐');
 {
   // audio.json 的 4 条 bed 的 from 阈值：0 / 0.33 / 0.67 / 1.0
   const audio = JSON.parse(readFileSync(resolve(ROOT, 'audio.json'), 'utf8'));
@@ -184,6 +229,13 @@ console.log('\n[7] 音频清晰度对齐');
     ok(clar[i] >= froms[i] - 1e-9,
       `s${i} clarity ${clar[i]} 能点亮第 ${i + 1} 条 bed（from ${froms[i]}）`);
   }
+}
+
+// --- 9. UI 占位 ---
+console.log('\n[9] UI 占位');
+{
+  ok(S.ui && S.ui.battery && S.ui.battery.show === true, '电量要显示（占位在 HUD）');
+  ok(S.ui.battery.where === 'hud', '先塞 HUD，UI 后做');
 }
 
 console.log(fails === 0 ? '\n全部通过 ✅\n' : `\n${fails} 项失败 ❌\n`);
