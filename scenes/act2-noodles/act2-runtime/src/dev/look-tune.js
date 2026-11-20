@@ -26,18 +26,22 @@ export const LOOK_SCHEMA = {
       ],
     },
     {
-      name: '抬头阻尼（照第一幕）',
+      name: '越界阻尼（全局默认）',
       items: [
         { type: 'note',
-          text: '越过"舒适上限"不是撞墙：每帧朝舒适区回漂"回漂速率"的比例，\n最多只能超出"最多超出"那么多。能硬顶上去，一松劲就自己滑回来。' },
-        { path: 'look.pitchComfort', label: '舒适抬头上限', min: 0, max: 85, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '越过后开始回漂。第一幕 ≈40°' },
-        { path: 'look.pitchOvershoot', label: '最多超出', min: 0, max: 80, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '能硬顶到的最大仰角 = 舒适上限 + 这个值（不会超过绝对上限 85°）。第一幕是 0.85 rad ≈ 48.7°' },
-        { path: 'look.pitchReturn', label: '回漂速率', min: 0, max: 6, step: 0.1, fmt: 1, unit: '/s',
-          hint: '1.4 = 第一幕原值（约 0.7 s 衰减到 1/e，1~2 s 滑回舒适区）；0 = 退回硬夹' },
-        { path: 'look.pitchMin', label: '低头极限', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '低头是硬夹（第一幕也没有低头阻尼）' },
+          text: '⚠ 2026-11-20：硬边界（pitchMin / pitchMax / 最多超出）已**全部删除**。\n'
+              + '视野边界只有"软边界 + 阻力"和 ±90° 的渐近兜底（不是墙）。\n'
+              + '第二幕四段各自的参数在 ?tune=stage 里调；这里改的是**默认模式**的底数。' },
+        { path: 'look.pitchComfort', label: '抬头软边界', min: 0, max: 89, step: 0.5, fmt: 1, unit: '°', scale: D2R,
+          hint: '超过它开始发沉 + 回漂。第一幕/定稿 ≈40°' },
+        { path: 'look.pitchDownComfort', label: '低头软边界', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R,
+          hint: '不设（undefined）就完全不管低头' },
+        { path: 'look.pitchReturn', label: '抬头回漂速率', min: 0, max: 6, step: 0.1, fmt: 1, unit: '/s',
+          hint: '1.4 = 第一幕原值；0 = 只给阻力不回拽' },
+        { path: 'look.edgeAUp', label: 'a · 抬头（1/°）', min: 0, max: 0.6, step: 0.005, fmt: 3, unit: '1/°',
+          hint: 'e^(−a·越界度数)。0 = 关闭（默认模式不受影响）' },
+        { path: 'look.edgeBarrierStartDeg', label: '±90° 兜底起点', min: 60, max: 89, step: 0.5, fmt: 1, unit: '°',
+          hint: '之内完全恒等；之后输入按 1−u² 渐近压到 0（数学需要，不是墙）' },
       ],
     },
     {

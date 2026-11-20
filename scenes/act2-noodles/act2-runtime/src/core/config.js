@@ -27,23 +27,40 @@ export const CONFIG = {
     B: { fwd: 0.14, drop: 0.27, fov: 42 },   // 吃面弯腰
   },
   // 鼠标视角：指针锁定 + 准星在正中（标准 FPS），灵敏度按 FOV 缩放
-  // 俯仰有两层：pitchComfort 以上的"阻尼区"（越推越沉、松手自己滑回来，见下），
-  // 以及 pitchMin/pitchMax 的数学硬边界 —— fwd 一旦与 UP 平行，right = cross(fwd,UP)
-  // 会退化成零向量、整个投影变 NaN，所以绝对边界必须留（±85° / −70°）。
+  //
+  // ⚠ 2026-11-20 导演口径：**不要硬边界，一堵墙卡住视野不能接受。**
+  //   所以 pitchMin / pitchMax / pitchOvershoot 那三个"硬夹"字段已经删掉。
+  //   视野的边界现在只有两样东西：
+  //     1. 软边界（comfort*）+ 越界阻尼（edge*）—— 纯阻力，推得慢但推得动；
+  //     2. ±90° 的数学兜底（edgeBarrier*）—— fwd 与 UP 平行会让投影变 NaN，
+  //        但它是**渐近压缩**：输入 → 0、位置永远在动，且正常交互碰不到。
+  //   手感公式全在 scene/look-edge.js（纯函数、有单测）。
   look: {
     // 下面这套是 2026-11-18 用 ?tune=1 调参台定稿的手感（用户实机验收）：
     //   小动作更沉一点（0.09）、大小动作改用同一个时间常数、灵敏度略降、快档阈值下调；
-    //   抬头阻尼按第一幕的逻辑，但舒适区 40°、最多超出 50°、回漂 1.0/s（比第一幕更缓）。
+    //   抬头阻尼按第一幕的逻辑，但舒适区 40°、回漂 1.0/s（比第一幕更缓）。
     sens: 0.002,            // 弧度/像素（基准 FOV = 50°）
-    pitchMin: -70 * Math.PI / 180,   // 绝对下限（数学安全边界；定稿从 -85° 收到 -70°）
-    pitchMax: 85 * Math.PI / 180,    // 绝对上限（fwd 与 UP 平行会退化成零向量）
     // 抬头阻尼：逻辑照搬第一幕（act1-phone/act1-scene/src/player.js 的 pitchLimit 那段）。
-    //   越过 pitchComfort 之后不是"撞墙"，而是每帧朝舒适区滑回 pitchReturn 的比例，
-    //   同时最多只能超出 pitchOvershoot —— 你能硬顶上去（看得更高），但一松劲就自己滑回来。
-    //   pitchReturn = 0 时完全退回硬夹（旧行为）。
-    pitchComfort: 40 * Math.PI / 180, // 舒适抬头上限（回漂起点）
-    pitchOvershoot: 50 * Math.PI / 180, // 最多能超出多少（定稿 50°，配合 40° 顶到 90°——实际被 pitchMax 卡在 85°）
-    pitchReturn: 1.0,                 // 回漂速率（1/s，定稿值；第一幕原版是 1.4）
+    //   越过 pitchComfort 之后每帧朝舒适区滑回 pitchReturn 的比例 —— 一松劲就自己滑回来。
+    //   注意这里**没有**"最多只能超出多少"了：回漂本身就有平衡点，不需要硬帽。
+    pitchComfort: 40 * Math.PI / 180, // 舒适抬头上限（越界阻尼 / 回漂的起点）
+    pitchDownComfort: -60 * Math.PI / 180, // 低头软边界（默认模式；情节层按状态覆盖）
+    pitchReturn: 1.0,                 // 向上回漂速率（1/s，定稿值；第一幕原版是 1.4）
+    // 向下 / 左右的回漂速率（1/s）。0 = 不回漂（= 单纯阻力）。情节层按状态覆盖。
+    edgeReturnDown: 0,
+    edgeReturnYaw: 0,
+    // ── 越界阻尼：导演在 ?tune=stage 里按 S0/S1/S2S3 逐段调 ──
+    // 默认全 0 = 功能关闭，默认模式（非情节）手感与之前逐帧一致（除了下面的数学兜底）。
+    edgeAUp: 0,             // e^(−a·x) 里的 a（1/°，抬头）
+    edgeADown: 0,           // 同上（低头）
+    edgeAYaw: 0,            // 同上（左右，围绕 yawBase 的对称窗口）
+    edgeWSens: 1,           // 指数作用在"灵敏度"上的权重 0..1（1 = 增量整体衰减）
+    edgeDSmooth: 0,         // 指数作用在"平滑时间常数"上的增量（秒，加在快档混音之后）
+    edgeSmoothCap: 0.35,    // 惯性封顶（秒）：超过 ~0.4 s 主观上像掉帧/晕，全局共用
+    edgeStSlew: 2.0,        // 惯性变化限速（s/s）：防方向反转 / 拖滑条时闪一下
+    // ── ±90° 数学兜底（不是墙）──
+    edgeBarrierStartDeg: 80, // 多少度之内完全恒等（不影响调好的手感）
+    edgeGuardDeg: 89.5,      // 渐近上限；只有脚本给定的角度会真的被夹在这里
     // S2 平滑：临界阻尼（Unity SmoothDamp 同款），帧率无关。
     // smoothTime = 0 时退回 S1 的"立刻跟随"（?smooth=0 可随时 A/B）。
     smoothTime: 0.09,       // 基准（秒）：小动作的"重量"
@@ -535,9 +552,23 @@ const EYE_SHIFT = new THREE.Vector3();
 export function setEyeShift(v) { EYE_SHIFT.copy(v); }
 export function getEyeShift() { return EYE_SHIFT; }
 
+// 观察用镜头偏移（2026-11-20）：?tune=place / ?tune=npcplace 里 W/A/S/D + Q/E 挪的**只是眼睛**。
+// 为什么单独一个向量、而不是复用上面那个 EYE_SHIFT：
+//   用户的原话是「这套对用户镜头视角的调节机制只服务于我们观察 NPC 和静物，
+//   不服务于真正的调节参数返回 JSON 那套逻辑」。
+//   EYE_SHIFT 是 CONFIG.eyeShift，**会被 [复制 JSON] 导出**（那是"用户（镜头）"那组滑条要抄回 config 的值）；
+//   而这一份故意**不进 CONFIG**：它只是个向量，不在任何 schema 路径上，
+//   openTuner 的 collect() 只按 schema 路径取值 —— 所以调参台导出的 JSON 里永远看不到它，
+//   用 WASD 逛一圈也不会污染 eyeShift 那三个数。
+//   副作用：脏了就脏在"看"上，R 键 / [镜头归零] 一键回到真实眼位。
+const OBS_SHIFT = new THREE.Vector3();
+export function setObsShift(v) { OBS_SHIFT.copy(v); }
+export function getObsShift() { return OBS_SHIFT; }
+
 // 姿态点：沿地面系抬升/前移，避免"Y 向下"的坑
 export function postureEye(p) {
-  return EYE0.clone().add(EYE_SHIFT).addScaledVector(F0, p.fwd).addScaledVector(UP, -p.drop);
+  return EYE0.clone().add(EYE_SHIFT).add(OBS_SHIFT)
+    .addScaledVector(F0, p.fwd).addScaledVector(UP, -p.drop);
 }
 
 // URL 覆盖：?fov=55 —— 只覆盖顶层简单值，够调试用

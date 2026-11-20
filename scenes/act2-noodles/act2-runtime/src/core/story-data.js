@@ -48,16 +48,17 @@ export const STORY = {
       bite: 0,
       label: '刚跌落 · 0 口',
       look: {
-        // 抬不起头：向上只顶到 ~12°（越界指数阻尼，不撞墙）；向下留到 −60°（碗在 −48°，必须够得着）
-        // ⚠ 2026-11-20：pitchMaxDeg 只是**数学安全上限**（fwd 与 UP 平行会退化），
-        //    真正的手感来自 comfortDeg（软边界）+ edgeK（越界指数阻尼）。
-        pitchMinDeg: -60, pitchMaxDeg: 45,
-        comfortDeg: 4, comfortDownDeg: -50,
-        edgeK: 0.28,            // 1/°：超 5° → ×0.25，超 10° → ×0.06（越推越沉）
-        overshootDeg: 8,        // 仅在 edgeK=0（旧模式）时当硬帽用
+        // ⚠ 2026-11-20 导演口径：**没有硬边界**。下面每一项都只是"阻力"，不是"墙"。
+        //   软边界（comfort*）是阻力从哪开始，a（a*）是阻力多陡，单位都是度 / 1/度。
+        //   公式：t = e^(−a·越界度数)；灵敏度 ×(1−wSens·(1−t))；惯性 +dSmooth·(1−t) 秒。
+        //   见 scene/look-edge.js 与 docs/STORY-CONFIG.md §2.1。
+        // 抬不起头：向上从 4° 就开始发沉；向下要到 −50° 才沉（碗在 −48°，必须够得着）
+        comfortDeg: 4, comfortDownDeg: -50, comfortYawDeg: 30,
+        aUp: 0.28, aDown: 0.28, aYaw: 0.28,   // 超 5° → t=0.25，超 10° → 0.06（越推越沉）
+        wSens: 1,             // 1 = 指数全作用在灵敏度上（= 旧 edgeK 的手感，逐帧一致）
+        dSmooth: 0.14,        // 再加"重量"：越界时平滑时间常数最多 +0.14 s
         sensScale: 0.45,        // × CONFIG.look.sens
         smoothTime: 0.22,       // 比默认 0.09 沉一倍多，转头"发涩"
-        yawRangeDeg: 30,        // 相对初始朝向左后 30°，看不见街上的 NPC
       },
       dof: { maxCoc: 9, farDist: 5.0, smooth: 0.35 },   // 糊，且远处也糊（>9 会糊成泥）
       vig: { strength: 0.62, pulse: { amp: 0.20, periodSec: 2.6, shape: 'breathe' } },
@@ -69,13 +70,13 @@ export const STORY = {
       bite: 1,
       label: '第 1 口 · 缓过来',
       look: {
-        pitchMinDeg: -70, pitchMaxDeg: 60,
-        comfortDeg: 26, comfortDownDeg: -60,
-        edgeK: 0.16,            // 缓冲期：比 s0 轻，但仍明显"推不动"
-        overshootDeg: 20,
+        // 第 1 口：窗口放宽（低头到 −60、左右到 ±80），阻力轻一些，仍然是"推得动但不轻快"
+        comfortDeg: 26, comfortDownDeg: -60, comfortYawDeg: 80,
+        aUp: 0.16, aDown: 0.16, aYaw: 0.16,
+        wSens: 1,
+        dSmooth: 0.10,
         sensScale: 0.70,
         smoothTime: 0.14,
-        yawRangeDeg: 80,
       },
       dof: { maxCoc: 8, farDist: 8.0, smooth: 0.25 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },   // 脉冲在这一态归零
@@ -87,12 +88,12 @@ export const STORY = {
       bite: 2,
       label: '第 2 口 · 松下来',
       look: {
-        pitchMinDeg: -70, pitchMaxDeg: 85,               // = 现在的默认手感
-        comfortDeg: 40, comfortDownDeg: -70,
-        edgeK: 0.12,            // 恢复默认手感：只有到边缘才明显发沉
-        overshootDeg: 50,
+        // 第 2 口：恢复默认手感（只有到边缘才明显发沉）。左右不设窗口（360 = 不限）
+        comfortDeg: 40, comfortDownDeg: -70, comfortYawDeg: 360,
+        aUp: 0.12, aDown: 0.12, aYaw: 0.12,
+        wSens: 1,
+        dSmooth: 0.08,
         sensScale: 1, smoothTime: 0.09,
-        yawRangeDeg: 360,       // 360 = 不限（>0 且 <360 才限制）—— 用数字而不是 null，调参台的滑条好读
       },
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },
@@ -104,12 +105,12 @@ export const STORY = {
       bite: 3,
       label: '第 3 口 · 暖起来',
       look: {
-        pitchMinDeg: -70, pitchMaxDeg: 85,
-        comfortDeg: 40, comfortDownDeg: -70,
-        edgeK: 0.12,            // 恢复默认手感：只有到边缘才明显发沉
-        overshootDeg: 50,
+        // 第 3 口：与 S2 同（调参台拖 S2 会自动同步到 S3）
+        comfortDeg: 40, comfortDownDeg: -70, comfortYawDeg: 360,
+        aUp: 0.12, aDown: 0.12, aYaw: 0.12,
+        wSens: 1,
+        dSmooth: 0.08,
         sensScale: 1, smoothTime: 0.09,
-        yawRangeDeg: 360,       // 360 = 不限（>0 且 <360 才限制）—— 用数字而不是 null，调参台的滑条好读
       },
       dof: { maxCoc: 7, farDist: 10, smooth: 0.2 },
       vig: { strength: 0.60, pulse: { amp: 0, periodSec: 2.6, shape: 'breathe' } },

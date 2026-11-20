@@ -45,6 +45,24 @@ function biteFactorAt(F, t) {
   return 1;
 }
 
+/**
+ * 每状态的视角参数 → CONFIG.look 的映射表（单位一律在这里换算）。
+ *
+ * 加一个新旋钮只改这张表 + 数据表 + 面板 schema 各一行，不需要动 apply()。
+ * 只列**每个状态都一定有**的字段：可选字段会造成"上一态写了、这一态没写，
+ * 于是 CONFIG 里留着旧值"的半覆盖状态，那种 bug 在画面上极难定位。
+ */
+const LOOK_FIELDS = [
+  { key: 'comfortDeg', config: 'pitchComfort', unit: 'deg' },       // 抬头软边界
+  { key: 'comfortDownDeg', config: 'pitchDownComfort', unit: 'deg' }, // 低头软边界
+  { key: 'comfortYawDeg', config: 'yawComfort', unit: 'deg' },      // 左右软边界（窗口半宽）
+  { key: 'aUp', config: 'edgeAUp', unit: 'raw' },                   // e^(−a·x) 的 a，1/°
+  { key: 'aDown', config: 'edgeADown', unit: 'raw' },
+  { key: 'aYaw', config: 'edgeAYaw', unit: 'raw' },
+  { key: 'wSens', config: 'edgeWSens', unit: 'raw' },               // 指数作用在灵敏度上的权重
+  { key: 'dSmooth', config: 'edgeDSmooth', unit: 'raw' },           // 指数作用在惯性上的增量（秒）
+];
+
 export class StoryLayer {
   /**
    * @param {object} ctx 依赖注入（不在本模块里 import 场景/渲染，避免循环依赖）
@@ -98,6 +116,8 @@ export class StoryLayer {
     this.listen = null;        // {slot, t0, dur, phase:'in'|'play'|'out', …}
     this.biteEndAt = {};       // 第 n 口结束的时刻（闸门 sinceBiteEndSec 用）
     this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
+    // 左右软边界的圆心：进入第二幕那一刻的朝向。全程不变（见 apply() 的注释）。
+    this._yawBase = ctx.view ? ctx.view.yaw : null;
 
     this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
     // 调参台"预览这一段"用：非 null 时表现层按这一段出，但剧情/闸门仍按真实进度
@@ -278,18 +298,23 @@ export class StoryLayer {
     }
 
     // —— 视角限制（写进 CONFIG.look，LookController 每帧读同一个对象） ——
-    // 参数来自 states[i].look，改数据表/调参台的滑条**下一帧就生效**（见下面的 live 重采样）。
+    // 参数来自 states[i].look，改数据表/调参台的滑条**下一帧就生效**（见上面的 live 重采样）。
+    //
+    // 表驱动：加一个新旋钮 = 在 LOOK_FIELDS 里加一行（数据表字段 → CONFIG.look 字段 → 单位），
+    // 不要在这里堆 if。单位一律在数据表里用**度**，到这里才换成弧度 —— 调参台不用做换算。
     const L = this.cur.look;
-    config.look.pitchMin = L.pitchMinDeg * DEG;
-    config.look.pitchMax = L.pitchMaxDeg * DEG;
-    config.look.pitchComfort = L.comfortDeg * DEG;
-    config.look.pitchOvershoot = L.overshootDeg * DEG;
-    // 向下软边界 + 越界指数阻尼（2026-11-20：不撞墙，越推越沉）
-    config.look.pitchEdgeDown = (L.comfortDownDeg ?? L.pitchMinDeg) * DEG;
-    config.look.edgeK = L.edgeK ?? 0;
-    config.look.sens = this._baseSens * L.sensScale;
-    config.look.smoothTime = L.smoothTime;
-    if (this.ctx.look) this.ctx.look.smoothTime = L.smoothTime;
+    for (const f of LOOK_FIELDS) {
+      const v = L[f.key];
+      if (v === undefined || v === null) continue;
+      if (f.config) config.look[f.config] = f.unit === 'deg' ? v * DEG : v;
+    }
+    config.look.sens = this._baseSens * (L.sensScale ?? 1);
+    config.look.smoothTime = L.smoothTime ?? config.look.smoothTime;
+    if (this.ctx.look) this.ctx.look.smoothTime = config.look.smoothTime;
+    // 左右软边界的圆心：进入第二幕那一刻的朝向，全程不动。
+    // （以前是在 postLook 里"第一次执行时抓一把"，结果 360° 那段每帧把基准清空，
+    //   玩家转一圈再回到窄窗口时基准会漂到当时的朝向上。）
+    if (Number.isFinite(this._yawBase)) config.look.yawBase = this._yawBase;
 
     // —— 景深 ——
     config.dof.maxCoc = this.cur.dof.maxCoc;
@@ -338,22 +363,20 @@ export class StoryLayer {
     }
   }
 
-  /** look.update() 之后调：yaw 限制 + 聆听时的轻微拉近 */
+  /** look.update() 之后调：聆听时的轻微拉近。
+   *
+   * ⚠ 2026-11-20：原来这里还有一道 `view.yaw = base ± yawRangeDeg` 的**硬夹**，已删。
+   *   那道夹子有两个毛病，而且都是致命的：
+   *     1. 它是"输出夹"——`yawTarget` 不夹、`view.yaw` 夹。玩家继续推，画面不动但
+   *        目标一路涨；反推时得先把偷攒的那部分还清，画面才开始动（推 2 s 实测
+   *        死区 397 px，约半个屏幕）。
+   *     2. 它不区分"玩家推出来的"和"导演运镜给定的"——`look.set()` 的机位也会被夹。
+   *   现在左右和俯仰走同一套软边界 + 指数阻尼（scene/look-edge.js），
+   *   边界只体现为**阻力**，永远不存在"到点就不动"。
+   */
   postLook() {
     if (!this.active) return;
     const { view } = this.ctx;
-    const range = this.cur.look.yawRangeDeg;
-    if (range != null) {
-      const base = this._yaw0 ?? view.yaw;
-      this._yaw0 = base;
-      let d = view.yaw - base;
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      const lim = range * DEG;
-      if (Math.abs(d) > lim) view.yaw = base + Math.sign(d) * lim;
-    } else {
-      this._yaw0 = null;
-    }
     if (this.listen) {
       const k = this.listen.eyeK || 0;
       const o = this.listen.eyeDir;

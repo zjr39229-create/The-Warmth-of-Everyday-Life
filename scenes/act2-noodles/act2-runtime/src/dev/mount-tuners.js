@@ -31,6 +31,28 @@ export async function mountTuners(ctx) {
     setSwayOn,
   } = ctx;
 
+  // 观察用镜头（W/A/S/D 平移 · Q/E 升降 · Shift 加速 · R 归零）：只挂在两块**摆位**调参台上
+  // （?tune=place / ?tune=npcplace），细节见 dev/view-dolly.js 头注释。
+  // 挂在这里而不是各块里面：两块共用同一份偏移 —— 换选中项会整块重建面板，
+  // 要是偏移跟着面板走，每换一次人就"跳回原机位"，调十个位置得重新挪十次。
+  // ★ 它不写 CONFIG、也不在任何 schema 路径上，所以 [复制 JSON] 里没有它（用户要的正是这个）。
+  let viewDolly = null;
+  const TUNE0 = QS.get('tune');
+  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook'];
+  if (DOLLY_TUNES.includes(TUNE0)) {
+    const D = await importFresh('./view-dolly.js');
+    viewDolly = D.mountViewDolly();
+    window.__viewDolly = viewDolly;      // 控制台直调：__viewDolly.reset() / .offset.toArray()
+  }
+  /** 面板最底下那颗"镜头归零"；没挂 dolly 时是空数组（.concat 上去什么都不加） */
+  const dollyFooter = () => (viewDolly ? [{ label: '镜头归零 R', fn: () => viewDolly.reset() }] : []);
+  /** 把说明那条 note 塞进 schema 尾巴；note 没有 path，collect() 不会把它当参数导出 */
+  const withDollyNote = (schema) => {
+    if (viewDolly && schema && schema.groups) schema.groups.push(viewDolly.group());
+    return schema;
+  };
+  const dollyStatus = () => (viewDolly ? viewDolly.statusLine() : '');
+
   // ?tune=npc：NPC 点阵质感调参台（点径 / 颗粒噪声 / 漂浮 / 运动散射 / 残影）。
   // schema 在 dev/npc-tune.js，面板本体仍是 dev/tuner.js —— 加一条就是加一行数据。
   if (QS.get('tune') === 'npc') {
@@ -125,9 +147,10 @@ export async function mountTuners(ctx) {
       const myGen = ++gen;
       const user = isUser();
       if (tuner) tuner.destroy();
-      tuner = openTuner(CONFIG, P.makePlaceSchema(editList, { user }), {
+      const statusOf = P.makePlaceStatus(pinkInfo, userInfo);
+      tuner = openTuner(CONFIG, withDollyNote(P.makePlaceSchema(editList, { user })), {
         title: user ? 'PLACE 用户（镜头）' : 'PLACE 物件摆位',
-        status: P.makePlaceStatus(pinkInfo, userInfo),
+        status: () => statusOf() + dollyStatus(),
         onChange: (path) => {
           const p = String(path || '');
           // 换选中项：模式可能在"物件 ↔ 用户"之间翻转 → 整块重建
@@ -151,7 +174,7 @@ export async function mountTuners(ctx) {
           if (isUser() || !out.pink) return;
           out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
         },
-        footerButtons: user
+        footerButtons: (user
           ? [
               { label: '归零（回到默认眼位）', fn: () => {
                   CONFIG.eyeShift.along = 0; CONFIG.eyeShift.across = 0; CONFIG.eyeShift.up = 0;
@@ -162,7 +185,7 @@ export async function mountTuners(ctx) {
               { label: '对准选中', fn: () => aimAtPink() },
               { label: '拾取准星 P', fn: () => { if (editPick()) { applyPink(); if (refreshAnchors) refreshAnchors(); } } },
               { label: '归零 u/v/z', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; CONFIG.pink.z = 0; applyPink(); if (refreshAnchors) refreshAnchors(); } },
-            ],
+            ]).concat(dollyFooter()),
       });
       window.__pinkTuner = tuner;
     };
@@ -245,11 +268,7 @@ export async function mountTuners(ctx) {
       const mo = motionOf();      // 这份面板是为哪个 motion 对象渲染的
       const user = isUserSel();
       if (npcTuner) npcTuner.destroy();
-      npcTuner = openTuner(CONFIG, N.makeNpcPlaceSchema(() => npcPlace.list(), mo, { isUser: user }), {
-        title: user
-          ? `NPC 摆位 / 动作 · ${N.USER_LABEL}`
-          : `NPC 摆位 / 动作 · ${N.npcLabel(CONFIG.npcPlace.sel)}`,
-        status: N.makeNpcPlaceStatus(npcPlace, () => {
+      const statusOf = N.makeNpcPlaceStatus(npcPlace, () => {
           // 自检：选中的那具换了、面板却没重建 → 立刻重建一次。
           // 正常路径是 onChange('npcPlace.sel')，这里只是兜底：任何一条漏掉的换人路径
           //（脚本改 CONFIG.npcPlace.sel、别人调 npcPlace.select…）都不会留下
@@ -257,7 +276,12 @@ export async function mountTuners(ctx) {
           if (gen === myGen && !isUserSel() && motionOf() !== mo) build();
           const m = motionOf();
           return m && m.debugState ? m.debugState() : null;
-        }, () => [view.eye.x, view.eye.y, view.eye.z]),
+        }, () => [view.eye.x, view.eye.y, view.eye.z]);
+      npcTuner = openTuner(CONFIG, withDollyNote(N.makeNpcPlaceSchema(() => npcPlace.list(), mo, { isUser: user })), {
+        title: user
+          ? `NPC 摆位 / 动作 · ${N.USER_LABEL}`
+          : `NPC 摆位 / 动作 · ${N.npcLabel(CONFIG.npcPlace.sel)}`,
+        status: () => statusOf() + dollyStatus(),
         // 动作参数直接写进 motion.p（item.root 指过去），只有"轮播时长"那一组走 setSequence，
         // 由 motion-tune.js 里的适配器自己完成 —— 所以这里不需要再推一次。
         onChange: (path) => {
@@ -279,7 +303,7 @@ export async function mountTuners(ctx) {
           const snap = M.motionSnapshot(motionOf());
           if (snap) out.motion = snap;
         },
-        footerButtons: user
+        footerButtons: (user
           ? [
               { label: '归零（回默认眼位）', fn: () => {
                   CONFIG.eyeShift.along = 0; CONFIG.eyeShift.across = 0; CONFIG.eyeShift.up = 0;
@@ -289,7 +313,7 @@ export async function mountTuners(ctx) {
           : [
               { label: '对准它', fn: () => npcPlace.aim(CONFIG.npcPlace.sel) },
               { label: '归零 u/v', fn: () => { CONFIG.npcPlace.u = 0; CONFIG.npcPlace.v = 0; applyPlace(); } },
-            ],
+            ]).concat(dollyFooter()),
       });
       window.__npcPlaceTuner = npcTuner;
     };
@@ -504,6 +528,9 @@ export async function mountTuners(ctx) {
       };
       window.__stageTuner = openTuner(root, S.STAGE_LOOK_SCHEMA, {
         title: '视角限制 · 分阶段',
+        // 每帧读数：三轴的越界量 / a / t / 实际灵敏度，以及"平滑时间常数现在是多少"。
+        // 这一行就是"阻尼到底作用在谁身上"的答案（见 story-look-tune.js 的注释）。
+        status: S.makeStageStatus(look, () => (states[S.stageIndex(root.sel, states.length)] || {}).id || '?'),
         // 调参时必须能"立刻用手感验证"，但剧情还在 s0。这两个按钮只切**表现层**用哪一段，
         // 不动 bitesDone / 闸门 / 电量（见 StoryLayer.previewIndex）。
         buttons: [
@@ -516,10 +543,12 @@ export async function mountTuners(ctx) {
             if (st) st.previewIndex = null;
           } },
         ],
+        footerButtons: [
+          { label: '三轴 a 同步', fn: () => S.syncAxes(root.sel, states) },
+        ],
         onChange: () => {
+          // 拖 S2 时同步到 S3（两段共用一套参数）；别的阶段什么也不做。
           S.syncStage(root.sel, states);
-          // 硬边界变了以后，当前视点可能越界：让 LookController 立刻重新夹一次并同步
-          if (look && look.sync) look.sync();
         },
       });
     }

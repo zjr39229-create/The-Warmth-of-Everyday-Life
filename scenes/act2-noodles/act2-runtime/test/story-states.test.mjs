@@ -46,29 +46,48 @@ console.log('\n[2] 逐级放开（单调性）');
   const st = S.states;
   for (let i = 1; i < st.length; i++) {
     const a = st[i - 1].look, b = st[i].look;
-    ok(b.pitchMaxDeg >= a.pitchMaxDeg, `${st[i].id} 仰角上限不降（${a.pitchMaxDeg}→${b.pitchMaxDeg}）`);
     ok(b.sensScale >= a.sensScale - 1e-9, `${st[i].id} 灵敏度不降（${a.sensScale}→${b.sensScale}）`);
     ok(b.smoothTime <= a.smoothTime + 1e-9, `${st[i].id} 阻尼不增（${a.smoothTime}→${b.smoothTime}）`);
+    // 越界阻尼：a 越小越松（S0 最沉、S3 最轻），软边界同时逐级放宽
+    ok(b.aUp <= a.aUp + 1e-9, `${st[i].id} 抬头阻力不升（a ${a.aUp}→${b.aUp}）`);
+    ok(b.aYaw <= a.aYaw + 1e-9, `${st[i].id} 左右阻力不升（a ${a.aYaw}→${b.aYaw}）`);
+    ok(b.comfortDeg >= a.comfortDeg - 1e-9, `${st[i].id} 抬头软边界不缩（${a.comfortDeg}→${b.comfortDeg}）`);
+    ok(b.comfortDownDeg <= a.comfortDownDeg + 1e-9, `${st[i].id} 低头软边界不缩（${a.comfortDownDeg}→${b.comfortDownDeg}）`);
+    ok(b.comfortYawDeg >= a.comfortYawDeg - 1e-9, `${st[i].id} 左右窗口不放窄（${a.comfortYawDeg}→${b.comfortYawDeg}）`);
+    ok(b.dSmooth <= a.dSmooth + 1e-9, `${st[i].id} 惯性增量不升（${a.dSmooth}→${b.dSmooth}）`);
     ok(st[i].dof.maxCoc <= st[i - 1].dof.maxCoc, `${st[i].id} 虚化半径不增（${st[i - 1].dof.maxCoc}→${st[i].dof.maxCoc}）`);
     ok(st[i].audio.clarity >= st[i - 1].audio.clarity - 1e-9, `${st[i].id} 音频清晰度不降`);
     ok(st[i].vig.strength <= st[i - 1].vig.strength + 1e-9, `${st[i].id} 暗角强度不增`);
   }
   ok(S.states[0].vig.pulse.amp > 0, 's0 有暗角脉冲');
   ok(S.states.slice(1).every((x) => !(x.vig.pulse.amp > 0)), 's1 起暗角脉冲归零');
-  // 视角软边界：每一态都必须有 comfortDownDeg / edgeK（2026-11-20 加的两个字段——
-  // 漏一个就会退化成"撞墙"，而且画面上不会报错，只能靠这里拦住）
+
+  // 视角参数：**每一态都必须把整套软边界 + a 写全**。
+  // 2026-11-20 的教训：s2 的 edgeK 漏写时，它静默退回旧硬帽，
+  // 正常视角下和"有阻尼"长得一模一样 —— 只能靠这里拦住。
   for (const x of st) {
     const L = x.look;
-    ok(Number.isFinite(L.comfortDeg), `${x.id} 有 comfortDeg（抬头软边界）`);
-    ok(Number.isFinite(L.comfortDownDeg), `${x.id} 有 comfortDownDeg（低头软边界）`);
-    ok(Number.isFinite(L.edgeK) && L.edgeK >= 0, `${x.id} 有 edgeK（越界指数阻尼）`);
-    // 相等 = 这一态向下不设软区（到硬边界才停），是合法配置；只禁止"软边界在硬边界之外"
-    ok(L.comfortDownDeg >= L.pitchMinDeg, `${x.id} 低头软边界不越过硬边界（${L.comfortDownDeg} >= ${L.pitchMinDeg}）`);
-    ok(L.pitchMaxDeg > L.comfortDeg, `${x.id} 抬头硬边界在软边界之上（${L.pitchMaxDeg} > ${L.comfortDeg}）`);
+    for (const k of ['comfortDeg', 'comfortDownDeg', 'comfortYawDeg', 'wSens', 'dSmooth']) {
+      ok(Number.isFinite(L[k]), `${x.id} 有 ${k}`);
+    }
+    for (const k of ['aUp', 'aDown', 'aYaw']) {
+      ok(Number.isFinite(L[k]) && L[k] > 0, `${x.id} 有 ${k}（>0，否则等于没开阻尼）`);
+    }
+    ok(L.wSens >= 0 && L.wSens <= 1, `${x.id} wSens 在 0..1（${L.wSens}）`);
+    ok(L.dSmooth >= 0 && L.dSmooth <= 0.4, `${x.id} dSmooth 在 0..0.4 s（${L.dSmooth}）`);
+    // 软边界必须"够宽"：抬头软边界不能低于俯仰的舒适视野，左右窗口不能窄到没法转头
+    ok(L.comfortYawDeg === 360 || L.comfortYawDeg >= 20, `${x.id} 左右窗口够用（${L.comfortYawDeg}°）`);
+    // 硬边界字段已删除 —— 留着就是死配置，会误导后面改数据的人
+    for (const k of ['pitchMinDeg', 'pitchMaxDeg', 'overshootDeg', 'yawRangeDeg', 'edgeK']) {
+      ok(!(k in L), `${x.id} 不再有已废弃的硬边界字段 ${k}`);
+    }
   }
-  ok(S.states[0].look.pitchMinDeg <= -48,
-    's0 俯角够得着碗（碗在 −48°，s0 下限 ' + S.states[0].look.pitchMinDeg + '°）');
-  ok(S.states[3].look.pitchMaxDeg >= 85, 's3 仰角恢复到默认上限');
+  // S0 要够得着碗（碗在 −48°）：低头软边界必须在 −50 以下，否则"够得着但全程发沉"
+  ok(S.states[0].look.comfortDownDeg <= -50,
+    's0 低头软边界在碗之下（碗在 −48°，s0 软边界 ' + S.states[0].look.comfortDownDeg + '°）');
+  ok(S.states[0].look.comfortYawDeg < 180, 's0 左右有窗口（转不到街上去）');
+  ok(S.states[3].look.comfortYawDeg >= 360, 's3 左右完全放开');
+  ok(S.states[3].look.aUp <= 0.12, 's3 抬头阻力恢复到最松');
 }
 
 // --- 3. 闸门 ---
