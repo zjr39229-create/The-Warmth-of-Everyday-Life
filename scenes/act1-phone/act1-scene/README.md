@@ -28,6 +28,8 @@
 
 白模轮廓上（门框 / 窗框 / 墙面横线 / 道具剪影）的亮斑与虚线，根因是 **HDR 场景 pass 没有硬件 MSAA**：单采样硬边在同分辨率的 FXAA 下无法恢复亚像素覆盖，最终 pass 放大（低画质档内部 0.72x）后这些边缘被"珠串化"。现在 `sceneRT` 开 4x MSAA（`post.msaaSamples` 可调，0 关闭；保留 `depthTexture`，GI/雾/DOF 的深度消费不变），另外半分辨率 GI 解析在轮廓/细线处不再淡到 0（改用通过校验的样本归一化、全被拒时回退最近有效 texel），接触阴影保持连续。同机位、同会话 A/B 证据见 `.tmp/bug-hunt2/msaa-ab.png`（samples 0 → 4）。改完需 `node build.mjs --minify` 重建 `index.html`。
 
+浏览器验收必须跑在**真实 GPU** 上：`test/_browser.mjs` 现在只要拿到硬件渲染器就直接使用（AMD/Intel/NVIDIA 都行），只有检测到 SwiftShader/llvmpipe 这类软件光栅化器才回退。旧规则要求 NVIDIA，导致在 AMD/Intel 机器上所有验收都静默跑在 SwiftShader 上，只在真实 GPU 出现的渲染缺陷全部漏检。
+
 在本目录执行（需要已安装本幕 `package.json` 的依赖）：
 
 ```powershell
