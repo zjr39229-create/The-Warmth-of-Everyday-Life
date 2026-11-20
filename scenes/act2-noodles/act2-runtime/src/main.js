@@ -12,7 +12,7 @@ import { StoryLayer } from './core/story.js';
 import { setEyeSource, setLookTargetSource, setInstanceSource } from './rig/eye.js';
 import { loadGaitPack } from './rig/gaitdb.js';
 import { setGaitForceOld } from './rig/motions/index.js';
-import { on, emit, EVENTS } from './core/bus.js';
+import { on, emit, EVENTS, setEventLogging, setEventStrict, contractTable, eventLogState } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
 import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
 import { Layout } from './scene/layout.js';
@@ -78,9 +78,49 @@ const demoLines = [];
 // ?nocache=1 关掉 —— 改完 bin 又懒得清缓存时用。
 initCache({ disabled: QS.has('nocache') });
 
-// 音频：可用 ?mute=1 关掉；没有音频文件时自动静默
+// 音频：可用 ?mute=1 关掉；没有音频文件时自动静默。
+// 接线是**表驱动**的（src/audio/index.js 读 core/bus.js 的 EVENT_CONTRACT.cue），
+// 所以"加一条交互音"不用改这里，也不改 audio/index.js。
 const audio = createAudio({ disabled: QS.has('mute') });
 audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
+
+// 事件契约的调试开关（契约表在 core/bus.js，说明书在 docs/EVENTS.md）：
+//   ?events=log     每条总线事件打一行到控制台 —— 音频/转场同学查"这一刻该响什么"用这个
+//   ?events=strict  只做载荷校验、不打日志：未登记的事件名、缺字段、once 发了第二次都会 warn
+//   ?events=off     两个都关（默认就是关：emit 只多一次 Map 自增，行为与改前一致）
+if (QS.has('events')) {
+  const v = QS.get('events') || 'log';
+  const logging = v === 'log';
+  const strict = v === 'strict';
+  setEventLogging(logging);
+  setEventStrict(strict);
+  console.log(`[events] 日志 ${logging ? '开' : '关'}／严格校验 ${strict ? '开' : '关'}`
+    + `（契约 ${contractTable().length} 条；__act2.events.table() 看全部）`);
+}
+
+// 契约事件 → 外壳（详细说明见 docs/EVENTS.md）：
+//   ① window 上一律发 `act2-event`，detail = { type, payload } —— 外壳/调试器可以
+//      `iframe.contentWindow.addEventListener('act2-event', …)`，和现有的 'act2-focus' 一个套路；
+//   ② 在 iframe 里再 postMessage 一份 {v:1, type:'event', act:'act2', name, payload}，
+//      给"外壳不在同一个 window 上听"的情况（和 act2-transition-request 一致）。
+//   只转发 scope:'out' 的事件：内部节拍（eat:swap 之类）没必要惊动外壳。
+//   ?forward=0 关掉（外壳还不认识这些事件时用，行为与改前完全一致）。
+if (QS.get('forward') !== '0') {
+  for (const row of contractTable()) {
+    if (row.scope !== 'out') continue;
+    on(row.event, (payload) => forwardToShell(row.event, payload));
+  }
+}
+function forwardToShell(name, payload) {
+  try {
+    window.dispatchEvent(new CustomEvent('act2-event', { detail: { type: name, payload } }));
+  } catch (e) { /* 非浏览器环境 */ }
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ v: 1, type: 'event', act: 'act2', name, payload }, '*');
+    }
+  } catch (e) { /* 跨域被拒：不影响本幕 */ }
+}
 
 const view = new View(UP, EYE0, RIG.yaw);
 // 「转头看镜头」的注入点（见 rig/eye.js）：motion 不持有 view，只能从这里取当前眼位。
@@ -1382,6 +1422,17 @@ async function boot() {
     startIntro: () => { if (intro) intro.start(); },
     startEat,
     get look() { return look; },
+    // 事件契约（给音频 / 外壳 / 转场同学）：
+    //   __act2.events.table()     全部事件 + 载荷字段 + 挂的 cue（和 docs/EVENTS.md 同源）
+    //   __act2.events.counts()    本页各事件已发次数（查"某条到底发了没有"）
+    //   __act2.events.log(false)  关掉 ?events=log 的刷屏
+    events: {
+      table: contractTable,
+      state: eventLogState,
+      counts: () => eventLogState().counts,
+      log: (v = true) => setEventLogging(v),
+      strict: (v = true) => setEventStrict(v),
+    },
     // 桌面两件特效（加料 / 抽纸）：出图与自动验收要读到相位（t0/busy），只读暴露
     get fx() { return { paperBurst, saucerFx }; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)

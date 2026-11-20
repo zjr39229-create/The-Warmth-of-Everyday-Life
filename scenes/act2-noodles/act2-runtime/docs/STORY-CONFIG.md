@@ -374,6 +374,30 @@ S3 刚听完第一次 → `gap` 剩 9.98 s；隔 10.5 s → 亮；回到 S2 → 
 > ⚠ 现成数据里"讨论"段是 12 s / 周期 44 s，所以这一组的【聆听】只有约 27% 的时间亮着，
 > 白框会一闪一闪。导演已说明后面会把讨论时间拉长，这里不改。
 
+### 2.7 对外契约事件：四态 / 电量 / 转场解锁（2026-11-21）
+
+剧情层原来只对外开 `info()` —— 外壳、音频、第三幕想知道"现在第几态 / 电量多少"只能轮询。
+现在有**三条事件**（完整表见 [EVENTS.md](EVENTS.md)，契约本体在 `core/bus.js` 的 `EVENT_CONTRACT`）：
+
+| 事件 | 什么时候发 | 载荷里有什么 |
+|---|---|---|
+| `state:enter` | 进入 s0/s1/s2/s3（首帧就发 s0，`reason:'start'`） | `state, index, prev, prevIndex, reason, bites, at` |
+| `battery:change` | 电量**跨过 1% 整数线**时 | `battery, prev, delta, reason, causes, at` |
+| `transition:unlock` | 电量 ≥ 60% **且**蒸汽 ≥ 0.98 的那一刻（每幕一次） | `at, battery, steam, gate, interactId, impl, onTrigger, label` |
+
+三个取舍值得知道：
+
+- **`battery:change` 按 1% 而不是每帧**。每帧 60 条会把总线变成噪声，订阅方还得自己节流；
+  按整数线走全程 50~60 条。`delta` 是**距上一条**的差（吃一口面通常一次 +4），
+  `causes` 记同一批里的多个来源（"充电 + 聆听"同时在涨就两条都在）。
+- **`state:enter` 用"记账 + 每帧对账"**（`_announceState`），不在每个推进点手写 emit。
+  以后加调试跳转 / 重播，不用再去补 emit 语句。
+- **`transition:unlock` 把 `impl / onTrigger / label` 原样带出去**，直接来自
+  `STORY.actTransition`。转场负责人换实现 = 改数据表那三个字段，外壳/音频那边不用改代码
+  （这也是 `actTransition` 这块数据第一次真的有人读）。
+
+> 解锁 ≠ 转场：解锁只是"【凝视】这时能点了"。玩家点了才进 `ending`，2→3 幕转场本身不归本幕。
+
 ---
 
 ## 3. 电量 → 亮/暖：一次函数（重点）
@@ -475,3 +499,32 @@ biteLight: {
   ⚠ 现在两者并存：`StoryLayer.apply()` 每帧在 director 之后写 `channels.bright/warmth/lift`，
   所以情节模式下 story 赢；但 `ending` 之后本层停写，交给结尾的 `mood → steamEnd`。
 - 总开关 `?tune=interaction`；每个视觉改动仍然可以单独 `?dof=0 / ?vig=0 / ?post=0` 关掉做 A/B。
+
+---
+
+## 7. 一键验收（2026-11-21）
+
+```powershell
+cd scenes\act2-noodles\act2-runtime
+node test/accept-act2.mjs             # 全跑（约 2 s）
+node test/accept-act2.mjs --quick     # 只跑剧情台（约 0.6 s，改完代码想知道坏没坏）
+node test/accept-act2.mjs --browser   # 再加一段真浏览器（约 30 s，出图到 .tmp/accept/）
+```
+
+前五段在**纯 node** 里跑：`test/_story-harness.mjs` 把**真的** `StoryLayer` + **真的**
+`Interactables`（含时间锁）接在一个假场景上（相机 / 点云 / 景深后端换成记账替身），
+整幕从"坐下"跑到"转场解锁"，所以它断言的是**行为**，不是数据表：
+
+| 段 | 盯的是什么 |
+|---|---|
+| 1 事件契约 | 契约表 / 载荷 / 音频接线，以及**源码里发的事件名都在契约里**（漂移守卫） |
+| 2 四态 | s0→s3 顺序、`state:enter` 四条、每态参数真的写进 `CONFIG.look/dof`、暗角与景深真下发到 post |
+| 3 聆听 | 轮次 + 动作段 + 10 s 冷却 + 每槽约 3.6% + `listen:all` |
+| 4 凝视 / 转场 | 60% 且蒸汽满才解锁、只发一次、载荷来自 `actTransition`、解锁后那件东西真能点 |
+| 5 时间锁 + 电量 | 连点被挡、锁期内没有焦点、1.7 s 后恢复、`battery:change` 单调不跳变、严格模式零警告 |
+| 6 既有自检 | `test/*.test.mjs` 全部（数据表 / 充电动画 / 明暗包络 / 脉冲 / 视角边界…） |
+
+`--browser` 那一段会**自己起一个静态服务器**（不用先开 `dev_serve.py`），再用 Chrome
+把四个状态各出一张图，并验证"点【聆听】能起来、蒸汽升满就解锁"。
+
+> 加一段检查 = 在 `test/accept-act2.mjs` 的 `SECTIONS` 里加一行。别再另写一个"验收脚本"。

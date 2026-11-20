@@ -256,6 +256,47 @@ python tools/bake_rig.py --id npc_stand_02 `
 
 ---
 
+## 7.5 加一条事件 / 一条交互音 → `src/core/bus.js` 的 `EVENT_CONTRACT`
+
+总线事件不再"随手 `emit` 一个名字"，而是全部登记在一张表里（`EVENT_CONTRACT`）。
+一张表同时管四件事：**声明**、**载荷字段**、**音频接线**、**文档**（[EVENTS.md](EVENTS.md) 是它生成的）。
+
+```js
+// src/core/bus.js
+'my:event': { keys: ['id', 'value'], scope: 'out', cue: 'my:event', doc: '一句话说明它什么时候发。' },
+```
+
+| 字段 | 含义 |
+|---|---|
+| `keys` | 必填载荷字段；`?events=strict` 时缺了会 warn，验收脚本也照它断言 |
+| `scope` | `'out'` = 外壳/音频/第三幕可以订阅（会被转发成 `act2-event`）；`'in'` = 场景内部节拍 |
+| `cue` | `audio.json` 里 cues 的名字；写了就自动播，**不用写一行代码** |
+| `once` | 每幕只该发一次（严格模式发第二次会 warn） |
+| `doc` | 一句话，给不读代码的人看 |
+
+加声音三步：契约里写 `cue` → `audio.json` 里加条目 → 文件没做好先标 `"pending": true`
+（不请求、不刷 404，文件到位删掉就响）。
+
+漂移守卫：`test/accept-act2.mjs` 第 1 段会扫 `src/**/*.js`，凡是 `emit('…')` / `on('…')` /
+`EVENTS.X` 里的名字不在契约里，直接报文件与行号。
+
+订阅方式（本幕内 / 外壳 / 控制台）与全部事件见 [EVENTS.md](EVENTS.md)。
+
+---
+
+## 7.6 改完先跑这一条
+
+```powershell
+node test/accept-act2.mjs            # 约 2 s：剧情台（四态 / 聆听 / 凝视 / 时间锁 / 契约）+ 全部自检
+node test/accept-act2.mjs --browser  # 再加真浏览器：四态出图 + 聆听 + 转场解锁
+```
+
+它跑的是**真的** `StoryLayer` 和**真的** `Interactables`（假场景，无头），所以"闸门开没开、
+聆听能不能触发、时间锁挡没挡住、转场解没解锁"这几件事不用开浏览器就能知道。
+加一段检查 = 在 `test/accept-act2.mjs` 的 `SECTIONS` 里加一行。
+
+---
+
 ## 8. 三条硬规矩
 
 1. **不要按 id/名字写分支**。`if (id === 'npc_boss')` 这类代码一旦出现，就说明该能力没做成数据。

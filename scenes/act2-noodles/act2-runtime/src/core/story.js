@@ -19,11 +19,16 @@
 import { STORY } from './story-data.js';
 import { pulse01, pulseEnv, pulseTiming } from './pulse.js';
 import { listenStatus, listenTable, LISTEN_REASONS } from './listen-rules.js';
+import { EVENTS } from './bus.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (p) => p * p * (3 - 2 * p);
+
+/** 电量涨幅的来源优先级（同一批里混了几种时，报最"有戏"的那个）。
+ *  充电是背景底噪、聆听和吃面是玩家主动做的，所以主动的排前面。 */
+const BATTERY_REASONS = ['bite', 'saucer', 'listen', 'charge'];
 
 /** 一次函数：把电量 B 映射成 { bright, warmth, lift }（斜率由两个锚点现算） */
 function mapBattery(map, b) {
@@ -218,6 +223,12 @@ export class StoryLayer {
     this.blend = null;         // {from, to, t0, dur}
     this.cur = this.snapshotState(0);   // 当前（插值后）参数
 
+    // 对外契约事件（见 core/bus.js 的 EVENT_CONTRACT / docs/EVENTS.md）
+    this._announcedIndex = null;   // 已经喊过 state:enter 的那个下标（null = 还没喊过）
+    this._battCauses = new Set();  // 距上一条 battery:change 以来，电量是被什么加起来的
+    this._battSentAt = null;       // 上一条 battery:change 时的电量（算 delta 用）
+    this._transitionUnlocked = false;   // transition:unlock 只发一次
+
     // 蒸汽
     this.steamNow = 0;
     this.steamRamp = null;     // {from, to, t0, dur}
@@ -409,19 +420,25 @@ export class StoryLayer {
     // 入场结束的判定：不依赖具体事件名，入场没在播就算"已经入场"
     if (this.entryAt === null && !this._introActive()) this.entryAt = this.clock;
 
+    // 这一帧开始时的电量（跨 1% 整数线的判定要用"加上去之前"的值）
+    const battPrev = this.battery;
+
     // ① 充电
     const c = this.ctx.charge;
     if (!this.chargeStarted && c && c.active) {
       this.chargeStarted = true;
       this.chargeAt = this.clock;
     }
-    if (this.chargeStarted) this.battery += (S.battery.charge.ratePerSec || 0) * dt;
+    if (this.chargeStarted) {
+      this.battery += (S.battery.charge.ratePerSec || 0) * dt;
+      this._battCauses.add('charge');
+    }
 
     // ② 吃面（整口匀速 +4）
     if (this.biteRamp) {
       const r = this.biteRamp;
       const el = this.clock - r.t0;
-      if (el <= r.dur) this.battery += (r.amount * dt) / r.dur;
+      if (el <= r.dur) { this.battery += (r.amount * dt) / r.dur; this._battCauses.add('bite'); }
       else this.biteRamp = null;
     }
 
@@ -438,7 +455,7 @@ export class StoryLayer {
     for (let i = this.pendingGains.length - 1; i >= 0; i--) {
       const g = this.pendingGains[i];
       const el = this.clock - g.t0;
-      if (el <= g.dur) this.battery += (g.amount * dt) / g.dur;
+      if (el <= g.dur) { this.battery += (g.amount * dt) / g.dur; this._battCauses.add('saucer'); }
       else { this.battery += Math.max(0, g.amount * (1 - el / g.dur)); this.pendingGains.splice(i, 1); }
     }
 
@@ -446,6 +463,8 @@ export class StoryLayer {
     if (this.listen) this._tickListen(dt);
 
     this.battery = clamp(this.battery, 0, S.battery.max ?? 100);
+    // 电量跨过 1% 整数线 → 对外事件（每几秒一条，不是每帧）
+    this._emitBattery(battPrev);
 
     // ⑦ 脉冲相位（景深 / 暗角共用）：按"这一刻的清晰+模糊总长"推进。
     //    用累加器而不是 t/T —— 改时长时相位连续，画面不会突然跳一下。
@@ -477,6 +496,76 @@ export class StoryLayer {
         this.steamRamp = null;
       }
     }
+
+    // ⑧ 对外契约事件（state:enter / transition:unlock）
+    //    放在最后：这一帧的电量、蒸汽、状态都已经落定，载荷读到的就是"此刻"。
+    this._announceState();
+    this._checkTransition();
+  }
+
+  // ---------------------------------------------------------------- 对外契约事件
+  /**
+   * 电量跨过 1% 整数线 → `battery:change`。
+   *
+   * 为什么按整数线而不是每帧：每帧 60 条会把总线变成噪声，订阅方还得自己节流；
+   * 按 1% 走，全程约 40~60 条，频率正好够 HUD 跳动、又不至于刷屏。
+   * `delta` 是**距上一条**的电量差（吃一口面通常一次 +4），不是帧内增量。
+   */
+  _emitBattery(prev) {
+    const now = this.battery;
+    if (Math.floor(now) === Math.floor(prev)) return;
+    const causes = [...this._battCauses];
+    const reason = BATTERY_REASONS.find((r) => causes.includes(r)) || 'charge';
+    const from = this._battSentAt ?? 0;
+    this._battSentAt = now;
+    this._battCauses.clear();
+    this._emit(EVENTS.BATTERY_CHANGE, {
+      battery: +now.toFixed(1),
+      prev: +from.toFixed(1),
+      delta: +(now - from).toFixed(2),
+      reason,
+      causes,
+      at: +this.clock.toFixed(2),
+    });
+  }
+
+  /** 状态下标一变就喊一次 `state:enter`（首帧喊 s0，reason='start'）。
+   *  用"记账 + 每帧对账"而不是在每个推进点手写 emit：以后加新的推进路径（调试跳转、
+   *  第二幕重播）不用再去补 emit 语句。 */
+  _announceState() {
+    if (this._announcedIndex === this.stateIndex) return;
+    const prevIndex = this._announcedIndex;
+    this._announcedIndex = this.stateIndex;
+    const sid = (i) => (this.S.states[i] ? this.S.states[i].id : null);
+    this._emit(EVENTS.STATE_ENTER, {
+      state: sid(this.stateIndex),
+      index: this.stateIndex,
+      prev: prevIndex == null ? null : sid(prevIndex),
+      prevIndex: prevIndex == null ? -1 : prevIndex,
+      reason: prevIndex == null ? 'start' : (this.stateIndex > prevIndex ? 'advance' : 'jump'),
+      bites: this.bitesDone,
+      at: +this.clock.toFixed(2),
+    });
+  }
+
+  /** 转场交互解锁的那一刻 → `transition:unlock`（每幕一次）。
+   *  载荷把 STORY.actTransition 里那几个字段原样带出去：转场负责人改数据就能换实现，
+   *  订阅方不需要认识本幕的内部结构。 */
+  _checkTransition() {
+    if (this._transitionUnlocked || !this._transitionReady()) return;
+    this._transitionUnlocked = true;
+    const T = this.S.actTransition || {};
+    const g = this.S.gates.find((x) => x.id === 'transition');
+    this._emit(EVENTS.TRANSITION_UNLOCK, {
+      at: +this.clock.toFixed(1),
+      battery: +this.battery.toFixed(1),
+      steam: +this.steamNow.toFixed(3),
+      gate: g ? g.id : null,
+      interactId: T.interactId ?? null,
+      impl: T.impl ?? null,
+      onTrigger: T.onTrigger ?? null,
+      label: T.label ?? '',
+    });
   }
 
   /**
@@ -660,9 +749,13 @@ export class StoryLayer {
     }
 
     // —— 音频清晰度 ——
+    // 换档时同时发 'clarity'：音频引擎已经按 setClarity 做分层淡入淡出了，
+    // 这条事件是给"换档那一刻要一个点缀"（外壳字幕/一声轻响）用的，不是控制通路的替代。
     if (audio && audio.setClarity && this._lastClarity !== this.cur.audio.clarity) {
+      const prevClarity = this._lastClarity;
       this._lastClarity = this.cur.audio.clarity;
-      audio.setClarity(this.cur.audio.clarity);
+      audio.setClarity(this._lastClarity);
+      this._emit(EVENTS.CLARITY, { value: this._lastClarity, prev: prevClarity ?? null });
     }
 
     // —— 蒸汽 ——
@@ -816,6 +909,7 @@ export class StoryLayer {
       const add = Math.min(left, (per * dt) / Math.max(0.5, dur));
       this.battery += add;
       l.paid = (l.paid || 0) + add;
+      this._battCauses.add('listen');
     }
 
     // 结束判定：没有真实音频时按估算时长结束；有真实音频等 ended；30 s 硬兜底
@@ -951,6 +1045,8 @@ export class StoryLayer {
       listen: this.listenInfo(),
       gates: this._gateSnapshot(),
       transitionReady: this._transitionReady(),
+      // 转场交互是否已经解锁（transition:unlock 已经发过）。解锁 ≠ 转场。
+      transitionUnlocked: this._transitionUnlocked,
     };
   }
 

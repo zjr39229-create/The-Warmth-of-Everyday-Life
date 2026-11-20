@@ -1,5 +1,6 @@
 {
   "_comment": "音频清单。两种做法都支持：单曲背景=只留一条 bed(from 0)；分阶段=多条 bed 各自 from。文件没做好之前留空，引擎会静默跳过，不报错。",
+  "_cueComment": "cues 的 key 就是事件契约里的 cue 名（见 docs/EVENTS.md）。带 \"pending\": true 的条目不会去请求文件（控制台不刷 404）；把音频放进 ./audio/ 之后，把 pending 删掉就通了。",
   "master": 0.8,
   "beds": [
     { "id": "street",  "src": "./audio/street.ogg",  "loop": true, "gain": 0.45, "from": 0.0,  "fade": 1.2 },
@@ -17,6 +18,10 @@
     ],
     "clarity":      [{ "src": "./audio/clarity.ogg",   "gain": 0.5 }],
     "ending:begin": [{ "src": "./audio/steam_in.ogg",  "gain": 0.7 }],
-    "ending:done":  [{ "src": "./audio/steam_out.ogg", "gain": 0.6 }]
+    "ending:done":  [{ "src": "./audio/steam_out.ogg", "gain": 0.6 }],
+
+    "state:enter":      [{ "src": "./audio/state_in.ogg",  "gain": 0.45, "pending": true }],
+    "transition:unlock":[{ "src": "./audio/unlock.ogg",    "gain": 0.55, "pending": true }],
+    "steam:full":       [{ "src": "./audio/steam_full.ogg","gain": 0.50, "pending": true }]
   }
 }

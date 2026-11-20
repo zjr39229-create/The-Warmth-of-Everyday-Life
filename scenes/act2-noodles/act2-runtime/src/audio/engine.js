@@ -13,6 +13,9 @@ export class AudioEngine {
     this.clarity = 0;
     this.unlocked = false;
     this.missing = [];
+    // 已登记、文件还没到的 cue（audio.json 里写 "pending": true）。
+    // 有它就不会去请求一个还不存在的 ogg（控制台少一条 404），文件到了把 pending 删掉即可。
+    this.pending = [];
   }
 
   async load(url) {
@@ -30,17 +33,19 @@ export class AudioEngine {
     this.backend.setMaster?.(this.master);
 
     for (const bed of this.manifest.beds) {
-      const buf = await this._loadBuffer(bed.src);
+      const buf = bed.pending ? null : await this._loadBuffer(bed.src);
       this.beds.set(bed.id, { bed, gain: 0, handle: null, buf });
     }
     for (const [name, list] of Object.entries(this.manifest.cues)) {
       this.cues[name] = [];
       for (const c of list) {
+        if (c.pending) { this.pending.push({ cue: name, src: c.src }); continue; }
         const buf = await this._loadBuffer(c.src);
         if (buf) this.cues[name].push({ buf, gain: c.gain ?? 1, fadeOut: c.fadeOut ?? 0 });
       }
     }
     this.log(`[audio] 就绪：${this.beds.size} 层 / ${Object.keys(this.cues).length} 个事件`
+      + (this.pending.length ? `（待补 ${this.pending.length} 个）` : '')
       + (this.missing.length ? `（缺失 ${this.missing.length} 个文件）` : ''));
     return this;
   }

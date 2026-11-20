@@ -15,7 +15,10 @@
 // - 只负责「焦点/点亮/触发」，具体动作（吃面/凝视/充电）由 onActivate 传进来，
 //   保证光球/外壳不需要知道第二幕的状态机；
 // - 屏幕坐标按 CSS 像素返回（y 向下，原点左上），外壳用自己的 2D canvas 画光球。
-import * as THREE from 'three';
+//
+// ⚠ 本文件**刻意不 import three**：几何对象一律由调用方传进来（只用到 clone/copy/set/
+//   toArray/sub/dot 这几个方法）。这样整个交互表（含时间锁）能在纯 node 里跑 ——
+//   test/accept-act2.mjs 的无头剧情台用的就是**这个真类**，不是替身。
 import { emit, EVENTS } from '../core/bus.js';
 
 /**

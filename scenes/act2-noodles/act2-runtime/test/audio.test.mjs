@@ -35,9 +35,13 @@ const ok = (c, m) => { if (!c) { fails++; console.log('  ✗', m); } else consol
 
 // --- 4. 引擎：假后端 + 假 fetch ---
 class FakeBackend {
-  constructor() { this.loops = new Map(); this.once = 0; this.master = 1; this.n = 0; }
+  constructor() { this.loops = new Map(); this.once = 0; this.master = 1; this.n = 0; this.loaded = []; }
   async unlock() {}
-  async loadBuffer(src) { if (src.includes('missing')) throw new Error('404'); return { src }; }
+  async loadBuffer(src) {
+    this.loaded.push(src);
+    if (src.includes('missing')) throw new Error('404');
+    return { src };
+  }
   playLoop(buf, gain) { const h = { id: ++this.n, gain }; this.loops.set(h.id, h); return h; }
   setGain(h, v) { h.gain = v; }
   stop(h) { this.loops.delete(h.id); }
@@ -76,6 +80,31 @@ class FakeBackend {
   const played = eng.play('bite');
   ok(played && be.once === 1, 'cue 能被触发');
   ok(eng.play('nope') === false, '未知 cue 安全返回 false');
+}
+
+// --- 5. pending 曲目（文件还没到）：不请求、不报 404、播了也没事 ---
+// 这是"以后再把音频塞进来"那条缝：audio.json 先写路径 + pending:true，
+// 引擎跳过下载（控制台不多一条 404），文件到位把 pending 删掉就通。
+{
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({
+    beds: [{ id: 'street', src: 'street.ogg', from: 0 }],
+    cues: {
+      ready: [{ src: 'ready.ogg' }],
+      later: [{ src: 'later.ogg', pending: true }],
+    },
+  }) });
+
+  const be = new FakeBackend();
+  const eng = new AudioEngine(be, { log: () => {} });
+  await eng.load('./audio.json');
+  await eng.unlock();       // 没解锁之前 play() 一律返回 false（和浏览器里一样）
+
+  ok(eng.pending.length === 1 && eng.pending[0].cue === 'later', 'pending 曲目被单独记下来');
+  ok(!be.loaded.includes('later.ogg'), 'pending 曲目根本没去下载（不会有 404）');
+  ok(be.loaded.includes('ready.ogg'), '没标 pending 的照常下载');
+  ok(eng.play('later') === false, 'pending 曲目"播"了也安全返回 false');
+  ok(eng.play('ready') === true, '已就绪的曲目正常播');
+  ok(eng.missing.length === 0, 'pending 不算"缺失文件"（日志不会吓人）');
 }
 
 console.log(fails === 0 ? '\n全部通过' : `\n${fails} 项失败`);
