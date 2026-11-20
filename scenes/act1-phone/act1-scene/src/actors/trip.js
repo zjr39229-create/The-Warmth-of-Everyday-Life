@@ -51,6 +51,7 @@ import { finite } from '../core/math.js';
 import { clamp01, sampleKeys } from './util.js';
 import { setLookOverride } from '../phone/overrideLog.js';
 import { impactSample } from './cameraFX.js';
+import { STAIR_FALL_SLOT } from '../world/stair.js';
 import { applyPhoneFinale } from '../phone/outro.js';
 
 const DEFAULT_PRESET = 'v1';
@@ -623,7 +624,7 @@ export class Trip {
 
   /** 触发时从当前握姿脱手，重播时还给握持控制。 */
   _phoneHold(on) {
-    this.device?.setTripHold?.(on);
+    this.device?.setTripHold?.(on, (this.preset.pre || 0) + this.preset.stumble);
   }
 
   _setCamfxTrip(on) {
@@ -801,12 +802,16 @@ export class Trip {
     // 井道方向（前冲用）：路径北向（z 增大）；flat 时沿玩家朝向
     this.fwdZ = 1;
     this.fwdX = 0;
+    const slotNear = CFG.chunk * 0.5 + STAIR_FALL_SLOT.near;
+    const slotFar = CFG.chunk * 0.5 + STAIR_FALL_SLOT.far;
+    const slotCenter = (slotNear + slotFar) * 0.5;
+    this.fallWallZ = slotFar - 0.20;
 
     if (this.mode === 'shaft') {
       const L = this.stair.landingZ;
-      const zIn = Math.min(L + 8.2, Math.max(L + 3.6, s.z));
+      const zIn = Math.min(slotCenter, Math.max(L + 2.1, s.z));
       this.path = {
-        zB: zIn, zC: zIn, zD: L + 5.30, zE: L + 5.42,
+        zB: zIn, zC: zIn, zD: slotCenter - 0.1, zE: slotCenter + 0.04,
         xB: this.stair.ox, xC: this.stair.ox, xD: this.stair.ox, xE: this.stair.ox,
       };
       this.y0 = s.y;
@@ -819,7 +824,7 @@ export class Trip {
     const L = this.mode === 'stair' ? this.stair.landingZ : s.z;
     // 楼梯局部路径（世界坐标）：楼梯口 → 第二跑 → 中平台北缘 → 竖直井道（x=ox 的井）
     this.path = {
-      zB: L + 1.55, zC: L + 4.05, zD: L + 5.30, zE: L + 5.45,
+      zB: L + 1.55, zC: slotNear - 0.65, zD: slotCenter - 0.12, zE: slotCenter + 0.04,
       xB: ox + 1.18, xC: ox + 1.18, xD: ox + 0.55, xE: ox + 0.42,
     };
     this.y0 = s.y;
@@ -899,14 +904,14 @@ export class Trip {
       z = s.z + (path.zB - s.z) * eA;
       if (t2 >= st) {
         x = sampleKeys([[0, path.xB], [0.22, path.xB], [0.55, path.xD], [1, path.xE]], uF, true);
-        z = sampleKeys([[0, path.zB], [0.42, path.zC], [0.60, path.zD], [1, path.zE]], uF, true);
+        z = sampleKeys([[0, path.zB], [0.32, path.zC], [0.53, path.zD], [1, path.zE]], uF, true);
       }
     } else if (this.mode === 'shaft') {
       x = s.x + (path.xB - s.x) * eA;
       z = s.z + (path.zB - s.z) * eA;
       if (t2 >= st) {
         x = path.xB;
-        z = sampleKeys([[0, path.zB], [0.5, path.zD], [1, path.zE]], uF, true);
+        z = sampleKeys([[0, path.zB], [0.39, path.zD], [1, path.zE]], uF, true);
       }
     } else {
       x = s.x + hit.sideX;
@@ -918,7 +923,7 @@ export class Trip {
     const dollyU = uF * uF;
     const fwd = P.dollyFwd * dollyU;
     x += this.fwdX * fwd;
-    z += this.fwdZ * fwd;
+    z += this.mode === 'flat' ? this.fwdZ * fwd : Math.min(P.dollyFwd, Math.max(0, this.fallWallZ - z)) * dollyU;
 
     // ---- pitch / yaw / roll：下落 + 旋转 + 滚转叠加（越接近冲击帧越快）
     let pitch;

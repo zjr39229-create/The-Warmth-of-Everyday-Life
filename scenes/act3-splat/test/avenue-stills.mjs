@@ -5,7 +5,8 @@ import {mkdir,readFile,stat} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-const root=fileURLToPath(new URL('../',import.meta.url)), out=path.join(root,'../../.tmp/avenue-amber');
+import {measureCoverage} from './avenue-coverage.mjs';
+const root=fileURLToPath(new URL('../',import.meta.url)), out=path.join(root,'../../.tmp/avenue-curb');
 const {chromium}=createRequire(new URL('../../act1-phone/act1-scene/package.json',import.meta.url))('playwright-core');
 const server=createServer(async(req,res)=>{
   const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);
@@ -59,7 +60,23 @@ try{
   assert(!flare.hidden && flare.x>0 && flare.x<960);
   await page.screenshot({path:path.join(out,'flare.jpg')});
   await seek(20);assert.equal(await phase(),'title');
-  await page.screenshot({path:path.join(out,'title.jpg')});await seek(32);
+  await page.screenshot({path:path.join(out,'title.jpg')});
+  const ink=page.locator('#inscription g text').first();
+  await page.screenshot({path:path.join(out,'ink.png')});await ink.evaluate(el=>el.style.visibility='hidden');
+  await page.screenshot({path:path.join(out,'no-ink.png')});await ink.evaluate(el=>el.style.visibility='');
+  const inkFrames=await Promise.all(['ink.png','no-ink.png'].map(async name=>(await readFile(path.join(out,name))).toString('base64')));
+  const inkHeight=await page.evaluate(async frames=>{
+    const arrays=await Promise.all(frames.map(async data=>{
+      const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();
+      const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+      const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return ctx.getImageData(0,0,image.width,image.height).data;
+    }));
+    let first=innerHeight,last=-1;
+    for(let pos=1;pos<arrays[0].length;pos+=4)if(Math.abs(arrays[0][pos]-arrays[1][pos])>24){const row=Math.floor((pos>>2)/innerWidth);first=Math.min(first,row);last=Math.max(last,row);}
+    return last-first+1;
+  },inkFrames);assert(inkHeight>=180);console.log('first glyph ink height:',inkHeight,'/ 540');
+  const coverage=await measureCoverage(page);console.table(coverage);
+  assert(coverage.every(row=>row.region>1000 && row.newlyOpen===0 && row.newPct<=row.oldPct));await seek(32);
   assert.equal(await phase(),'title');assert(!await page.evaluate(()=>window.__act3.messages().some(message=>message.type==='end')));
   assert.deepEqual(errors,[]);console.log('PASS white hold, persistent notice, photo, click, typing, send, lift, persistent title');
 }finally{await browser?.close();server.closeAllConnections();server.close();}

@@ -12,16 +12,8 @@ import * as THREE from 'three';
  *   final: vec3 col = texture2D(tDof, uv).rgb;  (instead of the composite texture)
  *   Bloom can be fed either the composite (sharper glow) or dof.texture (softer).
  *
- * Model: CoC from |viewZ - focusDistance|, 12-tap golden-angle gather at half res
- * with occlusion-aware weight (a tap only contributes if its own CoC covers the
- * tap distance) so sharp foreground does not bleed into the blur and vice versa.
- * Focus defaults to 4 m (the heavy handheld walking camera reads as "focused on
- * the middle of the corridor"). Max radius is small by default: dreamy, not a
- * portrait bokeh. `motionBlur` adds a reprojected camera-velocity smear: the
- * gathers are offset along the per-pixel screen velocity, which softens the
- * handheld sway without any history buffer.
- *
- * Cost: ~0.25-0.4 ms at half res (lab, 890M). Budget was 2 ms.
+ * Model: a fixed circular aperture with depth-aware reconstruction at half res.
+ * Exposure motion is accumulated separately so sharp, panning objects also blur.
  */
 const QUAD_VERT = /* glsl */`
 varying vec2 vUv;
@@ -34,10 +26,8 @@ varying vec2 vUv;
 
 uniform sampler2D tColor;      // full-res HDR composite
 uniform sampler2D tDepth;      // full-res scene depth
-uniform vec2 uSize;            // DOF (half) resolution
 uniform vec2 uSceneSize;       // full resolution
 uniform mat4 uInvProj;
-uniform mat4 uProj;
 uniform mat4 uCameraWorld;
 uniform mat4 uPrevViewProj;
 uniform float uNear;
@@ -46,16 +36,11 @@ uniform float uFocus;          // metres
 uniform float uStrength;       // thin-lens aperture scale (dimensionless)
 uniform float uMaxCoc;         // max blur radius as a fraction of screen height
 uniform float uMotionBlur;     // 0..1
-uniform float uFrame;
+uniform float uShutterScale;
+uniform float uMotionLimit;
 uniform float uSamples;    // R5-5：tier 降 taps（18/14/10），DOF 在 tier0 仍保留
 
-#define DOF_SAMPLES 18
-
-float hash12(vec2 p){
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
+#define DOF_SAMPLES 24
 
 float viewZOf(float d){
   return (uNear * uFar) / ((uFar - uNear) * d - uFar);   // negative
@@ -77,61 +62,50 @@ float cocOf(float dist){
 void main(){
   vec2 uv = vUv;
   float depth = texture2D(tDepth, uv).x;
-  if (depth >= 0.9999995) { gl_FragColor = vec4(texture2D(tColor, uv).rgb, 1.0); return; }
-
-  vec3 P = viewPosOf(uv, depth);
-  float dist = length(P);
-  float coc = cocOf(dist);
-  float radiusPx = coc * uSceneSize.y;   // gather radius in full-res pixels
-
-  // camera motion: screen-space velocity from reprojection of this pixel
-  vec2 vel = vec2(0.0);
-  if (uMotionBlur > 0.001) {
-    vec4 wp = uCameraWorld * vec4(P, 1.0);
-    vec4 prevClip = uPrevViewProj * wp;
-    vec2 prevUv = prevClip.xy / max(prevClip.w, 1e-5) * 0.5 + 0.5;
-    vel = clamp((prevUv - uv) * uMotionBlur, vec2(-0.11), vec2(0.11));
+  float dist = -viewZOf(depth);
+  float radiusPx = cocOf(dist) * uSceneSize.y;
+  vec2 motion = vec2(0.0);
+  if (uMotionBlur > .001) {
+    vec4 world = uCameraWorld * vec4(viewPosOf(uv,depth), depth < .9999995 ? 1. : 0.);
+    vec4 prevClip = uPrevViewProj * world;
+    if (prevClip.w > uNear) {
+      vec2 delta = prevClip.xy / prevClip.w * .5 + .5 - uv;
+      vec2 trail = delta * (uMotionBlur * uShutterScale);
+      motion = trail * min(1., uMotionLimit / max(length(trail), .0001));
+    }
   }
 
-  vec3 center = texture2D(tColor, uv).rgb;
-  if (radiusPx < 0.8 && length(vel * uSceneSize) < 0.8) {
-    gl_FragColor = vec4(center, 1.0);
-    return;
-  }
+  float motionPx = length(motion * uSceneSize);
+  float footprint = max(radiusPx, motionPx);
+  float coverage = smoothstep(.85, 2.3, footprint);
+  if (coverage <= 0.) { gl_FragColor = vec4(0.); return; }
+
+  vec3 center = texture2D(tColor,uv).rgb;
   vec3 sum = center;
-  float wsum = 1.0;
-
-  float rot = hash12(gl_FragCoord.xy + uFrame * 3.17) * 6.2831853;
-  vec2 texel = 1.0 / uSceneSize;
-
-  for (int i = 0; i < DOF_SAMPLES; i++) {
+  float weight = 1.;
+  vec2 texel = 1. / uSceneSize;
+  // Keep an identical aperture across pixels. Prefilter wide taps to eliminate
+  // bright speckles between taps while retaining the geometry-guided boundary.
+  float lod = clamp(log2(max(radiusPx / sqrt(uSamples) * .76, 1.)), 0., 2.5);
+  for (int i=0; i<DOF_SAMPLES; i++) {
     if (float(i) >= uSamples) break;
-    float fi = float(i);
-    float fraction = sqrt((fi + 0.5) / uSamples);
-    float r = radiusPx * fraction;
-    float a = rot + fi * 2.39996323;
-    vec2 disc = vec2(cos(a), sin(a)) * r;
-    vec2 off = disc * texel + vel * fraction;
-    vec2 suv = clamp(uv + off, vec2(0.0), vec2(1.0));
-
-    // D3D11/ANGLE：循环内不能用隐式求导的 texture2D（迭代次数随 varying 变化会触发
-    // warning X3595，导数未定义）。显式 LOD 0 采样，性能不变。见 A1-D3D11-warning。
-    float sd = textureLod(tDepth, suv, 0.0).x;
-    vec3 sc = textureLod(tColor, suv, 0.0).rgb;
-
-    float sdist = sd >= 0.9999995 ? 1000.0 : length(viewPosOf(suv, sd));
-    float scoc = sd >= 0.9999995 ? uMaxCoc : cocOf(sdist);
-
-    // occlusion-aware: a tap only contributes where its own CoC is at least as
-    // large as the distance it is being scattered (keeps sharp edges from
-    // bleeding into the blur and vice versa)
-    float distPx = length(disc);
-    float w = smoothstep(distPx - 1.0, distPx + 1.0, scoc * uSceneSize.y);
-    sum += sc * w;
-    wsum += w;
+    float index = float(i);
+    float r = sqrt((index + .5) / uSamples);
+    float angle = index * 2.39996323;
+    vec2 disc = vec2(cos(angle),sin(angle)) * radiusPx * r;
+    float shutter = fract(index * .75487767 + .21) - .27;
+    vec2 suv = clamp(uv + disc * texel + motion * shutter, texel * .5, 1. - texel * .5);
+    float sampleDist = -viewZOf(textureLod(tDepth,suv,0.).x);
+    float sampleRadius = cocOf(sampleDist) * uSceneSize.y;
+    float depthRatio = abs(log2(sampleDist / dist));
+    float sameSurface = 1. - smoothstep(.11,.43,depthRatio);
+    float aperture = smoothstep(radiusPx * r - 2.2, radiusPx * r + 1.8, sampleRadius);
+    float sameLayer = sampleDist >= uFocus && dist >= uFocus ? 1. : .08;
+    float w = (1. - .32 * r * r) * mix(aperture * sameLayer, 1., sameSurface);
+    sum += textureLod(tColor,suv,lod * sameSurface).rgb * w;
+    weight += w;
   }
-
-  gl_FragColor = vec4(sum / wsum, 1.0);
+  gl_FragColor = vec4(sum * (coverage / weight),coverage);
 }
 `;
 
@@ -157,7 +131,7 @@ export class DofPass {
     this.motionBlur = 0.7;     // 速度驱动系数（静止→0）
     this.motionRefSpeed = 2.0; // m/s（含角速度折算）达到满速
     this.motionBlurMax = 0.95; // uMotionBlur 上限
-    this.sampleCount = 18;     // R5-5：tier2/1/0 = 18/14/10 taps（DOF 永不因低档关闭）
+    this.sampleCount = 24;
     this.enabled = true;
 
     // ---- R4-5：app 每帧写入的"对焦基线"（无外部直写时生效）----
@@ -205,10 +179,8 @@ export class DofPass {
       uniforms: {
         tColor: { value: null },
         tDepth: { value: null },
-        uSize: { value: new THREE.Vector2(2, 2) },
         uSceneSize: { value: new THREE.Vector2(2, 2) },
         uInvProj: { value: new THREE.Matrix4() },
-        uProj: { value: new THREE.Matrix4() },
         uCameraWorld: { value: new THREE.Matrix4() },
         uPrevViewProj: { value: new THREE.Matrix4() },
         uNear: { value: 0.07 },
@@ -217,7 +189,8 @@ export class DofPass {
         uStrength: { value: 0.006 },
         uMaxCoc: { value: 0.010 },
         uMotionBlur: { value: 0.0 },
-        uFrame: { value: 0 },
+        uShutterScale: { value: 0 },
+        uMotionLimit: { value: 0.14 },
         uSamples: { value: 18 },
       },
     });
@@ -240,7 +213,6 @@ export class DofPass {
       stencilBuffer: false,
     });
     this.rt.texture.generateMipmaps = false;
-    this.material.uniforms.uSize.value.set(this.width, this.height);
     this.material.uniforms.uSceneSize.value.set(sw, sh);
     this.hasPrev = false;
   }
@@ -265,7 +237,7 @@ export class DofPass {
     return { phoneK, focus: this.targetFocus, strength: this.targetStrength, maxCoc: this.targetMaxCoc };
   }
 
-  render(colorTexture, depthTexture, camera, dt) {
+  render(colorTexture, depthTexture, camera, dt, fall = 0) {
     if (!colorTexture || !depthTexture || !camera) return;
     const r = this.renderer;
     const prevTarget = r.getRenderTarget();
@@ -298,7 +270,7 @@ export class DofPass {
     if (this._hasPrevCam && d > 0) {
       const v = camPos.distanceTo(this._prevCamPos) / d;
       const ang = 2 * Math.acos(Math.min(1, Math.abs(camQuat.dot(this._prevCamQuat)))) / d;
-      const sp = v + ang * 0.35;
+      const sp = v + ang * 0.58;
       this._speed += (sp - this._speed) * (1 - Math.exp(-9 * d));
     } else if (!this._hasPrevCam) {
       this._hasPrevCam = true;
@@ -307,8 +279,10 @@ export class DofPass {
     this._prevCamPos.copy(camPos);
     this._prevCamQuat.copy(camQuat);
     const spK = Math.max(0, Math.min(1.4, this._speed / Math.max(0.2, this.motionRefSpeed)));
-    this._frameMB = this.motionBlurMax * Math.pow(spK, 1.15);
-    if (this._smoothStrength <= 0.007 && this._frameMB <= 0.028) {
+    this._frameMB = Math.min(1.18, this.motionBlurMax * (Math.max(0, this.motionBlur) / 0.7) * Math.pow(spK, 1.15));
+    const inactive = this._smoothStrength <= 0.007 && this._frameMB <= 0.028;
+    // Exercise the shader on the loading frame before players can pan or focus.
+    if (inactive && this.frame > 0) {
       this.prevViewProj.copy(this.currViewProj);
       return colorTexture;
     }
@@ -317,7 +291,6 @@ export class DofPass {
     u.tColor.value = colorTexture;
     u.tDepth.value = depthTexture;
     u.uInvProj.value.copy(camera.projectionMatrixInverse);
-    u.uProj.value.copy(camera.projectionMatrix);
     u.uCameraWorld.value.copy(camera.matrixWorld);
     u.uPrevViewProj.value.copy(this.prevViewProj);
     u.uNear.value = camera.near;
@@ -326,8 +299,10 @@ export class DofPass {
     u.uStrength.value = this._smoothStrength;
     u.uMaxCoc.value = this._smoothMaxCoc;
     u.uMotionBlur.value = this._frameMB;
-    u.uFrame.value = this.frame % 1024;
-    u.uSamples.value = Math.max(4, Math.min(18, this.sampleCount | 0));
+    const shutter = (1 - fall) / 48 + fall / 22;
+    u.uShutterScale.value = d > 0 ? Math.min(5, shutter / d) : 0;
+    u.uMotionLimit.value = 0.052 + 0.168 * fall;
+    u.uSamples.value = Math.max(4, Math.min(24, this.sampleCount | 0));
 
     this.quadMesh.material = this.material;
     r.setRenderTarget(this.rt);
@@ -338,7 +313,7 @@ export class DofPass {
 
     this.prevViewProj.copy(this.currViewProj);
     this.frame++;
-    return this.texture;
+    return inactive ? colorTexture : this.texture;
   }
 
   /** RGBA16F half-res, linearly upsampled by the Lead's final pass. */

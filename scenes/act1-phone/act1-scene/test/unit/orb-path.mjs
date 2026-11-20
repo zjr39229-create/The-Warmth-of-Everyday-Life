@@ -26,6 +26,7 @@ import { ORB_H, advanceCursor, cursorPoint } from '../../src/world/orbRoute.js';
 import { nearestNode, nextNode } from '../../src/world/topo.js';
 import { buildChunk } from '../../src/world/generator.js';
 import { CFG } from '../../src/config.js';
+import { World } from '../../src/world/stream.js';
 import { test, check, report } from './_lib.mjs';
 
 const DT = 1 / 60;
@@ -34,6 +35,18 @@ const EYE = CFG.eyeHeight;
 const FLOOR_H = CFG.floorH;
 const WALL_TOL = 0.8;
 const CHUNK = CFG.chunk;
+
+test('实体球扫掠：跨过薄墙的候选步止于接触面并滑动', () => {
+  const box = { solid: true, minX: 1, maxX: 1.03, minY: 0, maxY: 3, minZ: -2, maxZ: 3 };
+  const world = Object.assign(Object.create(World.prototype), {
+    chunks: new Map([['chunk', { colliders: [box] }]]), key: (column, row, floor) => floor === 0 ? 'chunk' : '',
+  });
+  const core = new OrbCore({ world });
+  const target = { x: 1.4, y: 1, z: 1.2 }, velocity = { x: 4, y: 0, z: 2 };
+  core._slide(0.6, 1, 0.8, target, velocity);
+  check(target.x > 0.84 && target.x < 0.87 && target.z === 1.2 && velocity.x === 0 && velocity.z === 2,
+    '光球保留切向速度，同时避免薄墙穿模', JSON.stringify({ target, velocity }));
+});
 
 // ---------------------------------------------------------------------------
 // 工具：玩家（自己的拓扑游标，匀速前进）

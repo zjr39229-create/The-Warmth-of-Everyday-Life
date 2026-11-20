@@ -44,7 +44,7 @@ try {
   await page.evaluate(() => window.__TEST.skipFade());
   await page.waitForTimeout(480);
   await sample('02-arrival');
-  await page.mouse.wheel(0, -500);
+  await page.mouse.wheel(0, 500);
   await page.waitForFunction(() => window.__TEST.control.phoneIn > 0.9, null, { timeout: 15000 });
   await sample('03-phone');
   const moveCursor = async (targetX, targetY) => {
@@ -81,7 +81,7 @@ try {
   await moveCursor(chat.x + chat.width * 0.70, chatY);
   await page.mouse.up();
   await page.locator('.qq-list').waitFor({ state: 'visible', timeout: 5000 });
-  await page.mouse.wheel(0, 500);
+  await page.mouse.wheel(0, -500);
   await page.waitForFunction(() => window.__TEST.control.phoneIn < 0.12, null, { timeout: 15000 });
   await page.keyboard.down('w');
   try {
@@ -139,7 +139,7 @@ try {
     await waitFrames(10);
     assert.ok(await page.evaluate(() => window.__TEST.player.targetPitch) < raised.pitch - .025, 'phone down: can look down again');
   }
-  await page.mouse.wheel(0, -500);
+  await page.mouse.wheel(0, 500);
   await page.waitForFunction(() => window.__TEST.control.phoneIn > 0.95, null, { timeout: 15000 });
   await page.evaluate(() => window.__QQ.open('f1'));
   const ordinaryMessage = page.locator('.qq-msg-wrap[data-task="0"]').first();
@@ -152,7 +152,7 @@ try {
   await page.evaluate(() => { window.__TEST.seek(120); window.__TEST.resetPerf(); });
   await page.waitForTimeout(2200);
   await sample('05-low-battery');
-  await page.mouse.wheel(0, -500);
+  await page.mouse.wheel(0, 500);
   await page.waitForFunction(() => window.__TEST.control.phoneIn > 0.9 && window.__TEST.post.dof.focusDistance < 1, null, { timeout: 15000 });
   await sample('06-low-battery-phone');
   await page.evaluate(() => {

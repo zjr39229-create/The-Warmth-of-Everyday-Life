@@ -211,21 +211,21 @@ test('Post.setQualityTier：tier2/1/0 执行端参数与内部分辨率', () => 
   check('tier2 全开', post.giEnabled && post.dofEnabled && post.fogEnabled);
   near(post.resScale, 1.0, 1e-9);
   eq(post.fog.steps, 104);
-  eq(post.gi.samples, 16);
-  eq(post.dof && post.dof.sampleCount, 18, 'tier2 DOF 18 taps');
+  eq(post.gi.samples, 8);
+  eq(post.dof && post.dof.sampleCount, 24, 'tier2 DOF 24 taps');
   post.setQualityTier(1);
   near(post.resScale, 0.86, 1e-9);
   check('tier1 GI/DOF 仍开', post.giEnabled && post.dofEnabled);
   eq(post.fog.steps, 80);
-  eq(post.gi.samples, 10);
-  eq(post.dof && post.dof.sampleCount, 14, 'tier1 DOF 14 taps');
+  eq(post.gi.samples, 6);
+  eq(post.dof && post.dof.sampleCount, 18, 'tier1 DOF 18 taps');
   eq(post.width, Math.max(2, Math.round(post.baseWidth * 0.86)), 'tier1 内部分辨率降为 86%');
   post.setQualityTier(0);
   // R5-5：DOF **不得因 tier0 关闭**（用户设备长期 tier0，看手机必须仍有景深；只降 taps）
   check('tier0 保留几何追踪 GI', post.giEnabled);
-  eq(post.gi.samples, 5);
+  eq(post.gi.samples, 4);
   check('tier0 DOF 保留（R5 修复：不能因低档位关掉景深）', post.dofEnabled);
-  eq(post.dof && post.dof.sampleCount, 10, 'tier0 DOF 10 taps');
+  eq(post.dof && post.dof.sampleCount, 12, 'tier0 DOF 12 taps');
   near(post.resScale, 0.72, 1e-9);
   eq(post.fog.steps, 56);
   check('tier0 内部分辨率最低', post.width <= w2);

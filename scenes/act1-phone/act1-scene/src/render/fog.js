@@ -28,11 +28,13 @@ const FOG_FRAG = /* glsl */`
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D tDepth;
-uniform highp sampler2DShadow tShadow, tOrbShadow;
-uniform mat4 uShadowMatrix, uInvProjection, uCameraWorld, uOrbMatrix;
+uniform highp sampler2DShadow tShadow;
+uniform highp samplerCubeShadow tOrbShadow;
+uniform mat4 uShadowMatrix, uInvProjection, uCameraWorld;
 uniform vec3 uCameraPos, uSunDir, uSunColor, uGlowColor;
-uniform vec3 uOrbPosition, uOrbDirection, uOrbColor;
-uniform float uOrbCosine, uOrbRange;
+uniform vec3 uOrbPosition, uOrbShadowOrigin, uOrbColor;
+uniform float uOrbRange, uOrbShadowBias;
+uniform vec2 uOrbClip;
 uniform float uSigma, uFalloff, uHeightBase, uMaxDist, uShadowTexel, uHasShadow;
 uniform float uPhaseG, uFogSat, uSteps;
 uniform vec3 uWindowColor;
@@ -48,26 +50,27 @@ float sunVisibility(vec3 wp) {
   if (uHasShadow < .5) return 0.0;
   vec3 uvz = (uShadowMatrix * vec4(wp,1.)).xyz;
   if (any(lessThan(uvz, vec3(.001))) || any(greaterThan(uvz,vec3(.999)))) return 0.0;
-  vec2 offset = vec2(uShadowTexel * .85,0.);
+  vec2 offset = vec2(uShadowTexel * 2.2,0.);
   float visibility = texture(tShadow,uvz) * .4;
   visibility += .15 * (texture(tShadow,uvz+vec3(offset,0.)) + texture(tShadow,uvz-vec3(offset,0.))
     + texture(tShadow,uvz+vec3(offset.yx,0.)) + texture(tShadow,uvz-vec3(offset.yx,0.)));
-  return visibility;
+  vec2 border = min(uvz.xy, 1. - uvz.xy);
+  return visibility * smoothstep(0.,.09,min(border.x,border.y));
 }
 vec3 orbScatter(vec3 wp, vec3 ray) {
   if (uOrbRange < .01) return vec3(0.);
   vec3 delta = wp - uOrbPosition;
   float distanceToLight = length(delta);
   if (distanceToLight >= uOrbRange || distanceToLight < .06) return vec3(0.);
-  vec3 dir = delta / distanceToLight;
-  float cone = smoothstep(uOrbCosine, mix(uOrbCosine,1.,.5),dot(dir,uOrbDirection));
-  if (cone < .001) return vec3(0.);
-  vec4 projected = uOrbMatrix * vec4(wp,1.);
-  vec3 uvz = projected.xyz / projected.w;
-  if (any(lessThan(uvz,vec3(.001))) || any(greaterThan(uvz,vec3(.999)))) return vec3(0.);
-  float shadow = texture(tOrbShadow,uvz);
-  float fade = 1. - smoothstep(uOrbRange*.42,uOrbRange,distanceToLight);
-  return uOrbColor * (fade * cone * shadow * (.06 + .015 * hg(-dot(ray,dir),.35)) / (1. + distanceToLight * distanceToLight));
+  vec3 shadowRay = wp - uOrbShadowOrigin;
+  vec3 v = abs(shadowRay);
+  float z = max(max(v.x,v.y),v.z);
+  float near = uOrbClip.x, far = uOrbClip.y;
+  float visibility = z <= near ? 1. : texture(tOrbShadow,vec4(shadowRay,
+    (far - (near*far)/z)/(far-near) + uOrbShadowBias));
+  float falloff = 1. - smoothstep(uOrbRange*.42,uOrbRange,distanceToLight);
+  float phase = .72 + .28 * hg(-dot(ray,delta/distanceToLight),.32);
+  return uOrbColor * (visibility * falloff * phase / (1.0 + distanceToLight*distanceToLight));
 }
 void main() {
   float depth = texture2D(tDepth,vUv).r;
@@ -75,16 +78,27 @@ void main() {
   vec3 position = view.xyz / view.w;
   vec3 ray = normalize((uCameraWorld * vec4(position,0.)).xyz);
   float dist = min(length(position),uMaxDist);
-  float intervals = min(uSteps, max(4.0,ceil(dist / .57)));
-  float ds = dist / intervals;
+  float marchStep = 1. / clamp(dist / .57,4.,uSteps);
+  vec3 eyeToOrb = uOrbPosition - uCameraPos;
+  float orbAlongRay = dot(ray,eyeToOrb);
+  float orbSpan = uOrbRange*uOrbRange - dot(eyeToOrb,eyeToOrb) + orbAlongRay*orbAlongRay;
+  float orbHalf = sqrt(max(0.,orbSpan));
+  float orbEntry = orbAlongRay - orbHalf, orbExit = orbAlongRay + orbHalf;
   float cosine = dot(ray,uSunDir);
   float phase = hg(cosine,uPhaseG)*.055 + hg(cosine,-.22)*.028;
   vec3 sun = mix(vec3(dot(uSunColor,vec3(.2126,.7152,.0722))),uSunColor,uFogSat);
   vec3 scatter = vec3(0.);
   float trans = 1.;
+  float start=0.;
   for (int k=0; k<128; k++) {
-    if (float(k) >= intervals || trans < .003) break;
-    float t = (float(k) + .5) * ds;
+    if (start>=dist || trans<.003) break;
+    // Clip the fractional final interval instead of rounding the step count.
+    // Adjacent ray lengths now change the sampling grid continuously.
+    float s=min(1.,(float(k)+1.)*marchStep);
+    float end=dist*s*(.64+.36*s);
+    float t=(start+end)*.5;
+    float segmentLength=end-start;
+    start=end;
     vec3 wp = uCameraPos + ray*t;
     float sigma = dustDensity(wp);
     float vis = t < 65. ? sunVisibility(wp) : 0.;
@@ -102,8 +116,9 @@ void main() {
         / (1.+.095*inward*inward+.36*edge*edge);
       daylight = max(daylight,lobe*uWindowWeight[i]);
     }
-    source += uWindowColor*daylight + orbScatter(wp,ray);
-    float segment = exp(-sigma*ds);
+    source += uWindowColor*daylight;
+    if (uOrbRange > .01 && t > orbEntry && t < orbExit) source += orbScatter(wp,ray);
+    float segment = exp(-sigma*segmentLength);
     scatter += trans * source * (1.0-segment);
     trans *= segment;
   }
@@ -126,6 +141,11 @@ export class FogPass {
     this.fallback = createShadowFallback(renderer);
     const dummyDepth = this.fallback.depthTexture;
     this.dummyDepth = dummyDepth;
+    const cubeDepth = new THREE.CubeDepthTexture(1);
+    cubeDepth.compareFunction = THREE.AlwaysCompare;
+    this.orbFallback = new THREE.WebGLCubeRenderTarget(1);
+    this.orbFallback.depthTexture = cubeDepth;
+    renderer.initRenderTarget?.(this.orbFallback);
 
     const params = typeof location !== 'undefined' && location.search
       ? new URLSearchParams(location.search) : null;
@@ -138,13 +158,13 @@ export class FogPass {
       uniforms: {
         tDepth: { value: null },
         tShadow: { value: dummyDepth },
-        tOrbShadow: { value: dummyDepth },
-        uOrbMatrix: { value: new THREE.Matrix4() },
+        tOrbShadow: { value: cubeDepth },
         uOrbPosition: { value: new THREE.Vector3() },
-        uOrbDirection: { value: new THREE.Vector3(0,-1,0) },
+        uOrbShadowOrigin: { value: new THREE.Vector3() },
         uOrbColor: { value: new THREE.Color() },
-        uOrbCosine: { value: 0.8 },
+        uOrbClip: { value: new THREE.Vector2(0.1,10) },
         uOrbRange: { value: 0 },
+        uOrbShadowBias: { value: 0 },
         uShadowMatrix: { value: new THREE.Matrix4() },
         uInvProjection: { value: new THREE.Matrix4() },
         uCameraWorld: { value: new THREE.Matrix4() },
@@ -178,7 +198,6 @@ export class FogPass {
     this.cloudEnabled = !(params && params.get('clouds') === '0');
     this.cloudGain = 1.0;
     this.windowSources = Array(6).fill(null);
-    this.orbTarget = new THREE.Vector3();
   }
 
   resize(w, h) {
@@ -224,15 +243,14 @@ export class FogPass {
     u.uOrbRange.value = 0;
     if (orbShadow && orb.intensity > .03) {
       u.tOrbShadow.value = orbShadow;
-      u.uOrbMatrix.value.copy(orb.shadow.matrix);
       orb.getWorldPosition(u.uOrbPosition.value);
-      orb.target.getWorldPosition(this.orbTarget);
-      u.uOrbDirection.value.copy(this.orbTarget).sub(u.uOrbPosition.value).normalize();
-      u.uOrbColor.value.copy(orb.color).multiplyScalar(Math.min(9, orb.intensity * .20));
-      u.uOrbCosine.value = Math.cos(orb.angle);
+      u.uOrbShadowOrigin.value.setFromMatrixPosition(orb.shadow.matrix).negate();
+      u.uOrbColor.value.copy(orb.color).multiplyScalar(Math.min(orb.userData.volumeLimit ?? .92, orb.intensity * .096));
+      u.uOrbClip.value.set(orb.shadow.camera.near, orb.shadow.camera.far);
+      u.uOrbShadowBias.value = orb.shadow.bias;
       u.uOrbRange.value = Math.min(9, orb.distance);
     } else {
-      u.tOrbShadow.value = this.dummyDepth;
+      u.tOrbShadow.value = this.orbFallback.depthTexture;
     }
     const d = envState.dir;
     u.uSunDir.value.copy(d.dir).normalize();
@@ -274,5 +292,6 @@ export class FogPass {
     this.material.dispose();
     this.quad.geometry.dispose();
     this.fallback.dispose();
+    this.orbFallback.dispose();
   }
 }

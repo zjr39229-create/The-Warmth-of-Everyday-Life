@@ -71,6 +71,9 @@ export class App {
 
     // 运行状态
     this.frames = 0;
+    this._presentationDt = 0;
+    this._nextFallFrame = null;
+    this._fallLightPosition = { x: 0, y: 0, z: 0 };
     this.fps = 0;
     this.avgMs = 0;
     this.cpuMs = 0; // rAF 回调内 CPU 成本（EMA，ms）
@@ -89,6 +92,7 @@ export class App {
     this._lastNow = 0;
     this._bootStart = 0;
     this._bootHiddenPromise = null;
+    this._sceneWarmState = 'idle';
     this._lightTick = 0;
     this._lastChunkCount = -1;
     this._tripActive = false;
@@ -569,7 +573,12 @@ export class App {
     const p = this.parts;
     if (!p || !p.engine) return;
     const eng = p.engine;
-    const pos = p.player ? p.player.pos : { x: 0, y: 0, z: 0 };
+    let pos = p.player ? p.player.pos : { x: 0, y: 0, z: 0 };
+    if (p.trip?.state === 'fall' && eng.camera) {
+      const eye = eng.camera.position;
+      pos = this._fallLightPosition;
+      pos.x = eye.x; pos.y = eye.y - (p.player?.eyeHeight ?? 1.6); pos.z = eye.z;
+    }
     const envState = p.env ? p.env.state : null;
     try { eng.syncEnvLighting(pos, envState); } catch (e) { this._countError('engine.syncEnvLighting', e); }
     if ((this._lightTick++ % 3) === 0) {
@@ -596,6 +605,18 @@ export class App {
   _renderFrame(dt) {
     const p = this.parts;
     if (!p) return;
+    this._presentationDt += dt;
+    const fall = p.trip?.state === 'fall' ? p.trip.fallU : 0;
+    if (fall > 0.08) {
+      const progress = Math.max(0, Math.min(1, (fall - 0.08) / 0.82));
+      const step = 1 / (60 - 48 * progress * progress * (3 - 2 * progress));
+      if (this._nextFallFrame !== null && p.trip.t + 0.42 * dt < this._nextFallFrame) return;
+      this._nextFallFrame = Math.max(p.trip.t, (this._nextFallFrame ?? p.trip.t) - 0.45 * dt) + step;
+    } else {
+      this._nextFallFrame = null;
+    }
+    dt = this._presentationDt;
+    this._presentationDt = 0;
     const eng = p.engine;
     if (eng && typeof eng.prepareShadows === 'function') eng.prepareShadows(p.orb?.light);
     if (p.post && typeof p.post.render === 'function' && eng) {
@@ -636,6 +657,16 @@ export class App {
     const loaded = this.frames > 5 && pending === 0;
     const timeout = nowMsValue - this._bootStart > 9000;
     if (!loaded && !timeout) return;
+    // Include meshes outside the opening camera's frustum before accepting input.
+    if (loaded && !timeout && p?.post?.prewarmScene && p.engine) {
+      if (this._sceneWarmState === 'idle') {
+        this._sceneWarmState = 'pending';
+        Promise.resolve().then(() => p.post.prewarmScene(p.engine.scene, p.engine.camera))
+          .catch((e) => this._countError('post.prewarmScene', e))
+          .finally(() => { this._sceneWarmState = 'done'; });
+      }
+      if (this._sceneWarmState === 'pending') return;
+    }
     this.booted = true;
     const ui = p && p.ui;
     try {

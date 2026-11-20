@@ -10,15 +10,20 @@ const glyphs = [
 ];
 const svgNode = tag => document.createElementNS(ns,tag);
 const unit = value => Math.min(1,Math.max(0,value));
-const groundLine = (depth, height, index) => {
-  const bend = Math.pow(Math.max(0,1-(depth-.5)/3.0),3);
-  return [-2.36 + bend*(1.8+index*.16),height,0.796-depth];
-};
+const road = (depth,height,offset=0) => [-2.53+.20*(depth-3.35)+offset,height,.796-depth+.20*offset];
+function pin(element,camera,width,height,points) {
+  const corners=points.map(point=>{const p=camera.project(point,width,height);return [p.x,p.y];});
+  const mat=solveHomography(480,160,corners);
+  if(mat)element.style.transform='matrix3d('+[mat[0],mat[3],0,mat[6],mat[1],mat[4],0,mat[7],0,0,1,0,mat[2],mat[5],0,1].join(',')+')';
+}
 
 export class Title {
   constructor(el) {
     this.el=el;
     this.paper=el.querySelector('#inscription');
+    this.glass=Array.from({length:6},()=>{
+      const face=document.createElement('div');face.className='glass-face';el.insertBefore(face,this.paper);return face;
+    });
     const face=this.paper.querySelector('svg');
     this.strokes=[];
     let order=0;
@@ -52,7 +57,8 @@ export class Title {
       el.querySelector('#strings').append(path);
       const samples=Array.from({length:85},(_,step)=> {
         const depth=.51*Math.pow(100,step/84);
-        return groundLine(depth,height,index);
+        const bend=Math.max(0,1-(depth-.5)/3.0)**3;
+        return road(depth,height-1.43,bend*(2.9+index*.16));
       });
       return {path,samples,screen:[],hits:[]};
     });
@@ -86,30 +92,40 @@ export class Title {
     const age=time-this.start;
     const float=Math.sin(age*.65)*.016;
     const frame=Math.max(1,1.58*height/width);
-    const near=3.60*frame,far=8.85*frame;
-    const corners=[[near,2.20],[far,2.20],[far,1.24],[near,1.24]].map(([depth,y])=>{
-      const p=camera.project([-2.36+Math.sin(age*.4)*.012,y-1.43+float,.796-depth],width,height);
-      return [p.x,p.y];
-    });
-    const mat=solveHomography(480,160,corners);
-    if(mat)this.paper.style.transform='matrix3d('+[mat[0],mat[3],0,mat[6],mat[1],mat[4],0,mat[7],0,0,1,0,mat[2],mat[5],0,1].join(',')+')';
+    const near=3.35*frame,far=12.8*frame;
+    const point=(along,y,side=0)=>road(near+(far-near)*along,y*frame+float,side+Math.sin(age*.4)*.012);
+    pin(this.paper,camera,width,height,[point(0,1.31),point(1,1.31),point(1,-.81),point(0,-.81)]);
+    const glass=(end,top,back)=>point(end ? .31 : .018,top ? .39 : -.48,back ? -.28 : -.06);
+    const front=[glass(0,1,0),glass(1,1,0),glass(1,0,0),glass(0,0,0)];
+    const back=[glass(0,1,1),glass(1,1,1),glass(1,0,1),glass(0,0,1)];
+    const faces=[back,[front[1],back[1],back[2],front[2]],[front[3],front[2],back[2],back[3]],[back[0],back[1],front[1],front[0]],[back[0],front[0],front[3],back[3]],front];
+    faces.forEach((face,index)=>pin(this.glass[index],camera,width,height,face));
     this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-unit((age-.28-delay)/.46));
     this.characters.forEach(({finish,delay})=>finish.style.opacity=unit((age-delay)/.28));
     this.el.style.setProperty('--ink',unit(age*1.5));
     this.el.querySelectorAll('.colophon>*').forEach((item,index)=>item.style.opacity=unit((age-3.6-index*.5)/.85));
+    const focal=camera.focal(height),basis=camera.basis();
     this.lines.forEach((line,index)=>{
       line.hits=line.hits.filter(hit=>time-hit.time<1.8);
-      line.screen=line.samples.map(([x,y,z])=>camera.project([x,y-1.43,.796+(z-.796)*frame],width,height));
+      line.screen=line.samples.map(point=>camera.project(point,width,height));
       const count=1+Math.floor(unit((age-index*.07)/1.55)*(line.screen.length-1));
-      line.path.setAttribute('d',line.screen.slice(0,count).map((p,step)=>{
-        let y=p.y;
+      const upper=[],lower=[];
+      line.screen.slice(0,count).forEach((p,step)=>{
+        let offset=0;
         for(const hit of line.hits){
           const dt=time-hit.time,wave=Math.abs(step-hit.index)-dt*22;
-          y+=hit.power*Math.exp(-dt*2.2-wave*wave/35)*Math.sin(wave*.82);
+          offset+=.004*hit.power*Math.exp(-dt*2.2-wave*wave/35)*Math.sin(wave*.82);
         }
-        return (step?'L':'M')+p.x.toFixed(2)+' '+y.toFixed(2);
-      }).join(''));
-      line.path.style.opacity=.39+.032*Math.sin(time*(3+index)+Math.sin(time*7.2+index));
+        const half=index===3 ? .009 : .006;
+        for(const [edge,dy] of [[upper,half],[lower,-half]]){
+          const lift=offset+dy,depth=p.z+lift*basis.fwd[1];
+          const x=width*.5+((p.x-width*.5)*p.z+focal*lift*basis.right[1])/depth;
+          const y=height*.5+((p.y-height*.5)*p.z-focal*lift*basis.up[1])/depth;
+          edge.push(x.toFixed(2)+' '+y.toFixed(2));
+        }
+      });
+      line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
+      line.path.style.opacity=.48+.028*Math.sin(time*(3+index)+Math.sin(time*7.2+index));
     });
   }
 }

@@ -15,15 +15,13 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #reply::placeholder,.reply-hint{color:white;text-shadow:none}
 #coda{position:absolute;inset:0;color:#fff;pointer-events:none}
 #strings{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
-#strings path{fill:none;stroke:white;stroke-width:1;filter:drop-shadow(0 0 2px white)}
+#strings path{fill:#fffaf0;stroke:none;filter:drop-shadow(0 0 1.4px #fff6df80)}
 #inscription{position:absolute;transform-origin:0 0;width:480px;height:160px;box-sizing:border-box;padding:5px 18px;color:white;opacity:var(--ink);font:600 11px/1.4 system-ui;letter-spacing:.18em}
 #inscription svg{width:100%;height:109px;display:block;overflow:visible}
 #inscription path{fill:none;stroke:white;stroke-linejoin:round;stroke-linecap:square;stroke-dasharray:1 1}
 #inscription footer{font-size:9px;border-top:1px solid #fff9;padding-top:6px;letter-spacing:.22em}
-.prism{position:absolute;z-index:-1;left:4%;bottom:8%;width:29%;height:35%;background:#ffffff12;border:1px solid #ffffff76;backdrop-filter:blur(4px)}
-.prism::before,.prism::after{content:"";position:absolute;background:#ffffff2c;border:1px solid #ffffff50}
-.prism::before{left:0;right:-1px;top:-9px;height:7px;transform:skewX(-42deg);transform-origin:left bottom}
-.prism::after{left:100%;top:0;width:7px;height:100%;transform:skewY(-48deg);transform-origin:left top}
+.glass-face{position:absolute;left:0;top:0;width:480px;height:160px;transform-origin:0 0;opacity:var(--ink);background:linear-gradient(120deg,#fff6db38,#fffdf019);backdrop-filter:blur(4px)}
+.glass-face:nth-of-type(-n+3){background:#ffedcf08;backdrop-filter:none}.glass-face:nth-of-type(5){background:#e5d7bb28;backdrop-filter:blur(1px)}.glass-face:nth-of-type(6){background:linear-gradient(110deg,#fff9e51f,#fff9e508);backdrop-filter:blur(1.2px)}
 .folio,.colophon{position:absolute;right:5.3vw;text-align:right;font:550 clamp(10px,1.15vw,16px)/1.85 system-ui;letter-spacing:.19em}
 .folio{top:7vh;font-size:11px;opacity:var(--ink)}.folio i{display:inline-block;width:27px;border-top:1px solid;vertical-align:middle}
 .colophon{bottom:7vh;display:grid;justify-items:end;gap:.3em}.colophon>*{opacity:0}

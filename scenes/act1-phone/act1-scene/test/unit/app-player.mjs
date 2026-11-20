@@ -207,7 +207,7 @@ test('phoneIn 由外部写、player 只读（呼吸变浅）', () => {
 });
 
 // ============================================================ A. 质量感（惯性转头/重量步态）
-test('原始取景：yaw 直接跟随输入（删去 target→yaw 平滑）；相机经身体/臂/防抖输出', () => {
+test('身体朝向直接跟随输入，相机在一个时间常数内跟进大半', () => {
   const { camera, player, input } = makePlayer({ colliders: flatColliders() });
   const delta = 5 * Math.PI / 180;
   for (let i = 0; i < 6; i++) frame(player, input);   // 物理吸附预热
@@ -215,9 +215,9 @@ test('原始取景：yaw 直接跟随输入（删去 target→yaw 平滑）；�
   player.update(DT, input);
   near(player.yaw, delta, 1e-9, 'body yaw 立即等于输入（无镜头平滑）');
   ok(player.yawVel > 1, '身体角速度由输入直接产生');
-  player.updateCamera(DT);
   const outRatio = Math.abs(camera.rotation.y) / delta;
-  ok(Math.abs(outRatio - 1) < 1e-8, `相机单帧输出 ${(outRatio * 100).toFixed(0)}% 步进（当帧准确到位）`);
+  const blend = -Math.expm1(-DT / PHYS.lookResponse);
+  near(outRatio, 1 - blend * PHYS.lookResponse / DT, 1e-8, '渲染视角按鼠标位移的时间区间积分');
   for (let i = 0; i < 60; i++) frame(player, input);
   near(camera.rotation.y, delta, 0.01, '相机 0.8s 内到位（低延迟，不吃真实运动）');
 });
@@ -234,7 +234,7 @@ test('小幅 5°：相机经身体/臂 0.35s 内到位、无可见过冲', () =>
     if (t90 < 0 && delta - camera.rotation.y < delta * 0.1) t90 = f * DT;
     if (camera.rotation.y > delta) maxOver = Math.max(maxOver, camera.rotation.y - delta);
   }
-  ok(t90 === DT, `相机 t90=${(t90 * 1000).toFixed(0)}ms （首帧到位）`);
+  ok(t90 > 0 && t90 <= 0.06, `相机 t90=${(t90 * 1000).toFixed(0)}ms ≤60ms`);
   ok(maxOver < delta * 0.02, `无可见过冲（over=${maxOver.toFixed(5)}）`);
 });
 
@@ -307,7 +307,7 @@ test('身体滚转：持续转身角速度 → 可见 roll；停手回正（相�
 });
 
 
-test('步态重量（R5）：低频 bob（~0.9–1.5Hz）、峰峰 8–14mm、落脚计数正常', () => {
+test('步态重量：低频 bob（~0.9–1.5Hz）、峰峰 12–18mm、落脚计数正常', () => {
   const { player, camera, input } = makePlayer({ colliders: flatColliders() });
   input.keys.add('KeyW');
   for (let i = 0; i < 150; i++) player.update(DT, input);   // 2.5s 走路
@@ -332,7 +332,7 @@ test('步态重量（R5）：低频 bob（~0.9–1.5Hz）、峰峰 8–14mm、�
   const bobHz = (zeroCross / 2) / simSec;                 // 每 2 次过零 = 1 个周期
   const stepRate = (player.stepStrikes - strikes0) / (150 * DT);  // 每步/秒
   ok(player.stepStrikes > strikes0 + 1, `2s+ 内至少 2 次落脚（${player.stepStrikes - strikes0}）`);
-  ok(bobAmpMm >= 8 && bobAmpMm <= 14, `bob 峰峰 ${bobAmpMm.toFixed(1)}mm ∈ [8,14]（R5 略增但平滑）`);
+  ok(bobAmpMm >= 12 && bobAmpMm <= 18, `bob 峰峰 ${bobAmpMm.toFixed(1)}mm ∈ [12,18]`);
   ok(bobHz >= 0.7 && bobHz <= 1.6, `bob 频率 ${bobHz.toFixed(2)}Hz ∈ [0.7,1.6]（R5 低频化 ~1.2Hz）`);
   ok(stepRate >= 1.4 && stepRate <= 3.2, `落脚频率 ${stepRate.toFixed(2)} 步/s（步频约一半，不再碎步）`);
   ok(dipMin < -0.001 && dipMin > -0.035, `脚步身体下沉温和（dip min=${(1000 * dipMin).toFixed(2)}mm）`);
@@ -528,7 +528,7 @@ test('撞墙身体阻尼减速 ≥0.25s（迟缓的碰撞，不是瞬时 vel=0�
   ok(player.pos.z > wall.maxZ + 0.3 - 0.06, '仍然不穿透（碰撞结果不变）');
 });
 
-test('数字防抖（R5）：单帧阶跃输出 20–55%、20° 真实转向跟随 t90 ≤90ms', () => {
+test('数字防抖：抑制单帧阶跃，20° 真实转向跟随 t90 ≤60ms', () => {
   const { camera, player, input } = makePlayer({ colliders: flatColliders() });
   player.frozenHandheld = true;
   for (let i = 0; i < 90; i++) frame(player, input);
@@ -537,16 +537,39 @@ test('数字防抖（R5）：单帧阶跃输出 20–55%、20° 真实转向跟�
   player.targetYaw = baseYaw + 0.05;
   frame(player, input);
   const ratio = Math.abs(camera.rotation.y - baseCam) / 0.05;
-  ok(Math.abs(ratio-1) < 1e-8, `单帧高频阶跃输出 ${(ratio * 100).toFixed(0)}% （输入直接驱动视线）`);
+  ok(ratio >= 0.5 && ratio <= 0.65, `单帧高频阶跃输出 ${(ratio * 100).toFixed(0)}%`);
   player.targetYaw = baseYaw + 20 * Math.PI / 180;
   let t90 = -1;
   for (let f = 1; f <= 40; f++) {
     frame(player, input);
     if (t90 < 0 && Math.abs(camera.rotation.y - baseCam) > 20 * Math.PI / 180 * 0.9) t90 = f * (1000 / 60);
   }
-  ok(t90 > 0 && t90 <= 90, `20° 跟随 t90=${Math.round(t90)}ms ≤90（稳定器不拖慢真实运动）`);
+  ok(t90 > 0 && t90 <= 60, `20° 跟随 t90=${Math.round(t90)}ms ≤60`);
 });
 
+test('固定刷新率下的成批鼠标事件：减少 yaw/pitch 速度波纹并保留角位移', () => {
+  for (const hz of [60, 120, 144]) {
+    const { camera, player, input } = makePlayer({ colliders: flatColliders() });
+    const dt = 1 / hz;
+    let yawError = 0, pitchError = 0, lastYaw = camera.rotation.y, lastPitch = camera.rotation.x;
+    for (let index = 0; index < 60; index++) {
+      input.mouseDX = index % 2 ? 0 : -2 * dt / player.sens;
+      input.mouseDY = input.mouseDX * 0.4;
+      player.update(dt, input);
+      if (index >= 12) {
+        yawError += ((camera.rotation.y - lastYaw) / dt - 1) ** 2;
+        pitchError += ((camera.rotation.x - lastPitch) / dt - 0.4) ** 2;
+      }
+      lastYaw = camera.rotation.y;
+      lastPitch = camera.rotation.x;
+    }
+    ok(Math.sqrt(yawError / 48) < 0.46, `${hz} Hz yaw 速度误差较原始输入至少减半`);
+    ok(Math.sqrt(pitchError / 48) < 0.4 * 0.46, `${hz} Hz pitch 速度误差较原始输入至少减半`);
+    for (let index = 0; index < 30; index++) player.update(dt, input);
+    near(camera.rotation.y, 60 * dt, 1e-5, 'yaw 停止后收敛到完整输入角度');
+    near(camera.rotation.x, 24 * dt, 1e-5, 'pitch 停止后收敛到完整输入角度');
+  }
+});
 
 test('无单帧跳变：连续行走 + 鼠标转身时相机位置/旋转帧间变化有界', () => {
   const { camera, player, input } = makePlayer({ colliders: flatColliders() });
@@ -567,6 +590,54 @@ test('无单帧跳变：连续行走 + 鼠标转身时相机位置/旋转帧间�
   ok(maxDY < 0.45, `旋转帧间跳变有界（${(maxDY * 180 / Math.PI).toFixed(1)}° < 26°）`);
   ok(maxDP < 0.2, `pitch 帧间跳变有界（${(maxDP * 180 / Math.PI).toFixed(1)}°）`);
   ok(maxDPos < 0.08, `位置帧间跳变有界（${(maxDPos * 1000).toFixed(1)}mm < 80mm）`);
+});
+
+test('贴墙反向移动当帧脱离，切向速度也能建立', () => {
+  const wall = { solid: true, minX: -8, maxX: 8, minY: 0, maxY: 3, minZ: -2, maxZ: -1 };
+  const { player, input } = makePlayer({ colliders: flatColliders([wall]) });
+  input.keys.add('KeyW');
+  for (let index = 0; index < 24 && !player._moveFlags.blockedZ; index++) player.update(DT, input);
+  const contact = player.pos.z;
+  ok(player._moveFlags.blockedZ && player.vel.z < -0.35, '仍带旧速度时撞墙');
+  input.keys.clear();
+  input.keys.add('KeyS');
+  player.update(DT, input);
+  ok(player.pos.z > contact + 0.004, '反向输入首帧就离开墙面');
+  player.setPose(0, 0, -0.72, 0, 0);
+  player.update(DT, input);
+  ok(player.pos.z > -0.72, '从局部重叠区可向外退出');
+  input.keys.add('KeyD');
+  player.update(DT, input);
+  ok(player.pos.x > 0, '离墙时可同时横移');
+});
+
+test('稳速行走转向：不等帧间隔下保留明显步态，无横向尖峰', () => {
+  for (const hz of [60, 120, 144]) {
+    const { camera, player, input } = makePlayer({ colliders: flatColliders() });
+    input.keys.add('KeyW');
+    player.breathePhase = 1.1;
+    let time = 0, lastOffset = null, lastVelocity = null;
+    let peakAccel = 0, minHeight = Infinity, maxHeight = -Infinity;
+    for (let index = 0; time < 3.6; index++) {
+      const dt = [0.72, 1.23, 0.86, 1.19][index % 4] / hz;
+      if (time >= 1.35) input.mouseDX = -3.2 * dt / player.sens;
+      player.update(dt, input);
+      time += dt;
+      const offset = [camera.position.x - player.pos.x, camera.position.y - player.pos.y, camera.position.z - player.pos.z];
+      if (time >= 1.5) {
+        const velocity = offset.map((value, axis) => (value - lastOffset[axis]) / dt);
+        if (lastVelocity) {
+          peakAccel = Math.max(peakAccel, Math.hypot(...velocity.map((value, axis) => (value - lastVelocity[axis]) / dt)));
+        }
+        lastVelocity = velocity;
+        minHeight = Math.min(minHeight, offset[1]);
+        maxHeight = Math.max(maxHeight, offset[1]);
+      }
+      lastOffset = offset;
+    }
+    ok(peakAccel < 2, `${hz} Hz：相机相对身体的加速度峰值 ${peakAccel.toFixed(2)} m/s²`);
+    ok(maxHeight - minHeight > 0.012 && maxHeight - minHeight < 0.027, `${hz} Hz：保留步态相机竖直运动`);
+  }
 });
 
 test('R4 物理快照：bodyOffY/armLag/stabResidual 可读且有限', () => {
@@ -606,5 +677,19 @@ test('R5 沉重感参数：低频高阻尼（body/arm ζ≈1.1–1.8，速度慢
   ok(GAIT.stepHz < 1.5 && PHYS.stabRotResidual <= 0.15, '低频步态 + 低高频残余（不碎不颤）');
 });
 
+
+test('held turn speed remains constant across uneven frame intervals', () => {
+  const { player, input, camera } = makePlayer({ colliders: flatColliders() });
+  const velocity = 1.4;
+  let maxError = 0;
+  for (let frame = 0; frame < 80; frame++) {
+    const dt = frame % 2 ? 1 / 38 : 1 / 155;
+    input.mouseDX = -(velocity * dt) / player.sens;
+    const prev = camera.rotation.y;
+    player.update(dt, input);
+    if (frame > 15) maxError = Math.max(maxError, Math.abs(velocity - (camera.rotation.y - prev) / dt));
+  }
+  check(maxError < .015, `steady pan max velocity error ${maxError.toFixed(5)} rad/s`);
+});
 
 report();

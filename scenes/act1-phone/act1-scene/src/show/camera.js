@@ -72,6 +72,7 @@ const CONTACT_SCALE = 0.0100;  // 最大眼高位移（米；round2=2.0cm，应�
 const CONTACT_ROLL = 0.0055;   // 最大侧滚（rad；round2=0.011，经起停包络后**应用峰值 0.63°→0.34°，约 -46%**）
 const CONTACT_PITCH = 0.0028;
 const CONTACT_FADE = 0.18;     // 起/停渐变时长（秒）
+const CONTACT_FOLLOW_RATE = 12;
 
 const round4 = (v) => (Number.isFinite(v) ? +v.toFixed(4) : 0);
 
@@ -144,6 +145,9 @@ export class CameraFX {
     this._bumpSign = 1;
     this.contactT = 0;
     this.contactAmp = 0;
+    this.contactTargetAmp = 0;
+    this.contactSign = 1;
+    this.contactRollAmp = 0;
     this.contactPhase = 0;
     this.contactAge = 0;      // 本次贴墙已持续时长（起停渐变用）
     this.lastBump = null;
@@ -205,9 +209,7 @@ export class CameraFX {
     this._bumpSign = Math.abs(lateral) > 1e-4 ? Math.sign(lateral) : (nx !== 0 ? Math.sign(nx) : -1);
     // 持续贴墙：低频 contact rumble 刷新（不重复起振，只维持）
     if (k === 'wall' || k === 'ledge' || k === 'scrape') {
-      if (this.contactT <= 0) this.contactAge = 0;   // 新一段贴墙：从 0 渐入
-      this.contactT = CONTACT_HOLD;
-      this.contactAmp = Math.min(1.4, 0.5 + 0.6 * I);
+      this._holdContact(Math.min(1.4, 0.5 + 0.6 * I), this._bumpSign);
     }
     this.stats.bumps++;
     this.lastBump = { kind: k, intensity: I, at: nowSec(), normal: { x: round4(nx), z: round4(nz) } };
@@ -218,15 +220,25 @@ export class CameraFX {
   contact(intensity = 1, normal = null) {
     if (this.tripActive) return false;
     const I = Math.max(0.15, Math.min(2, Number.isFinite(intensity) ? intensity : 1));
-    if (this.contactT <= 0) this.contactAge = 0;     // 新一段贴墙：从 0 渐入
-    this.contactT = CONTACT_HOLD;
-    this.contactAmp = Math.min(1.4, 0.35 + 0.7 * I);
+    let sign = this.contactSign;
     if (normal && Number.isFinite(normal.x)) {
       const yaw = this.player && Number.isFinite(this.player.yaw) ? this.player.yaw : 0;
       const lateral = normal.x * Math.cos(yaw) - (normal.z || 0) * Math.sin(yaw);
-      if (Math.abs(lateral) > 1e-4) this._bumpSign = Math.sign(lateral);
+      if (Math.abs(lateral) > 1e-4) sign = Math.sign(lateral);
     }
+    this._holdContact(Math.min(1.4, 0.35 + 0.7 * I), sign);
     return true;
+  }
+
+  _holdContact(amp, sign) {
+    if (this.contactT <= 0) {
+      this.contactAge = 0;
+      this.contactAmp = amp;
+      this.contactRollAmp = amp * sign;
+    }
+    this.contactT = CONTACT_HOLD;
+    this.contactTargetAmp = amp;
+    this.contactSign = sign;
   }
 
   /** trip 接管相机时暂停叠加（避免和直坠运镜打架） */
@@ -251,6 +263,9 @@ export class CameraFX {
       this.contactT = Math.max(0, this.contactT - d);
       this.contactPhase += d;
       this.contactAge += d;
+      const follow = -Math.expm1(-CONTACT_FOLLOW_RATE * d);
+      this.contactAmp += (this.contactTargetAmp - this.contactAmp) * follow;
+      this.contactRollAmp += (this.contactTargetAmp * this.contactSign - this.contactRollAmp) * follow;
       if (this.contactT <= 0) { this.contactAmp = 0; this.contactAge = 0; }
     }
     const impactOn = this.t >= 0;
@@ -328,7 +343,7 @@ export class CameraFX {
       const nz = Math.cos(w * this.contactPhase * 0.87);
       cam.position.y += nx * CONTACT_SCALE * a * 0.55;
       cam.position.x += nz * CONTACT_SCALE * a * 0.35;
-      cam.rotation.z += nx * CONTACT_ROLL * a * this._bumpSign;
+      cam.rotation.z += nx * CONTACT_ROLL * envC * this.contactRollAmp;
       cam.rotation.x += nz * CONTACT_PITCH * a;
       apply = true;
     }
@@ -355,6 +370,9 @@ export class CameraFX {
     this.bumpNorm.z = 0;
     this.contactT = 0;
     this.contactAmp = 0;
+    this.contactTargetAmp = 0;
+    this.contactSign = 1;
+    this.contactRollAmp = 0;
     this.contactPhase = 0;
     this.contactAge = 0;
     this.last = null;

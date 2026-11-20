@@ -51,6 +51,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import glbBase64 from '../../assets/k100.glb';
 import { screenBrightnessAt } from './screen.js';
+import { PhoneGrip } from './grip.js';
 
 const DEG = Math.PI / 180;
 
@@ -341,6 +342,14 @@ export class PhoneDevice {
     this._pos = FLAT.pos.clone();
     this._rot = FLAT.rot.clone();
     this._poseInit = false;
+    this._grip = new PhoneGrip();
+    this._gripPresented = false;
+    this._gripImpulse = { x: 0, y: 0, roll: 0 };
+    this._focusPoint = new THREE.Vector3();
+    this._focusDistance = null;
+    this._fallAim = new THREE.Quaternion();
+    this._fallEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._fallOffset = new THREE.Vector3();
     this._sway = 0;
     this._lastYaw = 0;
     this._phase = 0;
@@ -881,16 +890,24 @@ export class PhoneDevice {
   /**
    * Capture the last displayed pose before the fall camera takes control.
    */
-  setTripHold(on) {
+  setTripHold(on, fallStart = null) {
     if (on && !this._tripHold && this.pivot && this.ready) {
       this.pivot.updateWorldMatrix(true, false);
       this._release = {
         origin: this.pivot.getWorldPosition(new THREE.Vector3()),
         orientation: this.pivot.getWorldQuaternion(new THREE.Quaternion()),
-        velocity: new THREE.Vector3(.13, .05, -.68).applyQuaternion(this.rig.quaternion),
+        velocity: new THREE.Vector3(),
         axis: new THREE.Vector3(-.92,.28,.21).normalize(),
         time: 0,
       };
+      if (this._gripPresented) {
+        this._release.velocity.addScaledVector(this._grip.velocity.clone().clampLength(0, 1.2), 0.65);
+      }
+      if (Number.isFinite(fallStart)) {
+        const aim = this._fallAim.setFromEuler(this._fallEuler.set(this.camera.rotation.x, this.camera.rotation.y, 0));
+        this._release.startOffset = this._release.origin.clone().sub(this.camera.position).applyQuaternion(aim.invert());
+        this._release.fallStart = fallStart;
+      }
     }
     if (!on) {
       this._release = null;
@@ -918,7 +935,7 @@ export class PhoneDevice {
 
   /** 手机到相机的距离（米），给 DOF 对焦用 */
   get focusDistance() {
-    return Math.max(0.05, -this._pos.z);
+    return this._focusDistance ?? Math.max(0.05, -this._pos.z);
   }
 
   // -------------------------------------------------------------------------
@@ -994,9 +1011,32 @@ v.phoneOpacity = 1;
     if (!this.ready || this._renderEnabled === false || this._hardHidden) return;
 
     // ③ 姿态（唯一写入口）：FLAT ↔ USE 连续插值 + 楼梯"朝画面中心"偏转
-    if (!this._release) this._updatePose(d, player, c);
+    if (!this._release) {
+      if (player?.bodyMotion) this._updateGrip(d, player.bodyMotion);
+      else this._updatePose(d, player, c);
+    }
 
     // ④ 屏幕几何给 control 的光标 clamp（screen.js 每帧把矩形原地写进 screenRect）
+  }
+
+  _updateGrip(dt, body) {
+    const impulse = this._gripImpulse;
+    impulse.x = this._shX * SHAKE_POS_SCALE;
+    impulse.y = this._shY * SHAKE_POS_SCALE;
+    impulse.roll = this._shR * SHAKE_ROT_SCALE;
+    const grip = this._grip.update(body, this.view.phoneIn, this.view.stairsMix, dt, impulse);
+    this.rig.position.copy(body.origin);
+    this.rig.quaternion.copy(grip.bodyRotation);
+    this.pivot.position.copy(grip.position);
+    this.pivot.quaternion.copy(grip.rotation);
+    this._pos.copy(grip.position);
+    this._rot.setFromQuaternion(grip.rotation, 'YXZ');
+    this._poseU = this.view.phoneIn;
+    this._gripPresented = true;
+    if (this.screenArea) {
+      this.screenArea.getWorldPosition(this._focusPoint);
+      this._focusDistance = Math.max(0.05, this._focusPoint.distanceTo(this.camera.position));
+    }
   }
 
   _updatePose(dt, player, c) {
@@ -1155,21 +1195,36 @@ v.phoneOpacity = 1;
   }
 
   /**
-   * 握持时与最终取景共用坐标系，脱手后仅由世界空间弹道驱动。
+   * 握持由肩腕姿态驱动，脱手后由世界空间弹道驱动。
    */
   _syncRig() {
     const released = this._release;
     if (released) {
       const t = released.time;
-      this.rig.position.copy(released.origin).addScaledVector(released.velocity, t);
-      this.rig.position.y -= 4.905 * t * t;
+      let roll = 3.6 * t;
+      if (released.startOffset) {
+        const fall = Math.max(0, t - released.fallStart);
+        const drift = fall * fall / (1 + 0.75 * fall);
+        const align = 1 - (1 + 6.5 * t) * Math.exp(-6.5 * t);
+        const basis = this._fallAim.setFromEuler(this._fallEuler.set(this.camera.rotation.x, this.camera.rotation.y, 0));
+        const start = released.startOffset;
+        this._fallOffset.set(start.x + 0.044 * drift, start.y * (1 - 0.66 * align) - 0.024 * drift, start.z - 0.255 * drift);
+        this.rig.position.copy(this.camera.position).add(this._fallOffset.applyQuaternion(basis));
+        this.rig.position.addScaledVector(released.velocity, 0.3 * t * Math.exp(-4.5 * t));
+        this.rig.position.y -= 0.038 * drift;
+        roll = 0.40 * fall + 0.24 * fall * fall + 0.11 * t;
+      } else {
+        this.rig.position.copy(released.origin).addScaledVector(released.velocity, t);
+        this.rig.position.y -= 4.905 * t * t;
+      }
       this.rig.quaternion.copy(released.orientation);
       this.pivot.position.set(0,0,0);
-      this.pivot.quaternion.setFromAxisAngle(released.axis, 3.6 * t);
+      this.pivot.quaternion.setFromAxisAngle(released.axis, roll);
       const eye = this.camera.position, end = this.rig.position;
-      this.rig.visible = !this.player?.world?.segmentBlocked?.(eye.x,eye.y,eye.z,end.x,end.y,end.z);
+      this.rig.visible = !!released.startOffset || !this.player?.world?.segmentBlocked?.(eye.x,eye.y,eye.z,end.x,end.y,end.z);
       return;
     }
+    if (this._gripPresented) return;
     this.camera.updateMatrixWorld();
     this.camera.matrixWorld.decompose(this._rigPos, this._rigQuat, this._scaleTmp);
     this.rig.position.copy(this._rigPos);

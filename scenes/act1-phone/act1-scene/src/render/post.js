@@ -65,12 +65,15 @@ uniform sampler2D tGI;
 uniform float uFogEnabled;
 uniform float uGIAmount;
 uniform float uAOAmount;
+uniform float uAmbientCeiling;
 void main(){
   vec3 col = texture2D(tScene, vUv).rgb;
   vec4 gi = texture2D(tGI, vUv);
   vec3 giCol = gi.rgb;
   giCol = mix(vec3(dot(giCol, vec3(0.299,0.587,0.114))), giCol, 0.55);
-  col = col * mix(1.0, gi.a, uAOAmount) + giCol * uGIAmount;
+  // Contact occlusion only removes energy that can have come from ambient fill.
+  // Multiplying the entire HDR result outlines sunlit edges and strong light sources.
+  col = max(vec3(0.),col-min(col,vec3(uAmbientCeiling))*(1.-gi.a)*uAOAmount) + giCol*uGIAmount;
   if (uFogEnabled > 0.5) {
     vec4 fg = texture2D(tFog, vUv);
     col = col * fg.a + fg.rgb;
@@ -79,10 +82,26 @@ void main(){
 }
 `;
 
+const COMPOSITE_SAMPLE = /* glsl */`
+uniform sampler2D tComposite, tDof;
+uniform bool uUseDof;
+vec3 sampleComposite(vec2 uv) {
+  vec3 sharp = texture2D(tComposite, uv).rgb;
+  if (!uUseDof) return sharp;
+  vec4 blur = texture2D(tDof, uv);
+  return mix(sharp, vec3(0.0), blur.a) + blur.rgb;
+}
+`;
+
 const FINAL_FRAG = /* glsl */`
 precision highp float;
 varying vec2 vUv;
-uniform sampler2D tComposite;
+${COMPOSITE_SAMPLE}
+uniform sampler2D tOpticalDepth;
+uniform vec4 uOrbProjection;
+uniform vec2 uOrbLens, uOrbEye;
+uniform vec3 uOrbTint;
+uniform float uOrbGain, uOrbRadius;
 uniform sampler2D tBloom;
 uniform sampler2D tScene;
 uniform sampler2D tFog;
@@ -124,6 +143,32 @@ vec3 toSRGB(vec3 c){
   return mix(c*12.92, 1.055*pow(max(c,vec3(0.0)), vec3(1.0/2.4)) - 0.055, step(0.0031308, c));
 }
 
+vec3 lensStreak(vec2 uv) {
+  if (uOrbGain <= 0.) return vec3(0.);
+  vec2 offset = (uv - uOrbLens) * uResolution;
+  float size = clamp(uOrbProjection.z * uResolution.x, 2., 27.);
+  float span = max(uResolution.x * .095, size * 8.5);
+  if (abs(offset.x) > span * 1.1 || abs(offset.y) > 9.) return vec3(0.);
+  float visible = 0.;
+  vec2 extent = uOrbProjection.z * vec2(1., uResolution.x / uResolution.y);
+  for (int tap = 0; tap < 9; tap++) {
+    vec2 local = vec2(float(tap % 3) - 1., float(tap / 3) - 1.) * .47;
+    vec2 probe = uOrbProjection.xy + extent * local;
+    if (any(lessThan(probe,vec2(0.))) || any(greaterThan(probe,vec2(1.)))) continue;
+    float rawDepth = textureLod(tOpticalDepth, probe, 0.).r;
+    float eyeDepth = uOrbEye.x / (1. - rawDepth + rawDepth * uOrbEye.x / uOrbEye.y);
+    float coreDepth = uOrbProjection.w - uOrbRadius * sqrt(1. - dot(local,local));
+    float hdr = dot(textureLod(tScene, probe, 0.).rgb, vec3(.2126,.7152,.0722));
+    visible += (1. - smoothstep(.035,.082,abs(coreDepth - eyeDepth))) * smoothstep(2.8,5.8,hdr);
+  }
+  float across = abs(offset.x) / span;
+  float thin = exp(-abs(offset.y) * 1.38);
+  float soft = exp(-abs(offset.y) * .40);
+  float envelope = (1. - smoothstep(.48,1.08,across)) * exp(-2.9 * across);
+  float shimmer = .91 + .09 * sin(uTime * 5.6) * sin(uTime * 2.4 + 1.7);
+  return uOrbTint * ((thin * 3.2 + soft * .36) * envelope * shimmer * visible / 9. * uOrbGain);
+}
+
 void main(){
   vec2 uv = vUv;
   if (uViewMode > 0.5 && uViewMode < 1.5) {
@@ -143,56 +188,59 @@ void main(){
     return;
   }
 
-  // lens / analog framing: barrel distortion + chromatic aberration
-  // lens / analog framing: barrel distortion + chromatic aberration
   // R5-9：轻微鱼眼 + 更强桶形；终局（finale）继续加强，径向畸变按当前 fov 补偿（dolly zoom 不跳变）
   vec2 c0 = uv - 0.5;
   float r2 = dot(c0, c0);
   float fP = clamp(uFinaleP, 0.0, 1.0);
   float fovK = clamp(uFinaleFovK, 0.5, 2.2);
-  float barrelK = 0.018 + 0.14 * fP * fovK;
-  float fishK = 0.014 + 0.032 * fP;
-  vec2 duv = 0.5 + c0 * (1.0 + r2 * barrelK + r2 * r2 * fishK) / (1.0 + 0.5 * barrelK + 0.25 * fishK);
+  float barrelK = 0.166 + 0.082 * fP * fovK;
+  float fishK = 0.032 + 0.021 * fP;
+  float tubeR2 = r2 * 4.0;
+  vec2 duv = 0.5 + c0 * (1.0 + tubeR2 * barrelK + tubeR2 * tubeR2 * fishK) * (.982 / (1.0 + 2.0 * barrelK + 4.0 * fishK));
   // R4-11：更强、更电影化的边缘色散（radial + 轻微纵向分离；终局继续加强）
   float ca = (0.00055 + 0.0026 * r2 * (0.70 + 0.60 * r2)) * uCA * (1.0 + 2.8 * fP);
   vec2 caR = c0 * ca * (1.0 + 0.20 * r2);
   vec2 caB = c0 * ca * (1.0 - 0.10 * r2);
   vec3 col;
-  col.r = texture2D(tComposite, duv + caR).r;
-  col.g = texture2D(tComposite, duv).g;
-  col.b = texture2D(tComposite, duv - caB).b;
+  col.r = sampleComposite(duv + caR).r;
+  col.g = sampleComposite(duv).g;
+  col.b = sampleComposite(duv - caB).b;
 
   col += texture2D(tBloom, duv).rgb;
+  col += lensStreak(uv);
 
   // 终局：径向变焦拉丝（zoom blur / 速度感）——只在 finale 激活时有额外采样
   if (fP > 0.002) {
-    float amp = fP * fP * 0.16 * fovK;
+    float amp = fP * fP * 0.25 * fovK;
     vec3 acc = col;
     float wsum = 1.0;
     for (int i = 1; i <= 6; i++) {
       float f = float(i) / 6.0;
       vec2 suv = duv - c0 * (amp * f);
       float w = 1.0 - 0.72 * f;
-      acc += texture2D(tComposite, suv).rgb * w;
+      acc += sampleComposite(suv) * w;
       wsum += w;
     }
     col = acc / wsum;
   }
 
   float autoE = mix(1.0, texture2D(tExposure, vec2(0.5)).r, uAutoStrength);
+  float fallRead = smoothstep(.015,.17,fP);
+  float binary = uBinary * (1. - .84 * fallRead);
   col *= uTint;
-  col *= uExposure * autoE;
+  col *= uExposure * autoE * mix(1., 3.6, fallRead);
   col = aces(col);
+  col = mix(col, sqrt(col) * .77, .66 * fallRead);
   // gentle filmic S-curve
   vec3 s = col * col * (3.0 - 2.0 * col);
   col = mix(col, s, uSCurve);
   // grade: cool shadows, warm highlights（起点暖白：uCoolAmt 低、uWarmAmt 高）
   // 量化越强，grade 引入的色度越少（末段黑白更纯）
-  float gradeFade = 1.0 - 0.55 * clamp(uBinary, 0.0, 1.0);
+  float gradeFade = 1.0 - 0.55 * clamp(binary, 0.0, 1.0);
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(col, col * vec3(0.88, 0.96, 1.12), (1.0 - lum) * uCoolAmt * gradeFade);
   col = mix(col, col * vec3(1.018, 1.0, 0.982), lum * uWarmAmt * gradeFade);
-  col = mix(vec3(lum), col, uSat);
+  col = mix(vec3(lum), col, uSat * (1. - .90 * fallRead));
   // 公众展示尺度（trip/黑场段）：高光软肩，压掉坠落帧的大面积过曝/亮斑
   // 只由 post 的 frozen && fadeLock 条件触发（trip/outro 段），不影响常规 drained 画面
   if (uPublicShade > 0.001) {
@@ -201,12 +249,12 @@ void main(){
   }
   // analog film grain（提前算：同一组噪声同时用于量化 dither，热路径不多采样）
   float g = hash12(floor(gl_FragCoord.xy) + floor(uTime * 18.0) * 17.31) - 0.5;
-  if (uBinary > 0.001) {
+  if (binary > 0.001) {
     float lb = dot(col, vec3(0.299, 0.587, 0.114));
     float signal = sqrt(clamp(lb, 0.0, 1.0)) * 4.0 + g * 0.085 * uDither;
     float band = clamp((floor(signal) + smoothstep(0.32, 0.68, fract(signal))) * 0.25, 0.0, 1.0);
     vec3 pq = mix(vec3(band * band), vec3(lb), 0.46) * 0.72;
-    col = mix(col, pq, uBinary);
+    col = mix(col, pq, binary);
   }
   col += uLift * (1.0 - col);
   vec2 q = uv - 0.5;
@@ -223,9 +271,12 @@ void main(){
     float m = smoothstep(0.35, 1.05, r);
     float l2 = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 dark = mix(vec3(l2), col, 0.1) * 0.05;
-    col = mix(col, dark, m);
+    col = mix(col, dark, m * (1. - .8 * fallRead));
   }
-  col += g * uGrain * mix(0.18, 1.0, smoothstep(0.02, 0.26, lum));
+  float defocus = uUseDof ? texture2D(tDof,duv).a : 0.;
+  col += g * uGrain * mix(0.18, 1.0, smoothstep(0.02, 0.26, lum)) * (1. - .58 * defocus);
+  float scan = .985 + .015 * cos(6.283185 * gl_FragCoord.y / 3.0);
+  col *= scan;
   // 终局"黑幕冲击相机"：黑幕从画面边缘向中心收拢（p→1 时全画面收成黑）
   if (fP > 0.002) {
     float rq = length(c0) * 1.41421356;
@@ -273,14 +324,6 @@ void main(){
   float lB = luma(rgbB);
   gl_FragColor = vec4((lB < lMin || lB > lMax) ? rgbA : rgbB, 1.0);
 }
-`;
-
-// plain copy (used to seed the orb-overlay HDR target from the DOF result)
-const COPY_FRAG = /* glsl */`
-precision highp float;
-varying vec2 vUv;
-uniform sampler2D tSrc;
-void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }
 `;
 
 // ---------------------------------------------------------------------------
@@ -436,8 +479,6 @@ export class Post {
     //             camera, scene, width, height, dt, frame, post }。
     this.orbOverlay = null;
     this.overlayEnabled = true;
-    this.overlayRT = null;
-    this._overlayWarned = false;
 
     // ---- 剧情曲线状态（applyStory 是唯一写入口） ----
     this._curves = storyCurves(0, 0, false, {});
@@ -462,6 +503,7 @@ export class Post {
         uFogEnabled: { value: 1 },
         uGIAmount: { value: 0.55 },
         uAOAmount: { value: 1.0 },
+        uAmbientCeiling: { value: 0.2 },
       },
     });
 
@@ -477,14 +519,6 @@ export class Post {
     });
     this.aaEnabled = true;
 
-    this.copyMat = new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT,
-      fragmentShader: COPY_FRAG,
-      depthTest: false,
-      depthWrite: false,
-      uniforms: { tSrc: { value: null } },
-    });
-
     this.finalMat = new THREE.ShaderMaterial({
       vertexShader: QUAD_VERT,
       fragmentShader: FINAL_FRAG,
@@ -492,10 +526,19 @@ export class Post {
       depthWrite: false,
       uniforms: {
         tComposite: { value: null },
+        tDof: { value: null },
+        uUseDof: { value: false },
         tBloom: { value: null },
         tScene: { value: null },
         tFog: { value: null },
         tExposure: { value: null },
+        tOpticalDepth: { value: null },
+        uOrbProjection: { value: new THREE.Vector4() },
+        uOrbLens: { value: new THREE.Vector2() },
+        uOrbEye: { value: new THREE.Vector2() },
+        uOrbTint: { value: new THREE.Color() },
+        uOrbGain: { value: 0 },
+        uOrbRadius: { value: 0.125 },
         uResolution: { value: new THREE.Vector2(1280, 720) },
         uTime: { value: 0 },
         uExposure: { value: 1 },
@@ -555,10 +598,8 @@ export class Post {
   // ------------------------------------------------------------------ 画质档
 
   /**
-   * 画质档执行端（裁决在 render/quality.js）。只改本模块内部常数：
-   *   tier2 高：内部分辨率 100%、GI 2-pass denoise、fog 40 步、DOF 开、bloom 满
-   *   tier1 中：内部分辨率 86%、GI 1-pass denoise、fog 32 步、DOF 开、bloom 0.9x
-   *   tier0 低：内部分辨率 72%、GI 关、fog 24 步、DOF **保留（10 taps，景深不可关）**、bloom 0.85x
+   * 画质档执行端（裁决在 render/quality.js）。三个档位使用同一套 GI、雾和景深。
+   * GI 每像素每帧使用 8 / 6 / 4 条射线，追踪分辨率是内部宽高的一半。
    */
   setQualityTier(tier) {
     const t = tier >= 2 ? 2 : tier <= 0 ? 0 : 1;
@@ -569,12 +610,12 @@ export class Post {
     this.giEnabled = true;
     // R5-5：DOF **不得因 tier0 关闭**（用户设备长期 tier0，看手机必须仍有景深）；只降采样数
     this.dofEnabled = true;
-    if (this.dof) this.dof.sampleCount = t >= 2 ? 18 : t >= 1 ? 14 : 10;
+    if (this.dof) this.dof.sampleCount = t >= 2 ? 24 : t >= 1 ? 18 : 12;
     this.bloomEnabled = true;
     this.aaEnabled = true;
     this.exposureEnabled = true;
     this.fogEnabled = true;
-    this.gi.samples = t >= 2 ? 16 : t >= 1 ? 10 : 5;
+    this.gi.samples = t >= 2 ? 8 : t >= 1 ? 6 : 4;
     this.gi.intensity = t >= 2 ? 1.35 : 1.15;
     this.fog.steps = t >= 2 ? 104 : t >= 1 ? 80 : 56;
     this.bloomStrength = t === 2 ? 0.55 : t === 1 ? 0.48 : 0.42;
@@ -620,7 +661,8 @@ export class Post {
     this.compositeRT = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
-      minFilter: THREE.LinearFilter,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      generateMipmaps: true,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
     });
@@ -628,11 +670,11 @@ export class Post {
     this.aaRT = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
-      minFilter: THREE.LinearFilter,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      generateMipmaps: true,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
     });
-    if (this.overlayRT) { this.overlayRT.dispose(); this.overlayRT = null; }
     if (this.aaMat) this.aaMat.uniforms.uTexel.value.set(1 / w, 1 / h);
     this.width = w;
     this.height = h;
@@ -758,23 +800,38 @@ export class Post {
     return this;
   }
 
-  _ensureOverlayRT() {
-    if (this.overlayRT && this.overlayRT.width === this.width && this.overlayRT.height === this.height) return this.overlayRT;
-    if (this.overlayRT) this.overlayRT.dispose();
-    this.overlayRT = new THREE.WebGLRenderTarget(this.width, this.height, {
-      type: THREE.HalfFloatType,
-      format: THREE.RGBAFormat,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      depthBuffer: false,
-    });
-    this.overlayRT.texture.generateMipmaps = false;
-    return this.overlayRT;
-  }
-
-  /** 调试/测试：当前 overlay 上下文（无 overlay 时返回 null） */
-  orbOverlayCtx() {
-    return this._overlayCtx || null;
+  _applyOrbLens(camera) {
+    const u = this.finalMat.uniforms, orb = this.orbOverlay;
+    u.uOrbGain.value = 0;
+    u.tOpticalDepth.value = this.sceneRT.depthTexture;
+    if (!orb?.enabled || !this.overlayEnabled || !orb.visible || orb.intensity < 0.025) return;
+    if (orb.occluded) orb.stats.occludedFrames++;
+    const projection = orb.project(camera);
+    if (projection.dist <= camera.near || projection.ndcZ > 1
+      || Math.abs(projection.ndcX) > 1.18 || Math.abs(projection.ndcY) > 1.18) {
+      orb.stats.skipped++;
+      return;
+    }
+    const sourceX = 0.5 * projection.ndcX, sourceY = 0.5 * projection.ndcY;
+    const barrel = 0.166 + 0.082 * this.finaleP * this._fovK;
+    const fish = 0.032 + 0.021 * this.finaleP;
+    const overscan = (1 + 2 * barrel + 4 * fish) / 0.982;
+    let low = 0, high = overscan;
+    for (let index = 0; index < 14; index++) {
+      const scale = (low + high) / 2;
+      const radius = 4 * scale * scale * (sourceX * sourceX + sourceY * sourceY);
+      if (scale * (1 + radius * barrel + radius * radius * fish) < overscan) low = scale;
+      else high = scale;
+    }
+    const scale = (low + high) / 2;
+    u.uOrbLens.value.set(0.5 + sourceX * scale, 0.5 + sourceY * scale);
+    u.uOrbProjection.value.set(0.5 + sourceX, 0.5 + sourceY,
+      camera.projectionMatrix.elements[0] * orb.coreWorld / (2 * projection.dist), projection.dist);
+    u.uOrbTint.value.copy(orb.coreColor);
+    u.uOrbEye.value.set(camera.near, camera.far);
+    u.uOrbRadius.value = orb.coreWorld;
+    u.uOrbGain.value = orb.intensity;
+    orb.stats.draws++;
   }
 
   // ------------------------------------------------------------------ 终局层
@@ -843,53 +900,19 @@ export class Post {
     return fovK;
   }
 
-  _runOrbOverlay(colorTex, scene, camera, dt) {
-    const ov = this.orbOverlay;
-    if (!ov || !this.overlayEnabled) return colorTex;
-    // 光球不可见/关闭时直接跳过（不白拷一张全屏 HDR RT）
-    if (ov.enabled === false) return colorTex;
-    if (ov.visible === false || (typeof ov.intensity === 'number' && ov.intensity <= 0.002)) return colorTex;
-    const r = this.renderer;
+  // ------------------------------------------------------------------ 渲染
+
+  prewarmScene(scene, camera) {
+    const renderer = this.renderer;
+    if (!this.sceneRT || !renderer.compileAsync) return null;
+    const target = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.sceneRT);
     try {
-      const rt = this._ensureOverlayRT();
-      // 1) 把 DOF 结果拷贝进 overlay HDR target（overlay 在它上面叠加，不破坏 DOF）
-      const cu = this.copyMat.uniforms;
-      cu.tSrc.value = colorTex;
-      this.quad.material = this.copyMat;
-      r.setRenderTarget(rt);
-      r.render(this.quadScene, this.quadCamera);
-      // 2) 交给 orb 侧绘制（接口见类头注释）
-      const ctx = this._overlayCtx || (this._overlayCtx = {});
-      ctx.renderer = r;
-      ctx.targetRT = rt;
-      ctx.targetTexture = rt.texture;
-      ctx.colorTexture = colorTex;
-      ctx.depthTexture = this.sceneRT.depthTexture;
-      ctx.camera = camera;
-      ctx.scene = scene;
-      ctx.width = this.width;
-      ctx.height = this.height;
-      ctx.dt = this._storyFrozen ? 0 : dt;
-      ctx.frame = this.frameIdx;
-      ctx.post = this;
-      // R4-10a：把 fog 的透射率纹理暴露给后置层（orb overlay/粒子），保证"云后面的一切"被遮挡。
-      // 用法：texture2D(ctx.fogTexture, screenUv).a = transmittance（0=全遮挡）；先按 1-a 衰减再叠加。
-      ctx.fog = this.fog || null;
-      ctx.fogTexture = this.fog ? this.fog.transmittanceTexture : null;
-      ctx.fogSize = this.fog ? [this.fog.width, this.fog.height] : null;
-      const res = ov.render(ctx);
-      if (res && res.texture) return res.texture;
-      return rt.texture;
-    } catch (e) {
-      if (!this._overlayWarned) {
-        this._overlayWarned = true;
-        console.warn('[post] orbOverlay 绘制失败（已降级为不画 overlay）:', e && e.message);
-      }
-      return colorTex;
+      return renderer.compileAsync(scene, camera);
+    } finally {
+      renderer.setRenderTarget(target);
     }
   }
-
-  // ------------------------------------------------------------------ 渲染
 
   render(scene, camera, dt, engine) {
     const frozen = this._storyFrozen;
@@ -931,7 +954,7 @@ export class Post {
     st.textures = r.info.memory.textures;
 
     this.profiler.begin('gi');
-    if (this.giEnabled) this.gi.render(this.sceneRT, camera, env.state, engine || this._engine);
+    if (this.giEnabled) this.gi.render(this.sceneRT, camera, env.state, this.fog.orbLight);
     this.profiler.end('gi');
 
     this.profiler.begin('fog');
@@ -946,6 +969,7 @@ export class Post {
     cu.uFogEnabled.value = this.fogEnabled ? 1 : 0;
     cu.uGIAmount.value = this.giEnabled ? this.giAmount : 0;
     cu.uAOAmount.value = this.giEnabled ? this.aoAmount : 0;
+    cu.uAmbientCeiling.value = Math.max(.026,(engine?.hemi?.intensity ?? .35)*.42);
     this.profiler.begin('comp');
     r.setRenderTarget(this.compositeRT);
     this.quad.material = this.compMat;
@@ -999,18 +1023,13 @@ export class Post {
 
     // depth of field (+ camera motion smear)
     let colorTex = baseTex;
+    let blurTex = null;
     this.profiler.begin('dof');
     if (this.dofEnabled || (this.dof && this.dof.baselinePhone > 0.4)) {
-      colorTex = this.dof.render(baseTex, this.sceneRT.depthTexture, camera, dt) || baseTex;
+      const result = this.dof.render(baseTex, this.sceneRT.depthTexture, camera, dt, this.finaleP);
+      if (result && result !== baseTex) blurTex = result;
     }
     this.profiler.end('dof');
-
-    // orb 后置绘制：DOF 之后、final 之前（光球不被景深糊掉；深度纹理遮蔽）
-    if (this.orbOverlay && this.overlayEnabled) {
-      this.profiler.begin('orb');
-      colorTex = this._runOrbOverlay(colorTex, scene, camera, dt);
-      this.profiler.end('orb');
-    }
 
     // bloom from the composite (keeps the glow crisp)
     this.profiler.begin('bloom');
@@ -1026,6 +1045,8 @@ export class Post {
     r.setRenderTarget(null);
     const u = this.finalMat.uniforms;
     u.tComposite.value = colorTex;
+    u.tDof.value = blurTex;
+    u.uUseDof.value = colorTex === baseTex && !!blurTex;
     u.tBloom.value = this.bloomEnabled ? this.bloom.texture : null;
     u.tScene.value = this.sceneRT.texture;
     u.tFog.value = this.fog.texture;
@@ -1072,6 +1093,7 @@ export class Post {
     u.uFade.value = this.fade * this.fade * (3 - 2 * this.fade);
     // 终局层 uniform（trip 每帧驱动；p/black=0 时与原画面逐像素等价）
     this._applyFinale(camera);
+    this._applyOrbLens(camera);
     this.quad.material = this.finalMat;
     this.profiler.begin('final');
     r.render(this.quadScene, this.quadCamera);
@@ -1084,7 +1106,6 @@ export class Post {
     this.sceneRT?.dispose();
     this.compositeRT?.dispose();
     this.aaRT?.dispose();
-    this.overlayRT?.dispose();
     this.fog?.dispose?.();
     this.gi?.dispose?.();
     this.bloom?.dispose?.();

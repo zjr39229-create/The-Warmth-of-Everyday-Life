@@ -13,6 +13,7 @@ uniform mat4 uModel;
 uniform float uFocal,uW,uH,uSizeMul,uDpr,uTime,uDrift,uWind,uDebug;
 uniform float uFogOn,uFogDist,uFogMax,uDissolve;
 uniform float uSizeScale;
+uniform float uDetail;
 uniform float uDotRatio;
 out vec3 vCol;
 out float vFog;
@@ -62,6 +63,7 @@ void main(){
     sizePx = clamp(projSpan * 3.0, projSpan * 1.1, projSpan * uDotRatio);
   } else {
     sizePx = clamp(uFocal * scale * 2.6 / z, 1.0, 8.0);
+    sizePx *= mix(1.0,mix(.88,1.02,smoothstep(2.5,7.5,z)),uDetail);
   }
   gl_PointSize = sizePx * uSizeMul * uDpr * uSizeScale;
   vCol = col;
@@ -131,7 +133,7 @@ export class PointCloud {
       'uEye', 'uRight', 'uUp', 'uFwd', 'uModel', 'uFocal', 'uW', 'uH',
       'uSizeMul', 'uDpr', 'uTime', 'uDrift', 'uWind', 'uDebug',
       'uFogOn', 'uFogDist', 'uFogMax', 'uFogColor', 'uNearContrast', 'uNearSat',
-      'uDissolve', 'uSizeScale', 'uDotRatio',
+      'uDissolve', 'uSizeScale', 'uDotRatio', 'uDetail',
     ]);
     PointCloud._prog = p;
     PointCloud._u = u;
@@ -168,6 +170,7 @@ export class PointCloud {
     gl.uniformMatrix4fv(u.uModel, false, pass.model || IDENTITY);
     gl.uniform1f(u.uDissolve, pass.dissolve || 0);
     gl.uniform1f(u.uSizeScale, pass.sizeScale ?? 1);
+    gl.uniform1f(u.uDetail, this.isPhone ? 0 : (pass.detail ?? 1));
     gl.uniform1f(u.uDotRatio, pass.dotRatio ?? 0);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.POINTS, 0, this.count);

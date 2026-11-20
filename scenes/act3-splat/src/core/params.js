@@ -54,21 +54,21 @@ export const PHOTO = {
 // 分级（lead 拍板 C1：淡暖梦幻 + 近景对比回收 10–15% + 天顶轻冷色）
 export const LOOK = {
   grade: qs('grade', 'pale'), // pale | paledusk | dusk | day（对照）
-  exposure: qf('exposure', 1.09),
+  exposure: qf('exposure', 1.045),
   lift: qf('lift', 0.009),
   warmWhite: [0.950, 0.925, 0.900],
-  contrast: qf('contrast', 1.0),
+  contrast: qf('contrast', 0.965),
   wb: qb('wb', true),
   green: qb('green', false),
   wbGain: [1.02, 1.0, 0.97],
-  shoulder: qf('shoulder', 0.86), // 高光 shoulder 膝点（>0 才启用）
+  shoulder: qf('shoulder', 0.815), // 高光 shoulder 膝点（>0 才启用）
   saturation: qf('sat', 0.92),
   warmTint: [0.022, 0.008, -0.006],
-  curve: qf('curve', 0.18),
+  curve: qf('curve', 0.195),
   grain: qf('grain', 0.020),
   vignette: qf('vig', 0.28),
   // 点云近景对比回收：雾权重越低（越近）对比越高
-  nearContrast: qf('nearContrast', 0.17),
+  nearContrast: qf('nearContrast', 0.135),
   nearSat: qf('nearSat', 0.10),
   // 大气散射：远 → 变淡/变亮/偏冷（别把树洗掉，特征距离放远）
   fogOn: qb('fog', true),

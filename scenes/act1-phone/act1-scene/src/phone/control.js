@@ -8,7 +8,7 @@
 //
 // Round4（2026-11-18）用户反馈 2/3/4（本模块负责）：
 //   2) 手机抬起/放下改为**滚轮触发**（触控板兼容）：WheelEvent 在 window 上、本模块是唯一写者；
-//      deltaMode 归一化 0=px / 1=行×16 / 2=页×100；滚轮上=抬起、下=放下；触控板小 delta 只需累计
+//      deltaMode 归一化 0=px / 1=行×16 / 2=页×100；滚轮下=抬起、上=放下；触控板小 delta 只需累计
 //      （<0.5px 视为噪声丢弃；累计量本身是连续的）；忽略 deltaX；始终 preventDefault（禁页面滚动/缩放）。
 //      楼梯上下文"低头保护保持"=同样抬起需要更多滚轮量（×1.7，全抬量 260px→442px），抬起后保持，
 //      不自动回落（除非滚轮向下）。**pitch 不再驱动 phoneIn**（相机视角自由）；phoneIn 仍是连续 0..1
@@ -22,7 +22,7 @@
 //   · 滚轮抬起量 wheelAmount 同时驱动一个**额外低头 pitch 增量**：满抬 -8°（-6°~-10° 区间），
 //     线性随 raise 量、再经 HEAD_RATE(λ=10) 平滑；写入 `player.extraPitch`（rad，负=低头），
 //     由 core-integration 在相机 pitch 合成处叠加（`this.pitch + extraPitch + …`）。
-//   · 滚轮向下恢复 → 增量平滑回 0（手机放下时 extraPitch=0）；只叠加、不写 targetPitch、不锁输入，
+//   · 滚轮向上恢复 → 增量平滑回 0（手机放下时 extraPitch=0）；只叠加、不写 targetPitch、不锁输入，
 //     鼠标普通低头/转视角完全不受影响；与消息注意力（写 targetPitch 的缓慢下压）互不冲突。
 //   · snapshot().wheel 暴露 `headPitchDeg` / `headPitchTargetDeg`。
 //
@@ -345,7 +345,8 @@ export class PhoneControl {
     this.edgeHint = 0;
 
     // ---- 滚轮（唯一输入源；手机抬起/放下）----
-    this.wheelAmount = 0;       // 累计抬起量 0..1（滚轮上 +、下 -，clamp）
+    this.wheelAmount = 0;       // 累计抬起量 0..1（滚轮下 +、上 -，clamp）
+    this._raiseVelocity = 0;
     this._wheelLastPx = 0;      // 最近一次归一化 delta（调试）
     this._wheelEvents = 0;      // 收到的有效滚轮事件数（调试）
     this._wheelDir = 0;         // 最近方向：+1 抬 / -1 放 / 0
@@ -458,7 +459,7 @@ export class PhoneControl {
     if (this.input && this.input.enabled === false) return false;
     const sm = clamp01(finite(this.stairsMix, 0));
     const full = wheelFullAmount(sm);            // 楼梯上 full 更大 → 同样滚动量抬得更少
-    const unit = -px / full;                     // 滚轮上（px<0）→ amount 增加
+    const unit = px / full;                      // 滚轮下（px>0）→ amount 增加
     this.wheelAmount = clamp(this.wheelAmount + unit, 0, 1);
     this._wheelLastPx = px;
     this._wheelDir = unit > 0 ? 1 : unit < 0 ? -1 : 0;
@@ -599,9 +600,23 @@ export class PhoneControl {
     const target = wheelTargetAmount(this.wheelAmount);
     const cur = clamp01(finite(this.phoneIn, 0));
     const rate = target > cur ? WHEEL.RAISE_RATE : WHEEL.LOWER_RATE;
-    let next = damp(cur, target, rate, dt);
+    let next;
+    if (this.player?.cinematicMotion) {
+      const omega = 21;
+      const offset = cur - target;
+      const carry = this._raiseVelocity + omega * offset;
+      const decay = Math.exp(-omega * dt);
+      next = target + (offset + carry * dt) * decay;
+      this._raiseVelocity = (this._raiseVelocity - omega * carry * dt) * decay;
+      if (next < 0 || next > 1 || (Math.abs(next - target) < WHEEL.SNAP && Math.abs(this._raiseVelocity) < 0.004)) {
+        next = clamp01(next < 0 || next > 1 ? next : target);
+        this._raiseVelocity = 0;
+      }
+    } else {
+      next = damp(cur, target, rate, dt);
+      if (Math.abs(next - target) < WHEEL.SNAP) next = target;
+    }
     if (!Number.isFinite(next)) next = target;
-    if (Math.abs(next - target) < WHEEL.SNAP) next = target;
     next = clamp01(next);
     if (next >= 1 - 1e-9) next = 1;
     if (next <= 1e-9) next = 0;
@@ -612,6 +627,7 @@ export class PhoneControl {
   /** seek/重建：滚轮累计量清零（用户输入不可重建），phoneIn 立即归零（确定性） */
   _updatePhoneInInstant() {
     this.wheelAmount = 0;
+    this._raiseVelocity = 0;
     this.phoneIn = 0;
     this._raised = false;
     this._headPitch = 0;
@@ -626,7 +642,7 @@ export class PhoneControl {
    * 消息提示也在同一层叠加；玩家转头即撤销提示，不写 targetPitch。
    */
   _updateHeadPitch(dt) {
-    const target = wheelHeadPitchRad(this.wheelAmount);
+    const target = this._headPitchTarget();
     let next = damp(this._headPitch, target, WHEEL.HEAD_RATE, dt);
     if (!Number.isFinite(next)) next = target;
     if (Math.abs(next - target) < WHEEL.SNAP) next = target;
@@ -636,6 +652,10 @@ export class PhoneControl {
     this._attentionPitch = damp(this._attentionPitch || 0, this._attentionOffset(), 14, dt);
     if (Math.abs(this._attentionPitch) < 1e-4) this._attentionPitch = 0;
     if (this.player) this.player.extraPitch = next + this._attentionPitch;
+  }
+
+  _headPitchTarget() {
+    return wheelHeadPitchRad(this.player?.cinematicMotion ? smoothstep(0.30, 0.93, this.phoneIn) : this.wheelAmount);
   }
 
   // ------------------------------------------------------------------ 纯函数派生
@@ -669,7 +689,8 @@ export class PhoneControl {
     this.stairsSideAngle = PHONE.stairsSide * sm;
 
     // DOF：strength 随"对焦手机程度"；focus 距离若视觉层提供则用米制（否则 null=渲染层按手机平面处理）
-    this.dofStrength = 0.005 + 0.016 * this.clarityPhone;
+    const reading = this.player?.cinematicMotion ? smoothstep(0.45, 0.94, pi) : 1;
+    this.dofStrength = 0.005 + 0.016 * this.clarityPhone * reading;
     const fd = this.phone ? finite(this.phone.focusDistance, NaN) : NaN;
     this.dofFocus = Number.isFinite(fd) && fd > 0 ? fd : null;
 
@@ -1050,7 +1071,7 @@ export class PhoneControl {
         target: wheelTargetAmount(this.wheelAmount),
         // Round5【6】手头配合：额外低头增量（玩家当前/目标，deg，负=低头）
         headPitchDeg: this._headPitch / DEG,
-        headPitchTargetDeg: wheelHeadPitchRad(this.wheelAmount) / DEG,
+        headPitchTargetDeg: this._headPitchTarget() / DEG,
       },
       // Round4 调试：消息注意力（小幅下压）
       attention: {
