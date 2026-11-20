@@ -1,10 +1,27 @@
 # 第二幕 · 情节交互数据表手册（STORY-CONFIG v2）
 
-> 数据在 [`src/core/story-data.js`](../src/core/story-data.js)（纯数据、无 import）。
+> 数据在 [`src/core/story-data.js`](../src/core/story-data.js)（纯数据、无 import）；
+> 执行层在 [`src/core/story.js`](../src/core/story.js)（`StoryLayer`）。
 > **完整的交互设计与任务分解在 `E:\Grade2\竞赛\零杯\肥鱼记忆库\第二幕交互规划.md`**，
 > 这份只回答一个问题：**我想改一件事，改哪个字段。**
 >
 > 自检：`node test/story-states.test.mjs`（156 项）
+
+---
+
+## 0. 怎么跑（专属渠道）
+
+| 模式 | URL | 行为 |
+|---|---|---|
+| **默认**（NPC 施工用） | `index.html` | 情节层**不创建**，与改前完全一致 |
+| **情节交互** | `index.html?tune=interaction` | 创建 `StoryLayer`：电量/状态/闸门/聆听/蒸汽全部生效 |
+| 出图/调试 | `?tune=interaction&noIntro=1&hud=0&speed=10` | 跳过入场、关 HUD、10 倍速跑流程 |
+
+- 总开关只有一处：`main.js` 的 `const STORY_MODE = QS.get('tune') === 'interaction'`。
+  NPC 改完想转正，把它改成 `true`（或写进 `CONFIG`）即可，**别处不用动**。
+- 运行时读数：`__act2.story.info()` → `{battery, state, bites, bright, steam, gates, transitionReady, listenDone}`。
+- `?tune=interaction` 已加进 `dev/mount-tuners.js` 的 `TUNE_NAMED`，**不会**弹 LOOK 面板。
+- 情节模式会强制打开 `CONFIG.charge.enabled`（心力只有充电宝一个入口），默认模式不动它。
 
 ---
 
@@ -118,6 +135,8 @@ biteFactor: { amp: 0.06, rampTo: 'eat:done', holdTo: 'eat:free', releaseSec: 1.3
 
 ## 6. 与代码的边界
 
-- 表**只描述**，不含逻辑；落地前它没有任何运行时影响。
-- 接线之后，唯一真相是这张表：**`CONFIG.mood.keys` 的 b1pre…b3post 退场**，只保留 `steamEnd` 给结尾推镜。
-- 计划中的总开关：`?story=0` 关掉整层（回到今天的行为），`?story=1` 默认开；每个视觉改动都带自己的 URL 开关。
+- 表**只描述**，不含逻辑；默认模式下它没有任何运行时影响。
+- 接线之后，唯一真相是这张表：**`CONFIG.mood.keys` 的 b1pre…b3post 退场**（只保留 `steamEnd` 给结尾推镜）。
+  ⚠ 现在两者并存：`StoryLayer.apply()` 每帧在 director 之后写 `channels.bright/warmth/lift`，
+  所以情节模式下 story 赢；但 `ending` 之后本层停写，交给结尾的 `mood → steamEnd`。
+- 总开关 `?tune=interaction`；每个视觉改动仍然可以单独 `?dof=0 / ?vig=0 / ?post=0` 关掉做 A/B。

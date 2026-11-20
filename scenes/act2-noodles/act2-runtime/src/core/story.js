@@ -1,0 +1,561 @@
+// 第二幕 · 情节交互层（StoryLayer）
+//
+// 只在 `?tune=interaction`（或将来把默认打开）时创建；不创建 = 现有行为一字不变。
+// 它读的是 core/story-data.js 那张纯数据表，自己不含任何写死的剧情数值。
+//
+// 职责六件事：
+//   ① 电量（心力）：充电按秒累计 + 吃面/加料/聆听按事件缓慢加，夹 0..100
+//   ② 状态机：吃满一口 → s(n+1)，四组参数在 [点击吃面, eat:free+0.5s] 窗口里渐变
+//   ③ 参数下发：视角限制 / 景深 / 暗角（含脉冲）/ 音频清晰度
+//   ④ 亮度：电量的一次函数 × 吃满系数（导演口径：两个锚点算斜率）
+//   ⑤ 闸门：谁能点、什么时候；锁定时连白框都不亮
+//   ⑥ 蒸汽三档 + 聆听（多轮、锁镜头、缓慢拉近/拉回）
+//
+// 不碰的东西：相机页、2→3 幕转场、PBR 手机、NPC 骨骼动作、面条四态（仍由 eat:swap 驱动）。
+//
+// 设计约束（C4 不写死）：本文件里**没有任何 if (id === 'xxx')**；
+// 所有数值/条件/槽位都从 STORY 读。加一段聆听、加一个状态、换一种闸门条件 = 只改数据表。
+
+import { STORY } from './story-data.js';
+
+const DEG = Math.PI / 180;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const smooth = (p) => p * p * (3 - 2 * p);
+
+/** 一次函数：把电量 B 映射成 { bright, warmth, lift }（斜率由两个锚点现算） */
+function mapBattery(map, b) {
+  const [A, B] = map.anchors;
+  const t = b - A.at;
+  const k = B.at - A.at;
+  const out = {};
+  for (const ch of ['bright', 'warmth', 'lift']) out[ch] = A[ch] + ((B[ch] - A[ch]) / k) * t;
+  return out;
+}
+
+/** 吃满系数：点击 → rampTo 涨到 (1+amp) → holdTo 保持 → releaseSec 落回 1 */
+function biteFactorAt(F, t) {
+  const amp = F.amp ?? 0;
+  const up = 3.6;     // 与 CONFIG.eat.end 对齐（eat:done）
+  const hold = 5.2;   // 与 eat:free 对齐（一口总时长）
+  const rel = F.releaseSec ?? 1.3;
+  if (t <= 0) return 1;
+  if (t < up) return 1 + amp * smooth(t / up);
+  if (t < hold) return 1 + amp;
+  if (t < hold + rel) return 1 + amp * (1 - smooth((t - hold) / rel));
+  return 1;
+}
+
+export class StoryLayer {
+  /**
+   * @param {object} ctx 依赖注入（不在本模块里 import 场景/渲染，避免循环依赖）
+   *   story       STORY 数据表
+   *   state       main 的 state（读 busy/ending、写 busy）
+   *   channels    main 的 channels（写 bright/warmth/lift/steam）
+   *   view        View（读 eye/fov/yaw，写 yaw）
+   *   look        LookController（写 smoothTime；读完 base 值）
+   *   config      CONFIG（写 look/dof，供 look.js 与 stage 读）
+   *   stage       Stage（setDofParams / setVignette）
+   *   interact    交互注册表
+   *   layout      Layout（拿 rec.pts / instance.origin）
+   *   charge      ChargeTimeline（读 active）
+   *   audio       audio engine（setClarity）
+   *   up          UP 单位向量（[x,y,z]）
+   *   V3          数组 → THREE.Vector3（由 main 注入，本模块不 import three）
+   *   dofOn/dofOff 景深焦点锁
+   *   getSaucerUses  () => 已加料次数（读 window.__saucerUses）
+   *   introActive () => 入场是否还在播
+   */
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.S = ctx.story || STORY;
+    this.active = true;
+
+    this.clock = 0;            // 本层自己的时钟（吃 dt，含 ?speed= 倍率）
+    this.battery = this.S.battery.start ?? 0;
+    this.bitesDone = 0;
+    this.stateIndex = 0;
+
+    // 入场计时（闸门 sinceEntrySec 用）
+    this.entryAt = null;
+
+    // 电量累加缓冲
+    this.biteRamp = null;      // {amount, dur, t0}
+    this.pendingGains = [];    // 加料等一次性增益，按 dur 铺开
+    this.chargeStarted = false;
+
+    // 状态渐变
+    this.blend = null;         // {from, to, t0, dur}
+    this.cur = this.snapshotState(0);   // 当前（插值后）参数
+
+    // 蒸汽
+    this.steamNow = 0;
+    this.steamRamp = null;     // {from, to, t0, dur}
+    this.steamRampDone = false;
+
+    // 聆听
+    this.listenItems = [];     // [{itemId, slot, npcId}]
+    this.listenDone = {};      // slotId → true
+    this.listen = null;        // {slot, t0, dur, phase:'in'|'play'|'out', …}
+    this.biteEndAt = {};       // 第 n 口结束的时刻（闸门 sinceBiteEndSec 用）
+    this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
+
+    this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
+    this._registerListenItems();
+    this._disableTalkItems();
+  }
+
+  // ---------------------------------------------------------------- 初始化
+  /** 把所有聆听槽注册成可交互项（每具 NPC 一个；成组的两具各注册一个，指向同一槽） */
+  _registerListenItems() {
+    const { interact, layout, V3 } = this.ctx;
+    if (!interact || !layout) return;
+    const L = this.S.listen;
+    for (const slot of L.slots) {
+      const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
+      for (const npcId of npcs) {
+        const rec = layout.getRec(npcId);
+        if (!rec || !rec.pts) continue;
+        const itemId = `listen:${slot.id}${npcs.length > 1 ? ':' + npcId : ''}`;
+        const item = interact.register({
+          id: itemId,
+          points: rec.pts,
+          // Interactables 要的是 THREE.Vector3（内部会 clone），不能直接给数组
+          anchor: V3(this._npcAnchor(npcId, 1.15)),
+          angle: 12,
+          label: L.label ?? '聆 听',
+          enabled: false,
+          onActivate: () => this._startListen(slot),
+        });
+        this.listenItems.push({ itemId, slot, npcId, item });
+      }
+    }
+  }
+
+  /** 故事层接管 NPC 之后，"点一下出字幕"的旧交互让位（聆听是音频，不是字幕） */
+  _disableTalkItems() {
+    const { interact, layout } = this.ctx;
+    if (!interact || !layout) return;
+    for (const rec of layout.items) {
+      if (!rec || !rec.isRig || !rec.pr || !rec.pr.id) continue;
+      const it = interact.get(rec.pr.id);
+      if (it) it.enabled = false;
+    }
+  }
+
+  _npcAnchor(npcId, dy) {
+    const { layout, up } = this.ctx;
+    const rec = layout && layout.getRec(npcId);
+    if (!rec) return [0, 0, 0];
+    const o = (rec.instance && rec.instance.origin) || rec.pr.at;
+    return [o.x + up[0] * dy, o.y + up[1] * dy, o.z + up[2] * dy];
+  }
+
+  // ---------------------------------------------------------------- 事件入口
+  /** 点击【吃面】那一刻（main.startEat 里调）：开始"吃满系数"和状态渐变 */
+  onBiteStart() {
+    const B = this.S.battery;
+    const dur = 5.2;   // CONFIG.eat 一口总时长；写死在这里是为了不反向依赖 config
+    this.biteRamp = { amount: (B.gains.bite && B.gains.bite.amount) || 0, dur, t0: this.clock };
+    const next = clamp(this.stateIndex + 1, 0, this.S.states.length - 1);
+    this.blend = {
+      from: { ...this.cur },
+      to: this.snapshotState(next),
+      t0: this.clock,
+      dur: dur + (this.S.stateBlend.endAfter.sec ?? 0.5),
+    };
+  }
+
+  /** 一口吃完（eat:free）：推进状态、起蒸汽台阶 */
+  onBiteEnd() {
+    this.bitesDone = Math.min(this.S.advance.max, this.bitesDone + 1);
+    this.stateIndex = clamp(this.bitesDone, 0, this.S.states.length - 1);
+    this.biteEndAt[this.bitesDone] = this.clock;
+    this.biteRamp = null;
+    const S = this.S.steam;
+    const step = (S.steps || []).find((s) => s.afterBite === this.bitesDone);
+    if (step) this._rampSteam(step.to, step.sec);
+    else if (this.bitesDone >= this.S.advance.max) {
+      this._rampSteam(S.afterLastBite.to, S.afterLastBite.sec);
+    }
+  }
+
+  _rampSteam(to, dur) {
+    this.steamRamp = { from: this.steamNow, to, t0: this.clock, dur: Math.max(0.01, dur) };
+  }
+
+  // ---------------------------------------------------------------- 每帧
+  update(dt) {
+    if (!this.active) return;
+    this.clock += dt;
+    const S = this.S;
+
+    // 入场结束的判定：不依赖具体事件名，入场没在播就算"已经入场"
+    if (this.entryAt === null && !this._introActive()) this.entryAt = this.clock;
+
+    // ① 充电
+    const c = this.ctx.charge;
+    if (!this.chargeStarted && c && c.active) {
+      this.chargeStarted = true;
+      this.chargeAt = this.clock;
+    }
+    if (this.chargeStarted) this.battery += (S.battery.charge.ratePerSec || 0) * dt;
+
+    // ② 吃面（整口匀速 +4）
+    if (this.biteRamp) {
+      const r = this.biteRamp;
+      const el = this.clock - r.t0;
+      if (el <= r.dur) this.battery += (r.amount * dt) / r.dur;
+      else this.biteRamp = null;
+    }
+
+    // ③ 加料（读已用次数，按 spread 秒铺开）
+    const uses = this.ctx.getSaucerUses ? this.ctx.getSaucerUses() : 0;
+    if (uses > this.lastSaucer) {
+      const g = S.battery.gains.saucer;
+      this.pendingGains.push({
+        amount: (g.amount || 0) * (uses - this.lastSaucer),
+        dur: g.sec || 1, t0: this.clock,
+      });
+      this.lastSaucer = uses;
+    }
+    for (let i = this.pendingGains.length - 1; i >= 0; i--) {
+      const g = this.pendingGains[i];
+      const el = this.clock - g.t0;
+      if (el <= g.dur) this.battery += (g.amount * dt) / g.dur;
+      else { this.battery += Math.max(0, g.amount * (1 - el / g.dur)); this.pendingGains.splice(i, 1); }
+    }
+
+    // ④ 聆听：播放中按音频时长匀速加
+    if (this.listen) this._tickListen(dt);
+
+    this.battery = clamp(this.battery, 0, S.battery.max ?? 100);
+
+    // ⑤ 状态渐变
+    if (this.blend) {
+      const p = clamp((this.clock - this.blend.t0) / this.blend.dur, 0, 1);
+      this.cur = lerpParams(this.blend.from, this.blend.to, smooth(p));
+      if (p >= 1) this.blend = null;
+    }
+
+    // ⑥ 蒸汽
+    if (this.steamRamp) {
+      const r = this.steamRamp;
+      const p = clamp((this.clock - r.t0) / r.dur, 0, 1);
+      this.steamNow = r.from + (r.to - r.from) * smooth(p);
+      if (p >= 1) {
+        this.steamNow = r.to;
+        if (r.to >= 1 && !this.steamRampDone) {
+          this.steamRampDone = true;
+          this._emit('steam:full', { value: this.steamNow });
+        }
+        this.steamRamp = null;
+      }
+    }
+  }
+
+  /** 每帧把参数下发到各子系统（在 director.update 之后、渲染之前调） */
+  apply() {
+    if (!this.active) return;
+    const { channels, stage, config, audio, interact, state } = this.ctx;
+    const S = this.S;
+
+    // —— 亮度 / 暖度 / 暗部：电量一次函数 × 吃满系数 ——
+    // ending 之后交给结尾推镜的 mood 关键帧，本层不再写，否则会把泛白那一下按平。
+    if (!state.ending) {
+      const m = mapBattery(S.battery.map, this.battery);
+      const f = biteFactorAt(S.battery.biteFactor, this.biteRamp ? this.clock - this.biteRamp.t0 : 99);
+      const apply = S.battery.biteFactor.appliesTo || [];
+      channels.bright = m.bright * (apply.includes('bright') ? f : 1);
+      channels.warmth = clamp(m.warmth * (apply.includes('warmth') ? f : 1), 0, 1);
+      channels.lift = clamp(m.lift * (apply.includes('lift') ? f : 1), 0, 1);
+    }
+
+    // —— 视角限制（写进 CONFIG.look，LookController 每帧读同一个对象） ——
+    const L = this.cur.look;
+    config.look.pitchMin = L.pitchMinDeg * DEG;
+    config.look.pitchMax = L.pitchMaxDeg * DEG;
+    config.look.pitchComfort = L.comfortDeg * DEG;
+    config.look.pitchOvershoot = L.overshootDeg * DEG;
+    config.look.sens = this._baseSens * L.sensScale;
+    config.look.smoothTime = L.smoothTime;
+    if (this.ctx.look) this.ctx.look.smoothTime = L.smoothTime;
+
+    // —— 景深 ——
+    config.dof.maxCoc = this.cur.dof.maxCoc;
+    config.dof.farDist = this.cur.dof.farDist;
+    if (stage && stage.post && stage.post.setDofParams) {
+      stage.post.setDofParams({
+        on: true,
+        maxCoc: this.cur.dof.maxCoc,
+        nearK: config.dof.nearK,
+        farK: config.dof.farK,
+        bloom: !!config.dof.bloom,
+      });
+      stage.post.setDofSmooth(this.cur.dof.smooth);
+    }
+
+    // —— 暗角（含脉冲：只压边缘，中心不动） ——
+    if (stage && stage.post && stage.post.setVignette) {
+      const pulse = this.cur.vig.pulseAmp > 0
+        ? this.cur.vig.pulseAmp * (0.5 - 0.5 * Math.cos((this.clock / this.cur.vig.pulsePeriod) * Math.PI * 2))
+        : 0;
+      stage.post.setVignette({
+        on: true,
+        strength: clamp(this.cur.vig.strength + pulse, 0, 1),
+        inner: config.vig.inner, outer: config.vig.outer,
+        centerX: 0.5, centerY: 0.5, tint: config.vig.tint,
+      });
+    }
+
+    // —— 音频清晰度 ——
+    if (audio && audio.setClarity && this._lastClarity !== this.cur.audio.clarity) {
+      this._lastClarity = this.cur.audio.clarity;
+      audio.setClarity(this.cur.audio.clarity);
+    }
+
+    // —— 蒸汽 ——
+    if (!state.ending) channels.steam = this.steamNow;
+
+    // —— 闸门 ——
+    this._applyGates(interact);
+
+    // —— 聆听项锚点跟随（走路 NPC 也能听） ——
+    for (const li of this.listenItems) {
+      if (!li.item) continue;
+      const a = this._npcAnchor(li.npcId, 1.15);
+      li.item.anchor.set(a[0], a[1], a[2]);
+    }
+  }
+
+  /** look.update() 之后调：yaw 限制 + 聆听时的轻微拉近 */
+  postLook() {
+    if (!this.active) return;
+    const { view } = this.ctx;
+    const range = this.cur.look.yawRangeDeg;
+    if (range != null) {
+      const base = this._yaw0 ?? view.yaw;
+      this._yaw0 = base;
+      let d = view.yaw - base;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      const lim = range * DEG;
+      if (Math.abs(d) > lim) view.yaw = base + Math.sign(d) * lim;
+    } else {
+      this._yaw0 = null;
+    }
+    if (this.listen) {
+      const k = this.listen.eyeK || 0;
+      const o = this.listen.eyeDir;
+      if (o && k) {
+        view.eye.x += o[0] * k; view.eye.y += o[1] * k; view.eye.z += o[2] * k;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- 闸门
+  _cond(c) {
+    if ('batteryAtLeast' in c) return this.battery >= c.batteryAtLeast;
+    if ('sinceEntrySec' in c) return this.entryAt !== null && this.clock - this.entryAt >= c.sinceEntrySec;
+    if ('sinceBiteEndSec' in c) {
+      const t = this.biteEndAt ? this.biteEndAt[c.of] : undefined;
+      return t !== undefined && this.clock - t >= c.sinceBiteEndSec;
+    }
+    if ('stateAtLeast' in c) {
+      const i = this.S.states.findIndex((s) => s.id === c.stateAtLeast);
+      return i >= 0 && this.stateIndex >= i;
+    }
+    if ('steamAtLeast' in c) return this.steamNow >= c.steamAtLeast;
+    return false;
+  }
+
+  _applyGates(interact) {
+    if (!interact) return;
+    const open = {};
+    const touched = new Set();
+    for (const g of this.S.gates) {
+      if (g.item === 'listen') continue;                               // 聆听按槽单独处理
+      touched.add(g.item);
+      if (g.bite != null && g.bite !== this.bitesDone + 1) continue;   // 只有"下一口"那道闸门生效
+      if (g.when.every((c) => this._cond(c))) open[g.item] = true;
+    }
+    // 关键：**遍历所有被闸门管的对象并显式赋值**，不能只处理"开着"的。
+    // 否则老代码里 interact.setEnabled('steam', true) 设过一次就再也关不掉了。
+    for (const item of touched) {
+      const it = interact.get(item);
+      if (it) it.enabled = !!open[item];
+    }
+    // 聆听：状态到了才亮；只亮"还没听完、当前也没在听"的那些 NPC（听完连白框都不亮）
+    const listenOpen = this.S.gates
+      .filter((g) => g.item === 'listen')
+      .some((g) => g.when.every((c) => this._cond(c)));
+    for (const li of this.listenItems) {
+      if (!li.item) continue;
+      li.item.enabled = listenOpen && !this.listenDone[li.slot.id] && !this.listen;
+    }
+  }
+
+  // ---------------------------------------------------------------- 聆听
+  _startListen(slot) {
+    const { state, dofOn } = this.ctx;
+    if (this.listen || state.busy || this.listenDone[slot.id]) return;
+    const L = this.S.listen;
+    const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
+    const target = this._npcAnchor(npcs[0], 1.15);
+    state.busy = true;
+    if (dofOn) dofOn('listen', target, { gain: L.camera.lockGain });
+    // 轻微拉近的方向（从眼睛指向那个人）
+    const e = this.ctx.view.eye;
+    const d = [target[0] - e.x, target[1] - e.y, target[2] - e.z];
+    const len = Math.hypot(d[0], d[1], d[2]) || 1;
+    this.listen = {
+      slot, t0: this.clock, dur: L.fallbackSec ?? 3,
+      eyeDir: [d[0] / len, d[1] / len, d[2] / len],
+      eyeK: 0, phase: 'in', target, paid: 0, realAudio: false,
+    };
+    // 真音频：有文件就等 ended（时长以音频为准）；没有就按 fallbackSec 静默占位
+    this.listen.audio = null;
+    try {
+      const a = new Audio(slot.audio);
+      a.volume = 0.9;
+      a.addEventListener('playing', () => { if (this.listen) this.listen.realAudio = true; });
+      a.addEventListener('ended', () => this._endListen());
+      a.addEventListener('error', () => { /* 文件没到：走静默占位，按 fallbackSec 结束 */ });
+      const p = a.play();
+      if (p && p.catch) p.catch(() => { /* 自动播放被拒：静默占位 */ });
+      this.listen.audio = a;
+    } catch (e) { /* 无 Audio 环境：静默占位 */ }
+    this._emit('listen:start', { slot: slot.id, npc: npcs });
+  }
+
+  _tickListen(dt) {
+    const l = this.listen;
+    const L = this.S.listen;
+    const el = this.clock - l.t0;
+
+    // 镜头：拉近 1.2 s → 保持 → 结束时拉回（returnSec）
+    if (l.phase === 'in') {
+      const p = clamp(el / (L.camera.dollyInSec || 1.2), 0, 1);
+      l.eyeK = (L.camera.dollyInM || 0) * smooth(p);
+      if (p >= 1) l.phase = 'play';
+    } else if (l.phase === 'out') {
+      const p = clamp((this.clock - l.outAt) / (L.camera.returnSec || 1.4), 0, 1);
+      l.eyeK = (L.camera.dollyInM || 0) * (1 - smooth(p));
+      if (p >= 1) { this.listen = null; return; }
+    }
+
+    // 电量：这一槽的份额在估算时长里匀速铺开（付满就停；音频比估算长也不会多给）
+    const per = this._listenShare();
+    const dur = l.dur > 0 ? l.dur : (L.fallbackSec || 3);
+    const left = per - (l.paid || 0);
+    if (left > 0) {
+      const add = Math.min(left, (per * dt) / Math.max(0.5, dur));
+      this.battery += add;
+      l.paid = (l.paid || 0) + add;
+    }
+
+    // 结束判定：没有真实音频时按估算时长结束；有真实音频等 ended；30 s 硬兜底
+    if (!l.realAudio && el >= dur) this._endListen();
+    else if (el > 30 && l.phase !== 'out') this._endListen();
+  }
+
+  _endListen() {
+    const l = this.listen;
+    const { state, dofOff } = this.ctx;
+    if (!l || l.phase === 'out') return;
+    // 收尾：把这一槽的份额补齐（音频实际时长可能与估算不同）
+    const per = this._listenShare();
+    this.battery += Math.max(0, per - (l.paid || 0));
+    this.listenDone[l.slot.id] = true;
+    state.busy = false;
+    if (dofOff) dofOff('listen');
+    try { if (l.audio) { l.audio.pause(); l.audio = null; } } catch (e) { /* ignore */ }
+    this._emit('listen:end', { slot: l.slot.id });
+    if (this._allListened()) this._emit('listen:all', {});
+    l.phase = 'out';
+    l.outAt = this.clock;
+  }
+
+  _listenShare() {
+    const L = this.S.listen;
+    const total = this.S.battery.gains.listen.total || 0;
+    return L.slots.length ? total / L.slots.length : 0;
+  }
+
+  _allListened() {
+    return this.S.listen.slots.every((s) => this.listenDone[s.id]);
+  }
+
+  _introActive() {
+    const f = this.ctx.introActive;
+    return !!(f && f());
+  }
+
+  _emit(name, payload) {
+    const f = this.ctx.emit;
+    if (f) { try { f(name, payload); } catch (e) { /* ignore */ } }
+    else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('act2-' + name, { detail: payload || {} }));
+    }
+  }
+
+  // ---------------------------------------------------------------- 参数快照
+  /** 把某个状态的参数摊平成可插值的扁平对象 */
+  snapshotState(i) {
+    const s = this.S.states[clamp(i, 0, this.S.states.length - 1)];
+    return {
+      id: s.id,
+      look: { ...s.look },
+      dof: { ...s.dof },
+      vig: { strength: s.vig.strength, pulseAmp: s.vig.pulse?.amp || 0, pulsePeriod: s.vig.pulse?.periodSec || 2.6 },
+      audio: { clarity: s.audio.clarity },
+    };
+  }
+
+  // ---------------------------------------------------------------- 调试
+  info() {
+    const S = this.S;
+    const m = mapBattery(S.battery.map, this.battery);
+    return {
+      clock: +this.clock.toFixed(1),
+      battery: +this.battery.toFixed(1),
+      state: this.cur.id,
+      bites: this.bitesDone,
+      bright: +m.bright.toFixed(3),
+      warmth: +m.warmth.toFixed(3),
+      lift: +m.lift.toFixed(3),
+      steam: +this.steamNow.toFixed(2),
+      listenDone: Object.keys(this.listenDone),
+      listening: this.listen ? this.listen.slot.id : null,
+      gates: this._gateSnapshot(),
+      transitionReady: this._transitionReady(),
+    };
+  }
+
+  _gateSnapshot() {
+    const out = {};
+    for (const g of this.S.gates) {
+      if (g.bite != null && g.bite !== this.bitesDone + 1) continue;
+      out[g.item] = g.when.every((c) => this._cond(c));
+    }
+    return out;
+  }
+
+  _transitionReady() {
+    const g = this.S.gates.find((x) => x.id === 'transition');
+    return g ? g.when.every((c) => this._cond(c)) : false;
+  }
+}
+
+/** 两组参数按 p 线性插值（只插值数字字段，其他原样抄 to） */
+function lerpParams(a, b, p) {
+  const mix = (x, y) => x + (y - x) * p;
+  const out = { id: b.id };
+  for (const grp of ['look', 'dof', 'vig', 'audio']) {
+    out[grp] = {};
+    for (const k of Object.keys(b[grp])) {
+      const x = a[grp][k], y = b[grp][k];
+      out[grp][k] = typeof x === 'number' && typeof y === 'number' ? mix(x, y) : y;
+    }
+  }
+  return out;
+}

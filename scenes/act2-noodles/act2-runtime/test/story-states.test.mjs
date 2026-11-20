@@ -187,19 +187,33 @@ console.log('\n[6] 聆听');
   ok(L.camera.inputLocked === true, '聆听时锁输入');
   ok(L.camera.lockGain > 1, '聆听时虚化加重');
   ok(L.subtitle === false, '暂时不做字幕');
+  ok(typeof L.label === 'string' && L.label.length > 0, '聆听有提示文案');
+  ok(L.fallbackSec > 0, `音频缺失时有 ${L.fallbackSec}s 静默占位`);
 
-  // 槽指向的 NPC 必须在 props.json 里、且是蒙皮 NPC
+  // 槽指向的 NPC 必须在 props.json 里、且是蒙皮 NPC（pending 的槽跳过这条）
   const props = JSON.parse(readFileSync(resolve(ROOT, 'props.json'), 'utf8'));
   const rigIds = new Set([
     ...(props.props || []).filter((p) => p.rig).map((p) => p.id),
     ...(props.pending || []).filter((p) => p.rig).map((p) => p.id),
   ]);
   for (const s of L.slots) {
-    ok(rigIds.has(s.npc), `槽 ${s.id} 的 npc「${s.npc}」存在且是蒙皮 NPC`);
+    const npcs = Array.isArray(s.npc) ? s.npc : [s.npc];
+    ok(npcs.length > 0, `槽 ${s.id} 至少指向一具 NPC`);
     ok(/\.ogg$/.test(s.audio || ''), `槽 ${s.id} 指到 .ogg`);
+    if (s.pending) { ok(true, `槽 ${s.id} 标了 pending（资产未到，跳过存在性检查）`); continue; }
+    for (const id of npcs) ok(rigIds.has(id), `槽 ${s.id} 的 npc「${id}」存在且是蒙皮 NPC`);
   }
-  const boss = L.slots.filter((s) => s.npc === 'npc_boss').length;
-  ok(boss === 2, `老板有 2 轮（实际 ${boss}）`);
+  // 段数分配：煮面阿姨 2、蓝袄+黄袄（一个整体）2、小孩 1
+  const byNpc = (id) => L.slots.filter((s) => (Array.isArray(s.npc) ? s.npc : [s.npc]).includes(id)).length;
+  ok(byNpc('npc_noodle_cook') === 2, `煮面阿姨 2 段（实际 ${byNpc('npc_noodle_cook')}）`);
+  ok(byNpc('npc_blue_hoodie') === 2 && byNpc('npc_yellow_jacket') === 2,
+    '蓝袄小伙 + 黄袄姑娘 各 2 段（同一个整体）');
+  ok(byNpc('child_01') === 1, `小孩子 1 段（实际 ${byNpc('child_01')}）`);
+  // 成组的两槽必须指向同一组，且带 group 标记
+  const pairSlots = L.slots.filter((s) => s.group === 'pair');
+  ok(pairSlots.length === 2, '成组的槽有 2 个且带 group 标记');
+  ok(pairSlots.every((s) => Array.isArray(s.npc) && s.npc.length === 2),
+    '成组槽的 npc 是两具（数组）');
 }
 
 // --- 7. 蒸汽 ---

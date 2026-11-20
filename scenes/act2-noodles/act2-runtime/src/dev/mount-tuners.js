@@ -489,7 +489,9 @@ export async function mountTuners(ctx) {
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
   const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
-    'npcplace', 'auntie', 'cook'];
+    'npcplace', 'auntie', 'cook',
+    // 'interaction' 不是调参台：它是情节交互层的开关（core/story.js）。列在这里 = 不要给它弹 LOOK 面板。
+    'interaction'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./look-tune.js'),

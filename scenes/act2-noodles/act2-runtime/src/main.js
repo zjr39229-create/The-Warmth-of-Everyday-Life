@@ -6,6 +6,9 @@
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
+// 情节交互层：只在 ?tune=interaction 时创建（见 STORY_MODE），不创建 = 现有行为一字不变。
+// 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
+import { StoryLayer } from './core/story.js';
 import { setEyeSource, setLookTargetSource, setInstanceSource } from './rig/eye.js';
 import { on, emit, EVENTS } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
@@ -50,6 +53,17 @@ applyOverrides();
 
 const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
+// 情节交互层的总开关：**只有** ?tune=interaction 才创建（数据+逻辑见 core/story.js）。
+// 不创建时本文件的所有新分支都是死代码，NPC / 光照 / 调参台继续按原样工作。
+// 将来 NPC 改完，把这里改成默认 true（或把它写进 CONFIG）即可，别处不用动。
+const STORY_MODE = QS.get('tune') === 'interaction';
+// 情节层依赖充电（"心力"只有充电宝这一个入口，且第一口面要求电量 ≥3%）。
+// 但 NPC 施工期间 CONFIG.charge.enabled 被关掉了 —— 这里只对情节模式强制打开，
+// 默认模式仍然完全听 CONFIG 的（关着就是关着）。
+if (STORY_MODE && CONFIG.charge && !CONFIG.charge.enabled) {
+  CONFIG.charge.enabled = true;
+  console.log('[story] 已强制打开 CONFIG.charge.enabled（情节层依赖充电）');
+}
 // 静物光照分解视图（P0 诊断台）：把四个分量拆开单独看，否则只能靠猜。
 //   ?litdbg=1 环境　2 直射　3 AO　4 阴影可见度　5 半球因子　6 桌面反弹
 if (QS.has('litdbg')) CONFIG.litProp.dbg = Math.max(0, Math.min(6, +QS.get('litdbg') || 0));
@@ -452,6 +466,7 @@ let vehicle = null;        // 后街车辆
 let talk = null;
 let proxyShadow = null;    // 代理阴影：骨头胶囊 → 场景点压暗（见 scene/proxy-shadow.js）
 let reflection = null;     // 地面湿反射：运行时 envmap 查表（见 gfx/reflection.js）
+let story = null;          // 情节交互层（只在 ?tune=interaction 时创建，见 STORY_MODE）
 
 // ---------------------------------------------------------------- 演出
 const director = new Director({
@@ -515,6 +530,7 @@ on('eat:done', () => {
 // 不能直接在 eat:done 里开新序列：director 是单序列的，eat 的前倾还没回位。
 on('eat:free', () => {
   state.busy = false;
+  if (story) story.onBiteEnd();          // 情节层：推进状态 / 起蒸汽台阶 / 记口末时刻
   if (advancePhase('eat:free') === 'steam' && interact) interact.setEnabled('steam', true);
 });
 on(EVENTS.ENDING_BEGIN, () => { advancePhase('ending:begin'); });
@@ -636,6 +652,7 @@ function startEat() {
   promptEl.classList.remove('on');
   state.focus = null;
   if (interact) interact.clearFocus();
+  if (story) story.onBiteStart();   // 情节层：从这里开始"吃满系数"和状态渐变（导演口径）
   director.play(eatSteps());
 }
 
@@ -1305,9 +1322,26 @@ async function boot() {
     total: solid.reduce((s, p) => s + p.geometry.getAttribute('position').count, 0),
   };
   window.__stats = stats;
+  // 情节交互层：所有依赖都就位了（交互表 / 充电时间线 / 台词 / 相机）才创建。
+  // 只有 ?tune=interaction 才走这里；默认模式不创建 = 行为与改前完全一致。
+  if (STORY_MODE) {
+    story = new StoryLayer({
+      story: CONFIG.story.data,
+      state, channels, view, look, config: CONFIG, stage, interact, layout, charge, audio,
+      up: UP.toArray(),
+      V3,
+      dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
+      dofOff: (id) => dofFocusOff(id),
+      getSaucerUses: () => window.__saucerUses || 0,
+      introActive: () => !!(intro && intro.active),
+      emit: (name, payload) => emit(name, payload),
+    });
+    console.log('[story] 情节交互层已启用（?tune=interaction）');
+  }
   // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例
   window.__act2 = {
     view, state, stage, channels,          // channels：亮度/暖度/蒸汽等实时通道（调试面板读它）
+    get story() { return story; },          // ?tune=interaction 时的情节层（info() 看电量/状态/闸门）
     get layout() { return layout; },          // 蒙皮 NPC 调试：__act2.layout.items.filter(x=>x.isRig)
     get interact() { return interact; },
     get charge() { return charge; },
@@ -1512,11 +1546,15 @@ function loop(now) {
   state.time += dt;
 
   director.update(dt);
+  // 情节交互层（?tune=interaction）：推进电量/状态/蒸汽，并把参数下发到各子系统。
+  // 必须在 director 之后 —— 亮度三通道要盖掉旧 mood 关键帧；look 参数要赶在 look.update 之前。
+  if (story) { story.update(dt); story.apply(); }
   audio.tick(dt);
   if (noodles) noodles.update(dt);
 
   // 吃完之后，灶口自己冒汽（常驻强度，带一点呼吸），一直等玩家来看
-  if (state.phase === 'steam' && !state.ending) {
+  // 情节层接管时蒸汽由 STORY.steam 三档驱动，这里让位（否则两处一起写）
+  if (!story && state.phase === 'steam' && !state.ending) {
     const tgt = CONFIG.gaze.steamIdle * (1 + CONFIG.gaze.breathe * Math.sin(state.time * 0.9));
     channels.steam += (tgt - channels.steam) * Math.min(1, dt * CONFIG.gaze.idleLerp);
   }
@@ -1535,6 +1573,9 @@ function loop(now) {
     look.update(dt, { sway: couldSway });
     view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
     view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
+    // 情节层：yaw 限制 + 聆听时的轻微拉近。
+    // 必须压在这一帧的 eye/fov 之后 —— 否则姿态会把它盖掉。
+    if (story) story.postLook();
   }
   if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
   // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）
@@ -1634,6 +1675,7 @@ function loop(now) {
   if (acc > 0.4) {
     const st = window.__stats || {};
     hud.textContent = `${(frames/acc).toFixed(0)} fps　吃面 ${state.bites}/${CONFIG.eat.bites}　`
+      + (story ? `电量 ${story.info().battery.toFixed(0)}%　状态 ${story.info().state}　` : '')
       + `世界 恒亮(${WORLD_KEY} exp ${WORLD.exposure})　FOV ${view.fov.toFixed(0)}°`
       + `　Bloom ${stage.post.enabled ? stage.post.strength.toFixed(2) : 'off'}`
       + `　Rolloff ${stage.post.rolloff ? 'on' : 'off'}　曲线 ${stage.post.params.curve.toFixed(2)}`

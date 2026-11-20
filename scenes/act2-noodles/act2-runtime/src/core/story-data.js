@@ -207,6 +207,8 @@ export const STORY = {
 
   // ---------------------------------------------------------------- 5. 聆听（NPC 多轮）
   listen: {
+    label: '聆 听',            // 交互提示文案（占位，导演可改）
+    fallbackSec: 3,            // 音频没到位时的静默占位时长（不阻塞流程）
     camera: {
       lockGain: 1.6,        // dofFocusOn 的虚化放大倍率
       dollyInM: 0.35,       // 轻微拉近多少米（朝 NPC）
@@ -215,18 +217,31 @@ export const STORY = {
       inputLocked: true,    // 聆听期间鼠标不控制视角（和吃面一样）
     },
     subtitle: false,        // 暂时不做字幕
-    // 每槽电量 = gains.listen.total / slots.length
+    // 每槽电量 = gains.listen.total / slots.length（槽数变了自动均分这 18%）
+    //
+    // 成组：`npc` 写成数组 = 这几具是**一个整体**（点谁都接着放这个组的下一段）。
+    // 「蓝袄小伙 + 黄袄姑娘」共享 2 段聆听 → pair-1 / pair-2 的 npc 数组都写这两具。
+    //
+    // pending: true = 这具 NPC 还没接进 props.json（NPC 系统正在改）；运行时自动跳过，
+    //   自检也不会因此报错。资产到位后删掉 pending 即可。
     slots: [
-      { id: 'boss-1',  npc: 'npc_boss',     audio: './audio/listen_boss_1.ogg' },
-      { id: 'boss-2',  npc: 'npc_boss',     audio: './audio/listen_boss_2.ogg' },
-      { id: 'child-1', npc: 'child_01',     audio: './audio/listen_child_1.ogg' },
-      { id: 'guest-1', npc: 'npc_sit_01',   audio: './audio/listen_guest_1.ogg' },
-      { id: 'guest-2', npc: 'npc_blue_hoodie', audio: './audio/listen_guest_2.ogg' },
+      { id: 'auntie-1', npc: 'npc_noodle_cook', audio: './audio/listen_auntie_1.ogg',
+        note: '煮面阿姨 第 1 段' },
+      { id: 'auntie-2', npc: 'npc_noodle_cook', audio: './audio/listen_auntie_2.ogg',
+        note: '煮面阿姨 第 2 段' },
+      { id: 'pair-1', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'], group: 'pair',
+        audio: './audio/listen_pair_1.ogg',
+        note: '蓝袄小伙 + 黄袄姑娘 = 一个整体，第 1 段（点哪一具都算）' },
+      { id: 'pair-2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'], group: 'pair',
+        audio: './audio/listen_pair_2.ogg',
+        note: '蓝袄小伙 + 黄袄姑娘 第 2 段' },
+      { id: 'child-1', npc: 'child_01', audio: './audio/listen_child_1.ogg',
+        note: '小孩子 第 1 段' },
     ],
     // 可选：某一轮想晚点才可听，给这一槽加 when（语法同 gates）
     roundGate: null,
-    note: '一具 NPC 的所有槽都放完 → 不再显示【聆听】、不再亮白框。'
-        + '音频由队内同学做；文件没到之前，聆听按 3 s 静默占位（不阻塞流程）。',
+    note: '一具 NPC（或一个组）的所有槽都放完 → 不再显示【聆听】、不再亮白框。'
+        + '加更多聆听只需要在 slots 里加行（电量自动均分，不用改代码）。',
   },
 
   // ---------------------------------------------------------------- 6. 蒸汽
