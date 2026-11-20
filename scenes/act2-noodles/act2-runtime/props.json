@@ -190,16 +190,15 @@
             "fillLayers": 2,
             "scatter": 0.2
         },
-        "note": "乐谦（蓝条纹衬衫）：**徒步预览条目**（2026-11-20 为验收新角色加的）。沿 npc_walk_01 同一条直线、从起点前 3.0 m 处起走，全长 7.33 m —— 三个人前后错开、不会叠在一起。改身高/骨长后必须重烘（ankleZ、stride 是按新 rig 量的）。GLB leqian_final.glb，身高 1.65，neutral_apose。",
-        "darken": 0.84,
+        "note": "乐谦（蓝条纹衬衫 1.65 m）：**街上走路的预览条目**。运行期受光（*_lit.bin，20 B/点 = 反照率 + 八面体法线），和 npc_zhou 那批同一套材质：换 bin 时 rig / bin / skin 三个路径和 lit: runtime 必须一起改，只改 bin 会跑成烘色版。2026-11-21 在 ?tune=walk 里反向：yaw 318.5 → 138.5、起点搬到原终点，沿原线从另一头走过来（横向一格没动：实测这条走廊只有 ~0.6 m 宽）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB leqian_final.glb，身高 1.65，neutral_apose。",
         "shadowScale": 1.0,
         "role": "npc_street",
-        "rig": "./data/rig/npc_leqian_01.rig.json",
-        "bin": "./data/rig/npc_leqian_01.bin",
-        "skin": "./data/rig/npc_leqian_01.skin.bin",
+        "rig": "./data/rig/npc_leqian_01_lit.rig.json",
+        "bin": "./data/rig/npc_leqian_01_lit.bin",
+        "skin": "./data/rig/npc_leqian_01_lit.skin.bin",
+        "lit": "runtime",
         "motion": {
             "name": "walk",
-            "clip": "./data/rig/npc_leqian_01_slow_walk.json",
             "params": {
                 "stride": 0.96,
                 "speed": 0.74,
@@ -253,12 +252,7 @@
                 "fadeIn": 0.7
             }
         },
-        "lintRole": "npc_street",
-        "warmTint": [
-            1.06,
-            1,
-            0.92
-        ]
+        "lintRole": "npc_street"
     },
     {
         "id": "npc_blackblue_01",
@@ -275,16 +269,15 @@
             "fillLayers": 2,
             "scatter": 0.2
         },
-        "note": "黑蓝外套：**徒步预览条目**（2026-11-20 为验收新角色加的）。沿 npc_walk_01 同一条直线、从起点前 6.0 m 处起走，全长 4.33 m —— 三个人前后错开、不会叠在一起。改身高/骨长后必须重烘（ankleZ、stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。",
-        "darken": 0.84,
+        "note": "黑蓝外套（1.70 m）：**街上走路的预览条目**。运行期受光（*_lit.bin），同乐谦那条。2026-11-21 走向未动（从右向左）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。",
         "shadowScale": 1.0,
         "role": "npc_street",
-        "rig": "./data/rig/npc_blackblue_01.rig.json",
-        "bin": "./data/rig/npc_blackblue_01.bin",
-        "skin": "./data/rig/npc_blackblue_01.skin.bin",
+        "rig": "./data/rig/npc_blackblue_01_lit.rig.json",
+        "bin": "./data/rig/npc_blackblue_01_lit.bin",
+        "skin": "./data/rig/npc_blackblue_01_lit.skin.bin",
+        "lit": "runtime",
         "motion": {
             "name": "walk",
-            "clip": "./data/rig/npc_blackblue_01_slow_walk.json",
             "params": {
                 "stride": 0.85,
                 "speed": 0.74,
@@ -338,12 +331,7 @@
                 "fadeIn": 0.7
             }
         },
-        "lintRole": "npc_street",
-        "warmTint": [
-            1.06,
-            1,
-            0.92
-        ]
+        "lintRole": "npc_street"
     },
     {
       "id": "TISSUE",

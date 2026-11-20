@@ -38,7 +38,7 @@ export async function mountTuners(ctx) {
   // ★ 它不写 CONFIG、也不在任何 schema 路径上，所以 [复制 JSON] 里没有它（用户要的正是这个）。
   let viewDolly = null;
   const TUNE0 = QS.get('tune');
-  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook'];
+  const DOLLY_TUNES = ['place', 'pink', 'npcplace', 'auntie', 'cook', 'walk'];
   if (DOLLY_TUNES.includes(TUNE0)) {
     const D = await importFresh('./view-dolly.js');
     // 把 view 传进去：W 的方向每帧要读 view.yaw（"视角中央"，由 look.update() 写）
@@ -470,7 +470,7 @@ export async function mountTuners(ctx) {
   //
   // 三条是这一版的骨架：
   //   ① 面板最上面就能**换人 / 定起终点**：走路的不止一个人了，换人整块重建。
-  //      这台**不挂观察镜头 dolly**（W/A/S/D/Q/E）—— 用户说那里只有文字没有功能，不要了。
+  //      观察镜头 dolly（W/A/S/D/Q/E）**能用但不上桌面** —— 见下面那处注释。
   //   ② 起终点用**绝对坐标 (u,v,z)**，z = 脚底离地 —— 地面是 ⊥UP 的一个平面，
   //      只要起点 z=0 就整条路贴地（"人陷进地里"就是 z 抄错了，见 walk-tune.js 头注释）。
   //   ③ 参数按 zzh-lab 那份的技术重排：步频×步幅解耦、支撑占比、三段滚动、落地软化、
@@ -511,10 +511,10 @@ export async function mountTuners(ctx) {
       walkTuner = openTuner(rec.pr.motion, schema, {
         title: `WALK 步态 · ${W.walkLabel(rec.pr.id)}`,
         key: 'walk',
-        // ★ 2026-11-21：这台**不挂观察镜头（W/A/S/D/Q/E）**。用户原话：
-        //   「把调参台上面写的 wasdqe 相关信息删掉，只有文字没有功能，不需要」。
-        //   所以这里既不加 dolly 的说明组，也不加状态行尾巴和「镜头归零」按钮 ——
-        //   免得面板上写着能走、按下去没反应。要摆机位就用底部「对准这只 NPC」。
+        // ★ 观察镜头（W/A/S/D + Q/E + Shift + R）在 ?tune=walk 里**照常能用**，
+        //   但面板上不写任何文字：用户原话「我只是让你删除控制台上的文字，不是让你删除这个功能。
+        //   这个功能保留，只是不在控制台上显示而已」。所以这里不加 viewDolly.group()、
+        //   不加状态行尾巴、也不加「镜头归零」按钮 —— 键还能按，面板上看不见。
         status: () => W.makeWalkStatus(rec, walkWidgetCtx)(),
         onChange: (path) => {
           const p = String(path || '');
