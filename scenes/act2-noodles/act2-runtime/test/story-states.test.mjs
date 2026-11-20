@@ -55,6 +55,17 @@ console.log('\n[2] 逐级放开（单调性）');
   }
   ok(S.states[0].vig.pulse.amp > 0, 's0 有暗角脉冲');
   ok(S.states.slice(1).every((x) => !(x.vig.pulse.amp > 0)), 's1 起暗角脉冲归零');
+  // 视角软边界：每一态都必须有 comfortDownDeg / edgeK（2026-11-20 加的两个字段——
+  // 漏一个就会退化成"撞墙"，而且画面上不会报错，只能靠这里拦住）
+  for (const x of st) {
+    const L = x.look;
+    ok(Number.isFinite(L.comfortDeg), `${x.id} 有 comfortDeg（抬头软边界）`);
+    ok(Number.isFinite(L.comfortDownDeg), `${x.id} 有 comfortDownDeg（低头软边界）`);
+    ok(Number.isFinite(L.edgeK) && L.edgeK >= 0, `${x.id} 有 edgeK（越界指数阻尼）`);
+    // 相等 = 这一态向下不设软区（到硬边界才停），是合法配置；只禁止"软边界在硬边界之外"
+    ok(L.comfortDownDeg >= L.pitchMinDeg, `${x.id} 低头软边界不越过硬边界（${L.comfortDownDeg} >= ${L.pitchMinDeg}）`);
+    ok(L.pitchMaxDeg > L.comfortDeg, `${x.id} 抬头硬边界在软边界之上（${L.pitchMaxDeg} > ${L.comfortDeg}）`);
+  }
   ok(S.states[0].look.pitchMinDeg <= -48,
     's0 俯角够得着碗（碗在 −48°，s0 下限 ' + S.states[0].look.pitchMinDeg + '°）');
   ok(S.states[3].look.pitchMaxDeg >= 85, 's3 仰角恢复到默认上限');

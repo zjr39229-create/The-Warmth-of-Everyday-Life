@@ -100,6 +100,8 @@ export class StoryLayer {
     this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
 
     this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
+    // 调参台"预览这一段"用：非 null 时表现层按这一段出，但剧情/闸门仍按真实进度
+    this.previewIndex = null;
     this._registerListenItems();
     this._disableTalkItems();
   }
@@ -259,6 +261,11 @@ export class StoryLayer {
     const { channels, stage, config, audio, interact, state } = this.ctx;
     const S = this.S;
 
+    // 没在过渡时每帧重新采样当前状态：数据表 / 调参台的改动**下一帧就生效**
+    // （过渡中保留插值出来的中间值，否则拖滑条会让渐变跳一下）
+    // previewIndex：调参台的"预览这一段"——只改视角参数用哪一段，不推进剧情/闸门。
+    if (!this.blend) this.cur = this.snapshotState(this.previewIndex ?? this.stateIndex);
+
     // —— 亮度 / 暖度 / 暗部：电量一次函数 × 吃满系数 ——
     // ending 之后交给结尾推镜的 mood 关键帧，本层不再写，否则会把泛白那一下按平。
     if (!state.ending) {
@@ -271,11 +278,15 @@ export class StoryLayer {
     }
 
     // —— 视角限制（写进 CONFIG.look，LookController 每帧读同一个对象） ——
+    // 参数来自 states[i].look，改数据表/调参台的滑条**下一帧就生效**（见下面的 live 重采样）。
     const L = this.cur.look;
     config.look.pitchMin = L.pitchMinDeg * DEG;
     config.look.pitchMax = L.pitchMaxDeg * DEG;
     config.look.pitchComfort = L.comfortDeg * DEG;
     config.look.pitchOvershoot = L.overshootDeg * DEG;
+    // 向下软边界 + 越界指数阻尼（2026-11-20：不撞墙，越推越沉）
+    config.look.pitchEdgeDown = (L.comfortDownDeg ?? L.pitchMinDeg) * DEG;
+    config.look.edgeK = L.edgeK ?? 0;
     config.look.sens = this._baseSens * L.sensScale;
     config.look.smoothTime = L.smoothTime;
     if (this.ctx.look) this.ctx.look.smoothTime = L.smoothTime;
@@ -519,6 +530,7 @@ export class StoryLayer {
       clock: +this.clock.toFixed(1),
       battery: +this.battery.toFixed(1),
       state: this.cur.id,
+      preview: this.previewIndex == null ? null : this.S.states[this.previewIndex].id,
       bites: this.bitesDone,
       bright: +m.bright.toFixed(3),
       warmth: +m.warmth.toFixed(3),

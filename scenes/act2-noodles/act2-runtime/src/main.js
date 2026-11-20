@@ -53,10 +53,11 @@ applyOverrides();
 
 const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
-// 情节交互层的总开关：**只有** ?tune=interaction 才创建（数据+逻辑见 core/story.js）。
+// 情节交互层的总开关：`?tune=interaction` = 启用情节层；
+// `?tune=stage` = 情节层 + 分阶段视角调参台（调四个状态的视角参数必须让层跑起来才看得见）。
 // 不创建时本文件的所有新分支都是死代码，NPC / 光照 / 调参台继续按原样工作。
 // 将来 NPC 改完，把这里改成默认 true（或把它写进 CONFIG）即可，别处不用动。
-const STORY_MODE = QS.get('tune') === 'interaction';
+const STORY_MODE = QS.get('tune') === 'interaction' || QS.get('tune') === 'stage';
 // 情节层依赖充电（"心力"只有充电宝这一个入口，且第一口面要求电量 ≥3%）。
 // 但 NPC 施工期间 CONFIG.charge.enabled 被关掉了 —— 这里只对情节模式强制打开，
 // 默认模式仍然完全听 CONFIG 的（关着就是关着）。

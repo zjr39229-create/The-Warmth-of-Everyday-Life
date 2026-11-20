@@ -485,13 +485,52 @@ export async function mountTuners(ctx) {
       });
     }
   }
+  // ?tune=stage：**分阶段视角调参台**（S0 / S1 / S2S3 三选一 + 全套平滑/边界/阻尼滑条）。
+  // 和 ?tune=1 的区别：那台改的是全局 CONFIG.look；这台改的是
+  // CONFIG.story.data.states[i].look —— 情节层每帧把它写进 CONFIG.look，所以拖一下立刻生效。
+  // 注意 tune=stage 会**自动启用情节层**（见 main.js 的 STORY_MODE），否则改了没有生效的地方。
+  if (QS.get('tune') === 'stage') {
+    const [{ openTuner }, S] = await Promise.all([
+      importFresh('./tuner.js'), importFresh('./story-look-tune.js'),
+    ]);
+    const states = (CONFIG.story && CONFIG.story.data && CONFIG.story.data.states) || [];
+    if (states.length) {
+      // 面板的"根对象"：sel 是可写字段，look 是**动态**取当前阶段的 look，
+      // global 直接引用 CONFIG.look（那几项不随阶段变，情节层也不覆盖）。
+      const root = {
+        sel: 's0',
+        get look() { return states[S.stageIndex(root.sel, states.length)].look; },
+        global: CONFIG.look,
+      };
+      window.__stageTuner = openTuner(root, S.STAGE_LOOK_SCHEMA, {
+        title: '视角限制 · 分阶段',
+        // 调参时必须能"立刻用手感验证"，但剧情还在 s0。这两个按钮只切**表现层**用哪一段，
+        // 不动 bitesDone / 闸门 / 电量（见 StoryLayer.previewIndex）。
+        buttons: [
+          { label: '预览这一段', fn: () => {
+            const st = window.__act2 && window.__act2.story;
+            if (st) st.previewIndex = S.stageIndex(root.sel, states.length);
+          } },
+          { label: '回到实际进度', fn: () => {
+            const st = window.__act2 && window.__act2.story;
+            if (st) st.previewIndex = null;
+          } },
+        ],
+        onChange: () => {
+          S.syncStage(root.sel, states);
+          // 硬边界变了以后，当前视点可能越界：让 LookController 立刻重新夹一次并同步
+          if (look && look.sync) look.sync();
+        },
+      });
+    }
+  }
   // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
   const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
     'npcplace', 'auntie', 'cook',
-    // 'interaction' 不是调参台：它是情节交互层的开关（core/story.js）。列在这里 = 不要给它弹 LOOK 面板。
-    'interaction'];
+    // 下面两个不是"调参台"意义上的 tune：interaction = 情节层开关，stage = 情节层 + 分阶段视角台。
+    'interaction', 'stage'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./look-tune.js'),

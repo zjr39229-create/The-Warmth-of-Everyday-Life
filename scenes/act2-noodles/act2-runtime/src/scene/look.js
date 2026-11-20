@@ -66,11 +66,40 @@ export class LookController {
     this.sync();
   }
 
-  /** 硬夹：只守绝对边界（±85°）。抬头"阻尼"不在这里 —— 见 _pitchSag。
+  /** 硬夹：只守绝对边界（±85°）。抬头"阻尼"不在这里 —— 见 _pitchSag / _edgeGain。
    *  两者分工明确：这里保证数学安全（fwd 与 UP 平行会退化），那里负责手感。 */
   _clampPitch(p) {
     const { pitchMin, pitchMax } = this.cfg;
     return Math.max(pitchMin, Math.min(pitchMax, p));
+  }
+
+  /**
+   * 越界指数阻尼（2026-11-20 替代"撞墙"）：
+   *
+   * 旧手感：越过舒适区后最多只能超出 `pitchOvershoot`，到点就**硬停** —— 像撞墙。
+   * 新手感：越过边界之后，**输入**按 `e^(-edgeK × 超出度数)` 衰减：
+   *   超 5° → ×0.55（edgeK=0.12）；超 10° → ×0.30；超 20° → ×0.09；超 30° → ×0.027。
+   * 于是"越推越沉"，但永远推不到那个停点 —— 没有墙，只有阻力。
+   *
+   * 边界：
+   *   向上 = `pitchComfort`（舒适抬头上限）
+   *   向下 = `pitchEdgeDown`（没配就退回 `pitchMin`，即向下不设软区、仍按原来硬夹）
+   * `edgeK = 0`（默认）→ 完全退回旧行为，老场景/调参台不受影响。
+   *
+   * @param {number} dir  +1 = 本帧在抬头，−1 = 在低头
+   * @returns {number}    这一帧输入要乘的系数（1 = 全速）
+   */
+  _edgeGain(dir) {
+    const k = this.cfg.edgeK ?? 0;
+    if (!(k > 0) || !dir) return 1;
+    const upC = this.cfg.pitchComfort;
+    const dnC = this.cfg.pitchEdgeDown ?? this.cfg.pitchMin;
+    const p = this.pitchTarget;
+    let excess = 0;
+    if (dir > 0 && Number.isFinite(upC) && p > upC) excess = (p - upC) * RAD2DEG;
+    else if (dir < 0 && Number.isFinite(dnC) && p < dnC) excess = (dnC - p) * RAD2DEG;
+    if (excess <= 0) return 1;
+    return Math.exp(-k * excess);
   }
 
   /**
@@ -83,8 +112,10 @@ export class LookController {
    *
    * 关键在于"阻力来自回漂，不是来自压不上去"：你能一下顶到很高的仰角，
    * 但只要不继续推，它就以 1.4/s 的速度自己滑回舒适区 —— 这就是第一幕那种
-   * "抬头有重量、不鼓励一直仰着"的手感。我上一版做的指数量化夹（越推越硬、到哪停哪）
-   * 是另一种东西：能停在极限外不动，反而没有"重量"。
+   * "抬头有重量、不鼓励一直仰着"的手感。
+   *
+   * ⚠ 2026-11-20：`pitchOvershoot` 那个**硬帽**只在 `edgeK = 0`（旧模式）下生效。
+   *   开了指数阻尼之后不再硬停 —— 否则"越推越沉"的最后还是会撞在同一面墙上。
    *
    * 脚本镜头（set / 导演运镜 / ?pitch= 调试）期间不参与，否则会和运镜打架
    * —— 第一幕也是用 lookOverride 挡住的。
@@ -96,6 +127,7 @@ export class LookController {
     if (!(k > 0) || !Number.isFinite(c)) return;   // pitchReturn=0 → 退回硬夹
     if (this.pitchTarget <= c) return;
     this.pitchTarget -= (this.pitchTarget - c) * Math.min(1, k * d);
+    if ((this.cfg.edgeK ?? 0) > 0) return;          // 指数阻尼模式：不做硬帽
     const cap = Math.min(this.cfg.pitchMax, c + (this.cfg.pitchOvershoot ?? 0));
     if (this.pitchTarget > cap) this.pitchTarget = cap;
   }
@@ -104,7 +136,9 @@ export class LookController {
   look(dx, dy, fovScale = 1) {
     const k = (this.cfg.sens ?? 0.0022) * fovScale;
     const dyaw = dx * k;
-    const dpitch = -dy * k;
+    const raw = -dy * k;
+    // 越界指数阻尼：只衰减"往边界外推"的那一半，往回拉永远全速
+    const dpitch = raw * this._edgeGain(Math.sign(raw));
     this.yawTarget += dyaw;
     this.pitchTarget = this._clampPitch(this.pitchTarget + dpitch);
     this._inAng += Math.abs(dyaw) + Math.abs(dpitch);

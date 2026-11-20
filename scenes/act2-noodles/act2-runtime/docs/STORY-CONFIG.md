@@ -15,12 +15,13 @@
 |---|---|---|
 | **默认**（NPC 施工用） | `index.html` | 情节层**不创建**，与改前完全一致 |
 | **情节交互** | `index.html?tune=interaction` | 创建 `StoryLayer`：电量/状态/闸门/聆听/蒸汽全部生效 |
+| **分阶段视角调参** | `index.html?tune=stage` | 情节层 **+ 视角调参台**（S0 / S1 / S2S3 三选一） |
 | 出图/调试 | `?tune=interaction&noIntro=1&hud=0&speed=10` | 跳过入场、关 HUD、10 倍速跑流程 |
 
-- 总开关只有一处：`main.js` 的 `const STORY_MODE = QS.get('tune') === 'interaction'`。
+- 总开关只有一处：`main.js` 的 `const STORY_MODE = QS.get('tune') === 'interaction' || QS.get('tune') === 'stage'`。
   NPC 改完想转正，把它改成 `true`（或写进 `CONFIG`）即可，**别处不用动**。
-- 运行时读数：`__act2.story.info()` → `{battery, state, bites, bright, steam, gates, transitionReady, listenDone}`。
-- `?tune=interaction` 已加进 `dev/mount-tuners.js` 的 `TUNE_NAMED`，**不会**弹 LOOK 面板。
+- 运行时读数：`__act2.story.info()` → `{battery, state, preview, bites, bright, steam, gates, transitionReady, listenDone}`。
+- `?tune=interaction` / `?tune=stage` 已加进 `dev/mount-tuners.js` 的 `TUNE_NAMED`，**不会**弹 LOOK 面板。
 - 情节模式会强制打开 `CONFIG.charge.enabled`（心力只有充电宝一个入口），默认模式不动它。
 
 ---
@@ -55,10 +56,30 @@
 | 加/减一段聆听 | `listen.slots[]` 增删一行（电量自动均分） |
 | 换转场交互的表现 | `actTransition.impl` / `onTrigger` / `label` |
 | 改"多少电量才解锁转场" | `gates[id=transition].when[].batteryAtLeast` |
-| 改状态 1 的镜头限制 | `states[0].look.*`（`pitchMaxDeg` / `sensScale` / `smoothTime` / `yawRangeDeg`） |
+| 改状态 1 的镜头限制 | `states[0].look.*`（**面板**：`?tune=stage`） |
 | 改暗角脉冲 | `states[0].vig.pulse.{amp,periodSec,shape}` |
 | 改蒸汽三档 | `steam.steps[]` / `steam.afterLastBite` |
 | 改亮/暖的斜率 | `battery.map.anchors[1].at`（见 §3） |
+
+### 2.1 视角限制：软边界 + 越界指数阻尼（2026-11-20 起）
+
+不再是"到点撞墙"。每个状态的 `look` 里有：
+
+| 字段 | 含义 |
+|---|---|
+| `comfortDeg` | 抬头**软边界**：超过它之后输入开始衰减 |
+| `comfortDownDeg` | 低头软边界（= `pitchMinDeg` 表示向下不设软区） |
+| `edgeK` | 指数阻尼系数（1/°）：超出 x° 时输入 × `e^(-edgeK·x)` |
+| `pitchMinDeg` / `pitchMaxDeg` | **数学安全边界**（fwd 与 UP 平行会退化），不是手感线 |
+| `overshootDeg` | 仅在 `edgeK = 0`（旧模式）时当硬帽用 |
+
+`edgeK = 0` → 完全退回旧行为（硬帽 + 回漂），所以默认模式不受影响。
+
+**调参**：`?tune=stage` → 面板顶部下拉选 S0 / S1 / S2S3 → 拖滑条（下一帧生效）→
+[预览这一段] 直接用这一段的视角手感试（只改表现层，不动剧情/电量/闸门）→
+[复制 JSON] 把 `look: {...}` 贴回 `story-data.js`。
+S2S3 是同一组参数，面板会把 S2 的值自动同步到 S3。
+实测渐近线（160 px/次连续推）：S0 停在 ≈17°、S1 ≈48°、S2 直到硬边界附近。
 
 ---
 
