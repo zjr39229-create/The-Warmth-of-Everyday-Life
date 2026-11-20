@@ -83,7 +83,7 @@ try{
   // Test the projected arcs, then sweep across a visible string at its actual
   // screen coordinates. A shape that merely converges on the curb fails this.
   const edges=await page.evaluate(()=>{
-    const lines=[...document.querySelectorAll('#strings path:not(.resonance)')];
+    const lines=[...document.querySelectorAll('#strings .curb-left')];
     const atY=(path,y)=>{
       let lo=0,hi=path.getTotalLength()*.48;
       const startsAbove=path.getPointAtLength(0).y<y;

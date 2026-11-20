@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export async function checkCurbComposition(page) {
   // Compare compositor output with only the right installation switched off.
   // The simulation clock, splat frame, typography and left strings stay fixed.
-  const group=page.locator('#strings g[mask]');
+  const group=page.locator('#strings g[mask="url(#right-curb-clearance)"]');
   const withLines=await page.screenshot();
   await group.evaluate(el=>el.style.visibility='hidden');
   const withoutLines=await page.screenshot();
@@ -31,32 +31,54 @@ export async function checkCurbComposition(page) {
     return {strokes,overType};
   },[withLines,withoutLines].map(x=>x.toString('base64')));
 
-  // Same rendered instant, toggling the crystal material only on the final
-  // fullscreen draw. This measures visible refraction/tint above 8/255.
-  const glassPct=await page.evaluate(()=>{
+  // Suppress only the instanced frost draw. Read the real scattering target
+  // to distinguish open air and translucent particles inside the triangle.
+  const frost=await page.evaluate(()=>{
     const gl=document.querySelector('canvas#c').getContext('webgl2');
+    const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
     const draw=()=>window.__act3.advanceTo(window.__act3.state.t);
     const pixels=()=>{
       const data=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
       gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,data);
       return data;
     };
-    draw();const before=pixels(),program=gl.getParameter(gl.CURRENT_PROGRAM);
-    const amount=gl.getUniformLocation(program,'uGlassAmount');
-    if(!amount)throw Error('Expected title glass in the composite program');
-    const original=gl.drawArrays;
-    gl.drawArrays=function(...args){
-      if(gl.getParameter(gl.CURRENT_PROGRAM)===program)gl.uniform2f(amount,0,0);
+    let layer,triangle,instances=0,suppress=false;
+    const original=gl.drawArraysInstanced;
+    gl.drawArraysInstanced=function(...args){
+      const program=gl.getParameter(gl.CURRENT_PROGRAM);
+      const location=gl.getUniformLocation(program,'uThickness');
+      if(!location)return original.apply(this,args);
+      if(suppress)return;
       original.apply(this,args);
+      layer=pixels();instances=args[3];
+      const uniform=name=>gl.getUniform(program,gl.getUniformLocation(program,name));
+      const origin=uniform('uOrigin');origin[1]+=uniform('uLift');
+      triangle=[[0,0,0],uniform('uHeight'),uniform('uAlong')].map(delta=>{
+        const p=window.__act3.camera.project(origin.map((v,i)=>v+delta[i]),w,h);
+        return [p.x,h-p.y];
+      });
     };
-    let after;
-    try{draw();after=pixels();}finally{delete gl.drawArrays;draw();}
-    let changed=0;
-    for(let i=0;i<before.length;i+=4)if(Math.max(...[0,1,2].map(k=>Math.abs(before[i+k]-after[i+k])))>8)changed++;
-    return 400*changed/before.length;
+    let before,after;
+    try{draw();before=pixels();suppress=true;draw();after=pixels();}
+    finally{delete gl.drawArraysInstanced;draw();}
+    if(!layer)throw Error('Expected the frosted particle draw');
+    const side=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+    const [a,b,c]=triangle,area=side(a,b,...c);
+    let changed=0,interior=0,open=0,opacity=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      if(Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]))>8)changed++;
+      if(Math.min(side(a,b,x,y)/area,side(b,c,x,y)/area,side(c,a,x,y)/area)<.075)continue;
+      interior++;
+      if(layer[i+3]===0)open++;
+      else opacity+=.88*(1-Math.exp(-8*layer[i+3]/255));
+    }
+    return {instances,changedPct:100*changed/(w*h),clearInteriorPct:100*open/interior,meanOpacity:opacity/(interior-open)};
   });
-  console.log('curb composition',page.viewportSize(),{...lines,glassPct});
+  console.log('curb composition',page.viewportSize(),{...lines,...frost});
   assert(lines.strokes>120,'some of the right installation should be on screen');
   assert.equal(lines.overType,0,'right lines crossed the title');
-  assert(glassPct>.25 && glassPct<27,'crystals should refract a local part of the avenue');
+  assert(frost.instances>1000 && frost.changedPct>.25 && frost.changedPct<27);
+  assert(frost.clearInteriorPct>3 && frost.clearInteriorPct<90,'expect distinct square grains throughout the wedge');
+  assert(frost.meanOpacity>.12 && frost.meanOpacity<.8,'the grains should transmit the background');
 }

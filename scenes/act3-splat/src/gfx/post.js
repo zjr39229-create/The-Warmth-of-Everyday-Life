@@ -3,7 +3,7 @@
 // 深度约定：点 shader 直接写 NDC z = (z_world-0.1)/239.9*2-1，所以深度纹理值 d ∈ [0,1]
 // 与视距线性：z_world = d * 239.9 + 0.1。DOF 反推 CoC 不需要逆矩阵。
 import { FBO, program, uniforms, drawFullscreen, unbind } from './gl.js';
-import { bindTitleGlass, glassUniforms, titleGlassShader } from './title-glass.js';
+import { FrostField } from './frost-field.js';
 
 const VS = `#version 300 es
 precision highp float;
@@ -111,7 +111,8 @@ uniform vec2 uRes;
 uniform float uTime;
 uniform float uFocus, uDofStrength, uMaxCoc, uFar, uDofOn;
 
-${titleGlassShader}
+uniform sampler2D tFrost;
+uniform bool uFrostOn;
 
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
@@ -126,7 +127,10 @@ void main(){
     float w = smoothstep(1.2, 3.2, cocPx);
     c = mix(sharp, texture(tDof, vUv).rgb, w);
   }
-  c = glassColor(vUv,c);
+  if(uFrostOn){
+    vec4 sum=texture(tFrost,vUv);
+    c=mix(c,sum.rgb/max(sum.a,1./255.),.88*(1.-exp(-8.*sum.a)));
+  }
   c += (texture(tBloom, vUv).rgb + texture(tWide, vUv).rgb * uWide) * uBloom;
 
   // 丁达尔光柱：加色；亮处少加（叶隙/暗部更明显）
@@ -221,8 +225,9 @@ export class Post {
       'tScene', 'tBloom', 'tWide', 'tRays', 'tDof', 'tDepth', 'uBloom', 'uWide', 'uRays',
       'uExposure', 'uLift', 'uContrast', 'uSaturation', 'uCurve', 'uGrain', 'uVignette',
       'uWarmWhite', 'uWarmTint', 'uRes', 'uTime', 'uFocus', 'uDofStrength', 'uMaxCoc', 'uFar', 'uDofOn', 'uShoulder',
-      'uWbOn', 'uWbGain', 'uGreen', ...glassUniforms,
+      'uWbOn', 'uWbGain', 'uGreen', 'tFrost', 'uFrostOn',
     ]);
+    this.frost = new FrostField(gl);
     this.frame = 0;
     this.enabled = true;
   }
@@ -321,6 +326,7 @@ export class Post {
     }
 
     // ---- composite ----
+    const frostTex=extra.frost ? this.frost.render(camera,this.rt,extra.frost) : null;
     unbind(gl);
     gl.viewport(0, 0, w, h);
     gl.useProgram(this.pComp);
@@ -370,7 +376,9 @@ export class Post {
     gl.uniform3fv(this.uComp.uWarmTint, look.warmTint);
     gl.uniform2f(this.uComp.uRes, w, h);
     gl.uniform1f(this.uComp.uTime, time);
-    bindTitleGlass(gl,this.uComp,extra.glass,camera,w,h);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,frostTex || this.rt.tex);
+    gl.uniform1i(this.uComp.tFrost,6);gl.uniform1i(this.uComp.uFrostOn,frostTex ? 1 : 0);
     drawFullscreen(gl, this.vao);
     this.frame++;
   }

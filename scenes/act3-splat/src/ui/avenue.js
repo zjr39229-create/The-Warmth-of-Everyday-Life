@@ -22,7 +22,7 @@ function pin(element,camera,width,height,points,paperWidth,paperHeight) {
 // A camera-facing ribbon with a world-space diameter. A vertical world
 // segment needs a horizontal screen normal, unlike the pluckable strings.
 function drawMark(mark,project,focal,age) {
-  const end=mark.length*smooth((age-mark.delay)/1.16);
+  const end=mark.length*smooth((age-mark.delay)/mark.duration);
   if(end<=0){mark.path.setAttribute('d','');return;}
   const points=[];
   for(let i=0;i<mark.samples.length;i++){
@@ -35,10 +35,13 @@ function drawMark(mark,project,focal,age) {
   const left=[],right=[];
   for(let i=0;i<points.length;i++){
     const p=points[i],prev=points[Math.max(0,i-1)],next=points[Math.min(i+1,points.length-1)];
-    const dx=next.x-prev.x,dy=next.y-prev.y;
-    const r=focal*mark.width/(2*p.z*(Math.hypot(dx,dy)||1));
-    left.push((p.x-dy*r).toFixed(2)+' '+(p.y+dx*r).toFixed(2));
-    right.push((p.x+dy*r).toFixed(2)+' '+(p.y-dx*r).toFixed(2));
+    const a=Math.hypot(p.x-prev.x,p.y-prev.y)||1,b=Math.hypot(next.x-p.x,next.y-p.y)||1;
+    const ax=(prev.y-p.y)/a,ay=(p.x-prev.x)/a,bx=(p.y-next.y)/b,by=(next.x-p.x)/b;
+    // Miter a square capital even when a long straight meets a short arc.
+    const r=focal*mark.width/(2*p.z*Math.max(.5,1+ax*bx+ay*by));
+    const dx=(ax+bx)*r,dy=(ay+by)*r;
+    left.push((p.x+dx).toFixed(2)+' '+(p.y+dy).toFixed(2));
+    right.push((p.x-dx).toFixed(2)+' '+(p.y-dy).toFixed(2));
   }
   mark.path.setAttribute('d','M'+left.concat(right.reverse()).join('L')+'Z');
 }
@@ -157,8 +160,17 @@ export class Title {
     feather.id='credit-feather';blur.setAttribute('stdDeviation','4');
     feather.append(blur);this.creditHole.setAttribute('filter','url(#credit-feather)');
     mask.append(background,this.titleHole,this.creditHole);
-    const defs=svgNode('defs'),right=svgNode('g');
-    defs.append(feather,mask);this.strings.append(defs);
+    // Transverse ribs pass behind the type. Keep a faint continuous line
+    // in its negative space; punching out the entire print would cut its feet.
+    const ribMask=mask.cloneNode(false);
+    ribMask.id='arcade-clearance';
+    this.ribVeil=svgNode('polygon');this.ribVeil.setAttribute('fill','#898989');
+    const creditUse=svgNode('use');this.creditHole.id='curb-credit-hole';
+    creditUse.setAttribute('href','#curb-credit-hole');
+    ribMask.append(background.cloneNode(false),this.ribVeil,creditUse);
+    const defs=svgNode('defs'),right=svgNode('g'),ribs=svgNode('g');
+    defs.append(feather,mask,ribMask);this.strings.append(defs,ribs);
+    ribs.setAttribute('mask','url(#arcade-clearance)');
     right.setAttribute('mask','url(#right-curb-clearance)');this.creditBounds=null;
     this.lines=this.curb.paths.map(spec=>{
       const path=svgNode('path'),glint=svgNode('path');
@@ -169,7 +181,7 @@ export class Title {
     });
     this.strings.append(right);
     this.marks=this.curb.marks.map(spec=>{
-      const path=svgNode('path');right.append(path);path.classList.add('curb-mark');
+      const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
@@ -185,14 +197,15 @@ export class Title {
       this.vertical?218:480,this.vertical?228:160);
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
-    this.titleHole.setAttribute('points',this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' '));
+    const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
+    this.titleHole.setAttribute('points',outline);this.ribVeil.setAttribute('points',outline);
     if(!this.creditBounds){
       const r=this.colophon.getBoundingClientRect(),pad=8;
       this.creditBounds={left:r.left-pad,top:r.top-pad,right:r.right+pad,bottom:r.bottom+pad};
       for(const [key,value] of Object.entries({x:r.x-pad,y:r.y-pad,width:r.width+2*pad,height:r.height+2*pad}))
         this.creditHole.setAttribute(key,value);
     }
-    this.glass={pieces:this.curb.pieces,amount:smooth((age-.44)/1.2),lift:float*this.curb.scale,age};
+    this.frost={...this.curb.frost,lift:float*this.curb.scale,age};
     if(!this.settled) {
       this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-smooth((age-.44-delay)/.49));
       this.characters.forEach(({finish,delay})=>finish.style.opacity=smooth((age-.25-delay)/.37));
@@ -234,10 +247,18 @@ export class Title {
           offset+=.010*hit.power*envelope*Math.cos(phase*6);
           shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
         }
+        offset*=line.samples[step].mobility;
+        let nx=0,ny=0;
+        if(line.side==='right'){
+          const a=line.screen[Math.max(0,step-1)],b=line.screen[Math.min(step+1,line.screen.length-1)];
+          const px=b.x-a.x,py=b.y-a.y;
+          const k=focal/(p.z*(Math.hypot(px,py)||1));
+          nx=-py*k;ny=px*k;
+        }
         const edge=dy=>{
-          const lift=offset+dy,depth=p.z+lift*basis.fwd[1];
-          const x=p.x+lift*(focal*basis.right[1]-(p.x-width*.5)*basis.fwd[1])/depth;
-          const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth;
+          const lift=line.side==='right'?offset:offset+dy,depth=p.z+lift*basis.fwd[1];
+          const x=p.x+lift*(focal*basis.right[1]-(p.x-width*.5)*basis.fwd[1])/depth+nx*dy;
+          const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth+ny*dy;
           return x.toFixed(1)+' '+y.toFixed(1);
         };
         const half=line.width*.5;
