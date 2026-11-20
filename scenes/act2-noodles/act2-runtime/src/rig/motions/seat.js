@@ -124,10 +124,17 @@ export const SEAT_DEFAULTS = {
   leanDownSmooth: 0,  // 下倾用多少秒渐变（0 = 退回 sequenceBlend）
   leanDownDelay: 0,   // 下倾延后多少秒开始
   // ── 低头（说话结束、掏出手机）那一下的时间轴
-  //   和上面同一套路，但**只管低头一个方向**（抬头仍跟着换段插值走）。
+  //   和上面同一套路，但**只管低头一个方向**（抬头有自己的一对，见下）。
   //   0 = 不启用，退回 sequenceBlend（0.6 s）。数值是**绝对总时长**，不是"在 0.6 s 上加"。
-  headLowSmooth: 0,   // 低头用多少秒（从这一段目标低头角到下一段那个）
+  headLowSmooth: 0,   // 低头用多少秒
   headLowDelay: 0,    // 低头延后多少秒开始（从段边界算）
+  // ── 抬头（玩手机结束、抬起眼睛看阿姨）那一下：同样的两件套
+  headUpSmooth: 0,
+  headUpDelay: 0,
+  // ── 摆头（说话结束、把头摆回正前方）那一下：同样的两件套
+  //   只接管**归位**这个方向（|转头角| 变小）；"摆出去"（张望 / 转过去说话）仍走换段插值。
+  turnSmooth: 0,
+  turnDelay: 0,
   // ── 序列轮播：每一项 = [变体名, 秒]
   sequence: [['idle', 14], ['phone', 12], ['gaze', 18]],
   sequenceBlend: 0.6, // 换段插值时长（秒）
@@ -343,36 +350,18 @@ export class SeatMotion {
     return this._leanWalk(v, clamp(tc, 0, this._seqTotal));
   }
 
-  /** 某一段该有的**低头角**（只用来算低头那一下的过渡起点/终点，不是最终姿势本身）。 */
-  _downOf(variant) {
-    return variant === 'phone' ? this.p.phoneDown : this.p.headDown;
-  }
-
-  /** 低头（说话结束、掏手机）那一下的独立时间轴；返回 null = 这一帧不归它管。
+  /** 某个角度通道在这一帧的过渡进度（0..1）：从**段边界**起 delay 秒后开始、用 dur 秒走完。
+   *  返回 null = 这条通道没开独立时间轴（用老的 sequenceBlend 那个 k）。
    *
-   *  用户 2026-11-20 的原话：「结束交谈之后，低头的时间是完全同步的」——
-   *  低头以前也是搭在换段插值（sequenceBlend 0.6 s）上，两具一起低下去。
-   *  这里给「低头」补一对 `headLowSmooth` / `headLowDelay`（和躯干那对同一个套路）。
-   *
-   *  ⚠ 只管**低头**这一个方向（目标比上一段更深）。抬头（phone → gaze）仍旧走老的换段插值：
-   *    那一下本来就是跟着躯干直起来一起发生的，拖慢它反而怪。
-   *  返回值是绝对角度，所以段一开始就把它当姿势用，不需要"上一帧值"做插值起点。 */
-  _headLowEnvelope(tc) {
-    const p = this.p;
-    const seq = this._seq;
-    if (!seq || !seq.length) return null;
-    const dur = Math.max(0, Number(p.headLowSmooth) || 0);
-    if (!(dur > 0)) return null;                  // 没开 → 完全退回旧行为
-    let i = 0;
-    while (i < seq.length - 1 && tc >= seq[i].end) i++;
-    const s = seq[i];
-    const to = this._downOf(s.variant);
-    const prevSeg = i > 0 ? seq[i - 1] : seq[seq.length - 1];
-    const from = this._downOf(prevSeg.variant);
-    if (!(to > from + 1e-6)) return null;         // 抬头 / 没变化 → 不归它管
-    const delay = Math.max(0, Number(p.headLowDelay) || 0);
-    const u = clamp((tc - s.start - delay) / Math.max(1e-3, dur), 0, 1);
-    return lerp(from, to, smooth(u));
+   *  为什么是"进度"而不是"绝对值"：通道的起点值只有上一帧知道（比如她张望段最后的转头角
+   *  是由 gazeKeys 现算的，不是 props 里的某个数）。所以这里只接管**进度**，
+   *  值仍用 `lerp(换段前那一帧的实际值, 这一段的目标, k)` —— 起点天然接得上，不会跳。
+   *  纯函数（只吃周期时刻 + 段起点），暂停/冻结不留状态，帧率也不影响时长。 */
+  _rampK(tc, start, dur, delay) {
+    const d = Math.max(0, Number(dur) || 0);
+    if (!(d > 0)) return null;
+    const dl = Math.max(0, Number(delay) || 0);
+    return smooth(clamp((tc - start - dl) / d, 0, 1));
   }
 
   /** 张望：把 gazeKeys 铺满 [0, span) 秒，返回这一帧该转到哪个角（度）。 */
@@ -576,10 +565,21 @@ export class SeatMotion {
       const env = this._leanEnvelope(seg.tc);
       lean = env !== null ? env : lerp(this._prevHead.lean || lean, lean, k);
       twist = lerp(this._prevHead.twist, twist, k);
-      turn = lerp(this._prevHead.turn, turn, k);
-      // 低头那一下：有独立时间轴就按它走（同样绕开换段插值），否则跟着 blend。
-      const envDown = this._headLowEnvelope(seg.tc);
-      down = envDown !== null ? envDown : lerp(this._prevHead.down, down, k);
+      // 摆头：只接管**归位**（|转头角| 变小）那一下；张望/转过去说话仍走 blend。
+      const pTurn = this._prevHead.turn;
+      const kTurn = Math.abs(turn) < Math.abs(pTurn) - 1e-6
+        ? this._rampK(seg.tc, seg.start, p.turnSmooth, p.turnDelay)
+        : null;
+      turn = lerp(pTurn, turn, kTurn !== null ? kTurn : k);
+      // 低头 / 抬头各一对时间轴：按"目标比换段那一刻更深还是更浅"选方向，没开就跟着 blend。
+      //   ⚠ 起点用 _prevHead.down（换段那一帧冻结的实际值），不是 props 里的目标角 ——
+      //     比如她张望段末尾的低头角是由 lookW 现算的 3.4°，不是 headDown 的 4°。
+      const pDown = this._prevHead.down;
+      const deep = down > pDown + 1e-6;
+      const kDown = deep
+        ? this._rampK(seg.tc, seg.start, p.headLowSmooth, p.headLowDelay)
+        : this._rampK(seg.tc, seg.start, p.headUpSmooth, p.headUpDelay);
+      down = lerp(pDown, down, kDown !== null ? kDown : k);
       pitch = lerp(this._prevHead.pitch, pitch, k);
     }
 
@@ -742,8 +742,11 @@ export class SeatMotion {
       //   ⚠ 读 _lastHead（每帧写），不要读 _prevHead —— 那一个只在换段时冻结，是插值起点。
       lean: +(+this._lastHead.lean || 0).toFixed(2),
       down: +(+this._lastHead.down || 0).toFixed(2),
+      turn: +(+this._lastHead.turn || 0).toFixed(2),
       leanOn: (Number(this.p.leanUpSmooth) > 0 || Number(this.p.leanDownSmooth) > 0),
       headLowOn: Number(this.p.headLowSmooth) > 0,
+      headUpOn: Number(this.p.headUpSmooth) > 0,
+      turnOn: Number(this.p.turnSmooth) > 0,
       lookW: this._it.lookW,
       aim: { yaw: +this._aimNow.yaw.toFixed(1), pitch: +this._aimNow.pitch.toFixed(1) },
       phoneW: +this.phoneW.toFixed(3),

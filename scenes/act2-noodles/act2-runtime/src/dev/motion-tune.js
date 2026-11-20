@@ -142,12 +142,24 @@ export const MOTION_TUNE = {
         hint: '比段边界晚多久才开始趴下去' },
       { type: 'note', text: '── 低头（说话结束、掏出手机）那一下 ──\n' +
         '低头以前也是跟着换段插值（0.6 s），所以两个人一起低下去。这两个只改**低头**这个方向，\n' +
-        '抬头（回到说话段）仍按原来的 0.6 s。填的是**绝对总时长**，不是"在 0.6 s 上加多少"。\n' +
+        '抬头有它自己的一对（见下面「抬头」）。填的是**绝对总时长**，不是"在 0.6 s 上加多少"。\n' +
         '0 = 不启用，退回 0.6 s。' },
       { path: 'headLowSmooth', label: '低头·过渡', min: 0, max: 5, step: 0.1, fmt: 1, unit: 's',
         hint: '从这一段的目标低头角到下一段那个，用多少秒。1.6 = 比原来慢 1 s' },
       { path: 'headLowDelay', label: '低头·延后', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's',
         hint: '比段边界晚多久才开始低头。两具配对时它就是"比他/她晚多少秒"' },
+      { type: 'note', text: '── 抬头（玩手机段结束、抬起眼睛看人）──\n' +
+        '和低头同一套路，但只管**抬头**这个方向。0 = 退回 0.6 s 的换段插值。\n' +
+        '填绝对总时长：想看"比原来慢 0.8 s"就填 1.4。' },
+      { path: 'headUpSmooth', label: '抬头·过渡', min: 0, max: 5, step: 0.1, fmt: 1, unit: 's' },
+      { path: 'headUpDelay', label: '抬头·延后', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's' },
+      { type: 'note', text: '── 摆头（说话结束、把头摆回正前方）──\n' +
+        '只接管**归位**这个方向（|转头角| 变小）；张望 / 转过去说话那一下仍按 0.6 s。\n' +
+        '0 = 不启用。' },
+      { path: 'turnSmooth', label: '摆头·过渡', min: 0, max: 5, step: 0.1, fmt: 1, unit: 's',
+        hint: '把头摆回正前方用多少秒。1.2 = 比原来慢 0.6 s' },
+      { path: 'turnDelay', label: '摆头·延后', min: 0, max: 4, step: 0.1, fmt: 1, unit: 's',
+        hint: '比段边界晚多久才开始摆。两具配对时它就是"比他/她晚多少秒"' },
       { type: 'note', text: '── 手（都搭在腿上，右手全程不动）──' },
       { path: 'restThighUp', label: '手·离腿高', min: -0.02, max: 0.15, step: 0.005, fmt: 3, unit: 'm',
         hint: '手搭腿的位置：髋↔膝中点再抬高多少。0 上下就是"手心贴着大腿"' },
