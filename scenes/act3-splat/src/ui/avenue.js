@@ -237,8 +237,8 @@ export class Title {
     layer.set('title', {
       size: [paperW, paperH],
       quad: this.frostCorners,
-      opacity: 0.95 * fade,
-      milk: 0.16,
+      opacity: 1.0 * fade,
+      milk: 0.26,
       draw: (ctx) => {
         if (!maskImg.complete || !maskImg.naturalWidth) return;
         ctx.drawImage(maskImg, sx, sy, contentW, svgH);

@@ -138,15 +138,15 @@ void main(){
     // 9-tap 高斯（在已 1/2 下采样的场景上）：不依赖 _blur pass，避免其静默失效
     vec2 bt = 1.0 / uRes;
     vec3 blur = vec3(0.0);
-    blur += texture(tFrostBlur, vUv + vec2(-1.0, -1.0) * bt * 18.0).rgb * 0.0625;
-    blur += texture(tFrostBlur, vUv + vec2( 0.0, -1.0) * bt * 18.0).rgb * 0.125;
-    blur += texture(tFrostBlur, vUv + vec2( 1.0, -1.0) * bt * 18.0).rgb * 0.0625;
-    blur += texture(tFrostBlur, vUv + vec2(-1.0,  0.0) * bt * 18.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2(-1.0, -1.0) * bt * 24.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2( 0.0, -1.0) * bt * 24.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2( 1.0, -1.0) * bt * 24.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2(-1.0,  0.0) * bt * 24.0).rgb * 0.125;
     blur += texture(tFrostBlur, vUv                        ).rgb * 0.25;
-    blur += texture(tFrostBlur, vUv + vec2( 1.0,  0.0) * bt * 18.0).rgb * 0.125;
-    blur += texture(tFrostBlur, vUv + vec2(-1.0,  1.0) * bt * 18.0).rgb * 0.0625;
-    blur += texture(tFrostBlur, vUv + vec2( 0.0,  1.0) * bt * 18.0).rgb * 0.125;
-    blur += texture(tFrostBlur, vUv + vec2( 1.0,  1.0) * bt * 18.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2( 1.0,  0.0) * bt * 24.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2(-1.0,  1.0) * bt * 24.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2( 0.0,  1.0) * bt * 24.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2( 1.0,  1.0) * bt * 24.0).rgb * 0.0625;
     vec2 fcss = gl_FragCoord.xy / uFrostScale;
     for (int i = 0; i < 4; i++) {
       if (i >= uFrostN) break;
@@ -161,7 +161,7 @@ void main(){
       uv /= ps;
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
       vec4 a = uFrostAtlas[i];
-      float m = texture(tFrostMask, a.xy + uv * a.zw).a;
+      float m = texture(tFrostMask, a.xy + vec2(uv.x, 1.0 - uv.y) * a.zw).a;
       vec4 p = uFrostParams[i];
       vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
       c = mix(c, glass, m * p.x);
