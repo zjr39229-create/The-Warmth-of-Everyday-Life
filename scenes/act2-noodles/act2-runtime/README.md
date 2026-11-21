@@ -1151,14 +1151,25 @@ python tools/bake_rig.py --id npc_grandma \
 两个已知限制：抬臂超过 35–40° 时腋下会成「蝙蝠翼」（袖子与衣身是同一个曲面，没有布料解算，
 GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光轨后偏暗就用 `litGain` 单独压。
 
-现在 props 里挂的是 `stand` 的纯 idle（手垂在身侧）**占位**，且故意不写 `seat` 引用 ——
-`seat` 会让 `layout._applySeatRef` 每次按凳子重算 `at`，摆位台就白摆了。位置用 `?tune=npcplace` 摆。
+现在 props 里挂的是 `grandma`（隐身 → 淡入 → 缓行 → 抚摸 → 坐下 → 发呆，见
+`src/rig/motions/grandma.js`）。**位置驱动实时环境光**见上面「会走的 NPC」一节。
+故意不写 `seat` 引用 —— `seat` 会让 `layout._applySeatRef` 每次按凳子重算 `at`，
+摆位台就白摆了。位置用 `?tune=npcplace` 摆。
 
-她坐的那把凳子叫 **`S_grandma`**（白色小圆凳 0.30 m，复用 `S02_lit_ao.bin`，**不新增资产**），
-at 先放在她脚边 0.45 m 当占位，用 `?tune=place` 拖到位即可（列表里选 `S_grandma`）。
+她坐的那把凳子叫 **`S_grandma`**（白色小圆凳 0.30 m，复用 `S02_lit_ao.bin`，**不新增资产**）。
+**at 已定稿（2026-11-21），而且是从她本人的朝向反算出来的，不是另外摆一个位置**：
+
+```
+origin = npc_grandma.at + fwd(yaw 262°) × walkDist 4.93 = (5.070, 1.388, -1.805)
+凳心   = origin − fwd × hipBack 0.35                    = (5.4166, 1.3838, -1.7565)   ← props 里的 at
+```
+
 坐上去的链条只有一条，别算错：**模型原点（脚底）= 凳心 + 朝前 × 0.35**，髋落凳心、髋高 0.38。
-两个位置都定稿后，再决定要不要给 `npc_grandma` 加
-`"seat": { "id": "S_grandma", "back": 0.35 }` 绑死（绑了摆位台就改不动她了）。
+⚠ 这里的「朝前」必须是**她自己的 yaw**。第一版用的是「凳心 → 小孩」的方位（328.6°），
+和她实际的 262° 差 66° → 髋离凳心 0.352 m，人坐在凳子旁边的空气里（`?tune=place` 拖是拖不对的，
+因为错的不是凳子的位置、是方向）。改完实测：髋↔凳心水平 **0.018 m**、髋高 **0.380 m**。
+她的 `yaw / walkDist / hipBack` 任何一项变了，都要按上面两行重算凳子（或者给 `npc_grandma` 加
+`"seat": { "id": "S_grandma", "back": 0.35 }` 绑死，代价是摆位台改不动她）。
 
 **演出与动作的规划在 [`docs/NPC-GRANDMA-PLAN.md`](docs/NPC-GRANDMA-PLAN.md)**：隐身 → 淡入 → 走 4.93 m
 → 弯腰摸小孩后背两次 → 坐下 → 前倾发呆。里面有三份实测数据：直线通道的净空扫描（结论是只能停在
