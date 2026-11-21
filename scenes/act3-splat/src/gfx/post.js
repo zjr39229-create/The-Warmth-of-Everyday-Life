@@ -108,6 +108,7 @@ uniform vec4 uFrostM[12];
 uniform vec4 uFrostAtlas[4];
 uniform vec4 uFrostParams[4];
 uniform float uFrostScale;
+uniform float uFrostDebug;
 uniform float uBloom, uWide, uRays;
 uniform float uExposure, uLift, uContrast, uSaturation, uCurve, uGrain, uVignette, uShoulder;
 uniform vec3 uWarmWhite, uWarmTint;
@@ -147,7 +148,7 @@ void main(){
     blur += texture(tFrostBlur, vUv + vec2(-1.0,  1.0) * bt * 24.0).rgb * 0.0625;
     blur += texture(tFrostBlur, vUv + vec2( 0.0,  1.0) * bt * 24.0).rgb * 0.125;
     blur += texture(tFrostBlur, vUv + vec2( 1.0,  1.0) * bt * 24.0).rgb * 0.0625;
-    vec2 fcss = gl_FragCoord.xy / uFrostScale;
+    vec2 fcss = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uFrostScale;
     for (int i = 0; i < 4; i++) {
       if (i >= uFrostN) break;
       int base = i * 3;
@@ -159,12 +160,15 @@ void main(){
       vec2 uv = vec2(px, py) / pw;
       vec2 ps = vec2(uFrostM[base].w, uFrostM[base + 1].w);
       uv /= ps;
+      if (uFrostDebug > 2.5) { c = vec3(clamp(uv.x, 0.0, 1.0), clamp(uv.y, 0.0, 1.0), 0.0); continue; }
+      if (uFrostDebug > 1.5) { c = mix(c, vec3(1.0, 0.0, 0.0), 0.9); continue; }
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
       vec4 a = uFrostAtlas[i];
-      float m = texture(tFrostMask, a.xy + vec2(uv.x, 1.0 - uv.y) * a.zw).a;
+      float m = texture(tFrostMask, a.xy + uv * a.zw).a;
       vec4 p = uFrostParams[i];
       vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
-      c = mix(c, glass, m * p.x);
+      if (uFrostDebug > 0.5) c = mix(c, vec3(1.0, 0.0, 0.0), m);
+      else c = mix(c, glass, m * p.x);
     }
   }
 
@@ -303,7 +307,7 @@ export class Post {
     this.frost = new FrostLayer(gl);
     this.pComp = program(gl, VS, COMP_FS);
     this.uComp = uniforms(gl, this.pComp, ['tScene','tBloom','tWide','tRays','tDof','tDepth',
-      'tFrostBlur','tFrostMask','uFrostN','uFrostM[0]','uFrostAtlas[0]','uFrostParams[0]','uFrostScale',
+      'tFrostBlur','tFrostMask','uFrostN','uFrostM[0]','uFrostAtlas[0]','uFrostParams[0]','uFrostScale','uFrostDebug',
       'uBloom','uWide','uRays','uExposure','uLift','uContrast','uSaturation','uCurve','uGrain',
       'uVignette','uWarmWhite','uWarmTint','uRes','uTime','uFocus','uDofStrength','uMaxCoc','uFar',
       'uDofOn','uShoulder','uWbOn','uWbGain','uGreen']);
@@ -500,6 +504,7 @@ export class Post {
     }
     gl.uniform1i(this.uComp.uFrostN, frostN);
     gl.uniform1f(this.uComp.uFrostScale, dpr);
+    gl.uniform1f(this.uComp.uFrostDebug, (typeof location !== 'undefined' && /[?&]frostdbg=3/.test(location.search)) ? 3 : /[?&]frostdbg=2/.test(location.search) ? 2 : /[?&]frostdbg=1/.test(location.search) ? 1 : 0);
     gl.uniform4fv(this.uComp['uFrostM[0]'], mats);
     gl.uniform4fv(this.uComp['uFrostAtlas[0]'], atlas);
     gl.uniform4fv(this.uComp['uFrostParams[0]'], params);

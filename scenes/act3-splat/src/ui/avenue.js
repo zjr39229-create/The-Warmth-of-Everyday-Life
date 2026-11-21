@@ -234,9 +234,13 @@ export class Title {
     }
     const maskImg = this.frostMaskImg;
     const fade = smooth((age - 2.6) / 0.6);
+    const maskReady = !!(maskImg && maskImg.complete && maskImg.naturalWidth > 0);
+    const needRebuild = !maskReady || (time - (this.frostRebuildAt || -9) > 0.4);
+    if (needRebuild) this.frostRebuildAt = time;
     layer.set('title', {
       size: [paperW, paperH],
       quad: this.frostCorners,
+      rebuild: needRebuild,
       opacity: 1.0 * fade,
       milk: 0.26,
       draw: (ctx) => {
