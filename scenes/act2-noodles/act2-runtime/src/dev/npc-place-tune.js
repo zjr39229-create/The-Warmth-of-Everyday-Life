@@ -207,6 +207,16 @@ export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
         lines.push(`抚摸时手腕离地 <b>${d.wristUp.toFixed(3)}</b> m　`
           + `肘离地 <b>${d.elbowUp.toFixed(3)}</b> m（他坐着：头顶 ≈0.71 / 胸口 ≈0.51）`);
       }
+      // 肘圆半径：**两根"大臂水平摆角 / 肘相对高度"旋钮的可调行程全靠它**。
+      // 手臂接近伸直时这个圆缩成一个点 → 拖旋钮几乎没反应，很容易被当成"旋钮坏了/参数不够"。
+      if (typeof d.elbowR === 'number' && d.patW > 0.001) {
+        const r = d.elbowR;
+        lines.push(`肘圆半径 <b>${(r * 100).toFixed(1)}</b> cm`
+          + (r < 0.06
+            ? `　⚠ 太小了：手臂基本伸直，**大臂水平摆角 / 肘相对高度 几乎没行程**`
+              + `（要让它们有感觉：前倾更多、或把目标往她那边拉近，让肩→手 ≲ 0.42 m）`
+            : '　（越大两根肘旋钮越好使）'));
+      }
       if (typeof d.gaze === 'number') lines.push(`环顾转头 <b>${d.gaze.toFixed(0)}</b>°（正 = 她的左手边）`);
       if (typeof d.lean === 'number' && d.variant && String(d.variant).startsWith('pat')) {
         lines.push(`前倾 <b>${d.lean.toFixed(0)}</b>°　扭头 <b>${d.head.toFixed(0)}</b>°`);

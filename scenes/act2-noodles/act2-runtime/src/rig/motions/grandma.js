@@ -149,6 +149,7 @@ export class GrandmaMotion {
     this.lastElbowDrop = 0;      // 实测：肘比"肩→腕 连线"高/低多少米（负 = 低）
     this.lastElbowUp = 0;        // 实测：肘离地高（m，模型 +z）
     this.lastWristUp = 0;        // 实测：手腕离地高（m）
+    this.lastElbowRadius = 0;    // 实测：肘能转的圆的半径（m）—— 0 = 手臂拉直、肘旋钮没行程
     this._armLen = null;         // { L1 上臂, L2 小臂 }（enter 时量一次）
   }
 
@@ -409,6 +410,10 @@ export class GrandmaMotion {
     const dd = Math.min(Math.max(dist, Math.abs(arm.L1 - arm.L2) + 1e-3), (arm.L1 + arm.L2) * 0.995);
     const a = (arm.L1 * arm.L1 - arm.L2 * arm.L2 + dd * dd) / (2 * dd);
     const h = Math.sqrt(Math.max(0, arm.L1 * arm.L1 - a * a));       // 肘离轴的长度
+    // 记下来给面板用：**h 就是"肘能转的圆的半径"**。手臂越直 h 越小，两根肘旋钮就越没行程：
+    //   dd ≈ 0.477（伸直）→ h ≈ 0、dd ≈ 0.44 → h ≈ 4 cm、dd ≈ 0.41 → h ≈ 12 cm。
+    // 所以"拖了旋钮不动"十有八九不是旋钮坏了，是 h 太小 —— 面板会直接报这个数。
+    this.lastElbowRadius = h;
     const upv = _vB.set(0, 0, 1).addScaledVector(dir, -dir.z);       // 模型 +z = 上（⊥轴）
     if (upv.lengthSq() < 1e-9) upv.set(0, 1, 0).addScaledVector(dir, -dir.y);
     upv.normalize();
@@ -677,6 +682,7 @@ export class GrandmaMotion {
       // 抚摸那一段的**绝对位置**（米）：手腕离地 / 肘离地 —— "手贴在他背上哪个高度"就看这两个
       wristUp: +this.lastWristUp.toFixed(3),
       elbowUp: +this.lastElbowUp.toFixed(3),
+      elbowR: +this.lastElbowRadius.toFixed(3),
       paused: this.p.paused === true,
       patW: +this._patHandW.toFixed(2),
     };

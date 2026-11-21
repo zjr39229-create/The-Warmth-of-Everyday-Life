@@ -373,8 +373,9 @@ export const MOTION_TUNE = {
           '手掌在他背上"偏左/偏右"就是这个' },
       { path: 'strokeLen', label: '抚摸·一下的长度', min: 0, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
         hint: '0 = 用 props 的 strokeDown 原长度；>0 = 按这个长度沿同一方向滑' },
-      { path: 'strokeArmWrap', label: '抚摸·大臂水平摆角', min: 0, max: 130, step: 1, fmt: 0, unit: '°',
-        hint: '**抚摸时**肘绕「肩→腕」轴摆在哪儿（0 = 肘朝下外，正 = 往身后）。' +
+      { path: 'strokeArmWrap', label: '抚摸·大臂水平摆角', min: -130, max: 130, step: 1, fmt: 0, unit: '°',
+        hint: '**抚摸时**肘绕「肩→腕」轴摆在哪儿：0 = 肘朝下外，**正 = 往身后**，负 = 甩到身前（贴着他那侧）' +
+          '（±90 就已经转满一圈，再大是绕回来）。' +
           '和绕行那一组的 armWrap 分开：路上一个姿势、贴上背之后另一个姿势，中间自动渐变' },
       { path: 'strokeElbowDrop', label: '抚摸·肘相对高度', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
         hint: '**抚摸时**肘比「肩→腕 连线」高/低多少：负 = 压低（手从下面贴上他的背）' },
@@ -398,9 +399,9 @@ export const MOTION_TUNE = {
         hint: '手腕路径经过的中间点往身后退多少（手从背后过去，不从前面穿）' },
       { path: 'arcDown', label: '绕行·往下', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm',
         hint: '中间点比目标低多少 —— "从下面绕"就是这条' },
-      { path: 'armWrap', label: '绕行·大臂水平摆角', min: 0, max: 130, step: 1, fmt: 0, unit: '°',
+      { path: 'armWrap', label: '绕行·大臂水平摆角', min: -130, max: 130, step: 1, fmt: 0, unit: '°',
         hint: '**去/回的路上**肘绕「肩→腕」轴摆在哪儿：0 = 原来的"肘朝下外"' +
-          '（肘横在胸前，手从上面下来 ⇒ 像摸脸）；60–90 才像从背后绕过去' },
+          '（肘横在胸前，手从上面下来 ⇒ 像摸脸）；**正 = 往身后**，负 = 甩到身前；60–90 才像从背后绕过去' },
       { path: 'elbowDrop', label: '绕行·肘相对高度', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
         hint: '**路上**肘比"肩→腕 连线"高/低多少：负 = 压低（从下面钻过去），正 = 抬肘（手会从上面压下来）' },
       // ================== 扭头 / 前倾 / 各段时长 ==================
