@@ -713,7 +713,9 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc
 实测 `seekable` 恒为 `[0,0]`，`currentTime = 1` 会被静默夹回 0（"从第 1 秒播"变"从 0 播"）。
 WebAudio 拿到的是整段解码后的 PCM，偏移/时长都在本地算，跟服务器无关；解码结果按 src 缓存。
 窗口只影响播放，音频字节不处理；`?mute=1` 走 NullBackend，节拍照走（静默听完 dur 秒）。
-第一节真素材：阿姨第 2 段 = `audio/listen_auntie_2_a.wav`（源 16 s，播 1.0–11.0 s）。
+前两段真素材：阿姨第 1 段 = `audio/listen_auntie_1_a.wav`（源 `煮面_拼接_50秒.wav` 50 s，播 0.5–9.0 s，
+`gain 2.2`、进 0.2 / 出 0.3 s）；阿姨第 2 段 = `audio/listen_auntie_2_a.wav`（源 16 s，播 1.0–11.0 s）。
+槽的 `audio` 支持 `{ src, from, dur, gain, fadeIn, fadeOut }` —— 淡入淡出也是数据，按切口位置决定。
 
 **车辆经过的音效（2026-11-21）**：校车驶过身后时播 `audio/bus_pass_a.wav` 的 1.0–7.0 s（源正好 7.00 s）。
 走同一个 `playWindow`，不走外壳那条 `bus:'street'`（shell 总线表里没有，一直被丢）。

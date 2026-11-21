@@ -392,7 +392,13 @@ export const STORY = {
     //   自检也不会因此报错。资产到位后删掉 pending 即可。
     slots: [
       { id: 'auntie-1', entity: 'auntie', round: 1, minState: 's2', npc: 'npc_noodle_cook',
-        audio: './audio/listen_auntie_1.ogg', note: '煮面阿姨 第 1 段（S2 起）' },
+        // 只播原文件的 0.5–9.0 s（8.5 s）。源：素材/音频素材/2-YQ/原声_按图时间点/煮面_拼接_50秒.wav
+        // （50.0 s / 48 kHz / 32f 立体声）。窗口是**播放参数**，音频字节一个都没处理。
+        // 切口判断（实测）：0.5 s 落在整段最响的那一秒里（0–1 s RMS −29.9 dB）→ 进 0.2 s 淡入；
+        //                   9.0 s 落在很安静处（8–9 s RMS −44.5 dB）→ 出 0.3 s 收尾即可。
+        // 电平：这一段整体比别的轻（RMS −39 dB）→ gain 2.2（≈ +7 dB，播放侧，随时可调）。
+        audio: { src: './audio/listen_auntie_1_a.wav', from: 0.5, dur: 8.5, gain: 2.2, fadeIn: 0.2, fadeOut: 0.3 },
+        note: '煮面阿姨 第 1 段（S2 起；原声 0.5–9.0 s）' },
       { id: 'auntie-2', entity: 'auntie', round: 2, npc: 'npc_noodle_cook',
         minState: 's3', gapSec: 10,
         // 只播原文件的 1.0–11.0 s（10 s）。源：素材/音频素材/2-YQ/原声_按图时间点/8_451507_完整点餐.wav

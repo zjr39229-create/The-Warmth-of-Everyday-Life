@@ -890,6 +890,7 @@ export class StoryLayer {
       const mine = this.listen;
       au.playWindow({
         src: win.src, from: win.from, dur: win.dur, gain: win.gain,
+        fadeIn: win.fadeIn, fadeOut: win.fadeOut,   // 切口处要不要淡，由数据表决定
         exempt: true,     // ← 主角音：不参与声音锁（环境被压低，台词原样）
         onEnded: () => this._endListen(),
       }).then((h) => {
@@ -1157,14 +1158,18 @@ export class StoryLayer {
  * `dur` 省略 = 播到结尾；`from` 省略 = 从头播。
  */
 function normalizeListenAudio(a, fallbackSec) {
-  if (!a) return { src: null, from: 0, dur: null, gain: 1 };
-  if (typeof a === 'string') return { src: a, from: 0, dur: null, gain: 1 };
+  if (!a) return { src: null, from: 0, dur: null, gain: 1, fadeIn: 0, fadeOut: 0.04 };
+  if (typeof a === 'string') return { src: a, from: 0, dur: null, gain: 1, fadeIn: 0, fadeOut: 0.04 };
   const num = (v, d) => (Number.isFinite(+v) ? +v : d);
   return {
     src: a.src || null,
     from: Math.max(0, num(a.from, 0)),
     dur: a.dur == null ? null : Math.max(0.1, num(a.dur, fallbackSec || 3)),
     gain: Math.max(0, num(a.gain, 1)),
+    // 进出淡入淡出（秒，播放侧增益）。默认进 0、出 40 ms —— 切口落在安静处时够用；
+    // 切口落在响的地方（比如从连续环境声中间剪开）就按数据给大一点。
+    fadeIn: Math.max(0, num(a.fadeIn, 0)),
+    fadeOut: Math.max(0, num(a.fadeOut, 0.04)),
   };
 }
 
