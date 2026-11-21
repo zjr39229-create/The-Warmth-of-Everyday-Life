@@ -600,14 +600,19 @@ const eatSteps = () => {
 on('eat:arrive', () => {
   const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));
   const take = eatTakeFor(CONFIG.eat.audio.takes, n);
+  // ?eatFx=0：关掉全部"播放侧修音"（软压缩 + 滤波）做 A/B；?eatFade=1.5：淡入淡出整体乘一个系数，
+  // 用来现场对"够不够柔和"—— 都不用改数据表。
+  const fxOn = QS.get('eatFx') !== '0';
+  const fadeMul = QS.has('eatFade') ? Math.max(0.1, Math.min(4, +QS.get('eatFade') || 1)) : 1;
   // 嗦面音效：走**和聆听同一条通道** —— playWindow + exempt（直连 master，不被声音锁压）
   if (take && audio) {
     audio.playWindow({
       src: take.src, from: take.from, dur: take.dur, gain: take.gain,
-      fadeIn: take.fadeIn, fadeOut: take.fadeOut,
+      fadeIn: (take.fadeIn || 0) * fadeMul, fadeOut: (take.fadeOut || 0) * fadeMul,
       fadeShape: take.fadeShape || 'linear',   // 'cos' = 起收没有折角（消"硬切"）
-      tame: take.tame || null,                 // 只看播放的软压缩（压"太炸"的那几下，文件不动）
-      exempt: true,                            // 和聆听对白同一条通道：直连 master，不被声音锁压
+      tame: fxOn ? (take.tame || null) : null, // 只看播放的软压缩（压"太炸"的那几下，文件不动）
+      filter: fxOn ? (take.filter || null) : null,   // 播放侧频率整形（压一点高频，文件不动）
+      exempt: true,
     }).then((h) => { state.eatAudio = h; }).catch(() => {});
   }
   // 料消失的总时长 = 嗦面那一段（CONFIG.eat.particleSec，三口统一 3 s）

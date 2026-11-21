@@ -95,16 +95,32 @@ export class WebAudioBackend {
    *        fadeShape：'linear'（旧行为）或 'cos'（余弦，起收没有折角，听感更柔）。
    *        tame：**只看播放的软压缩**（阈值以上按 ratio 压，安静段落不动）——
    *              用来把"太炸"的素材按平，音频字节一个都不改。
-   *        有 fadeShape:'cos' 或 tame 时走**一条曲线**（setValueCurveAtTime），否则走原来的两条线性斜坡。
-   * @returns {{src:AudioBufferSourceNode, g:GainNode}|null}
+   *        filter：**播放侧的频率整形**（BiquadFilter），用来"压一点高频"。
+   *              同一句话：文件不动，只是这条播放线路上串一个滤波器。
+   *              例：{ type:'highshelf', freq:4000, gainDb:-6 } = 4 kHz 以上整体降 6 dB。
+   *        有 fadeShape:'cos' / tame / filter 时走**一条曲线 + 一级滤波**，否则走原来的两条线性斜坡。
+   * @returns {{src:AudioBufferSourceNode, g:GainNode, filter:BiquadFilterNode|null}|null}
    */
-  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, fadeShape = 'linear', tame = null, exempt = false, onEnded = null } = {}) {
+  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, fadeShape = 'linear', tame = null, filter = null, exempt = false, onEnded = null } = {}) {
     if (!this.ctx || !buf) return null;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
+    // filter：串在 source 和 gain 之间（只有播放侧，不碰文件）
+    let bq = null;
+    if (filter && filter.type) {
+      bq = this.ctx.createBiquadFilter();
+      bq.type = filter.type === 'lowpass' || filter.type === 'lowshelf' ? filter.type : 'highshelf';
+      if (Number.isFinite(filter.freq)) bq.frequency.value = filter.freq;
+      if (Number.isFinite(filter.q)) bq.Q.value = filter.q;
+      bq.gain.value = Number.isFinite(filter.gainDb) ? filter.gainDb : 0;
+      src.connect(bq);
+      bq.connect(g);
+    } else {
+      src.connect(g);
+    }
     // exempt = 这是"主体音"（聆听对白），不参与声音锁；其余（车辆等环境音）接到 duck 总线
-    src.connect(g).connect(exempt ? this.master : (this.duckBus || this.master));
+    g.connect(exempt ? this.master : (this.duckBus || this.master));
     const offset = Math.max(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
     const left = Math.max(0, buf.duration - offset);
     const end = dur == null ? left : Math.max(0, Math.min(dur, left));
@@ -112,7 +128,7 @@ export class WebAudioBackend {
     const t0 = this.ctx.currentTime;
     const fin = Math.min(Math.max(0, fadeIn), end * 0.5);
     const fout = Math.min(Math.max(0, fadeOut), Math.max(0, end - fin));
-    const useCurve = fadeShape === 'cos' || tame != null;
+    const useCurve = fadeShape === 'cos' || tame != null || !!bq;
     if (useCurve && end > 0) {
       // 曲线里已经乘过 gain / 淡入淡出 / 峰值压制，所以这里不再设 g.gain.value
       const mono = windowMono(buf, offset, end);
@@ -133,10 +149,11 @@ export class WebAudioBackend {
     // onended 只触发一次（自然播完 / stop() 都算），调用方要自己做重入保护
     src.onended = () => {
       try { src.disconnect(); g.disconnect(); } catch {}
+      try { if (bq) bq.disconnect(); } catch {}
       if (onEnded) { try { onEnded(); } catch (e) { /* 回调异常不影响音频线程 */ } }
     };
     try { src.start(0, offset, end); } catch (e) { return null; }
-    return { src, g };
+    return { src, g, filter: bq };
   }
 
   setMaster(v) { if (this.master) this.master.gain.value = v; }

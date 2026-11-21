@@ -46,19 +46,25 @@ export const EAT = {
     shell: { ambient: 0.55, bgm: 0.70 },
     shellFadeSec: 300,
     takes: [
-      // 第 1 口：原文件 3.0–6.0 s（整段都是嗦面）—— 最密、最炸的一段，压得最多
+      // 第 1 口：原文件 3.0–6.0 s（整段都是嗦面）—— 最密的一段，压得最多
+      // 淡入淡出 2026-11-21 第二次加强（导演："淡入淡出还不够"）：0.45/0.70 → 0.80/0.65。
+      //   入口前 0.5 s 本来就安静（−33 dB），长淡入几乎不损内容；出口最后 0.3 s 也是安静尾巴，
+      //   只有 2.5–2.75 s 那句最响（−22.7 dB）会被斜坡啃掉一半 —— 这是"淡出"该有的样子。
       { src: './audio/eat_slurp_a.wav', from: 3.0, dur: 3.0, gain: 0.24,
-        fadeIn: 0.45, fadeOut: 0.70, fadeShape: 'cos',
+        fadeIn: 0.80, fadeOut: 0.65, fadeShape: 'cos',
         tame: { thresholdDb: -26, ratio: 1.4 },
         note: '3-6-最后_嗦面.wav 的 3–6 s' },
-      // 第 2 口：6.0–14.272 s（6–9 嗦面，9 之后是咀嚼）—— 咀嚼段不该被压，靠 tame 的阈值做到
+      // 第 2 口：6.0–14.272 s（6–9 嗦面，9 之后是咀嚼）—— 三段里唯一还要"压高频"的
+      // 导演："第二段还是稍微有一点炸，再压一点点高频。" 这里给 4 kHz 以上整体 −6 dB
+      // （highshelf，**播放侧滤波，文件不动**）。想 A/B：?eatFx=0 关掉全部滤波+压缩。
       { src: './audio/eat_slurp_a.wav', from: 6.0, dur: 8.272, gain: 0.30,
-        fadeIn: 0.45, fadeOut: 0.90, fadeShape: 'cos',
+        fadeIn: 0.90, fadeOut: 1.40, fadeShape: 'cos',
         tame: { thresholdDb: -26, ratio: 1.4 },
+        filter: { type: 'highshelf', freq: 4000, gainDb: -6 },
         note: '3-6-最后_嗦面.wav 的 6 s–结尾' },
-      // 第 3 口：12.0–16.981 s（12–14 嗦面，14 之后是咀嚼/吧唧）—— 导演说这段"舒服"，只加淡入淡出
+      // 第 3 口：12.0–16.981 s（12–14 嗦面，14 之后是咀嚼/吧唧）—— 导演说这段"舒服"
       { src: './audio/eat_slurp_b.wav', from: 12.0, dur: 4.9813, gain: 0.43,
-        fadeIn: 0.40, fadeOut: 0.80, fadeShape: 'cos',
+        fadeIn: 0.80, fadeOut: 1.10, fadeShape: 'cos',
         note: '12-最后嗦面biaji.wav 的 12 s–结尾' },
     ],
   },
