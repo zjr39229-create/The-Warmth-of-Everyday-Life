@@ -19,12 +19,12 @@ export function breathe(t, seed) {
 const SPECS = [
   {
     name: 'lg', // 大的：远景光雾，慢
-    base: 0.16, amp: 0.12, speed: 0.16, seed: 1.7, pulse: 0.010,
+    base: 0.17, amp: 0.18, speed: 0.16, seed: 1.7, pulse: 0.010,
     background: 'radial-gradient(120% 95% at 52% 46%, rgba(255,246,220,.62) 0%, rgba(255,236,196,.22) 36%, rgba(255,232,190,.06) 58%, transparent 74%)',
   },
   {
     name: 'sm', // 小的：近处高光，稍微快一点
-    base: 0.13, amp: 0.18, speed: 0.31, seed: 3.4, pulse: 0.020,
+    base: 0.14, amp: 0.26, speed: 0.31, seed: 3.4, pulse: 0.020,
     background: 'radial-gradient(46% 34% at 54% 42%, rgba(255,255,248,.55) 0%, rgba(255,248,226,.18) 46%, transparent 72%)',
   },
 ];
@@ -55,14 +55,14 @@ export class GlowLayer {
     for (const { el, spec } of this.nodes) {
       const n = breathe(time * spec.speed * GLOW.speed * 6.283, spec.seed);
       // 慢呼吸 + 一点快闪（低幅度，避免抽搐）
-      const flicker = GLOW.flicker * (0.035 * Math.sin(time * (6.3 + spec.seed) + spec.seed * 3)
-        + 0.020 * Math.sin(time * (11.7 + spec.seed * 2)));
+      const flicker = GLOW.flicker * (0.060 * Math.sin(time * (6.3 + spec.seed) + spec.seed * 3)
+        + 0.035 * Math.sin(time * (11.7 + spec.seed * 2)));
       const o = Math.max(0.02, spec.base * (1 + spec.amp * GLOW.amp * n) + flicker);
       el.style.opacity = o.toFixed(3);
       const s = 1 + spec.pulse * n;
       el.style.transform = 'scale(' + s.toFixed(4) + ')';
     }
     // 线条整体也轻微呼吸（0.90~1.00），与柔光同源但更克制
-    this.level = 0.95 + 0.05 * breathe(time * 0.23 * 6.283, 0.9);
+    this.level = 0.93 + 0.07 * breathe(time * 0.23 * 6.283, 0.9);
   }
 }
