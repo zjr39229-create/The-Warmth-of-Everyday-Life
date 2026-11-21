@@ -30,6 +30,14 @@ function invertH(m){
     (d*h-e*g)*k, (b*g-a*h)*k, (a*e-b*d)*k,
   ];
 }
+// 行主序 3x3 单应相乘（用于 matCopy = T · mat）
+function mulH(a,b){
+  const o=new Array(9);
+  for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+    o[r*3+c]=a[r*3]*b[c]+a[r*3+1]*b[3+c]+a[r*3+2]*b[6+c];
+  }
+  return o;
+}
 function pin(element,camera,width,height,points,paperWidth,paperHeight) {
   const corners=points.map(point=>{const p=camera.project(point,width,height);return [p.x,p.y];});
   const mat=solveHomography(paperWidth,paperHeight,corners);
@@ -112,12 +120,14 @@ export class Title {
       this.characters.push({character,finish,delay:order*.078+col*.13+.52});
     });
     this.strings=el.querySelector('#strings');
-    // 立体折射玻璃：把同一套字形（同一字体/同一排版）画进一张三通道画布，
-    // r=前层字形，g=向后复制的两层字形（各自缩小/向消失点错位/大模糊）。
-    // 场纹理与合成在 post.js / frost-field.js；这里只负责生成字形覆盖。
+    // 立体 liquid glass：前层字形覆盖 + 8SSEDT 距离场（见 buildGlass/bakeSdf）；
+    // 左侧副本 = 屏幕空间左移 Δ 的单应 matCopy 采样同一张覆盖（同形同大小，不烘进画布）。
     this.glassVersion=0;
     this.glassDirty=true;
     this.glassCanvas=document.createElement('canvas');
+    // 副本屏幕左移量（× 题签屏幕宽）；URL 可调 ?glassCopyX=0.2
+    const gq=new URLSearchParams(location.search);
+    this.glassCopyX=gq.has('glassCopyX')&&Number.isFinite(+gq.get('glassCopyX'))?+gq.get('glassCopyX'):.24;
     window.addEventListener('pointermove',event=>this.pluck(event));
   }
   /** 玻璃层：纸张像素下的画布外扩 pad（容模糊与复制层溢出） */
@@ -127,8 +137,9 @@ export class Title {
       : {w:480,h:160,padX:12,padY:5,svgH:109,vbW:428,vbH:100};
   }
   /**
-   * 玻璃层字形覆盖（硬边，不羽化）：r=前层字形、g=向屏幕左侧错位的单层复制。
-   * 玻璃质感（边缘折射/色散/磨砂）全在 post.js 里按 mask 距离做，mask 本身必须是硬的。
+   * 玻璃层字形覆盖（硬边，不羽化）：只画前层字形（R 通道），再从这里烘焙
+   * 8SSEDT 有符号距离场（tSdf：R=距离编码 ±16 paper px，G/B=paper 空间梯度）。
+   * 左侧副本不再烘进画布——它是屏幕空间左移 Δ 后的单应 matCopy 采样同一张覆盖。
    */
   buildGlass(){
     const box=this.glassBox(),pad=34,k=Math.min((box.w-2*box.padX)/box.vbW,box.svgH/box.vbH);
@@ -142,64 +153,125 @@ export class Title {
     const ctx=cv.getContext('2d');
     ctx.setTransform(1,0,0,1,0,0);
     ctx.clearRect(0,0,cw,ch);
-    ctx.globalCompositeOperation='lighter';
     ctx.textAlign='center';
     ctx.textBaseline='alphabetic';
     ctx.font='600 92px '+SONG;
-    const center=[box.vbW*.5,box.vbH*.5];
-    // 两层：前层字形（红）+ 左侧三维错位的单层复制（绿，略缩小并左移）
-    const layers=[
-      {channel:'#ff0000',s:1,dx:0,dy:0},
-      {channel:'#00ff00',s:.94,dx:-22,dy:1.5},
-    ];
-    for(const layer of layers){
-      // 画布像素 = (纸张像素 + pad) * scale；纸张像素 = off + k * 视框单位
-      ctx.setTransform(2*k,0,0,2*k,scale*(pad+offX),scale*(pad+offY));
+    ctx.fillStyle='#ffffff';
+    ctx.setTransform(2*k,0,0,2*k,scale*(pad+offX),scale*(pad+offY));
+    glyphs.forEach((glyph,col)=>{
+      const pose=this.vertical
+        ? {tx:col<2?106:0,ty:(col%2)*102,sx:1}
+        : {tx:[0,83,182,296][col],ty:0,sx:([83,99,114,132][col])*.0096};
       ctx.save();
-      if(layer.s!==1){
-        ctx.translate(center[0],center[1]);
-        ctx.scale(layer.s,layer.s);
-        ctx.translate(-center[0],-center[1]);
-      }
-      if(layer.dx||layer.dy)ctx.translate(layer.dx,layer.dy);
-      ctx.filter='none';
-      ctx.fillStyle=layer.channel;
-      glyphs.forEach((glyph,col)=>{
-        const pose=this.vertical
-          ? {tx:col<2?106:0,ty:(col%2)*102,sx:1}
-          : {tx:[0,83,182,296][col],ty:0,sx:([83,99,114,132][col])*.0096};
-        ctx.save();
-        ctx.translate(pose.tx,pose.ty);
-        ctx.scale(pose.sx,1);
-        ctx.fillText('市井烟火'[col],50,85);
-        ctx.restore();
-      });
+      ctx.translate(pose.tx,pose.ty);
+      ctx.scale(pose.sx,1);
+      ctx.fillText('市井烟火'[col],50,85);
       ctx.restore();
-    }
-    ctx.filter='none';
-    ctx.globalCompositeOperation='source-over';
+    });
+    ctx.setTransform(1,0,0,1,0,0);
+    this.bakeSdf(cw,ch);
     this.glassVersion++;
     this.glassPaperW=paperW;this.glassPaperH=paperH;
   }
   /**
-   * 玻璃层的每帧参数：投影逆矩阵 + 已烘好的硬边字形覆盖画布。
-   * post.js 只用这些数据（不改 main.js 的 frost 传参形状）。
+   * 8SSEDT 有符号距离场（canvas px，2x paper）。两次两遍扫描得到「到最近异类像素」的
+   * 向量场；输出 RGBA8：R=0.5+d_paper/32（d∈[-16,16] paper px，正=字形内部），
+   * G/B=0.5+∇d/2（paper 空间梯度）。只在这张画布重建时跑一次。
    */
-  glassField(mat,age,paperW,paperH,width,height){
+  bakeSdf(w,h){
+    const cv=this.sdfCanvas??(this.sdfCanvas=document.createElement('canvas'));
+    if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+    const src=this.glassCanvas.getContext('2d').getImageData(0,0,w,h).data;
+    const n=w*h;
+    const inside=new Uint8Array(n);
+    for(let p=0;p<n;p++)inside[p]=src[p*4]>127?1:0;
+    const distTo=(wantEdgeOfInside)=>{
+      const srcClass=wantEdgeOfInside?0:1;   // 内部点找外部像素 / 外部点找内部像素
+      const vx=new Int16Array(n),vy=new Int16Array(n);
+      const BIG=4096;
+      for(let p=0;p<n;p++){
+        if(inside[p]===srcClass){vx[p]=0;vy[p]=0;}else{vx[p]=BIG;vy[p]=BIG;}
+      }
+      const cmp=(p,qx,qy)=>{
+        const q=qy*w+qx;
+        const ox=vx[q]+qx,oy=vy[q]+qy;
+        const cx=vx[p],cy=vy[p];
+        if(ox*ox+oy*oy<cx*cx+cy*cy){vx[p]=ox;vy[p]=oy;}
+      };
+      for(let y=1;y<h;y++)for(let x=1;x<w-1;x++){
+        const p=y*w+x;cmp(p,x-1,y);cmp(p,x,y-1);cmp(p,x-1,y-1);cmp(p,x+1,y-1);
+      }
+      for(let y=h-2;y>=0;y--)for(let x=w-2;x>=1;x--){
+        const p=y*w+x;cmp(p,x+1,y);cmp(p,x,y+1);cmp(p,x+1,y+1);cmp(p,x-1,y+1);
+      }
+      const out=new Float32Array(n);
+      for(let p=0;p<n;p++)out[p]=Math.hypot(vx[p],vy[p]);
+      return out;
+    };
+    const dIn=distTo(true),dOut=distTo(false);
+    const d=new Float32Array(n);
+    for(let p=0;p<n;p++)d[p]=inside[p]?dIn[p]:-dOut[p];
+    const ctx=cv.getContext('2d');
+    const img=ctx.createImageData(w,h);
+    const data=img.data;
+    const enc=v=>Math.max(0,Math.min(255,Math.round((.5+v*0.5)*255)));
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p=y*w+x,i=p*4;
+      const dp=d[p]*.5;                          // canvas px → paper px
+      let gx=0,gy=0;
+      if(x>0&&x<w-1)gx=(d[p+1]-d[p-1])*.5;       // ∂d_paper/∂paper_x
+      if(y>0&&y<h-1)gy=(d[p+w]-d[p-w])*.5;
+      data[i]=enc(dp/16);                        // R: ±16 paper px
+      data[i+1]=enc(gx);                         // G: paper 空间梯度 x
+      data[i+2]=enc(gy);                         // B: paper 空间梯度 y
+      data[i+3]=255;
+    }
+    ctx.putImageData(img,0,0);
+    this.sdfVersion=this.glassVersion+1;
+  }
+  /**
+   * 玻璃层的每帧参数：前层单应 + **左侧三维副本**单应（四角沿世界相机右轴取负平移 Δ
+   * 后重新解单应）+ 已烘好的覆盖/SDF。post.js 只用这些数据。
+   * @param {number[][]} corners 题签四角的世界坐标
+   * @param {object[]} proj 四角的屏幕投影（含 z 深度）
+   */
+  glassField(corners,proj,mat,age,paperW,paperH,width,height,camera){
     const pad=34;
     const inv=mat?invertH(mat):null;
     this.lastMat=mat;
     if(this.glassDirty){this.buildGlass();this.glassDirty=false;}
-    // 画布坐标 = 投影逆矩阵（齐次，shader 里再做除法）+ 外扩 pad
-    const toPaper=inv;
+    // ---- 左侧玻璃层：**屏幕空间纯左平移** matCopy = T(-Δpx,0) · mat ----
+    // 副本与白字完全同形同大小（不缩放、无剪切、无纵深），只是向左错开一层。
+    const {fwd}=camera.basis();
+    const eye=camera.pos;
+    const center=[(corners[0][0]+corners[2][0])/2,(corners[0][1]+corners[2][1])/2,(corners[0][2]+corners[2][2])/2];
+    const zc=Math.max(.1,(center[0]-eye[0])*fwd[0]+(center[1]-eye[1])*fwd[1]+(center[2]-eye[2])*fwd[2]);
+    const focal=camera.focal(height);
+    const titleW=Math.hypot(proj[1].x-proj[0].x,proj[1].y-proj[0].y);   // 上边屏幕宽度
+    const copyX=this.glassCopyX??.24;
+    const targetPx=copyX*titleW;
+    const matCopy=mat?mulH([1,0,-targetPx, 0,1,0, 0,0,1],mat):null;
+    const invCopy=matCopy?invertH(matCopy):null;
+    const projCopy=proj.map(p=>({x:p.x-targetPx,y:p.y,z:p.z}));
+    const pack=m=>m?new Float32Array([m[0],m[3],m[6],m[1],m[4],m[7],m[2],m[5],m[8]]):null;
     this.glass={
-      mask:this.glassCanvas,version:this.glassVersion,
+      mask:this.glassCanvas,maskVersion:this.glassVersion,
+      sdf:this.sdfCanvas,sdfVersion:this.sdfVersion,
       css:[width,height],paper:[paperW+2*pad,paperH+2*pad],pad,
-      toPaper:toPaper?new Float32Array([toPaper[0],toPaper[3],toPaper[6],
-        toPaper[1],toPaper[4],toPaper[7],toPaper[2],toPaper[5],toPaper[8]]):null,
-      reveal:smooth((age-1.02)/1.30),
+      toPaper:pack(inv),toPaperCopy:pack(invCopy),
+      // 玻璃层在书写完成后再浮现（age≈2.3 起约 1s 渐入），避免书写期间出现未成字的玻璃影
+      reveal:smooth((age-2.30)/1.05),
+      // 只读调试/验收数据（Lead 会独立量化副本的三维性）
+      debug:{
+        frontCorners:proj.map(p=>[+p.x.toFixed(2),+p.y.toFixed(2),+p.z.toFixed(3)]),
+        copyCorners:projCopy.map(p=>[+p.x.toFixed(2),+p.y.toFixed(2),+p.z.toFixed(3)]),
+        copyMode:'screen-left',copyDeltaPx:+targetPx.toFixed(2),
+        titleW:+titleW.toFixed(2),copyTargetPx:+targetPx.toFixed(2),copyX,
+        zc:+zc.toFixed(3),focal:+focal.toFixed(2),
+        toPaper:Array.from(pack(inv)||[]),toPaperCopy:Array.from(pack(invCopy)||[]),
+        sdf:[this.glassCanvas.width,this.glassCanvas.height],
+      },
     };
-    // 调试/验收钩子：玻璃字形画布与冻结后的参数（只读用途）
     if(typeof window!=='undefined')window.__glassView=this;
   }
   pluck(event) {
@@ -304,8 +376,11 @@ export class Title {
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
     const corners=[point(0,top),point(1,top),point(1,foot),point(0,foot)];
     const paperW=this.vertical?218:480,paperH=this.vertical?228:160;
-    const mat=pin(this.paper,camera,width,height,corners,paperW,paperH);
-    this.glassField(mat,age,paperW,paperH,width,height);
+    const proj=corners.map(p=>camera.project(p,width,height));
+    const corners2d=proj.map(p=>[p.x,p.y]);
+    const mat=solveHomography(paperW,paperH,corners2d);
+    if(mat)this.paper.style.transform='matrix3d('+[mat[0],mat[3],0,mat[6],mat[1],mat[4],0,mat[7],0,0,1,0,mat[2],mat[5],0,1].join(',')+')';
+    this.glassField(corners,proj,mat,age,paperW,paperH,width,height,camera);
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
