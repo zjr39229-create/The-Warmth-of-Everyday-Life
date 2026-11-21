@@ -8,6 +8,7 @@ import { CookMotion } from './cook.js';
 import { StandMotion } from './stand.js';
 import { LoiterMotion } from './loiter.js';
 import { SeatMotion } from './seat.js';
+import { GrandmaMotion } from './grandma.js';
 
 // `?gait=old`：把所有 gait 打成旧的 walk（正弦步态），用于同场 A/B。
 // 一个模块级开关而不是每个 motion 各读一次 QS —— 注册表是唯一入口。
@@ -25,6 +26,7 @@ export function createMotion(name, params = {}) {
     case 'stand': return new StandMotion(params);
     case 'loiter': return new LoiterMotion(params);
     case 'seat': return new SeatMotion(params);
+    case 'grandma': return new GrandmaMotion(params);
     default:
       console.warn(`[rig] 未知 motion "${name}"`);
       return null;
