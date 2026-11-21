@@ -1034,6 +1034,51 @@ python tools/bake_rig.py --id npc_zhou \
 - 调试句柄 `window.__talk`：`__talk.label.say(['一句话'], 锚点)` 手动试台词、`__talk.followers` 看有几具在跟。
 
 
+### 奶奶（`npc_grandma`）· 走路 + 坐下（资产已接好，位置/动作待定）
+
+第 11 具蒙皮 NPC（1.65 m / 22 骨含 Toe.L/R / 11 mm = **18,055 点** / 受光轨）。
+模型来自 GPT 交付的 `grandmother_poseable_v005.glb`（Tripo 网格 + 内嵌 2048² 贴图，无 `COLOR_0`），
+`bake_rig.py` 直接读内嵌贴图烘（和阿姨同一条 `_mat_texture` → mip2 通道）。
+
+**这一条最容易踩的坑：资产原始单位只有 0.9806 m**（Tripo 原样，和乐谦同一类）。
+98 cm 的奶奶站在 1.72 m 的阿姨旁边会立刻穿帮。修法不是改模型，而是烘焙参数：
+
+```bash
+# data/npc_bake.json 的 npc_grandma 里已经写好 height/neutral/spacing，所以只要 --id 和 --glb
+python tools/bake_rig.py --id npc_grandma \
+    --glb .../grandmother_poseable_v005.glb \
+    --out data/rig/npc_grandma_lit.bin \
+    --skin-out data/rig/npc_grandma_lit.skin.bin \
+    --rig-out data/rig/npc_grandma_lit.rig.json --lit
+```
+
+`--height` 在**采样之前**缩放（`bake_rig.py:505`），所以点数、`ankleZ`、腿长会一起按最终身高重算：
+落地实测 `Hips z 0.8002` / `ankleZ 0.1171` / 腿长（髋→踝）0.685 / 身高 1.649。
+`neutral` 必须是 `neutral_apose.json`（空表）—— GLB 自己就是 A-pose（上臂离竖直 17.5°），
+套成人 `neutral.json` 会把手臂再转 74° 折进身体。
+
+**坐在 0.30 m 米色圆凳上的坐姿（用 `seat` 实测过一轮，参数可直接抄）：**
+
+| 量 | 值 | 说明 |
+|---|---|---|
+| `seatH` | 0.38 | 髋关节离地 = 凳面 0.30 + 0.08（和旁边四个成人一致） |
+| `hipBack` | 0.35 | 模型原点（脚底）在凳心正前方 0.35 m，髋正好落在凳心 |
+| `ankleZ` | 0.1166 | 她自己的踝高（= rig 的 0.1171，差 0.5 mm 是 IK 收敛）→ 鞋底 delta 0，贴地 |
+| 膝 | z 0.358 | 大腿近水平（髋 0.38 → 膝 0.358），小腿向后斜下约 40° |
+| 头顶 | ≈ 1.21 m | 坐高（站姿 1.65） |
+
+换 0.45 m 的粉色凳子时：`seatH 0.53`、屈膝从 79.5° 张开到 104.6°（脚仍然贴地）。
+
+**走路基线**（写在这里省得下次重算）：`walk.js` 的 `ankleZ` 默认 **0.1074** 必须被
+`motion.params.ankleZ = 0.1171` 覆盖，否则鞋陷进地面 1 cm；腿长 0.685，按 walker（0.7643）
+的比例 `stride ≈ 0.94`；抬脚高度按老年人给 0.03–0.04（walker 是 0.05 以上）。
+
+两个已知限制：抬臂超过 35–40° 时腋下会成「蝙蝠翼」（袖子与衣身是同一个曲面，没有布料解算，
+GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光轨后偏暗就用 `litGain` 单独压。
+
+现在 props 里挂的是 `stand` 的纯 idle（手垂在身侧）**占位**，且故意不写 `seat` 引用 ——
+`seat` 会让 `layout._applySeatRef` 每次按凳子重算 `at`，摆位台就白摆了。位置用 `?tune=npcplace` 摆。
+
 ### 2026-11-19 新接入的静物
 
 | 物件 | id | 资产 | 关键点 |

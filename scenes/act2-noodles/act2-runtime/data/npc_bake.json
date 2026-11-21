@@ -247,6 +247,12 @@
         ]
       },
       "_note": "灰外套小伙（周）。GLB 在仓库外：E:/Grade2/竞赛/零杯/zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb，所以本条不写 glb —— bake_rig.py 只用这里的 spacing / height / legStretch，glb 走 --glb 传绝对路径。间距按 3.5~4 m 视距取 0.01（≈8,300 点）。★ legStretch：交付模型的髋/身高 = 46.7%（卫衣小伙 51%），腿偏短、读成「壮实」；k=1.12 只沿 z 拉腿 —— 脚底不动、37%..51% 身高那段用 smoothstep 收口（正好藏在衣摆下面）、躯干整体上移 4.4%，骨头的 z 跟着同一个映射走（ibm 由 Mn 反算，中立姿势逐点不变）。height 是拉完再量再缩，所以落盘就是 1.68 m（≈ 髋 0.822 / 踝 0.100）。⚠ 必须带 --neutral 随附的 neutral_rest.json（空表）。"
+    },
+    "npc_grandma": {
+      "spacing": 0.011,
+      "height": 1.65,
+      "neutral": "rig/neutral_apose.json",
+      "_note": "奶奶（1.65 m / 22 骨 / 受光轨）。三件必带，全写在本条里（bake_rig 只认 --id 和 --glb）：height=1.65 —— GLB 原始单位只有 0.9806（Tripo 原样，和乐谦同一类坑），不写就是 98 cm 的奶奶；neutral=rig/neutral_apose.json（空表）—— GLB 自己就是 A-pose（上臂离竖直 17.5°），套成人 neutral.json 会把手臂再转 74° 折进身体；spacing=0.011 —— 按 2.5 m 视距档（她既走路又坐在桌边，比 walker 的近、比阿姨的远），约 18k 点。GLB 无 COLOR_0，颜色来自内嵌 2048² JPEG，bake_rig 的 _mat_texture 走 mip2 采样（和阿姨同一条通道）。⚠ 现在是 ambientMode=sum（全局环境光）；位置定稿后建议补 lightAt 再烘一次（local SH 才是 NPC 融进环境的根，见 _why_local_ambient）。"
     }
   }
 }
