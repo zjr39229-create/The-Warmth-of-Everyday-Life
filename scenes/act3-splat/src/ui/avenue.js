@@ -67,7 +67,8 @@ export class Title {
     this.print=el.querySelector('#print-photo');
     const face=this.face=this.paper.querySelector('svg');
     this.footer=this.paper.querySelector('footer');
-    // 单层字的半透明毛玻璃：字形内做背景磨砂（硬边、平面），白字半透明叠在上面
+    // 单层字的半透明毛玻璃：frost 层用 1x 字形遮罩（PNG，与纸张像素 1:1，不做 mask-size 缩放）
+    // 裁切，层内用 backdrop-filter 磨砂；层与题签共用同一个 matrix3d，透明度跟随 --ink。
     this.frostOff=new URLSearchParams(location.search).get('frost')==='0';
     if(this.frostOff)document.body.classList.add('frost-off');
     const frost=document.createElement('div');
@@ -194,50 +195,42 @@ export class Title {
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
-    this.buildFrostMaskSvg();
+    this.buildFrostMask();
   }
   /**
-   * 毛玻璃遮罩：在页面自己的 SVG 里建 <mask>，内容 clone 同一批 <g><text mask=#avenue-ink-*>，
-   * 外层 translate/scale 映射到纸张 CSS px（frost 元素的本地坐标）。
-   * 关键：clipPath 里的 <text> 在 Chrome 里不参与裁剪（实测渲染差为 0），但 <mask> 里的
-   * <text> 会正常按亮度光栅化；遮罩因此与白字同字体、同 transform、同书写动画 → 不会偏移。
+   * 磨砂遮罩：序列化同一批字形（同字体/同 transform）→ 光栅成 480×160 纸张像素的 PNG，
+   * 作为 frost 层的 mask-image（1:1，不设 mask-size，避免被放大成第二层）。
    */
-  buildFrostMaskSvg() {
-    const vertical=this.vertical;
-    const W=vertical?218:480, H=vertical?228:160;
-    const padX=vertical?7:12, padY=vertical?4:5;
-    const svgH=vertical?193:109, vbW=vertical?206:428, vbH=vertical?202:100;
-    const contentW=W-2*padX;
-    const k=Math.min(contentW/vbW, svgH/vbH);
-    const offX=padX+(contentW-vbW*k)/2;
-    const offY=padY+(svgH-vbH*k)/2;
-    this.frostDiv.style.width=W+'px';
-    this.frostDiv.style.height=H+'px';
-    let mask=this.frostMaskEl;
-    if(!mask){
-      mask=svgNode('mask');
-      mask.id='frost-mask';
-      mask.setAttribute('maskUnits','userSpaceOnUse');
-      mask.setAttribute('x','0');mask.setAttribute('y','0');
-      mask.setAttribute('width',String(W));mask.setAttribute('height',String(H));
-      this.face.append(mask);
-      this.frostMaskEl=mask;
-      this.frostDiv.style.mask='url(#frost-mask)';
-      this.frostDiv.style.webkitMask='url(#frost-mask)';
-    }
-    mask.setAttribute('width',String(W));mask.setAttribute('height',String(H));
-    const bg=svgNode('rect');
-    bg.setAttribute('x','0');bg.setAttribute('y','0');
-    bg.setAttribute('width',String(W));bg.setAttribute('height',String(H));
-    bg.setAttribute('fill','black');
-    const g=svgNode('g');
-    g.setAttribute('transform','translate('+offX.toFixed(3)+','+offY.toFixed(3)+') scale('+k.toFixed(5)+')');
-    this.characters.forEach(({character})=>{
-      const clone=character.cloneNode(true);
-      clone.querySelectorAll('text').forEach(t=>t.setAttribute('fill','#ffffff'));
-      g.append(clone);   // 保留 mask=avenue-ink-* → 磨砂随书写动画出现
-    });
-    mask.replaceChildren(bg,g);
+  buildFrostMask() {
+    if (this.frostOff) return;
+    const vertical = this.vertical;
+    const W = vertical ? 218 : 480, H = vertical ? 228 : 160;
+    const padX = vertical ? 7 : 12, padY = vertical ? 4 : 5;
+    const svgH = vertical ? 193 : 109, vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
+    const contentW = W - 2 * padX;
+    this.frostDiv.style.width = W + 'px';
+    this.frostDiv.style.height = H + 'px';
+    const cs = getComputedStyle(this.face.querySelector('text'));
+    const chars = this.characters.map(({ character }) => {
+      const t = character.querySelector('text');
+      return '<g transform="' + character.getAttribute('transform') + '">'
+        + '<text x="' + t.getAttribute('x') + '" y="' + t.getAttribute('y') + '" text-anchor="middle" fill="#fff">'
+        + t.textContent + '</text></g>';
+    }).join('');
+    const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + contentW + '" height="' + svgH + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">'
+      + '<style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'") + ';}</style>' + chars + '</svg>';
+    const img = new Image();
+    img.onload = () => {
+      const cv = this.frostMaskCanvas ?? (this.frostMaskCanvas = document.createElement('canvas'));
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(img, padX, padY, contentW, svgH);
+      const url = cv.toDataURL('image/png');
+      this.frostDiv.style.maskImage = 'url(' + url + ')';
+      this.frostDiv.style.webkitMaskImage = 'url(' + url + ')';
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -246,6 +239,8 @@ export class Title {
     const float=Math.sin(age*.61)*.014;
     const point=(u,y)=>this.curb.point(u,y+float,Math.sin(age*.41)*.012);
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
+    this.frostCorners=[point(0,top),point(1,top),point(1,foot),point(0,foot)]
+      .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
     if(this.frostDiv&&this.paper.style.transform)this.frostDiv.style.transform=this.paper.style.transform;
@@ -273,12 +268,8 @@ export class Title {
       });
       this.settled=age>5.8;
     }
-    // 只有一层字：frost 层与白字共用同一批 text/mask，出现动画（逐笔书写/渐显）完全同步，
-    // 整体透明度也跟随 --ink，所以不会出现“先有一层再出现第二层”。
-    if(this.frostDiv){
-      const frostFade=this.frostOff?0:smooth((age-.26)/.82);
-      this.frostDiv.style.opacity=frostFade.toFixed(3);
-    }
+    // 与白字同一份 --ink 曲线：出现/淡入同时发生
+    if(this.frostDiv)this.frostDiv.style.opacity=(this.frostOff?0:smooth((age-.26)/.82)).toFixed(3);
     const focal=camera.focal(height),basis=camera.basis();
     const eye=camera.pos;
     const project=({p,s})=>{
