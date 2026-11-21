@@ -1,6 +1,6 @@
 # 第三幕 · 市井烟火（act3-splat）运行时
 
-**当前版本（2026-11-21）**　四道高拱跨过梧桐道，近弦绕过镜头。字后的薄雾柔化树隙，前层方晶稍稍错开枝叶，向道路远端渐薄。观众发出的照片与回复收在右下角。现行分镜与验收数据见[梧桐道终章](docs/梧桐道终章.md)。以下保留早期原型记录。
+**当前版本（2026-11-21 晚）**　四道瘦高拱（开口高约 1.28 倍宽）跨过梧桐道，最近两道拱顶越出画幅；斗拱顶部横段已删，三级线系（主拱／柱与连系弦／圆撑·檐口·脊线）在同一个消失点上交接。标题后是两层材质：雾层吸收亮叶保住白字，前层 900 枚方晶逐切面折射、短促刺闪。树叶与晶体吃鼠标扰动，约 2.5 s 阻尼回位后继续飘。观众发出的照片与回复收在右下角。现行分镜与验收数据见[梧桐道终章](docs/梧桐道终章.md)。以下保留早期原型记录。
 
 点云街景 + 手机粒子化 + 悬浮气泡 + 真键盘回复 + 抬头标题收尾。**裸 WebGL2，无 three**。
 入口：`viewer.html`（外壳 `shell.js` 的 act3 URL 指向它，不需要改外壳 URL）。
@@ -50,9 +50,9 @@ pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act3 `
 | Enter | 我方气泡升空 → 1.45 s 后朋友③「行，老地方等你」→ 1.75 s 后「点击放下手机」 |
 | 点击 | 手机下坠 + 粒子溶解 + 屏幕熄灭；相机抬头 2.0 s；DOF 从手机对焦拉到街景 |
 | +1.5 s | 外壳光球：`orb:spawn` → 每帧 `orb:project` 沿世界贝塞尔穿过街面（2.6 s） |
-| +2.0 s | 标题「市井烟火」淡入（宋体字体栈，字距收敛 + 横线展开）→ 光球飞出画面 |
-| +4.3 s 起 | 不可操作，只剩鼠标小视差（±1.4° / ±1.0°，阻尼跟随） |
-| +9.0 s | 发 `end` 给外壳（独立运行忽略） |
+| +2.0 s | 标题以世界竖面四角透视投影写出「市井烟火」（手绘笔顺遮罩），光球飞出画面 |
+| +4.3 s 起 | 不可操作，只剩视差（±1.4° / ±1.0°）与鼠标扰动（树叶/晶体，约 2.5 s 回位） |
+| 之后 | 无限停留，不再发 `end`（外壳不会据此切黑） |
 
 ---
 
@@ -69,7 +69,9 @@ pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act3 `
 | `?rays=0/1` `?rayAmt=` | 1 / 1.6 | 丁达尔光柱 |
 | `?post=0` | 1 | 关掉整条后期（对照"标准像素粒子"用） |
 | `?dof=0/1` `?dofStrength=` `?dofMaxCoc=` `?focusEntry=` `?focusStreet=` | 1 / 0.052 / 0.0145 / 0.26 / 8.5 | 景深 |
-| `?bloom=0/1` `?bloomStrength=` `?bloomThr=` | 1 / 0.15 / 0.97 | bloom |
+| `?bloom=0/1` `?bloomStrength=` `?bloomThr=` | 1 / 0.24 / 0.84 | bloom |
+| `?crystal=0/1` `?refr=N` | 1 / 10 | 标题后的晶体层开关 / 逐切面折射位移（px @1440×810） |
+| `?archAspect=N` | 0 | 圆拱开口宽高比：0=按画幅用可读比例（16:9 ≈1.276），2=字面 1:2（四拱顶全出画） |
 | `?exposure=` `?lift=` `?contrast=` `?sat=` `?curve=` `?grain=` `?vig=` `?nearContrast=` `?shoulder=` | 见 `params.js` | 分级 + 高光 shoulder（默认 0.84） |
 | `?phoneDist=` `?phoneLow=` `?phoneTilt=` | 0.265 / −0.02 / 0.32 | 手机在手里的距离/高度/倾角（A/B 屏占比用） |
 | `?phoneStyle=` `?phoneDim=` `?phoneDensity=` | structured / 0.85 / 1.0 | 机身点云风格（`structured` 新 / `noise` 旧对照）、整体明度、密度 |
@@ -151,7 +153,7 @@ viewer.html              入口（canvas + #ui DOM 层 + #pick 就绪探针）
 styles.css               气泡 / 输入条 / 标题 / 提示 / 载入
 src/main.js              启动、阶段机、主循环、外壳消息、调试接口 window.__act3
 src/core/{params,camera,bus,msg,tween}.js
-src/gfx/{gl,points,sky,post,screen}.js     GL 工具 / 点云 / 天空 / 后期 / 手机屏单应
+src/gfx/{gl,points,sky,post,screen,frost-field}.js  GL 工具 / 点云 / 天空 / 后期 / 手机屏单应 / 标题后雾场+晶体场
 src/scene/{phone,lightshafts}.js           手机点云 / 丁达尔光柱
 src/play/act3.js         文案 + 世界锚点 + 光球轨迹
 src/ui/{bubbles,input,title,hud}.js
@@ -161,7 +163,7 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 ```
 
 后期管线：天空 → 场景点云 → 手机点云（都写 RT + 深度纹理）→ DOF(1/2) → bloom(1/2+1/4) →
-合成（全分辨率细节 + 按 CoC 混 DOF + 分级/颗粒/暗角/光柱）。
+标题期晶雾（雾场 + 晶体场两张 1/2 分辨率场）→ 合成（全分辨率细节 + 按 CoC 混 DOF + 雾/晶体 + 分级/颗粒/暗角/光柱）。
 
 ---
 
@@ -172,7 +174,10 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 | `node test/shots.mjs 1280x720 enter,msg2,typing,sent,tap,title` | 分镜截图到 `_work/shots/` |
 | `node test/shots.mjs 1280x720 title +rays=0` / `+rays=1` | 光柱前/后对照（文件名带 tag） |
 | `node test/shots.mjs 1280x720 title +post=0 +fog=0` | 标准像素粒子基底 |
-| `node test/bench.mjs 1280x720` | 帧率基准（当前 60.1 fps，RTX 5060 Laptop / D3D11） |
+| `node test/bench.mjs 1280x720` | 帧率基准（Radeon 890M / D3D11：**60.1 fps**，worst 21.9 ms；需先起 `tools/dev_serve.py --port 8123`） |
+| `node test/avenue-stills.mjs` | **整页门禁**：拱廊几何/线系层级、标题可读性、晶雾边界、漏天、照片与全流程（PASS） |
+| `node test/crystal-material.mjs` | 晶体层自查：覆盖/切面/刺闪/GPU 增量/门禁语义（PASS） |
+| `node test/poke.mjs` | 鼠标扰动：仅标题阶段 / 局部冲击 / 2.5 s 全衰减 / 真实指针路径（PASS） |
 | `node test/shell-e2e.mjs` | 外壳联调全流程（真键盘 → Enter → 点击 → orb → 标题 → end，PASS） |
 | `node test/photo-test.mjs` | 照片接收端：解码后替换 / 坏图回退 / photo 消息路径（PASS） |
 | `node tools/pointcloud-selftest/probe.mjs …` + `python tools/pointcloud-selftest/report.py --dir …` | **通用点云道具自查**（bbox/连通域/越界组件/点径一致性 → PASS/FAIL；判据见 `docs/验收台账.md`） |
@@ -185,8 +190,11 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 ## 已知问题 / 待办
 
 - 外壳 v1 没有 `orb:hide`（本幕用 flyTo 兜底）；预载队列 v2 尚未接（`?preload=1` 已支持）。
-- 第二幕照片消息还没接（先用 `media/photo-placeholder.jpg`）。
-- 手机屏占比、气泡位置、标题字号目前按 1280×720 调的，需要实机再确认；640×360 下按比例自动缩。
+- 独立试玩用 `media/photo-placeholder.jpg`；外壳把第二幕照片经 `photo` 消息送入（`setPhoto` 解码后才替换）。
+- 圆拱开口默认按画幅取可读比例（16:9 1:1.276）；字面 1:2 用 `?archAspect=2`，四道拱顶会全部出画。
+- 标题后的晶体层是程序化切面场 + 屏幕空间折射，不是物理光追；`?refr=` 拉大时近处枝叶位移更明显，这是颗粒感的来源。
+- `viewer-local.js` 是预构建离线包：改 JS 后必须 `node tools/build-local.mjs`，否则双击打开的离线入口仍是旧代码。
+- 手机屏占比、输入条位置按 1280×720 调；标题是世界竖面投影，随视口重排（宽高比 ≤0.82 切两列）。
 - 光柱目前是屏幕空间（以世界太阳方位为准），落点与地面光斑同向但未逐条对齐；可换世界空间带状 billboard。
 - `points.bin` 左侧 yaw ≲ −30° 会露重建边界；本幕只允许 ±1.4° 视差，不会触发。
 

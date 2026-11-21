@@ -94,6 +94,9 @@ export const GFX = {
   bloomOn: qb('bloom', true),
   bloomStrength: qf('bloomStrength', 0.24),
   bloomThreshold: qf('bloomThr', 0.84),
+  // 标题后的晶体层（与雾层分离的第二张半分辨率场）：A/B 与调参开关
+  crystalOn: qb('crystal', true),
+  refrPx: qf('refr', 10.0), // 逐切面折射位移（px @1440×810 基准，2–10 推荐）
   // 景深对焦距离（m）：入场对手机，抬头对街景
   focusEntry: qf('focusEntry', PHONE.dist),
   focusStreet: qf('focusStreet', 8.5),

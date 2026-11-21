@@ -373,13 +373,14 @@ function renderFrame() {
   gl.depthMask(true);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LESS);
+  const pokes = pokeData();
   const pass = {
     camera, W, H, time, dpr: state.dpr, sizeMul: 1.12, fogOn: LOOK.fogOn, look: LOOK,
-    drift: 1.0, wind: 1.5,
+    drift: 1.0, wind: 1.5, pokes,
   };
   if (GFX.sceneOn) sceneCloud.draw(pass);
-  // 手机点云
-  if (GFX.phoneOn && phone.dissolve < 1) phone.draw(pass);
+  // 手机点云：道具不吃鼠标扰动（贴在手里，被推会散成一片）
+  if (GFX.phoneOn && phone.dissolve < 1) phone.draw({ ...pass, pokes: null });
 
   if (postOn && LOOK.raysOn && shafts) raysTex = shafts.render(camera,W,H,post.rt.depthTex,LOOK.rayAmount);
   // 后期合成到画布
@@ -396,7 +397,7 @@ function renderFrame() {
     maxCoc: ch.maxCoc,
     raysTex,
     raysAmount: raysTex ? 1.0 : 0,
-    frost: state.phase==='title' ? titleUi.frost : null,
+    frost: state.phase==='title' ? { ...titleUi.frost, pokes } : null,
   });
 }
 
@@ -450,11 +451,53 @@ function updateHud() {
   ]);
 }
 
-// ---------------------------------------------------------------- 视差鼠标
+// ---------------------------------------------------------------- 视差鼠标 + 扰动
 const mouse = { x: 1280 / 2, y: 720 / 2 };
+
+// 终景的鼠标扰动：光标经过处给街景粒子与晶体一次冲击。
+// 位移在着色器里由「屏幕距离高斯衰减 × 阻尼振荡」解析得到，约 2.5 s 自己回原位；
+// 粒子原有的风/漂移继续叠加，所以回位后仍在飘。只在标题阶段开启，手机段不被打扰。
+const POKE_MAX = 6;
+const pokes = [];
+const pokeBuf = new Float32Array(POKE_MAX * 4); // 渲染像素：x, y, 半径, 年龄
+const pokeAmp = new Float32Array(POKE_MAX);
+let lastPoke = { x: -1e9, y: -1e9, t: -1e9 };
+
+function pushPoke(x, y, power = 1, force = false) {
+  if (state.phase !== 'title') return 0;
+  const t = state.t;
+  // 节流：原地不动不重复触发；快速划过按速度给更大的振幅（拖尾更明显）
+  const dx = x - lastPoke.x, dy = y - lastPoke.y, dt = t - lastPoke.t;
+  if (!force && dt < 0.045 && Math.hypot(dx, dy) < 14) return 0;
+  const speed = dt > 0 ? Math.hypot(dx, dy) / dt : 0; // CSS px/s
+  const amp = Math.max(0.25, Math.min(1.6, power * (0.55 + speed / 2600)));
+  pokes.push({ x, y, t, amp, r: 150 });
+  while (pokes.length > POKE_MAX) pokes.shift();
+  lastPoke = { x, y, t };
+  return pokes.length;
+}
+
+/** 打包成着色器 uniform：坐标换算到渲染像素（左上原点、y 向下） */
+function pokeData() {
+  let n = 0;
+  const k = (state.size[0] || 1) / Math.max(1, state.css[0]);
+  for (const p of pokes) {
+    const age = state.t - p.t;
+    if (age < -0.01 || age > 2.6) continue;
+    const i = n++;
+    pokeBuf[i * 4] = p.x * k;
+    pokeBuf[i * 4 + 1] = p.y * k;
+    pokeBuf[i * 4 + 2] = p.r * k;
+    pokeBuf[i * 4 + 3] = Math.max(0, age);
+    pokeAmp[i] = p.amp;
+  }
+  return { n, xyra: pokeBuf, amp: pokeAmp };
+}
+
 window.addEventListener('mousemove', (e) => {
   mouse.x = e.clientX;
   mouse.y = e.clientY;
+  pushPoke(e.clientX, e.clientY);
 });
 
 // 点击放下手机 / 点击聚焦输入框
@@ -649,6 +692,10 @@ window.__act3 = {
   advanceTo,
   sendText: (t) => doSend(t),
   click: () => putPhoneDown(),
+  // 扰动通道（截图/回归用）：poke 坐标是视口 CSS px；返回当前活跃扰动数
+  poke: (x, y, power = 1) => pushPoke(x, y, power, true),
+  pokeData,
+  get pokeCount() { return pokes.length; },
   setPhoto: receivePhoto,
   jump(name) {
     state.auto = true;

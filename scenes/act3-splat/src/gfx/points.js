@@ -15,6 +15,10 @@ uniform float uFogOn,uFogDist,uFogMax,uDissolve;
 uniform float uSizeScale;
 uniform float uDetail;
 uniform float uDotRatio;
+// 鼠标扰动：每槽 (屏幕px x, 屏幕px y, 半径px, 年龄s) + 振幅；只在标题阶段传入
+uniform vec4 uPokes[6];
+uniform float uPokeAmp[6];
+uniform int uPokeCount;
 out vec3 vCol;
 out float vFog;
 out float vFade;
@@ -66,6 +70,32 @@ void main(){
     sizePx *= mix(1.0,mix(.88,1.02,smoothstep(2.5,7.5,z)),uDetail);
   }
   gl_PointSize = sizePx * uSizeMul * uDpr * uSizeScale;
+  // 鼠标扰动：屏幕空间高斯冲击 + 阻尼回摆（约 2.5 s 归零，风场继续叠加）。
+  // 叶子权重最高；树干/路面只轻微让位，避免整幅画面像水面一样晃。
+  if (uPokeCount > 0) {
+    vec2 sp = vec2(uW * 0.5 + scr.x, uH * 0.5 - scr.y);
+    float loose = mix(0.14, 1.0, float(foliage));
+    vec2 push = vec2(0.0);
+    float swell = 0.0;
+    for (int i = 0; i < 6; i++) {
+      if (i >= uPokeCount) break;
+      vec4 pk = uPokes[i];
+      vec2 d = sp - pk.xy;
+      float fall = exp(-dot(d, d) / (2.0 * pk.z * pk.z));
+      float env = exp(-pk.w * 2.15);
+      // 先是一记朝外的冲击（t=0 就最大），然后阻尼回摆穿过零位回到原位；
+      // 同相阵风保证光标附近整片叶片一起动，逐点相位只负责颗粒感。
+      float phi = length(d) * 0.05;
+      float gust = .85 * cos(pk.w * 8.0 + phi * .6) + .25 * sin(pk.w * 13.0 + ph * 3.1 + phi);
+      float a = uPokeAmp[i] * fall * env;
+      vec2 dir = dot(d, d) > 0.04 ? normalize(d) : vec2(0.0);
+      push += dir * gust * a * 92.0;
+      swell += a * gust;
+    }
+    push *= loose;
+    gl_Position.xy += push * 2.0 / vec2(uW, uH);
+    gl_PointSize *= clamp(1.0 + 0.30 * swell * loose, 0.55, 1.8);
+  }
   vCol = col;
   vFog = uFogOn * clamp((1.0 - exp(-z / uFogDist)) * 1.25, 0.0, uFogMax);
   vFade = fade;
@@ -133,7 +163,7 @@ export class PointCloud {
       'uEye', 'uRight', 'uUp', 'uFwd', 'uModel', 'uFocal', 'uW', 'uH',
       'uSizeMul', 'uDpr', 'uTime', 'uDrift', 'uWind', 'uDebug',
       'uFogOn', 'uFogDist', 'uFogMax', 'uFogColor', 'uNearContrast', 'uNearSat',
-      'uDissolve', 'uSizeScale', 'uDotRatio', 'uDetail',
+      'uDissolve', 'uSizeScale', 'uDotRatio', 'uDetail', 'uPokes', 'uPokeAmp', 'uPokeCount',
     ]);
     PointCloud._prog = p;
     PointCloud._u = u;
@@ -172,6 +202,15 @@ export class PointCloud {
     gl.uniform1f(u.uSizeScale, pass.sizeScale ?? 1);
     gl.uniform1f(u.uDetail, this.isPhone ? 0 : (pass.detail ?? 1));
     gl.uniform1f(u.uDotRatio, pass.dotRatio ?? 0);
+    // 扰动槽位：没有扰动时把数量设为 0，VS 里整段跳过（道具/手机不吃）
+    const poke = pass.pokes;
+    if (poke && poke.n > 0) {
+      gl.uniform4fv(u.uPokes, poke.xyra);
+      gl.uniform1fv(u.uPokeAmp, poke.amp);
+      gl.uniform1i(u.uPokeCount, poke.n | 0);
+    } else {
+      gl.uniform1i(u.uPokeCount, 0);
+    }
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.POINTS, 0, this.count);
     gl.bindVertexArray(null);

@@ -111,8 +111,9 @@ uniform vec2 uRes;
 uniform float uTime;
 uniform float uFocus, uDofStrength, uMaxCoc, uFar, uDofOn;
 
-uniform sampler2D tFrost, tFrostStreet;
+uniform sampler2D tFrost, tFrostStreet, tCrystal;
 uniform bool uFrostOn;
+uniform float uCrystal, uRefr;
 
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
@@ -136,31 +137,61 @@ void main(){
     c += rc * uRays * (1.0 - clamp(l0 * 0.85, 0.0, 0.55));
   }
 
+  // 1px @1440×810 的屏幕尺度：分辨率与像素比变化时偏移/柔化一起缩放
+  vec2 px=clamp(uRes.y/810.,.55,2.)/uRes;
+  // 覆盖率梯度在统一控制流里求（分支内的 fwidth 未定义）；
+  // 晶体层也按雾场 alpha 覆盖开关，共享门禁的「只允许场内像素变化」在
+  // 鼠标扰动（晶体被推开）时依然成立。
+  vec4 cry=texture(tCrystal,vUv);
+  float cryFres=clamp(fwidth(cry.a)*2.4,0.,1.);
   if(uFrostOn){
+    // ---- 雾层（低频）：柔边扩散 + 亮叶吸收，白字可读性的来源 ----
     vec4 field=texture(tFrost,vUv);
     if(field.a>.001){
       vec3 mean=clamp(field.rgb/max(field.a,1./255.),0.,1.);
-      float crystal=smoothstep(.025,.59,mean.b);
-      // The offset belongs to each moving crystal. Adjacent facets can
-      // displace the same leaf in different directions without a screen grid.
-      vec2 px=clamp(uRes.y/810.,.55,2.)/uRes;
-      vec2 at=vUv+(mean.rg*2.-1.)*px*(4.+15.*crystal);
-      vec2 blur=px*mix(6.4,3.,crystal);
+      vec2 at=vUv+(mean.rg*2.-1.)*px*3.5;
+      vec2 blur=px*7.;
       vec2 crossBlur=vec2(blur.x,-blur.y);
       vec3 soft=.25*(texture(tFrostStreet,at+blur).rgb+texture(tFrostStreet,at-blur).rgb+
                      texture(tFrostStreet,at+crossBlur).rgb+texture(tFrostStreet,at-crossBlur).rgb);
       const vec3 luma=vec3(.2126,.7152,.0722);
       float sun=smoothstep(.30,.91,max(dot(soft,luma),.85*dot(sharp,luma)));
-      // A lone clear cut can shift a branch but should transmit an even sky.
       // Only the diffuse mass absorbs the bright street behind the letters.
       float mistMass=max(0.,field.a-field.b);
-      float opacity=.88*(1.-exp(-(5.5+6.*sun)*mistMass));
+      float opacity=.92*(1.-exp(-(5.8+6.4*sun)*mistMass));
       vec3 shifted=texture(tScene,at).rgb;
-      c=max(vec3(0.),c+(mix(shifted,soft,.10)-sharp)*.76*(1.-exp(-8.*field.b)));
-      vec3 through=mix(soft,shifted,mix(.38-.18*sun,.88,crystal));
+      vec3 through=mix(soft,shifted,.34-.14*sun);
       vec3 scatter=mix(through,vec3(.32,.29,.24),.10)*(1.-.36*sun);
-      scatter+=vec3(.026,.024,.019)*crystal;
       c=mix(c,scatter,opacity);
+      // ---- 晶体层（高频）：逐颗/逐切面折射偏移 + 硬切面明暗 + 短促刺点 ----
+      if(cry.a>.004&&uCrystal>.001){
+        float cov=cry.a;
+        // B 通道带符号：>0.5 接光/亮棱，<0.5 切面暗分界
+        float gs=clamp((cry.b*2.-1.)*1.5,-1.,1.);
+        float bright=max(gs,0.),dark=max(-gs,0.);
+        // 编码方向随视角/时间轻微转动，偏移量默认 10px（uRefr 可调）
+        vec2 dir=cry.rg*2.-1.;
+        float spin=.30*sin(uTime*.6+dot(dir,vec2(5.1,2.7)));
+        vec2 disp=mat2(cos(spin),-sin(spin),sin(spin),cos(spin))*dir*px*uRefr;
+        // 折射：RGB 分量色散加大；磨砂只留 13%，让“被移动的街景”可读
+        vec3 refr=vec3(texture(tScene,vUv+disp*1.35).r,
+                       texture(tScene,vUv+disp).g,
+                       texture(tScene,vUv+disp*.72).b);
+        vec3 frosted=.5*(texture(tFrostStreet,vUv+disp*.45).rgb+
+                         texture(tFrostStreet,vUv+disp*.45+px*7.).rgb);
+        vec3 glass=mix(refr,frosted,.13);
+        // 晶面反射只留一点微光，不抢折射
+        glass=mix(glass,texture(tFrostStreet,vUv+disp*.2).rgb,.05+.06*cryFres);
+        // 厚度吸收 + 冷/暖分离，玻璃感更强
+        glass*=vec3(1.02,1.0,.955)*.93;
+        // 晶体背后还有雾：浓雾处透出雾色，保住标题后的过曝
+        glass=mix(glass,c,clamp(opacity,0.,1.)*.20);
+        float aRefr=cov*(.46+.26*cryFres)*uCrystal;
+        c=mix(c,glass,aRefr);
+        // 短促刺点（尖峰、小面积）+ 切面暗分界（硬边）
+        c+=bright*cov*uCrystal*.95*vec3(1.,.965,.90);
+        c*=1.-dark*cov*uCrystal*.42;
+      }
     }
   }
 
@@ -249,7 +280,7 @@ export class Post {
       'tScene', 'tBloom', 'tWide', 'tRays', 'tDof', 'tDepth', 'uBloom', 'uWide', 'uRays',
       'uExposure', 'uLift', 'uContrast', 'uSaturation', 'uCurve', 'uGrain', 'uVignette',
       'uWarmWhite', 'uWarmTint', 'uRes', 'uTime', 'uFocus', 'uDofStrength', 'uMaxCoc', 'uFar', 'uDofOn', 'uShoulder',
-      'uWbOn', 'uWbGain', 'uGreen', 'tFrost', 'tFrostStreet', 'uFrostOn',
+      'uWbOn', 'uWbGain', 'uGreen', 'tFrost', 'tFrostStreet', 'tCrystal', 'uFrostOn', 'uCrystal', 'uRefr',
     ]);
     this.frost = new FrostField(gl);
     this.frame = 0;
@@ -415,6 +446,11 @@ export class Post {
     gl.uniform1i(this.uComp.tFrost,6);gl.uniform1i(this.uComp.uFrostOn,frostTex ? 1 : 0);
     gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,frostTex ? this.quarterB.tex : this.rt.tex);
     gl.uniform1i(this.uComp.tFrostStreet,7);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D,frostTex ? this.frost.crystal.tex : this.rt.tex);
+    gl.uniform1i(this.uComp.tCrystal,8);
+    gl.uniform1f(this.uComp.uCrystal,gfx.crystalOn===false?0.:(gfx.crystalMix??1.));
+    gl.uniform1f(this.uComp.uRefr,gfx.refrPx??10.);
     drawFullscreen(gl, this.vao);
     this.frame++;
   }
