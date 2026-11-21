@@ -2,7 +2,7 @@ import { solveHomography } from '../gfx/screen.js';
 import { emit, AUDIO } from '../core/bus.js';
 import { composeCurb } from './curb.js';
 import { drawLeaf } from './leaf-print.js';
-import { GlowLayer } from './glow.js';
+import { LineNoise } from './line-noise.js';
 
 const ns = 'http://www.w3.org/2000/svg';
 const glyphs = [
@@ -183,16 +183,16 @@ export class Title {
     ribs.classList.add('arcade');
     ribs.setAttribute('mask','url(#arcade-clearance)');
     right.setAttribute('mask','url(#right-curb-clearance)');this.creditBounds=null;
-    this.lines=this.curb.paths.map(spec=>{
-      const path=svgNode('path'),glint=svgNode('path');
+    this.lines=this.curb.paths.map((spec,index)=>{
+      const path=svgNode('path'),glint=svgNode('path'),glow=svgNode('path');
       glint.classList.add('resonance');
+      glow.classList.add('line-glow');
       path.classList.add('curb-'+spec.side);
-      (spec.side==='right' ? right : live).append(path,glint);
-      return {...spec,path,glint,screen:[],hits:[],count:0};
+      (spec.side==='right' ? right : live).append(glow,path,glint);
+      return {...spec,path,glint,glow,screen:[],hits:[],count:0,depthPrev:.5};
     });
+    this.noise=this.noise||new LineNoise();
     live.append(right);
-    this.glowLayer=this.glowLayer||new GlowLayer(this.el,this.paper);
-    this.glowLayer.resize();
     this.marks=this.curb.marks.map(spec=>{
       const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
       path.style.opacity=spec.alpha;
@@ -314,8 +314,17 @@ export class Title {
       line.hits=line.hits.filter(hit=>time-hit.time<2.3);
       line.screen=line.samples.map(project);
       line.count=1+Math.floor(smooth((age-index*.075)/1.58)*(line.screen.length-1));
+      // 采样“线上噪声”：s 是线自己的弧长参数，噪声随 s 与 t 变化（不是屏幕叠加）
+      const field=this.noise.sample(index,line.samples,time,line.depthPrev);
+      if(window.__lineDebug&&index===0)window.__lineField={t:time,lines:[],spawns:this.noise.spawnCount};
+      if(window.__lineDebug)window.__lineField.lines[index]=Array.from(field);
       const upper=[],lower=[],lights=[];
       let flashUpper=[],flashLower=[];
+      let glowD='',glowUp=[],glowLow=[];
+      const flushGlow=()=>{
+        if(glowUp.length>1)glowD+='M'+glowUp.concat(glowLow.reverse()).join('L')+'Z';
+        glowUp=[];glowLow=[];
+      };
       const finishFlash=()=>{
         if(flashUpper.length>1)lights.push('M'+flashUpper.concat(flashLower.reverse()).join('L')+'Z');
         flashUpper=[];flashLower=[];
@@ -343,20 +352,30 @@ export class Title {
           const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth+ny*dy;
           return x.toFixed(1)+' '+y.toFixed(1);
         };
-        const half=line.width*.5;
+        const band=field[step];
+        const half=line.width*.5*(.70+.65*band);
         upper.push(edge(half));lower.push(edge(-half));
+        // 亮段也是线带本身（同一条边线），只是更宽更亮；暗段断开 → 随机流动的光斑感
+        if(band>.52){
+          glowUp.push(edge(half*1.55));glowLow.push(edge(-half*1.55));
+        }else if(glowUp.length)flushGlow();
         if(shine>.045){
           flashUpper.push(edge(half*shine*1.6));flashLower.push(edge(-half*shine*1.6));
         }else if(flashUpper.length)finishFlash();
       }
-      finishFlash();line.glint.setAttribute('d',lights.join(''));
+      finishFlash();flushGlow();
+      line.glint.setAttribute('d',lights.join(''));
+      line.glow.setAttribute('d',glowD);
+      line.glow.style.opacity=(.30+.45*line.depthPrev).toFixed(3);
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
+      // 记录本帧深度，供下一帧噪声的“整体倾斜”用
+      {
+        const mid=line.screen[Math.floor(line.screen.length/2)];
+        if(mid)line.depthPrev=Math.min(1,Math.max(0,(mid.z-3)/24));
+      }
       line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
     });
     for(const mark of this.marks)drawMark(mark,project,focal,age);
-    if(this.glowLayer){
-      this.glowLayer.update(time);
-      if(this.live)this.live.style.opacity=this.glowLayer.level.toFixed(3);
-    }
+
   }
 }
