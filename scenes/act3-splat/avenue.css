@@ -80,3 +80,10 @@ body.frost-off #inscription svg text{fill:#fffdf5}
 #localPick:not([hidden]){display:inline-flex;align-items:center;position:relative;overflow:hidden;border:1px solid #c6af93;border-radius:2em;padding:.4em 1em;cursor:pointer}
 #pointFile{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .pick-inner{flex-wrap:wrap;justify-content:center;padding:20px;text-align:center}
+
+/* 逐字卡片（?cards=1）：每个字一个独立 DOM 卡片，matrix3d 由 JS 每帧算（四角投影 → 单应） */
+.glyph-card{position:absolute;left:0;top:0;transform-origin:0 0;overflow:visible;pointer-events:none;
+  visibility:hidden;opacity:0;will-change:transform}
+.glyph-card svg{display:block;overflow:visible}
+.glyph-card svg text{font:600 92px var(--song);fill:rgba(255,252,240,.84)}
+#inscription.vertical ~ .glyph-card svg text{font-size:92px}

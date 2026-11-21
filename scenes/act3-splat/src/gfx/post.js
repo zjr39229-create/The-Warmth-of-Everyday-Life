@@ -104,9 +104,9 @@ out vec4 o;
 uniform sampler2D tScene, tBloom, tWide, tRays, tDof, tDepth;
 uniform sampler2D tFrostBlur, tFrostMask;
 uniform int uFrostN;
-uniform vec4 uFrostM[12];
-uniform vec4 uFrostAtlas[4];
-uniform vec4 uFrostParams[4];
+uniform vec4 uFrostM[24];
+uniform vec4 uFrostAtlas[8];
+uniform vec4 uFrostParams[8];
 uniform float uFrostScale;
 uniform float uFrostDebug;
 uniform float uBloom, uWide, uRays;
@@ -150,7 +150,7 @@ void main(){
     blur += texture(tFrostBlur, vUv + vec2( 0.0,  1.0) * bt * 24.0).rgb * 0.125;
     blur += texture(tFrostBlur, vUv + vec2( 1.0,  1.0) * bt * 24.0).rgb * 0.0625;
     vec2 fcss = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uFrostScale;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
       if (i >= uFrostN) break;
       int base = i * 3;
       vec3 sp = vec3(fcss, 1.0);
@@ -416,11 +416,11 @@ export class Post {
       this._blur(this.quarterB.tex, this.quarterA, 0, 1 / qh, 1.6);
     }
 
-    // ---- 毛玻璃：半分辨率场景拷贝（合成 pass 里再做 9-tap 高斯）+ mask atlas ----
+    // ---- 毛玻璃：半分辨率场景拷贝（合成 pass 里再做 9-tap 高斯）+ mask atlas（最多 8 个元素）----
     // 注意：这里绝不能复用 halfA/halfB —— 它们是 bloom 纹理，写进去会让毛玻璃一开
     // 整屏泛光变样（"毛玻璃一开全屏 pop"）。模糊只在合成 pass 内做，专用 frostA。
     const frostItems = this.frost ? this.frost.prepare(time) : [];
-    const frostN = Math.min(4, frostItems.length);
+    const frostN = Math.min(8, frostItems.length);
     if (frostN > 0) {
       this.frostA.bind();
       gl.useProgram(this.pCopy);
@@ -487,7 +487,7 @@ export class Post {
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, this.frost.tex);
     gl.uniform1i(this.uComp.tFrostMask, 7);
-    const mats = new Float32Array(48), atlas = new Float32Array(16), params = new Float32Array(16);
+    const mats = new Float32Array(96), atlas = new Float32Array(32), params = new Float32Array(32);
     for (let i = 0; i < frostN; i++) {
       const it = frostItems[i];
       const sl = it.slot;

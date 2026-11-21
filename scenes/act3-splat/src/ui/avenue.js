@@ -4,6 +4,7 @@ import { composeCurb } from './curb.js';
 import { drawLeaf } from './leaf-print.js';
 import { SpotField, cumulative, pointOnPolyline } from './line-noise.js';
 import { LightSheet } from './light-sheet.js';
+import { GlyphCards, CARDS } from './glyph-cards.js';
 
 const ns = 'http://www.w3.org/2000/svg';
 const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
@@ -141,6 +142,10 @@ export class Title {
       this.characters.push({character,finish,delay:order*.078+col*.13+.52});
     });
     this.strings=el.querySelector('#strings');
+    // 逐字卡片表演层（?cards=1 才启用；默认布局/观感完全不变）
+    this.cardsOn=new URLSearchParams(location.search).get('cards')==='1';
+    this.cards=this.cardsOn?new GlyphCards(this):null;
+    if(this.cardsOn)window.__cards=this.cards;
     window.addEventListener('pointermove',event=>this.pluck(event));
   }
   pluck(event) {
@@ -212,6 +217,30 @@ export class Title {
       character.setAttribute('transform',pose);
     });
     this.curb=composeCurb(width,height);
+    // 逐字卡片的纸面矩形：和 maskRect 同一套「临时去掉 matrix3d 量布局」的做法
+    if(this.cards){
+      const face=this.face;
+      const paperW=this.vertical?218:480, paperH=this.vertical?228:160;
+      const tr=this.paper.style.transform;
+      this.paper.style.transform='none';
+      const pr=this.paper.getBoundingClientRect();
+      const sr=face.getBoundingClientRect();
+      const vb=(face.getAttribute('viewBox')||'0 0 428 100').split(/\s+/).map(Number);
+      const gs=this.characters.map(({character})=>{
+        const t=character.querySelector('text');
+        const r=t.getBoundingClientRect();
+        return {x:r.left-pr.left,y:r.top-pr.top,w:r.width,h:r.height,
+          transform:character.getAttribute('transform'),tx:t.getAttribute('x'),ty:t.getAttribute('y'),ch:t.textContent};
+      });
+      const rects=gs.map(g=>({x:g.x,y:g.y,w:g.w,h:g.h}));
+      this.paper.style.transform=tr;
+      if(rects.every(r=>r.w>1&&r.h>1)){
+        this.cards.layout(rects,gs.map(g=>({transform:g.transform,x:g.tx,y:g.ty,ch:g.ch})),
+          [vb[2],vb[3]],sr.width,sr.height,{x:sr.left-pr.left,y:sr.top-pr.top},paperW,paperH);
+        this.cards.cards.forEach((c,i)=>{c.paperG=this.characters[i].character;});
+        this.cards.paperW=paperW;this.cards.paperH=paperH;
+      }
+    }
     this.strings.replaceChildren();
     const mask=svgNode('mask'),background=svgNode('rect');
     mask.id='right-curb-clearance';mask.setAttribute('maskUnits','userSpaceOnUse');
@@ -300,6 +329,7 @@ export class Title {
    */
   frostShapes(layer) {
     if (!layer) return;
+    this.frostLayer=layer;
     if (this.frostOff || this.el.hidden) { layer.remove('title'); return; }
     const age = this.clock - this.start;
     if (age < 2.6) { layer.remove('title'); return; }
@@ -358,7 +388,8 @@ export class Title {
       size: [paperW, paperH],
       quad: this.frostCorners,
       rebuild: needRebuild,
-      opacity: 1.0 * fade,
+      // 字离面浮起时，整块标题毛玻璃先淡出，把玻璃交给逐字卡片自己的面板
+      opacity: 1.0 * fade * (1 - 0.9 * (this.cards ? this.cards.weight() : 0)),
       milk: 0.14,
       scale: MASK_SCALE,
       draw: (ctx, w, h, sc) => {
@@ -380,6 +411,13 @@ export class Title {
       .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
+    // 逐字卡片：纸面 (px,py) → 世界点，和 pin() 用的是同一个 point()
+    if(this.cards&&this.cards.enabled){
+      const pw=this.vertical?218:480, ph=this.vertical?228:160;
+      this.cards.update({camera,W:width,H:height,time,dt:Math.max(0,Math.min(.5,time-(this.lastTime??time))),
+        corners:this.frostCorners, layer:this.frostLayer, ink:this.inkOpacity??1,
+        map:(px,py)=>point(px/pw,top+(py/ph)*(foot-top))});
+    }
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
@@ -393,7 +431,8 @@ export class Title {
     if(!this.settled) {
       this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-smooth((age-.44-delay)/.49));
       this.characters.forEach(({finish,delay})=>finish.style.opacity=smooth((age-.25-delay)/.37));
-      this.el.style.setProperty('--ink',smooth((age-.26)/.82));
+      this.inkOpacity=smooth((age-.26)/.82);
+      this.el.style.setProperty('--ink',this.inkOpacity);
       this.footer.style.opacity=smooth((age-2.94)/1.12);
       this.folio.style.opacity=smooth((age-2.6)/1.55);
       this.folio.style.setProperty('--impress',(smooth((age-2.4)/1.6)*130-15)+'%');
