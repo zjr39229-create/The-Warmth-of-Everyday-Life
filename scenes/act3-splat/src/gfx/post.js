@@ -4,7 +4,6 @@
 // 与视距线性：z_world = d * 239.9 + 0.1。DOF 反推 CoC 不需要逆矩阵。
 import { FBO, program, uniforms, drawFullscreen, unbind } from './gl.js';
 // 旧的雾/晶体折射粒子层已弃用；同类目现在负责「字形向后复制的立体折射玻璃场」。
-import { FrostField } from './frost-field.js';
 
 const VS = `#version 300 es
 precision highp float;
@@ -112,88 +111,7 @@ uniform vec2 uRes;
 uniform float uTime;
 uniform float uFocus, uDofStrength, uMaxCoc, uFar, uDofOn;
 
-uniform sampler2D tGlassField, tGlassBlur, tGlyph, tSdf;
-uniform float uGlassOn;
-uniform mat3 uToPaper, uToPaperCopy;
-uniform vec2 uPaper, uGlassCss;
-uniform float uGlassPad;
-uniform float uGlassBody, uGlassCopy, uGlassRim, uGlassDisp, uGlassMilk, uGlassLift, uGlassFrost;
-uniform float uGlassBevel, uGlassSpec, uGlassSpecPow, uGlassDispersion, uGlassDesat;
-uniform float uGlassRimCopy, uGlassSpecCopy, uGlassDispCopy, uGlassFrostCopy, uGlassMilkCopy, uGlassLiftCopy, uGlassBevelCopy;
-
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-
-// 屏幕 uv → 字形画布 uv（与 avenue.js 的投影逆矩阵同源）
-vec2 gUv(vec2 uv){
-  vec2 p=vec2(uv.x,1.0-uv.y)*uGlassCss;
-  vec3 t=uToPaper*vec3(p,1.0);
-  return (t.xy/max(abs(t.z),1e-6)+uGlassPad)/uPaper;
-}
-
-// 一层 liquid glass（SDF 倒角：边缘折射 + IOR 色散 + 方向性高光 + rim）。
-// 返回 rgb = 该层玻璃体，a = 覆盖。
-//  · 前层(kind=0)：DOM 白字不透明，玻璃**只在字形轮廓外侧**露出 bevel 宽的一圈厚边，
-//    所以 alpha 从 dScreen = -bevel 开始，rim 放在轮廓外侧 1.5–2px（可见），内部被白字盖住。
-//  · 副本(kind=1)：整层可见的"透明玻璃字"，无乳白核心（milkCopy≈0），体内是重磨砂街景，
-//    轮廓内侧借折射采到较暗背景形成折射环，rim/spec 加强，靠纹理不连续读轮廓。
-vec4 glassLayer(vec2 uv, vec2 cssPx, mat3 M, float bevel, float rimCenter, float rimK,
-                float specK, float dispK, float frostK, float milkAmt, float liftK, float alphaStart){
-  vec3 t=M*vec3(cssPx,1.0);
-  float invW=1.0/max(abs(t.z),1e-6);
-  vec2 paper=t.xy*invW;
-  vec2 guv=(paper+uGlassPad)/uPaper;
-  if(guv.x<0.||guv.x>1.||guv.y<0.||guv.y>1.)return vec4(0.0);
-  vec4 s=texture(tSdf,guv);
-  float dPaper=(s.r-0.5)*32.0;                 // paper px，正=字形内部
-  vec2 gp=vec2(s.g-0.5,s.b-0.5)*2.0;           // paper 空间梯度
-  // 单应雅可比（闭式 2x2）：J 的列 = ∂paper/∂css_x 、∂paper/∂css_y
-  float a=M[0][0], d=M[0][1], g=M[0][2];
-  float b=M[1][0], e=M[1][1], h=M[1][2];
-  float c0=M[2][0], f=M[2][1];
-  vec2 dpx=vec2(a-paper.x*g, d-paper.y*g)*invW;
-  vec2 dpy=vec2(b-paper.x*h, e-paper.y*h)*invW;
-  float detJ=dpx.x*dpy.y-dpy.x*dpx.y;
-  float scale=sqrt(max(abs(detJ),1e-12));       // paper px / css px
-  float dScreen=dPaper/max(scale,1e-6);         // 屏幕 CSS px，正=内部
-  float t01=clamp(dScreen/max(bevel,0.5),0.,1.);
-  float hh=sqrt(max(0.,1.-(1.-t01)*(1.-t01)));  // 圆角倒角高度
-  vec2 gs=vec2(dot(dpx,gp),dot(dpy,gp));        // 屏幕空间梯度 J^T·∇paper d
-  vec2 nout=-normalize(gs+vec2(1e-6));          // 朝外法线
-  float slope=(1.-t01)/max(hh,.10);
-  vec3 N=normalize(vec3(nout*min(slope,4.5)*.62,1.0));
-  vec3 L=normalize(vec3(-.45,.75,.55));
-  float fres=pow(1.-hh,2.0);                    // 只在倒角带
-  float spec=pow(max(dot(N,L),0.),uGlassSpecPow)*uGlassSpec*specK*(.18+.82*fres);
-  // 折射：越靠边越强、中心趋 0；RGB IOR 分离（色散只在倒角带）
-  float edge=pow(1.-hh,2.0);
-  vec2 dUv=nout*uGlassDisp*dispK*edge/uGlassCss;
-  vec3 refr=vec3(texture(tScene,uv+dUv).r,
-                 texture(tScene,uv+dUv*(1.0+uGlassDispersion*.45)).g,
-                 texture(tScene,uv+dUv*(1.0+uGlassDispersion)).b);
-  // 去色化：折射会把背后树叶的绿/黄带进来，先向 luma 混合，白字才不会被弄脏
-  refr=mix(refr,vec3(dot(refr,vec3(.2126,.7152,.0722))),uGlassDesat);
-  // 磨砂：frostK 越大，采样半径越大（副本用重磨砂与锐利背景形成强对比）
-  vec2 fr=vec2(frostK*2.2)/uGlassCss;            // css px → uv
-  vec3 fro=0.2*(texture(tGlassBlur,uv+dUv*.5).rgb
-    +texture(tGlassBlur,uv+dUv*.5+vec2(fr.x,0.)).rgb
-    +texture(tGlassBlur,uv+dUv*.5-vec2(fr.x,0.)).rgb
-    +texture(tGlassBlur,uv+dUv*.5+vec2(0.,fr.y)).rgb
-    +texture(tGlassBlur,uv+dUv*.5-vec2(0.,fr.y)).rgb);
-  fro=mix(fro,vec3(dot(fro,vec3(.2126,.7152,.0722))),uGlassDesat*0.85);
-  // 边缘用更锐的折射样本（采到更暗背景 → 折射环），内部是重磨砂
-  vec3 glass=mix(fro,refr,mix(.35,1.0,clamp(edge,0.,1.)))*liftK;
-  // 乳白玻璃体（仅前层核心用；副本 milkAmt≈0 → 全玻璃）
-  vec3 milk=vec3(.905,.898,.882)*uGlassMilk*milkAmt;
-  float band=smoothstep(0.,1.,edge);
-  vec3 body=mix(glass,milk,(1.-band)*milkAmt);
-  // rim（只加亮）：rimCenter 决定它在轮廓内侧还是外侧
-  float rim=exp(-pow((dScreen-rimCenter)/1.05,2.));
-  body+=rim*rimK*vec3(1.,.99,.96);
-  body+=spec*vec3(1.,.985,.95);
-  // alpha：前层从轮廓外 -bevel 起（可见一圈厚边）；副本从轮廓本身起
-  float alpha=smoothstep(alphaStart-1.0,alphaStart+1.0,dScreen);
-  return vec4(body,alpha);
-}
 
 void main(){
   // 全分辨率细节 + 只在失焦处混入 DOF 的 1/2 分辨率结果（避免整屏变软）
@@ -217,32 +135,6 @@ void main(){
 
   // 1px @1440×810 的屏幕尺度：分辨率与像素比变化时偏移/柔化一起缩放
   vec2 px=clamp(uRes.y/810.,.55,2.)/uRes;
-  // ---- 新拟物 liquid glass 标题（SDF 倒角：边缘折射 + IOR 色散 + 方向性高光）----
-  // 字形覆盖由 avenue.js 硬边烘出并附 8SSEDT 有符号距离场；这里按 SDF 做真实倒角：
-  //   d_screen = d_paper / s（s 由 screen→paper 单应雅可比解析），t=d_screen/bevel，
-  //   h=sqrt(1-(1-t)^2) 圆角倒角；法线 = J^T·∇paper d（朝外）；
-  //   折射按 RGB IOR 分离（1.0/1.05/1.11）只在倒角带出现；specular 用固定光向只加亮；
-  //   轮廓 1px rim；内部磨砂 + 乳白提亮；**禁止任何乘性压暗/暗背板/暗内阴影**。
-  if(uGlassOn>0.5){
-    vec4 gate=texture(tGlassField,vUv);
-    if(gate.a>.004){
-      vec2 cssPx=vec2(vUv.x,1.0-vUv.y)*uGlassCss;
-      float bevel=uGlassBevel*(uGlassCss.y/810.);
-      float bevelCopy=uGlassBevelCopy*(uGlassCss.y/810.);
-      // 先副本（背后），再前层：两层各自的倒角/rim/色散都由各自单应的 SDF 算。
-      // 副本 = 乳白半透明玻璃面板（milkCopy 0.45–0.60）：内部乳白、倒角带用 refr 采背景
-      // 形成折射暗环/彩边，rim/spec 加强；靠“面 + 边”读成玻璃板，而不是靠背景被糊掉。
-      vec4 lc=glassLayer(vUv,cssPx,uToPaperCopy,bevelCopy,0.5,uGlassRimCopy,uGlassSpecCopy,
-        uGlassDispCopy,uGlassFrostCopy,uGlassMilkCopy,uGlassLiftCopy,-0.5);
-      c=mix(c,lc.rgb,clamp(lc.a*uGlassCopy*gate.a,0.,0.96));
-      // 前层：玻璃只在白字轮廓**外侧**露出 bevel 宽的一圈厚边（白字内部不透明锐利）：
-      // alpha 从 dScreen=-bevel 起，rim 放在轮廓外侧 -0.5px 处 → 可见一圈 liquid glass 厚边。
-      vec4 lf=glassLayer(vUv,cssPx,uToPaper,bevel,-0.5,uGlassRim,uGlassSpec,1.0,1.0,
-        0.0,uGlassLift,-bevel);
-      c=mix(c,lf.rgb,clamp(lf.a*uGlassBody*gate.a,0.,0.96));
-    }
-  }
-
   c *= uExposure;
   // 高光 shoulder：>膝点的亮部指数压到 [k, peak] 区间（渐近 peak=0.97，不是 1.0）
   if (uShoulder > 0.01) {
@@ -327,44 +219,10 @@ export class Post {
     this.uComp = uniforms(gl, this.pComp, ['tScene','tBloom','tWide','tRays','tDof','tDepth',
       'uBloom','uWide','uRays','uExposure','uLift','uContrast','uSaturation','uCurve','uGrain',
       'uVignette','uWarmWhite','uWarmTint','uRes','uTime','uFocus','uDofStrength','uMaxCoc','uFar',
-      'uDofOn','uShoulder','uWbOn','uWbGain','uGreen','tGlyph','tGlassField','tGlassBlur',
-      'uGlassOn','uToPaper','uPaper','uGlassCss','uGlassPad','uGlassBody','uGlassCopy',
-      'uGlassRim','uGlassDisp','uGlassMilk','uGlassLift','uGlassFrost','tSdf','uToPaperCopy',
-      'uGlassBevel','uGlassSpec','uGlassSpecPow','uGlassDispersion','uGlassDesat',
-      'uGlassRimCopy','uGlassSpecCopy','uGlassDispCopy','uGlassFrostCopy','uGlassMilkCopy','uGlassLiftCopy',
-      'uGlassBevelCopy']);
-    this.frost = new FrostField(gl);
-    // 磨砂街景：半分辨率预过滤 + 两遍可分离模糊；只在标题期渲染
-    this.streets = new FBO(gl, 2, 2, { hdr: this.hdr });
-    // 玻璃参数（URL 可调，便于定参；缺省值按 1440×810 视觉标定）
-    const q = new URLSearchParams(location.search);
-    const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
-    this.glass = {
-      disp: num('glassDisp', 12.0),        // 边缘折射位移 px @1440×810（尖端）
-      bevel: num('glassBevel', 8.0),      // 倒角/折射带宽度 px @1440×810（按 css.y/810 缩放）
-      body: num('glassBody', 0.94),       // 前层玻璃体不透明度
-      copy: num('glassCopy', 0.72),       // 左侧三维副本的不透明度
-      rim: num('glassRim', 0.28),         // 轮廓内侧 1px 细 rim（只加亮）
-      milk: num('glassMilk', 1.15),
-      rimCopy: num('glassRimCopy', 0.36),
-      specCopy: num('glassSpecCopy', 0.26),
-      dispCopy: num('glassDispCopy', 1.60),   // 色散 ≈2.3px（R−B 差）
-      frostCopy: num('glassFrostCopy', 4.5),
-      milkCopy: num('glassMilkCopy', 0.55),   // 副本=乳白半透明玻璃面板
-      liftCopy: num('glassLiftCopy', 1.04),
-      bevelCopy: num('glassBevelCopy', 8.0),  // 副本倒角带宽（可独立于前层）      // 乳白核心亮度（>1 让核心顶到 shoulder 峰值，保证干净白）
-      lift: num('glassLift', 1.02),       // 玻璃体亮度系数（≥1）
-      frost: num('glassFrost', 0.92),     // 内部磨砂比例（1=全模糊）
-      blur: num('glassBlur', 6.0),        // 磨砂模糊半径（半分辨率模糊遍数）
-      spec: num('glassSpec', 0.24),       // 倒角高光峰值加亮（0.08–0.14）
-      specPow: num('glassSpecPow', 72.0), // 高光指数（60–90）
-      dispersion: num('glassDispersion', 0.12), // B 通道相对位移：R 1.0 / G 1.054 / B 1.12
-      desat: num('glassDesat', 0.60),     // 折射/磨砂向 luma 去色（防树叶色把白字弄脏）
-      copyX: num('glassCopyX', 0.20),     // 副本目标屏幕左移量（× 标题屏幕宽）
-    };
+      'uDofOn','uShoulder','uWbOn','uWbGain','uGreen']);
     this.frame = 0;
     this.enabled = true;
-    // 调试/验收钩子（只读）：让测试能直接读回玻璃场与磨砂街景纹理
+    // 调试/验收钩子（只读）
     if (typeof window !== 'undefined') window.__postDebug = this;
   }
 
@@ -379,8 +237,6 @@ export class Post {
     this.halfB.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
     this.quarterA.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.quarterB.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
-    this.frost.resize(w,h);
-    this.streets.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
   }
 
   /** 场景渲染前调用：绑定 scene RT（带深度）；clear 可指定清屏色（抠图调试用洋红） */
@@ -463,21 +319,6 @@ export class Post {
       this._blur(this.quarterB.tex, this.quarterA, 0, 1 / qh, 1.6);
     }
 
-    // ---- 标题玻璃场：字形覆盖 → 半分辨率场；街景磨砂预过滤 ----
-    // GFX.glassOn=false 时连场带模糊一起跳过（A/B 与 GPU 计时都用这一处开关）
-    const glassOn = gfx.glassOn !== false && !this.glassUrlOff;
-    const glassTex = glassOn && extra.frost && extra.frost.mask ? this.frost.render(this.rt, extra.frost) : null;
-    if (glassTex) {
-      // 街景下采样到半分辨率再两遍可分离模糊 → 玻璃体里的“磨砂”样本
-      const sw = this.streets.w, sh = this.streets.h;
-      this.streets.bind();
-      gl.useProgram(this.pCopy);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
-      gl.uniform1i(this.uCopy.tSrc, 0); gl.uniform2f(this.uCopy.uTexel, 2 / w, 2 / h);
-      drawFullscreen(gl, this.vao);
-      this._blur(this.streets.tex, this.halfB, 1 / sw, 0, gfx.glassBlur ?? this.glass.blur);
-      this._blur(this.halfB.tex, this.streets, 0, 1 / sh, gfx.glassBlur ?? this.glass.blur);
-    }
     unbind(gl);
     gl.viewport(0, 0, w, h);
     gl.useProgram(this.pComp);
@@ -527,68 +368,6 @@ export class Post {
     gl.uniform3fv(this.uComp.uWarmTint, look.warmTint);
     gl.uniform2f(this.uComp.uRes, w, h);
     gl.uniform1f(this.uComp.uTime, time);
-    gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D, this.frost.maskTex);
-    gl.uniform1i(this.uComp.tGlyph, 6);
-    gl.activeTexture(gl.TEXTURE7);
-    gl.bindTexture(gl.TEXTURE_2D, glassTex || this.rt.tex);
-    gl.uniform1i(this.uComp.tGlassField, 7);
-    gl.activeTexture(gl.TEXTURE8);
-    gl.bindTexture(gl.TEXTURE_2D, glassTex ? this.streets.tex : this.rt.tex);
-    gl.uniform1i(this.uComp.tGlassBlur, 8);
-    gl.activeTexture(gl.TEXTURE9);
-    gl.bindTexture(gl.TEXTURE_2D, this.frost.sdfTex);
-    gl.uniform1i(this.uComp.tSdf, 9);
-    const glassPass = !!glassTex;
-    gl.uniform1f(this.uComp.uGlassOn, glassPass ? 1 : 0);
-    const f = extra.frost || {};
-    const ident = new Float32Array([1,0,0, 0,1,0, 0,0,1]);
-    gl.uniformMatrix3fv(this.uComp.uToPaper, false, f.toPaper || ident);
-    gl.uniformMatrix3fv(this.uComp.uToPaperCopy, false, f.toPaperCopy || f.toPaper || ident);
-    gl.uniform2f(this.uComp.uPaper, f.paper?.[0] ?? 1, f.paper?.[1] ?? 1);
-    gl.uniform2f(this.uComp.uGlassCss, f.css?.[0] ?? w, f.css?.[1] ?? h);
-    gl.uniform1f(this.uComp.uGlassPad, f.pad ?? 0);
-    gl.uniform1f(this.uComp.uGlassDisp, gfx.glassDisp ?? this.glass.disp);
-    gl.uniform1f(this.uComp.uGlassBevel, gfx.glassBevel ?? this.glass.bevel);
-    gl.uniform1f(this.uComp.uGlassBody, gfx.glassBody ?? this.glass.body);
-    gl.uniform1f(this.uComp.uGlassCopy, gfx.glassCopy ?? this.glass.copy);
-    gl.uniform1f(this.uComp.uGlassRim, gfx.glassRim ?? this.glass.rim);
-    gl.uniform1f(this.uComp.uGlassMilk, gfx.glassMilk ?? this.glass.milk);
-    gl.uniform1f(this.uComp.uGlassLift, gfx.glassLift ?? this.glass.lift);
-    gl.uniform1f(this.uComp.uGlassFrost, gfx.glassFrost ?? this.glass.frost);
-    gl.uniform1f(this.uComp.uGlassSpec, gfx.glassSpec ?? this.glass.spec);
-    gl.uniform1f(this.uComp.uGlassSpecPow, gfx.glassSpecPow ?? this.glass.specPow);
-    gl.uniform1f(this.uComp.uGlassDispersion, gfx.glassDispersion ?? this.glass.dispersion);
-    gl.uniform1f(this.uComp.uGlassDesat, gfx.glassDesat ?? this.glass.desat);
-    gl.uniform1f(this.uComp.uGlassRimCopy, gfx.glassRimCopy ?? this.glass.rimCopy);
-    gl.uniform1f(this.uComp.uGlassSpecCopy, gfx.glassSpecCopy ?? this.glass.specCopy);
-    gl.uniform1f(this.uComp.uGlassDispCopy, gfx.glassDispCopy ?? this.glass.dispCopy);
-    gl.uniform1f(this.uComp.uGlassFrostCopy, gfx.glassFrostCopy ?? this.glass.frostCopy);
-    gl.uniform1f(this.uComp.uGlassMilkCopy, gfx.glassMilkCopy ?? this.glass.milkCopy);
-    gl.uniform1f(this.uComp.uGlassLiftCopy, gfx.glassLiftCopy ?? this.glass.liftCopy);
-    gl.uniform1f(this.uComp.uGlassBevelCopy, gfx.glassBevelCopy ?? this.glass.bevelCopy);
-    // 验收钩子：本帧实际生效的材质参数（Lead 独立量化用）
-    if (typeof window !== 'undefined') window.__glassParams = {
-      disp: gfx.glassDisp ?? this.glass.disp, bevel: gfx.glassBevel ?? this.glass.bevel,
-      body: gfx.glassBody ?? this.glass.body, copy: gfx.glassCopy ?? this.glass.copy,
-      rim: gfx.glassRim ?? this.glass.rim, milk: gfx.glassMilk ?? this.glass.milk,
-      lift: gfx.glassLift ?? this.glass.lift, frost: gfx.glassFrost ?? this.glass.frost,
-      blur: gfx.glassBlur ?? this.glass.blur, spec: gfx.glassSpec ?? this.glass.spec,
-      specPow: gfx.glassSpecPow ?? this.glass.specPow,
-      dispersion: gfx.glassDispersion ?? this.glass.dispersion,
-      desat: gfx.glassDesat ?? this.glass.desat,
-      copyX: f.debug?.copyX ?? this.glass.copyX,
-      copyMode: f.debug?.copyMode, copyDeltaPx: f.debug?.copyDeltaPx,
-      // 副本（乳白玻璃面板）参数
-      milkCopy: gfx.glassMilkCopy ?? this.glass.milkCopy,
-      bevelCopy: gfx.glassBevelCopy ?? this.glass.bevelCopy,
-      rimCopy: gfx.glassRimCopy ?? this.glass.rimCopy,
-      specCopy: gfx.glassSpecCopy ?? this.glass.specCopy,
-      dispCopy: gfx.glassDispCopy ?? this.glass.dispCopy,
-      liftCopy: gfx.glassLiftCopy ?? this.glass.liftCopy,
-      frostCopy: gfx.glassFrostCopy ?? this.glass.frostCopy,
-      glassOn: glassPass,
-    };
     drawFullscreen(gl, this.vao);
     this.frame++;
   }

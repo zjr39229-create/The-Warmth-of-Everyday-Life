@@ -397,7 +397,6 @@ function renderFrame() {
     maxCoc: ch.maxCoc,
     raysTex,
     raysAmount: raysTex ? 1.0 : 0,
-    frost: state.phase==='title' ? titleUi.frost : null,
   });
 }
 

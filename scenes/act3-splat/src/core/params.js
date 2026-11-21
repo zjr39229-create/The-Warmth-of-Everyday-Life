@@ -95,7 +95,6 @@ export const GFX = {
   bloomStrength: qf('bloomStrength', 0.24),
   bloomThreshold: qf('bloomThr', 0.84),
   // 标题玻璃字（字形向后复制 + 立体折射玻璃）：A/B 总开关
-  glassOn: qb('glass', true),
   // 景深对焦距离（m）：入场对手机，抬头对街景
   focusEntry: qf('focusEntry', PHONE.dist),
   focusStreet: qf('focusStreet', 8.5),

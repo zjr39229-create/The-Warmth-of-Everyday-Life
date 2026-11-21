@@ -7,7 +7,6 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {measureCoverage} from './avenue-coverage.mjs';
 import {checkCurbComposition} from './curb-composition.mjs';
-import {measureFrostGpu} from './frost-gpu.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)), out=path.join(root,'../../.tmp/avenue-curb');
 const {chromium}=createRequire(new URL('../../act1-phone/act1-scene/package.json',import.meta.url))('playwright-core');
 const server=createServer(async(req,res)=>{
@@ -19,9 +18,7 @@ const server=createServer(async(req,res)=>{
 await mkdir(out,{recursive:true});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;
 try{
-  const timeFrost=process.argv.includes('--frost-gpu');
   const args=['--use-angle=d3d11'];
-  if(timeFrost)args.push('--enable-webgl-developer-extensions');
   browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',args});
   const page=await browser.newPage({viewport:{width:960,height:540}});
   page.setDefaultTimeout(7500);
@@ -137,12 +134,5 @@ try{
   const replacement='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
   assert(await page.evaluate(src=>window.__act3.setPhoto(src),replacement));
   assert(await page.locator('#print-photo').evaluate((im,src)=>im.src===src,replacement));
-  if(timeFrost){
-    await page.evaluate(()=>{window.__act3.params.GFX.scale=1;});
-    await page.setViewportSize({width:1920,height:1080});
-    await page.waitForFunction(()=>window.__act3.state.size[0]===1920,{},{polling:30});
-    await page.mouse.move(960,540);await seek(38);
-    console.log('title material GPU timing',JSON.stringify(await measureFrostGpu(page)));
-  }
   assert.deepEqual(errors,[]);console.log('PASS white hold, persistent notice, photo, click, typing, send, lift, persistent title');
 }finally{await browser?.close();server.closeAllConnections();server.close();}
