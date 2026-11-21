@@ -65,8 +65,11 @@ export const EAT = {
         filter: { type: 'highshelf', freq: 4000, gainDb: -6 },
         note: '3-6-最后_嗦面.wav 的 6 s–结尾' },
       // 第 3 口：12.0–16.981 s（12–14 嗦面，14 之后是咀嚼/吧唧）—— 导演说这段"舒服"
+      // 2026-11-21 第五次反馈："第 3 口的高频也稍微做一点点，不用前两口那么大" →
+      // 同一条 high-shelf，但只降一半（−3 dB）。动态（tame）仍然不挂：它的动态本来就是对的。
       { src: './audio/eat_slurp_b.wav', from: 12.0, dur: 4.9813, gain: 0.43,
         fadeIn: 0.80, fadeOut: 1.10, fadeShape: 'cos',
+        filter: { type: 'highshelf', freq: 4000, gainDb: -3 },
         note: '12-最后嗦面biaji.wav 的 12 s–结尾' },
     ],
   },
