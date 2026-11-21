@@ -214,6 +214,7 @@ export class Title {
       this.paper.style.transform = tr;
     }
     const sx = this.maskRect.x, sy = this.maskRect.y;
+    window.__maskRect = this.maskRect;
     const contentW = this.maskRect.w, svgH = this.maskRect.h;
     const rectKey = [sx, sy, contentW, svgH].map(v => v.toFixed(2)).join(',');
     if (!this.frostMaskImg || this.frostMaskLayout !== (vertical ? 'v' : 'h') || this.frostMaskKey !== rectKey) {

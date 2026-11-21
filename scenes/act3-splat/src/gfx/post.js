@@ -136,6 +136,7 @@ void main(){
 
   // ---- 毛玻璃：模糊图 × 在元素平面坐标里光栅的遮罩（逐像素反投影）----
   if (uFrostN > 0) {
+    if (uFrostDebug > 0.5 && uFrostDebug < 1.5) c = vec3(0.0); // debug1 clear
     // 9-tap 高斯（在已 1/2 下采样的场景上）：不依赖 _blur pass，避免其静默失效
     vec2 bt = 1.0 / uRes;
     vec3 blur = vec3(0.0);
@@ -168,7 +169,7 @@ void main(){
       float m = texture(tFrostMask, a.xy + uv * a.zw).a;
       vec4 p = uFrostParams[i];
       vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
-      if (uFrostDebug > 0.5) { o = vec4(m, 0.0, 0.0, 1.0); return; }
+      if (uFrostDebug > 0.5 && uFrostDebug < 1.5) { o = vec4(m, 0.0, 0.0, 1.0); return; }
       else c = mix(c, glass, m * p.x);
     }
   }
