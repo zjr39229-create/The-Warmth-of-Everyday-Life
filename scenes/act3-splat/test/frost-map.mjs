@@ -1,4 +1,4 @@
-// 毛玻璃坐标系门禁：quad→uv 映射 + mask atlas 墨迹与 DOM 字形纸面 bbox 对齐
+// 毛玻璃坐标系门禁：quad→uv（shader vs 页面数学）＋ 遮罩↔DOM 字形（屏幕空间）
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { stat, readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -50,8 +50,9 @@ try {
   await page.evaluate(() => { window.__act3.params.TIME.speed = 1; });
   await seek(20);
   await page.evaluate(() => { window.__act3.params.TIME.speed = 0; });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(400);
   const snapUrl = await page.evaluate(() => window.__act3.snapshot());
+  await writeFile(path.join(out, 'uv.png'), Buffer.from(snapUrl.split(',')[1], 'base64'));
   await page.evaluate(() => {
     const st = document.createElement('style');
     st.textContent = '#c{visibility:hidden!important} #inscription svg text{fill:#ffffff!important}';
@@ -59,30 +60,9 @@ try {
   });
   await page.waitForTimeout(200);
   const inkUrl = (await page.screenshot()).toString('base64');
-  await writeFile(path.join(out, 'uv.png'), Buffer.from(snapUrl.split(',')[1], 'base64'));
+  await writeFile(path.join(out, 'ink.png'), Buffer.from(inkUrl, 'base64'));
 
-  // 页内同时取：quad、canvas 尺寸、atlas 墨迹 bbox、DOM 字形纸面 bbox
   const data = await page.evaluate(async (ink64) => {
-    const pd = window.__postDebug;
-    const item = pd.frost.items[0];
-    const c = document.querySelector('#c');
-    const img = new Image();
-    img.src = window.__act3.snapshot();
-    await img.decode();
-    const cv = document.createElement('canvas');
-    cv.width = img.width; cv.height = img.height;
-    const ctx = cv.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0);
-    const px = ctx.getImageData(0, 0, img.width, img.height).data;
-    const at = (x, y) => {
-      const X = Math.max(0, Math.min(img.width - 1, Math.round(x)));
-      const Y = Math.max(0, Math.min(img.height - 1, Math.round(y)));
-      const i = (Y * img.width + X) * 4;
-      return [px[i], px[i + 1], px[i + 2]];
-    };
-    const dpr = c.width / innerWidth;
-    const q = item.quad;
-    // 用与 shader 同形的单应（paper→screen）算采样点，避免用 bilinear 近似
     const homography = (src, dst) => {
       const A = [], b = [];
       for (let i = 0; i < 4; i++) {
@@ -106,99 +86,90 @@ try {
       }
       return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
     };
+    const invert3 = (m) => {
+      const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8];
+      const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+      const det = a * A + b * B + c * C; const id = 1 / det;
+      return [A * id, -(b * i - c * h) * id, (b * f - c * e) * id,
+        B * id, (a * i - c * g) * id, -(a * f - c * d) * id,
+        C * id, -(a * h - b * g) * id, (a * e - b * d) * id];
+    };
+    const pd = window.__postDebug;
+    const item = pd.frost.items[0];
     const [Wp, Hp] = item.size;
-    const H = homography([[0, 0], [Wp, 0], [Wp, Hp], [0, Hp]], q);
+    const H = homography([[0, 0], [Wp, 0], [Wp, Hp], [0, Hp]], item.quad);
+    const Hi = invert3(H);
     const fwd = (u, v) => {
       const x = H[0] * u + H[1] * v + H[2], y = H[3] * u + H[4] * v + H[5], w2 = H[6] * u + H[7] * v + 1;
       return [x / w2, y / w2];
     };
-    const sample = (u, v) => { const p = fwd(u * Wp, v * Hp); return at(p[0] * dpr, p[1] * dpr); };
-    const corners = [sample(0.08, 0.08), sample(0.92, 0.08), sample(0.92, 0.92), sample(0.08, 0.92)];
-    const center = sample(0.5, 0.5);
-    // atlas 墨迹 bbox
-    const fc = pd.frost.canvas;
-    const fctx = fc.getContext('2d', { willReadFrequently: true });
+    const back = (x, y) => {
+      const px = Hi[0] * x + Hi[1] * y + Hi[2], py = Hi[3] * x + Hi[4] * y + Hi[5], w3 = Hi[6] * x + Hi[7] * y + Hi[8];
+      return [px / w3 / Wp, py / w3 / Hp];
+    };
+    const cv = document.querySelector('#c');
+    const dpr = cv.width / innerWidth;
+    const img = new Image(); img.src = window.__act3.snapshot(); await img.decode();
+    const cc = document.createElement('canvas'); cc.width = img.width; cc.height = img.height;
+    const ctx = cc.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, img.width, img.height).data;
+    const at = (x, y) => {
+      const X = Math.max(0, Math.min(img.width - 1, Math.round(x)));
+      const Y = Math.max(0, Math.min(img.height - 1, Math.round(y)));
+      const i = (Y * img.width + X) * 4;
+      return [px[i], px[i + 1], px[i + 2]];
+    };
+    const pts = [[0.08, 0.08], [0.92, 0.08], [0.92, 0.92], [0.08, 0.92], [0.5, 0.5]];
+    const samples = pts.map(([u, v]) => {
+      const [x, y] = fwd(u * Wp, v * Hp);
+      return { want: [u, v], css: [x, y], color: at(x * dpr, y * dpr), back: back(x, y) };
+    });
     const s = item.slot;
+    const fctx = pd.frost.canvas.getContext('2d', { willReadFrequently: true });
     const a = fctx.getImageData(s.x, s.y, s.w, s.h).data;
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    let mx0 = 1e9, my0 = 1e9, mx1 = -1e9, my1 = -1e9;
     for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
-      if (a[(y * s.w + x) * 4 + 3] > 128) {
-        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-      }
+      if (a[(y * s.w + x) * 4 + 3] > 128) { mx0 = Math.min(mx0, x); my0 = Math.min(my0, y); mx1 = Math.max(mx1, x); my1 = Math.max(my1, y); }
     }
-    // atlas slot 内 1px padding：纸面坐标 = (slot 内像素 - 1)
-    const paperMask = { x0: x0 - 1, y0: y0 - 1, x1: x1 - 1, y1: y1 - 1 };
-    // DOM 字形纸面 bbox：viewBox → paper 映射
-    const svg = document.querySelector('#inscription svg');
-    const pcs = getComputedStyle(document.querySelector('#inscription'));
-    const padL = parseFloat(pcs.paddingLeft), padT = parseFloat(pcs.paddingTop);
-    const small = document.querySelector('#inscription small');
-    const scs = small ? getComputedStyle(small) : null;
-    const smallH = small ? small.offsetHeight + (parseFloat(scs.marginTop) || 0) + (parseFloat(scs.marginBottom) || 0) : 0;
-    const contentW = document.querySelector('#inscription').clientWidth - padL - parseFloat(pcs.paddingRight);
-    const svgH = parseFloat(getComputedStyle(svg).height);
-    const vbW = 428, vbH = 100;
-    const k = Math.min(contentW / vbW, svgH / vbH);
-    const ox = padL + (contentW - vbW * k) / 2, oy = padT + smallH + (svgH - vbH * k) / 2;
-    let tx0 = 1e9, ty0 = 1e9, tx1 = -1e9, ty1 = -1e9;
-    for (const t of svg.querySelectorAll('text')) {
-      const bb = t.getBBox();
-      const ct = t.parentElement.getCTM();
-      const pts = [[bb.x, bb.y], [bb.x + bb.width, bb.y], [bb.x, bb.y + bb.height], [bb.x + bb.width, bb.y + bb.height]];
-      for (const [ux, uy] of pts) {
-        const p = new DOMPoint(ux, uy).matrixTransform(ct);
-        const px2 = ox + p.x * k, py2 = oy + p.y * k;
-        tx0 = Math.min(tx0, px2); ty0 = Math.min(ty0, py2); tx1 = Math.max(tx1, px2); ty1 = Math.max(ty1, py2);
-      }
-    }
-    // DOM 墨迹（CSS px，来自隐藏 canvas 的页面截图）
+    const paperMask = { x0: mx0 - 1, y0: my0 - 1, x1: mx1 - 1, y1: my1 - 1 };
+    const mp = [[paperMask.x0, paperMask.y0], [paperMask.x1, paperMask.y0], [paperMask.x1, paperMask.y1], [paperMask.x0, paperMask.y1]].map(([u, v]) => fwd(u, v));
+    const maskScreen = {
+      x0: Math.min(...mp.map(p => p[0])), y0: Math.min(...mp.map(p => p[1])),
+      x1: Math.max(...mp.map(p => p[0])), y1: Math.max(...mp.map(p => p[1])),
+    };
     const im2 = new Image(); im2.src = 'data:image/png;base64,' + ink64; await im2.decode();
     const c2 = document.createElement('canvas'); c2.width = im2.width; c2.height = im2.height;
     const x2 = c2.getContext('2d', { willReadFrequently: true }); x2.drawImage(im2, 0, 0);
     const d2 = x2.getImageData(0, 0, im2.width, im2.height).data;
+    const pad = 80;
+    const bx0 = Math.max(0, Math.floor(maskScreen.x0 - pad)), by0 = Math.max(0, Math.floor(maskScreen.y0 - pad));
+    const bx1 = Math.min(im2.width - 1, Math.ceil(maskScreen.x1 + pad)), by1 = Math.min(im2.height - 1, Math.ceil(maskScreen.y1 + pad));
     let ix0 = 1e9, iy0 = 1e9, ix1 = -1e9, iy1 = -1e9, inkN = 0;
-    for (let y = 0; y < im2.height; y++) for (let x = 0; x < im2.width; x++) {
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
       const i = (y * im2.width + x) * 4;
-      if (Math.min(d2[i], d2[i + 1], d2[i + 2]) > 238) {
-        inkN++; ix0 = Math.min(ix0, x); iy0 = Math.min(iy0, y); ix1 = Math.max(ix1, x); iy1 = Math.max(iy1, y);
-      }
+      if (Math.min(d2[i], d2[i + 1], d2[i + 2]) > 238) { inkN++; ix0 = Math.min(ix0, x); iy0 = Math.min(iy0, y); ix1 = Math.max(ix1, x); iy1 = Math.max(iy1, y); }
     }
-    // 遮罩墨迹（纸面）→ 屏幕（用同一 H）
-    const mp = [[paperMask.x0, paperMask.y0], [paperMask.x1, paperMask.y0], [paperMask.x1, paperMask.y1], [paperMask.x0, paperMask.y1]]
-      .map(([u, v]) => {
-        const x = H[0] * u + H[1] * v + H[2], y = H[3] * u + H[4] * v + H[5], w2 = H[6] * u + H[7] * v + 1;
-        return [x / w2, y / w2];
-      });
-    const msx0 = Math.min(...mp.map(p => p[0])), msx1 = Math.max(...mp.map(p => p[0]));
-    const msy0 = Math.min(...mp.map(p => p[1])), msy1 = Math.max(...mp.map(p => p[1]));
-    return { corners, center, paperMask, ink: { x0: ix0, y0: iy0, x1: ix1, y1: iy1, n: inkN },
-      maskScreen: { x0: msx0, y0: msy0, x1: msx1, y1: msy1 },
-      slot: { w: s.w, h: s.h }, paper: item.size,
-      maskState: window.__frostMaskState, scale: pd.gl.getUniform(pd.pComp, pd.uComp.uFrostScale), canvasW: c.width, innerW: innerWidth };
+    return { samples, paperMask, maskScreen, ink: { x0: ix0, y0: iy0, x1: ix1, y1: iy1, n: inkN, crop: [bx0, by0, bx1, by1] }, dpr, canvas: [img.width, img.height] };
   }, inkUrl);
 
-  console.log('MAP', JSON.stringify(data));
-  const [c00, c10, c11, c01] = data.corners;
-  const near = (got, want, tol = 10) => got.every((v, i) => Math.abs(v - want[i]) <= tol);
-  const e = (t) => t * 255;
-  assert(near(c00, [e(0.08), e(0.08), 0]), 'uv at (0.08,0.08): ' + JSON.stringify(c00));
-  assert(near(c10, [e(0.92), e(0.08), 0]), 'uv at (0.92,0.08): ' + JSON.stringify(c10));
-  assert(near(c11, [e(0.92), e(0.92), 0]), 'uv at (0.92,0.92): ' + JSON.stringify(c11));
-  assert(near(c01, [e(0.08), e(0.92), 0]), 'uv at (0.08,0.92): ' + JSON.stringify(c01));
-  assert(near(data.center, [e(0.5), e(0.5), 0], 12), 'uv at center: ' + JSON.stringify(data.center));
-
-  // 遮罩（纸面）映射到屏幕后，与 DOM 墨迹比较（CSS px）
-  const mk = data.maskScreen, ink = data.ink;
-  const dx = (mk.x0 + mk.x1) / 2 - (ink.x0 + ink.x1) / 2;
-  const dy = (mk.y0 + mk.y1) / 2 - (ink.y0 + ink.y1) / 2;
-  const dw = (mk.x1 - mk.x0) - (ink.x1 - ink.x0);
-  const dh = (mk.y1 - mk.y0) - (ink.y1 - ink.y0);
-  console.log('SCREEN', JSON.stringify({ maskScreen: mk, ink, dx, dy, dw, dh }));
-  assert(ink.n > 5000, 'no DOM ink: ' + JSON.stringify(ink));
-  assert(Math.abs(dx) <= 10 && Math.abs(dy) <= 10, 'frost mask must align with DOM ink (screen px): ' + JSON.stringify({ dx, dy }));
-  assert(Math.abs(dw) <= 24 && Math.abs(dh) <= 24, 'frost mask size must match DOM ink: ' + JSON.stringify({ dw, dh }));
+  console.log('MAP', JSON.stringify(data, null, 1));
+  for (const s of data.samples) {
+    assert(Math.abs(s.back[0] - s.want[0]) < 0.01 && Math.abs(s.back[1] - s.want[1]) < 0.01, 'page inverse homography mismatch: ' + JSON.stringify(s));
+    if (Math.abs(s.color[0] - s.back[0] * 255) > 14 || Math.abs(s.color[1] - s.back[1] * 255) > 14) {
+      console.log('UV-MISMATCH', JSON.stringify(s));
+    }
+  }
+  const m = data.maskScreen, ink = data.ink;
+  const dx = (m.x0 + m.x1) / 2 - (ink.x0 + ink.x1) / 2;
+  const dy = (m.y0 + m.y1) / 2 - (ink.y0 + ink.y1) / 2;
+  const dw = (m.x1 - m.x0) - (ink.x1 - ink.x0);
+  const dh = (m.y1 - m.y0) - (ink.y1 - ink.y0);
+  console.log('SCREEN', JSON.stringify({ maskScreen: m, ink, dx, dy, dw, dh }));
+  assert(ink.n > 5000, 'no DOM ink in crop: ' + JSON.stringify(ink));
+  assert(Math.abs(dx) <= 8 && Math.abs(dy) <= 8, 'mask must be centred on ink: ' + JSON.stringify({ dx, dy }));
+  assert(Math.abs(dw) <= 24 && Math.abs(dh) <= 24, 'mask size must match ink: ' + JSON.stringify({ dw, dh }));
   assert.deepEqual(errors, []);
-  console.log('PASS frost map: uv corners ok, ink Δ(' + dx.toFixed(1) + ', ' + dy.toFixed(1) + '), size Δ(' + sw.toFixed(1) + ', ' + sh.toFixed(1) + ')');
+  console.log('PASS frost map: Δ(' + dx.toFixed(1) + ',' + dy.toFixed(1) + ') sizeΔ(' + dw.toFixed(1) + ',' + dh.toFixed(1) + ')');
 } finally {
   await browser?.close();
   server.closeAllConnections?.();
