@@ -319,10 +319,15 @@ export const MOTION_TUNE = {
           '**沿原路**收手、头回正。\n' +
           '⚠ `strokeTarget` 是**手腕**的目标：手掌还往前伸出 0.21 m，所以"想摸哪"要往下让一个手掌，' +
           '否则手掌会顶到他的脸（2026-11-21 用户看到的就是这个）。\n' +
+          '★ 下面分成**三段**，别混：\n' +
+          '　①「抚摸·手贴在他背上的那一段」= 真正在摸的时候的手位（压进/横移/抬高）、手掌三维朝向、肘的姿态；\n' +
+          '　②「绕行」= 手还没贴上去（patReach）和收手（patBack）路上的中间点与肘的姿态；\n' +
+          '　③「扭头 / 前倾 / 各段时长」。两组肘的旋钮是**分开的**（路上一个姿势、贴上背另一个），' +
+          '中间按权重自动渐变，所以不会跳。\n' +
           '`strokeTarget` / `strokeDown` 是数组（世界坐标）不进滑条，用 `tgtUp` / `strokeLen` 两个活旋钮代替；' +
-          '状态行会报「够不够得着」（overshoot）与「实测环绕角 / 肘高」。\n' +
+          '状态行会报「够不够得着」（overshoot）「手腕离地 / 肘离地」「实测环绕角 / 肘相对高度」。\n' +
           '下面这些滑条都是逐帧读的，改完立刻生效（不用重建对象）。\n' +
-          '最上面那个「▶ 演一遍抚摸」按钮 = 立刻从头演一次，不用等剧情（调绕后/收手就靠它）。',
+          '最上面那个「▶ 演一遍抚摸」按钮 = 立刻从头演一次，不用等剧情（调抚摸/绕行就靠它）。',
     items: [
       // 点一下立刻演一遍 —— 以前"触发一次"没有值的形状、只能去控制台敲 triggerPat()，
       // 调参时想看一眼绕后/收手就得等剧情，等于没法调。
@@ -343,35 +348,63 @@ export const MOTION_TUNE = {
         hint: '正 = 往膝盖方向（模型 −y 是前）' },
       { path: 'elbowBend', label: '手·肘折角', min: 0, max: 60, step: 1, fmt: 0, unit: '°' },
       { path: 'handRoll', label: '手·掌心翻转', min: -90, max: 60, step: 1, fmt: 0, unit: '°' },
-      { path: 'headTurn', label: '抚摸·扭头看他', min: 0, max: 70, step: 1, fmt: 0, unit: '°' },
-      { path: 'leanPat', label: '抚摸·前倾到', min: 0, max: 70, step: 1, fmt: 0, unit: '°',
-        hint: '够不着就加这个（肩会往前压）；overshoot 还是 > 0 就要挪凳子' },
-      { path: 'twistPat', label: '抚摸·腰扭转', min: 0, max: 30, step: 1, fmt: 0, unit: '°' },
-      // ---- 目标与"绕后"（用户 2026-11-21 要求的那两个旋钮在这一组的最上面两条）----
+      // ================== 抚摸：手**贴在他背上**的那一段（真正在摸的时候）==================
+      // 用户 2026-11-21：「你只给了绕行过程中的极值，没给真正抚摸过程中手、肘的位置角度」——
+      // 这一组就是那时的值；下面「绕行」那一组只管去/回的路上。
+      { type: 'note', text: '—— 抚摸·手贴在他背上的那一段（真正在摸的时候）——\n'
+        + '这一组是手已经在背上滑的时候的值；去/回的路上用的是下面「绕行」那一组。\n'
+        + '手腕的**绝对位置** = strokeTarget（世界坐标，数组不进滑条）+ 目标抬高 + 压进/横移；\n'
+        + '状态行会印「手腕离地 / 肘离地 / 大臂环绕 / 肘相对」四个实测数，看着那四个数拖最省事。' },
       { path: 'tgtUp', label: '抚摸·目标抬高', min: -0.35, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
         hint: '手腕目标再往上抬多少（负 = 压低）。**手掌还往前伸出 0.21 m**，' +
           '所以目标压到「想摸的位置 − 一个手掌」才不会顶到他的下巴/脸' },
+      { path: 'strokeIn', label: '抚摸·压进他后背', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
+        hint: '手腕沿「她 → 他」的水平方向再往里推多少：正 = 压进他的背，负 = 离开/悬空。' +
+          '手"隔着几厘米摸空气"就是这条拖太负了' },
+      { path: 'strokeSide', label: '抚摸·横向偏移', min: -0.25, max: 0.25, step: 0.005, fmt: 3, unit: 'm',
+        hint: '往**她的左手边**横移多少（负 = 往她右手边 = 往他的头顶那侧）。' +
+          '手掌在他背上"偏左/偏右"就是这个' },
       { path: 'strokeLen', label: '抚摸·一下的长度', min: 0, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
         hint: '0 = 用 props 的 strokeDown 原长度；>0 = 按这个长度沿同一方向滑' },
-      { path: 'armWrap', label: '绕后·大臂水平摆角', min: 0, max: 130, step: 1, fmt: 0, unit: '°',
-        hint: '大臂和肩膀的水平夹角（绕"肩→腕"轴把肘往**身后**甩多少）：0 = 原来的"肘朝下外"' +
-          '（肘横在胸前，手从上面下来 ⇒ 像摸脸）；' +
-          '60–90 才像从背后绕过去。状态行会报实测角度' },
-      { path: 'elbowDrop', label: '绕下·肘的相对高度', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
-        hint: '肘比"肩→腕 连线"高/低多少：负 = 压低（从下面钻过去），正 = 抬肘（手会从上面压下来）' },
+      { path: 'strokeArmWrap', label: '抚摸·大臂水平摆角', min: 0, max: 130, step: 1, fmt: 0, unit: '°',
+        hint: '**抚摸时**肘绕「肩→腕」轴摆在哪儿（0 = 肘朝下外，正 = 往身后）。' +
+          '和绕行那一组的 armWrap 分开：路上一个姿势、贴上背之后另一个姿势，中间自动渐变' },
+      { path: 'strokeElbowDrop', label: '抚摸·肘相对高度', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
+        hint: '**抚摸时**肘比「肩→腕 连线」高/低多少：负 = 压低（手从下面贴上他的背）' },
+      { path: 'handRollPat', label: '抚摸·掌心翻转', min: 0, max: 120, step: 1, fmt: 0, unit: '°',
+        hint: '手掌**绕小臂轴自转**（这一维是滚转），让掌心朝他的背而不是立着切进去' },
+      { path: 'strokePalmBend', label: '抚摸·手腕上下折', min: -90, max: 90, step: 1, fmt: 0, unit: '°',
+        hint: '绕「小臂 × 上」折腕（这一维是俯仰）：让掌心**贴平**他的背 / 立起来。' +
+          '和上面那条滚转、下面那条偏航合起来就是完整的三维手掌朝向' },
+      { path: 'strokePalmTurn', label: '抚摸·手掌绕竖轴', min: -90, max: 90, step: 1, fmt: 0, unit: '°',
+        hint: '手掌绕竖直轴转（这一维是偏航）：掌心朝他的头侧 / 脚侧' },
+      { path: 'strokeCount', label: '抚摸·次数', min: 1, max: 5, step: 1, fmt: 0 },
+      { path: 'strokeDownT', label: '抚摸·往下时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'strokeUpT', label: '抚摸·回位时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      // ================== 绕行：手从腿上绕到背后 / 再原路回来 ==================
+      { type: 'note', text: '—— 绕行：手从腿上绕到背后、再原路回来的那一段 ——\n'
+        + '这一组只管**路上**：手还没贴到他背上（patReach）和收手（patBack）的时候。\n'
+        + '★ 路线的中间点 = 目标点再「往她左手边 arcOut / 往身后 arcBack / 往下 arcDown」——'
+        + '所以手是从他背后偏下方绕进去的，不是从前面穿过去。' },
       { path: 'arcOut', label: '绕行·往她左侧', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm' },
       { path: 'arcBack', label: '绕行·往身后', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm',
         hint: '手腕路径经过的中间点往身后退多少（手从背后过去，不从前面穿）' },
       { path: 'arcDown', label: '绕行·往下', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm',
         hint: '中间点比目标低多少 —— "从下面绕"就是这条' },
-      { path: 'handRollPat', label: '抚摸·手掌再翻', min: 0, max: 120, step: 1, fmt: 0, unit: '°',
-        hint: '手掌绕小臂自转（在小臂轴上的 roll），让掌心朝他的背' },
-      { path: 'strokeCount', label: '抚摸·次数', min: 1, max: 5, step: 1, fmt: 0 },
-      { path: 'strokeDownT', label: '抚摸·往下时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
-      { path: 'strokeUpT', label: '抚摸·回位时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'armWrap', label: '绕行·大臂水平摆角', min: 0, max: 130, step: 1, fmt: 0, unit: '°',
+        hint: '**去/回的路上**肘绕「肩→腕」轴摆在哪儿：0 = 原来的"肘朝下外"' +
+          '（肘横在胸前，手从上面下来 ⇒ 像摸脸）；60–90 才像从背后绕过去' },
+      { path: 'elbowDrop', label: '绕行·肘相对高度', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
+        hint: '**路上**肘比"肩→腕 连线"高/低多少：负 = 压低（从下面钻过去），正 = 抬肘（手会从上面压下来）' },
+      // ================== 扭头 / 前倾 / 各段时长 ==================
+      { path: 'headTurn', label: '抚摸·扭头看他', min: 0, max: 70, step: 1, fmt: 0, unit: '°' },
+      { path: 'leanPat', label: '抚摸·前倾到', min: 0, max: 70, step: 1, fmt: 0, unit: '°',
+        hint: '够不着就加这个（肩会往前压）；overshoot 还是 > 0 就要挪凳子' },
+      { path: 'twistPat', label: '抚摸·腰扭转', min: 0, max: 30, step: 1, fmt: 0, unit: '°' },
       { path: 'turnT', label: '抚摸·扭头时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
       { path: 'reachT', label: '抚摸·伸手时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
       { path: 'backT', label: '抚摸·收手回正', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { type: 'note', text: '—— 坐姿 / 腿 ——' },
       { path: 'seatH', label: '坐·髋高', min: 0.24, max: 0.55, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'hipBack', label: '坐·屁股后退', min: 0.15, max: 0.50, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'ankleY', label: '腿·脚往前伸', min: -0.05, max: 0.35, step: 0.005, fmt: 3, unit: 'm' },

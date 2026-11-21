@@ -41,9 +41,13 @@ const _tgt = new THREE.Vector3();
 const _pole = new THREE.Vector3();          // 抚摸时肘的方位（喂 solveArm）
 // 臂长读数专用（不能和 _vA.._vC 抢：那三个在 solveArm 前后都还在用）
 const _sS = new THREE.Vector3(), _sK = new THREE.Vector3(), _sH = new THREE.Vector3();
+// 抚摸目标的"位置旋钮"专用（_patPoints 里用，别和 _vA.._vC 抢）
+const _pA = new THREE.Vector3(), _pB = new THREE.Vector3();
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
+/** 数值兜底：props 里可能出现 null / 缺省（"跟另一个旋钮一样"），那就退回 fallback */
+const num = (v, fb) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
 
 export class GrandmaMotion {
   constructor(params = {}) {
@@ -89,7 +93,21 @@ export class GrandmaMotion {
       headDownPat: 6,              // 看他时略微加低头
       leanPat: 34,                 // 抚摸时前倾到多少（发呆是 lean 12）
       twistPat: 8,                 // 抚摸时腰朝孩子那侧带一点
-      // ---- 手"绕到背后"的路线与手臂方位（用户 2026-11-21 要求的两个旋钮）----
+      // ================= 抚摸·**贴在他背上的那一段**（真正在摸的时候）=================
+      // 用户 2026-11-21：「你只给了绕行过程中的极值，没给真正抚摸时手、肘的位置角度」——
+      // 所以这一组是**手已经停在背上滑**的时候用的，和下面「绕行（去/回的路上）」分开。
+      // 生效时机：手一离开腿就按 w 渐入，到 patStroke 时 w = 1，收手（patBack）再渐出，
+      //   所以路上/背上不会突变（w 就是 _patHandW）。
+      // 手腕位置（在 strokeTarget 之上再加，模型空间：+x 她的左手边 / +y 往后 / +z 上）
+      strokeIn: 0,                 // 往**他的后背**压进多少（m；负 = 离开/悬空几厘米）
+      strokeSide: 0,               // 往**她的左手边**横移多少（m；负 = 往她右手边）
+      // 肘（抚摸时用这两个；绕行时用下面的 armWrap / elbowDrop）
+      strokeArmWrap: 55,           // 抚摸·大臂与肩膀的水平夹角（度）
+      strokeElbowDrop: -0.05,      // 抚摸·肘相对"肩→腕"的高度（m，负 = 压低）
+      // 手掌朝向（除了 handRollPat 那个"绕小臂自转"之外还差的两维）
+      strokePalmBend: 0,           // 手腕上下折（度）：让掌心贴平他的背 / 立起来
+      strokePalmTurn: 0,           // 手掌绕竖轴转（度）：掌心朝他的头侧 / 脚侧
+      // ------------------------------ 绕行（去/回的路上） ------------------------------
       // 路线：手腕从腿上出发，先经过一个"身后 + 偏下"的中间点，再进到后背上
       //   （模型空间：+x = 她的左手边、+y = 往后、+z = 上）
       arcOut: 0.10,                // 往她左手边绕出去多少（m）
@@ -126,6 +144,8 @@ export class GrandmaMotion {
     this.lastArmMax = 0;
     this.lastWrapDeg = 0;        // 实测：大臂在水平面里偏离肩膀轴的角度（+ = 往身后）
     this.lastElbowDrop = 0;      // 实测：肘比"肩→腕 连线"高/低多少米（负 = 低）
+    this.lastElbowUp = 0;        // 实测：肘离地高（m，模型 +z）
+    this.lastWristUp = 0;        // 实测：手腕离地高（m）
     this._armLen = null;         // { L1 上臂, L2 小臂 }（enter 时量一次）
   }
 
@@ -227,7 +247,9 @@ export class GrandmaMotion {
     const a = p.strokeTarget, b = p.strokeDown || [0, 0, 0];
     const up = Number(p.tgtUp) || 0;
     const sLen = Number(p.strokeLen) || 0;
-    const key = `${a[0]},${a[1]},${a[2]}|${b[0]},${b[1]},${b[2]}|${up}|${sLen}`;
+    const sIn = Number(p.strokeIn) || 0;
+    const sSide = Number(p.strokeSide) || 0;
+    const key = `${a[0]},${a[1]},${a[2]}|${b[0]},${b[1]},${b[2]}|${up}|${sLen}|${sIn}|${sSide}`;
     if (this._patKey === key && this._patA) return;
     this._patKey = key;
     // "一下"的方向：strokeDown 的方向 × （strokeLen > 0 ? strokeLen : 它自己的长度）
@@ -237,9 +259,33 @@ export class GrandmaMotion {
       bv = [bv[0] / bl * sLen, bv[1] / bl * sLen, bv[2] / bl * sLen];
     }
     const base = [a[0] + UP.x * up, a[1] + UP.y * up, a[2] + UP.z * up];
-    this._patA = this.worldToModel(inst, base, new THREE.Vector3());
-    this._patB = this.worldToModel(inst, [base[0] + bv[0], base[1] + bv[1], base[2] + bv[2]],
-      new THREE.Vector3());
+    if (!this._patA) this._patA = new THREE.Vector3();
+    if (!this._patB) this._patB = new THREE.Vector3();
+    this.worldToModel(inst, base, this._patA);
+    // ★ 抚摸阶段的**位置旋钮**：这里的坐标全是模型空间（+x 她的左手边 / +y 往后 / +z 上），
+    //   所以两个偏移量直接加就行 —— "往他后背压进多少" = 沿"她骨盆 → 目标"这个水平方向再推。
+    if (sIn || sSide) {
+      // 她骨盆在模型空间是 (0, hipBack, seatH)；水平指向目标
+      const dx = this._patA.x;
+      const dy = this._patA.y - (Number(p.hipBack) || 0);
+      const hl = Math.hypot(dx, dy) || 1;
+      const inx = dx / hl, iny = dy / hl;        // "她 → 他"
+      const sx = -iny, sy = inx;                 // ⊥ 它、朝她的左手边（cross(up, 方向)）
+      this._patA.x += inx * sIn + sx * sSide;
+      this._patA.y += iny * sIn + sy * sSide;
+    }
+    // 一下的终点 = 起点 + 世界方向换算到模型空间（**平移**：两个位置旋钮不改变行程方向/长度）
+    this._modelDelta(inst, bv, _pB);
+    this._patB.copy(this._patA).add(_pB);
+  }
+
+  /** 世界方向 → 模型方向（没有 origin 那一项；worldToModel 的"方向版"） */
+  _modelDelta(inst, v, out) {
+    _f.copy(inst.fwd).normalize();
+    _r.crossVectors(UP, _f).normalize();
+    return out.set(v[0] * _r.x + v[1] * _r.y + v[2] * _r.z,
+      -(v[0] * _f.x + v[1] * _f.y + v[2] * _f.z),
+      v[0] * UP.x + v[1] * UP.y + v[2] * UP.z);
   }
 
   /** 世界 → 模型空间（uBasis 的逆） */
@@ -343,9 +389,16 @@ export class GrandmaMotion {
    *
    *  ⚠ 为什么不是"给一个水平方向再投影到 ⊥轴"：手一伸远，"肩→腕"轴就基本朝着前方，
    *  水平方向几乎和轴平行，一投影就没了 —— 旋钮转了 90° 肘却几乎不动（实测过）。
-   *  绕轴旋转没有这个退化问题。 */
-  _patPole(S, T, out) {
+   *  绕轴旋转没有这个退化问题。
+   *
+   *  @param {number} w 0 = 还在"绕行"（用 armWrap / elbowDrop），1 = 已经贴在背上摸
+   *                    （用 strokeArmWrap / strokeElbowDrop）。中间按 w 插值 ⇒ 路上不会跳。 */
+  _patPole(S, T, out, w = 1) {
     const p = this.p;
+    const k = clamp01(w);
+    // 两组旋钮：绕行 armWrap/elbowDrop，抚摸 strokeArmWrap/strokeElbowDrop
+    const wrapDeg = lerp(num(p.armWrap, 0), num(p.strokeArmWrap, num(p.armWrap, 0)), k);
+    const dropM = lerp(num(p.elbowDrop, 0), num(p.strokeElbowDrop, num(p.elbowDrop, 0)), k);
     const arm = this._armLen || { L1: 0.2683, L2: 0.2115 };
     const dir = _d.copy(T).sub(S);
     const dist = dir.length() || 1e-6;
@@ -364,10 +417,10 @@ export class GrandmaMotion {
     // 绕轴转 armWrap 度：q = dir × p0（正交、同长）。
     // 取 −sin 是量出来的方向：+sin 会把肘转到**身前**（那正是"像摸脸"的姿势），−sin 才是往身后。
     const q = _arc.crossVectors(dir, p0).normalize();
-    const w = (Number(p.armWrap) || 0) * Math.PI / 180;
-    const rot = _t.copy(p0).multiplyScalar(Math.cos(w)).addScaledVector(q, -Math.sin(w));
+    const wr = wrapDeg * Math.PI / 180;
+    const rot = _t.copy(p0).multiplyScalar(Math.cos(wr)).addScaledVector(q, -Math.sin(wr));
     // 再按 elbowDrop 沿"竖直"方向压/抬（drop 是米，按肘半径归一）
-    const drop = Math.max(-0.95 * h, Math.min(0.95 * h, Number(p.elbowDrop) || 0));
+    const drop = Math.max(-0.95 * h, Math.min(0.95 * h, dropM));
     const sinB = h > 1e-6 ? drop / h : 0;
     const cosB = Math.sqrt(Math.max(0, 1 - sinB * sinB));
     return out.copy(rot).multiplyScalar(cosB).addScaledVector(upv, sinB).normalize();
@@ -527,20 +580,46 @@ export class GrandmaMotion {
       sk.pos(ua, _sS);
       this.lastArmDist = _sS.distanceTo(_tgt);
       this.lastArmMax = this._armMax(sk);
-      // 肘朝哪边：由 armWrap / elbowDrop 两个旋钮算出来（见 _patPole）
-      this._patPole(_sS, _tgt, _pole);
+      // 肘朝哪边：由 armWrap / elbowDrop（绕行）与 strokeArmWrap / strokeElbowDrop（抚摸）算出来，
+      // 按 w 在两组之间插值 —— 见 _patPole
+      this._patPole(_sS, _tgt, _pole, w);
       this.lastOvershoot = solveArm(sk, 'L', _tgt, 0, { pole: _pole });
       // 实测读数（调参台状态行用）：大臂相对肩膀的水平夹角、肘相对"肩→腕"的高度
       this._measureArm(sk);
     }
     // 手心朝他的背：绕小臂翻一个角（腿上那份手 roll 是 -18，抚摸时再翻 handRollPat）
     this._handRoll(sk, 'L', p.handRoll - p.handRollPat * w);
+    // 另外两维（"掌心贴平/立起来"与"绕竖轴转"）：只有抚摸那一段才开
+    this._palmTilt(sk, 'L', num(p.strokePalmBend, 0) * w, num(p.strokePalmTurn, 0) * w);
+  }
+
+  /** 手腕的两维额外朝向（抚摸时用；模型空间）
+   *  · bend：绕「小臂 × 上」的轴折腕 → 掌心从"立着切进他的背"变成"平贴在他背上"
+   *  · turn：绕竖直轴（模型 +z）转手掌 → 掌心朝他的头侧 / 脚侧
+   *  和 _handRoll（绕小臂自转，handRollPat）合起来就是完整的三维：滚转 / 俯仰 / 偏航。 */
+  _palmTilt(sk, side, bendDeg, turnDeg) {
+    const hd = sk.bone(`Hand.${side}`);
+    if (hd < 0) return;
+    if (bendDeg) {
+      const la = sk.bone(`LowerArm.${side}`);
+      if (la >= 0) {
+        sk.pos(la, _vA);
+        sk.pos(hd, _vB);
+        _vC.copy(_vB).sub(_vA);
+        if (_vC.lengthSq() > 1e-10) {
+          _vC.normalize();
+          _d.crossVectors(_vC, Z).normalize();       // ⊥ 小臂、水平的那根轴
+          if (_d.lengthSq() > 1e-9) sk.rotateWorld(`Hand.${side}`, _d, bendDeg);
+        }
+      }
+    }
+    if (turnDeg) sk.rotateWorld(`Hand.${side}`, Z, turnDeg);
   }
 
   /** 量两个数回填给调试面板：`wrapDeg` = 肘绕她身体竖轴的方位角（从"她的左手边"量，+ = 往身后），
    *  `elbowDrop` = 肘比"肩→腕 连线"高/低多少米。旋钮调完之后看这两个数才知道摆成什么样。 */
   _measureArm(sk) {
-    const ua = sk.bone('UpperArm.L'), la = sk.bone('LowerArm.L');
+    const ua = sk.bone('UpperArm.L'), la = sk.bone('LowerArm.L'), hd = sk.bone('Hand.L');
     if (ua < 0 || la < 0) return;
     sk.pos(ua, _sS);
     sk.pos(la, _sK);
@@ -552,6 +631,12 @@ export class GrandmaMotion {
     const k = _vB.copy(_sK).sub(_sS).dot(t) / len2;
     const foot = _vC.copy(_sS).addScaledVector(t, k);
     this.lastElbowDrop = _sK.z - foot.z;
+    // 高度读数（模型 +z 就是"离地高度"：她 sitting 时脚的 z 就是地面）
+    this.lastElbowUp = _sK.z;
+    if (hd >= 0) {
+      sk.pos(hd, _sH);
+      this.lastWristUp = _sH.z;
+    }
   }
 
   /** 上臂 + 小臂的实际长度（"够不够得着"的分母；0 = 这具骨架没有手臂） */
@@ -578,9 +663,12 @@ export class GrandmaMotion {
       overshoot: +this.lastOvershoot.toFixed(3),
       armDist: +this.lastArmDist.toFixed(3),
       armMax: +this.lastArmMax.toFixed(3),
-      // 两个旋钮的**实测**结果（调 armWrap / elbowDrop 时看这两个数）
+      // 两个旋钮的**实测**结果（调 armWrap / elbowDrop / strokeArmWrap / strokeElbowDrop 时看这两个数）
       wrapDeg: +this.lastWrapDeg.toFixed(0),
       elbowDrop: +this.lastElbowDrop.toFixed(3),
+      // 抚摸那一段的**绝对位置**（米）：手腕离地 / 肘离地 —— "手贴在他背上哪个高度"就看这两个
+      wristUp: +this.lastWristUp.toFixed(3),
+      elbowUp: +this.lastElbowUp.toFixed(3),
       patW: +this._patHandW.toFixed(2),
     };
   }

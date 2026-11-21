@@ -195,10 +195,16 @@ export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
         lines.push(`肩→手 <b>${d.armDist.toFixed(3)}</b> m / 臂长 ${d.armMax.toFixed(3)} m` +
           (d.overshoot > 0.002 ? `　⚠ 还差 ${(d.overshoot * 100).toFixed(0)} cm` : '　够得着'));
       }
-      // 抚摸时的两个"旋钮的实测值"（大臂环绕角 / 肘相对高度）—— 调 armWrap / elbowDrop 看这里
+      // 抚摸时的"旋钮的实测值"（大臂环绕角 / 肘相对高度）—— 调 armWrap / elbowDrop
+      // 或 strokeArmWrap / strokeElbowDrop 都看这里（路上用前者、贴上背用后者）。
       if (typeof d.wrapDeg === 'number' && d.patW > 0.001) {
         lines.push(`大臂环绕 <b>${d.wrapDeg.toFixed(0)}</b>°（正 = 往身后）　`
           + `肘相对 <b>${(d.elbowDrop * 100).toFixed(0)}</b> cm（负 = 压低）`);
+      }
+      // 抚摸那一段的**绝对位置**：手/肘离地多高 —— 「手贴在他背上哪个高度」只看这两个数
+      if (typeof d.wristUp === 'number' && d.patW > 0.001) {
+        lines.push(`抚摸时手腕离地 <b>${d.wristUp.toFixed(3)}</b> m　`
+          + `肘离地 <b>${d.elbowUp.toFixed(3)}</b> m（他坐着：头顶 ≈0.71 / 胸口 ≈0.51）`);
       }
       if (typeof d.gaze === 'number') lines.push(`环顾转头 <b>${d.gaze.toFixed(0)}</b>°（正 = 她的左手边）`);
       if (typeof d.lean === 'number' && d.variant && String(d.variant).startsWith('pat')) {
