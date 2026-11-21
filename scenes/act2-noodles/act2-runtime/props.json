@@ -996,9 +996,12 @@
           "clip": "cmu_walk_07_01",
           "speed": 0,
           "rate": 0.78,
-          "strideBias": 1.0,
+          "strideBias": 1,
           "lean": 0,
           "armSwingAmp": 0,
+          "sway": 0,
+          "headDown": 0,
+          "toeOut": 0,
           "groundRef": 1,
           "blend": 0.3,
           "stopBlend": 0.25,
@@ -1026,7 +1029,8 @@
           "win": [
             0,
             16
-          ]
+          ],
+          "dh": -0.02
         },
         "pause": {
           "near": "npc_noodle_cook",
