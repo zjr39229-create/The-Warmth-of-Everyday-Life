@@ -397,7 +397,7 @@ function renderFrame() {
     maxCoc: ch.maxCoc,
     raysTex,
     raysAmount: raysTex ? 1.0 : 0,
-    frost: state.phase==='title' ? { ...titleUi.frost, pokes } : null,
+    frost: state.phase==='title' ? titleUi.frost : null,
   });
 }
 
@@ -454,26 +454,32 @@ function updateHud() {
 // ---------------------------------------------------------------- 视差鼠标 + 扰动
 const mouse = { x: 1280 / 2, y: 720 / 2 };
 
-// 终景的鼠标扰动：光标经过处给街景粒子与晶体一次冲击。
-// 位移在着色器里由「屏幕距离高斯衰减 × 阻尼振荡」解析得到，约 2.5 s 自己回原位；
-// 粒子原有的风/漂移继续叠加，所以回位后仍在飘。只在标题阶段开启，手机段不被打扰。
+// 终景的鼠标扰动：只有光标“划过”的地方被拉扯出一小片波纹。
+// 每槽记录位置、划动方向、速度与年龄；着色器里按窄半径衰减 + 快速阻尼回摆，
+// 因此是一道跟着鼠标走的窄带偏移，不是整幅画面一起推。只在标题阶段开启。
 const POKE_MAX = 6;
 const pokes = [];
 const pokeBuf = new Float32Array(POKE_MAX * 4); // 渲染像素：x, y, 半径, 年龄
 const pokeAmp = new Float32Array(POKE_MAX);
-let lastPoke = { x: -1e9, y: -1e9, t: -1e9 };
+const pokeDir = new Float32Array(POKE_MAX * 2); // 划动方向的屏幕向量
+let lastPoke = { x: -1e9, y: -1e9, t: -1e9, dx: 0, dy: 0 };
 
 function pushPoke(x, y, power = 1, force = false) {
   if (state.phase !== 'title') return 0;
   const t = state.t;
-  // 节流：原地不动不重复触发；快速划过按速度给更大的振幅（拖尾更明显）
-  const dx = x - lastPoke.x, dy = y - lastPoke.y, dt = t - lastPoke.t;
-  if (!force && dt < 0.045 && Math.hypot(dx, dy) < 14) return 0;
-  const speed = dt > 0 ? Math.hypot(dx, dy) / dt : 0; // CSS px/s
-  const amp = Math.max(0.25, Math.min(1.6, power * (0.55 + speed / 2600)));
-  pokes.push({ x, y, t, amp, r: 150 });
+  const dx = x - lastPoke.x, dy = y - lastPoke.y, dist = Math.hypot(dx, dy);
+  // 只有明显划动才触发（细碎抖动不拉扯）；同一帧里补上最小间隔，避免速度除零
+  if (!force && dist < 6) return 0;
+  const dt = Math.max(1 / 240, t - lastPoke.t);
+  const speed = dist / dt; // CSS px/s
+  let ux = lastPoke.dx, uy = lastPoke.dy;
+  if (dist > 0.5) { ux = dx / dist; uy = dy / dist; }
+  if (!ux && !uy) { ux = 1; uy = 0; }
+  const amp = Math.max(0, Math.min(1.5, power * (0.16 + speed / 1500)));
+  if (amp < 0.03) return 0;
+  pokes.push({ x, y, t, amp, r: 46, dx: ux, dy: uy });
   while (pokes.length > POKE_MAX) pokes.shift();
-  lastPoke = { x, y, t };
+  lastPoke = { x, y, t, dx: ux, dy: uy };
   return pokes.length;
 }
 
@@ -483,15 +489,17 @@ function pokeData() {
   const k = (state.size[0] || 1) / Math.max(1, state.css[0]);
   for (const p of pokes) {
     const age = state.t - p.t;
-    if (age < -0.01 || age > 2.6) continue;
+    if (age < -0.01 || age > 1.2) continue;
     const i = n++;
     pokeBuf[i * 4] = p.x * k;
     pokeBuf[i * 4 + 1] = p.y * k;
     pokeBuf[i * 4 + 2] = p.r * k;
     pokeBuf[i * 4 + 3] = Math.max(0, age);
     pokeAmp[i] = p.amp;
+    pokeDir[i * 2] = p.dx;
+    pokeDir[i * 2 + 1] = p.dy;
   }
-  return { n, xyra: pokeBuf, amp: pokeAmp };
+  return { n, xyra: pokeBuf, amp: pokeAmp, dir: pokeDir };
 }
 
 window.addEventListener('mousemove', (e) => {

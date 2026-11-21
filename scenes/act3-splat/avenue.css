@@ -15,10 +15,11 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #reply::placeholder,.reply-hint{color:white;text-shadow:none}
 #coda{position:absolute;inset:0;color:#fff;pointer-events:none}
 #strings{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
-#strings path{fill:#fffaf0;stroke:none;filter:drop-shadow(0 0 1.4px #fff6df80)}
-#strings .resonance{fill:#fffdfa;filter:drop-shadow(0 0 3px #ffedc1)}
-#strings .curb-mark{filter:none}
-#strings .arcade{filter:drop-shadow(0 0 1.3px #fff6df70)}
+/* 线条统一半透明 + 大模糊（alpha 由 JS 按 LINE_INK 系数给，三级层级仍可辨）*/
+#strings path{fill:#fffaf0;stroke:none;filter:blur(2.6px) drop-shadow(0 0 1.4px #fff6df60)}
+#strings .resonance{fill:#fffdfa;opacity:.72;filter:blur(3.2px) drop-shadow(0 0 3px #ffedc1)}
+#strings .curb-mark{filter:blur(2.2px)}
+#strings .arcade{filter:blur(2.4px)}
 #inscription{position:absolute;left:0;top:0;transform-origin:0 0;width:480px;height:160px;box-sizing:border-box;padding:5px 12px;color:#fffcf3;opacity:var(--ink);font:11px/1.4 var(--song)}
 #inscription svg{width:100%;height:109px;display:block;overflow:visible}
 #inscription path{fill:none;stroke:white;stroke-linejoin:round;stroke-linecap:square;stroke-dasharray:1 1}
@@ -67,7 +68,7 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #echo::before{width:clamp(150px,22vw,285px);height:clamp(56px,8vw,95px);background:radial-gradient(ellipse at center,#fff 2%,#fffff9 9%,#fff9ebdf 18%,#fff2d085 30%,#fff4d732 48%,transparent 72%);filter:blur(1.6px);mix-blend-mode:screen}
 #echo::after{width:clamp(270px,36vw,600px);height:12px;background:radial-gradient(ellipse 50% 13%,white 1%,#fffbeae8 30%,#fff7d259 66%,transparent),radial-gradient(ellipse 40% 45%,#fff 1%,#fff6d899 18%,transparent 78%);filter:drop-shadow(0 0 2px #fff6e6)}
 :root{--song:"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;--roman:"Baskerville","Baskerville Old Face","Georgia",serif;--italic:"Georgia","Baskerville",serif;--hand:"STKaiti","KaiTi","Kaiti SC",var(--song);--handset:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif}
-#inscription svg text{font:600 92px var(--song);fill:#fffdf5}
+#inscription svg text{font:600 92px var(--song);fill:#fffdf5;opacity:.74;filter:blur(1.15px)}
 #inscription,.folio,.colophon,#tapHint,.reply-hint,.pick-inner,#replybar::before{font-family:var(--roman),var(--song);font-weight:normal}
 #screen,#screen .notice,#reply{font-family:var(--handset)}
 #localPick:not([hidden]){display:inline-flex;align-items:center;position:relative;overflow:hidden;border:1px solid #c6af93;border-radius:2em;padding:.4em 1em;cursor:pointer}

@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import {measureInk} from './frost-readability.mjs';
 
 // Geometry of the arcade as composed for the current viewport. Every joint is
-// checked as a real contact: the arch springs from the post, both halves meet
-// at the crown, and the oculus touches the post and the arch. The foot of each
-// post is a pinned sample on a string, so the pluck dies exactly there.
+// checked as a real contact: the post is dead vertical, the crown is a true
+// semicircle of radius span/2 sitting on the springing line, and the oculus is
+// a circle tangent to both. The foot of each post is a pinned sample on a
+// string, so the pluck dies exactly there.
 async function checkArcadeGeometry(page) {
   const result=await page.evaluate(async()=>{
     const {composeCurb}=await import('./src/ui/curb.js');
     const w=innerWidth,h=innerHeight,camera=window.__act3.camera;
     const curb=composeCurb(w,h);
-    const {paths,marks,span,radius,spring,foot,stretch}=curb;
+    const {paths,marks,span,radius,spring,foot,stations}=curb;
     const dist=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]));
     const toSegment=(p,a,b)=>{
       const v=b.map((x,k)=>x-a[k]);
@@ -19,38 +19,48 @@ async function checkArcadeGeometry(page) {
     };
     const poly=arr=>arr.map(s=>s.p);
     const at=(part,bay)=>marks.find(m=>m.part===part && m.bay===bay);
+    const onPoly=(p,line)=>Math.min(...line.slice(1).map((q,k)=>toSegment(p,line[k],q)));
     const bays=marks.filter(m=>m.part==='arch-left').length;
     const pins=paths.flatMap(path=>path.samples.filter(s=>s.mobility===0).map(s=>s.p));
-    const spans=[],pitches=[],crowns=[];
-    let feetGap=0,springGap=0,jointError=0,ringTangency=0,
-      ringOnPost=0,ringRound=0,plinthGap=0,corniceGap=0,ridgeGap=0,archSpring=0,springTangent=0;
-    const feet=[],springs=[];
-    // The ties below are the drawing's longitudinal members: their sections
-    // must aim at the road's vanishing point like the two right rails do.
+    const spans=[],pitches=[],crowns=[],feet=[],springs=[];
+    let feetGap=0,springGap=0,jointError=0,ringTangency=0,ringOnPost=0,ringRound=0,
+      plinthGap=0,corniceGap=0,ridgeGap=0,archSpring=0,springTangent=0,
+      verticalPost=0,semiCircle=0,springLevel=0,ringLevel=0;
+    // Every horizontal straight member must run along the road; only the
+    // cornice and the ridge do, so nothing crosses the spandrel level.
     const roadAxis=[.2/Math.hypot(1,.2),0,-1/Math.hypot(1,.2)];
-    const topOf=pt=>Math.max(...pt.map(q=>q.y));
     for(let bay=0;bay<bays;bay++){
       const left=poly(at('arch-left',bay).samples),right=poly(at('arch-right',bay).samples);
       const postL=poly(at('post-left',bay).samples),postR=poly(at('post-right',bay).samples);
       const ring=poly(at('oculus',bay).samples);
       const plinth=marks.filter(m=>m.part==='foot' && m.bay===bay).flatMap(m=>poly(m.samples));
-      const onPoly=(p,line)=>Math.min(...line.slice(1).map((q,k)=>toSegment(p,line[k],q)));
+      // The crown is a half circle of radius span/2 about a centre on the
+      // springing line, and both quarters stop at the springing points.
+      const centre=[-3.20+.20*stations[bay]+(1/Math.hypot(1,.2))*radius,spring,
+        .796-stations[bay]+(.2/Math.hypot(1,.2))*radius];
+      for(const point of [...left,...right]){
+        semiCircle=Math.max(semiCircle,Math.abs(dist(point,centre)-radius));
+        springLevel=Math.max(springLevel,spring-point[1]);
+      }
       spans.push(dist(left[0],right[0]));
       if(bay)pitches.push(dist(left[0],poly(at('arch-left',bay-1).samples)[0]));
-      // Both halves share the crown exactly, with a horizontal tangent.
-      jointError=Math.max(jointError,dist(left.at(-1),right.at(-1)));
+      jointError=Math.max(jointError,dist(left.at(-1),right.at(-1)),
+        dist(left.at(-1),centre.map((v,k)=>v+(k===1?radius:0))));
       crowns.push(camera.project(left.at(-1),w,h));
-      // The arch springs from the springing line of its post: same point, and
-      // the section leaves it vertically. Two chords extrapolate the tangent,
-      // so a steep-but-slanted departure cannot pass as a vertical one.
-      archSpring=Math.max(archSpring,dist(left[0],postL.at(-1)),onPoly(right[0],postR));
-      const slope=(k)=>(left[k][0]-left[0][0])/(left[k][1]-left[0][1]);
+      // The post is a straight vertical: its x never moves. The arch springs
+      // from the top of the post and leaves it vertically — two chords
+      // extrapolate the tangent, so "steep but slanted" cannot pass.
+      for(const post of [postL,postR])for(const point of post)
+        verticalPost=Math.max(verticalPost,Math.abs(point[0]-post[0][0]));
+      archSpring=Math.max(archSpring,dist(left[0],postL[1]),onPoly(right[0],postR));
+      const slope=k=>(left[k][0]-left[0][0])/(left[k][1]-left[0][1]);
       springTangent=Math.max(springTangent,Math.abs(2*slope(1)-slope(2)));
       // The oculus is a true circle, tangent to the post and to the arch.
-      ringOnPost=Math.max(ringOnPost,Math.min(...ring.map(p=>onPoly(p,postR))));
-      ringTangency=Math.max(ringTangency,Math.min(...ring.map(p=>onPoly(p,right))));
+      ringOnPost=Math.max(ringOnPost,Math.min(...ring.map(p=>onPoly(p,postL))));
+      ringTangency=Math.max(ringTangency,Math.min(...ring.map(p=>onPoly(p,left))));
       const circle=at('oculus',bay).circle;
       ringRound=Math.max(ringRound,Math.max(...ring.map(p=>Math.abs(dist(p,circle.centre)-circle.radius))));
+      ringLevel=Math.max(ringLevel,Math.abs(circle.centre[1]+circle.radius-circle.level));
       feet.push(postL[0],postR[0]);springs.push(left[0]);
       // The plinth stone runs through the foot, the cornice through the top of
       // the right post and the ridge through the crown.
@@ -58,11 +68,8 @@ async function checkArcadeGeometry(page) {
       ridgeGap=Math.max(ridgeGap,Math.min(...poly(at('ridge',0).samples).map(p=>dist(p,left.at(-1)))));
       corniceGap=Math.max(corniceGap,onPoly(postR.at(-1),poly(at('cornice',0).samples)));
     }
-    for(const footPt of feet)feetGap=Math.max(feetGap,Math.min(...pins.map(p=>dist(p,footPt))));
-    for(const springPt of springs)springGap=Math.max(springGap,Math.min(...pins.map(p=>dist(p,springPt))));
-    // No transverse bar across the spandrel. Curved members are exempt (a
-    // circle has horizontal chords); every straight member that runs level
-    // must run along the road, so only the cornice and the ridge do.
+    for(const point of feet)feetGap=Math.max(feetGap,Math.min(...pins.map(p=>dist(p,point))));
+    for(const point of springs)springGap=Math.max(springGap,Math.min(...pins.map(p=>dist(p,point))));
     let crossBar=0;
     for(const mark of marks){
       if(mark.part==='oculus'||mark.part.startsWith('arch-'))continue;
@@ -95,17 +102,15 @@ async function checkArcadeGeometry(page) {
     const tier=(list,names)=>list.filter(([part])=>names.includes(part)).map(([,v])=>v);
     const tiers={
       one:tier(widths,['arch-left','arch-right']),
-      two:tier(widths,['post-left','post-right','foot']).concat(paths.filter(p=>p.side==='left'&&p.pinned).map(p=>p.width),
-        paths.filter(p=>p.side==='right'&&p.pinned).map(p=>p.width)),
+      two:tier(widths,['post-left','post-right','foot']).concat(paths.filter(p=>p.pinned).map(p=>p.width)),
       three:tier(widths,['oculus','ridge','cornice']).concat(paths.filter(p=>!p.pinned).map(p=>p.width)),
     };
     const tierAlpha={
       one:tier(alphas,['arch-left','arch-right']),
-      two:tier(alphas,['post-left','post-right','foot']).concat(paths.filter(p=>p.side==='left'&&p.pinned).map(p=>p.alpha),
-        paths.filter(p=>p.side==='right'&&p.pinned).map(p=>p.alpha)),
+      two:tier(alphas,['post-left','post-right','foot']).concat(paths.filter(p=>p.pinned).map(p=>p.alpha)),
       three:tier(alphas,['oculus','ridge','cornice']).concat(paths.filter(p=>!p.pinned).map(p=>p.alpha)),
     };
-    const net=(spring+stretch*radius)-foot;
+    const net=(spring+radius)-foot;
     const visibleCrowns=crowns.filter(({x,y,behind})=>!behind && x>=0 && x<=w && y>=0 && y<=h).length;
     const label=document.querySelector('.folio div').getBoundingClientRect();
     const rings=marks.filter(m=>m.part==='oculus').map(m=>{
@@ -116,29 +121,29 @@ async function checkArcadeGeometry(page) {
     const labelGap=Math.min(...rings.map(r=>Math.hypot(
       Math.max(0,r.left-label.right,label.left-r.right),
       Math.max(0,r.top-label.bottom,label.top-r.bottom))));
-    // The literal 1:2 from the brief: opening twice as tall as it is wide.
-    const literal=composeCurb(w,h,{archAspect:2});
-    const literalNet=(literal.spring+literal.stretch*literal.radius)-literal.foot;
-    const literalCrowns=literal.marks.filter(m=>m.part==='arch-left')
-      .map(m=>camera.project(m.samples.at(-1).p,w,h));
     const hasCapital=marks.some(m=>m.part==='capital');
-    return {hasCapital,bays,jointError,archSpring,springTangent,ringTangency,ringOnPost,ringRound,plinthGap,
-      corniceGap,ridgeGap,feetGap,springGap,crossBar,straightError,clearance:net,
-      stretch,openingRatio:net/span,visibleCrowns,labelGap,folds:tiers,tierAlpha,
+    return {hasCapital,bays,jointError,archSpring,springTangent,verticalPost,semiCircle,
+      springLevel,ringTangency,ringOnPost,ringRound,ringLevel,plinthGap,corniceGap,ridgeGap,
+      feetGap,springGap,crossBar,straightError,clearance:net,openingRatio:net/span,
+      visibleCrowns,labelGap,folds:tiers,tierAlpha,
+      crownY:crowns.map(c=>+c.y.toFixed(1)),
       firstCrownY:crowns[0].y/h,lastCrownY:crowns.at(-1).y/h,
       spacingError:Math.max(Math.max(...pitches)-Math.min(...pitches),Math.max(...spans)-Math.min(...spans)),
-      literalRatio:literalNet/literal.span,
-      literalCrownsOffTop:literalCrowns.every(c=>c.behind||c.y<0),
-      stagger:widths.length,
       marks:marks.length,strings:paths.length};
   });
   assert.equal(result.bays,4,'four transverse portals');
-  assert(result.jointError<1e-9,'arch halves meet at the crown with a horizontal tangent');
-  assert(result.archSpring<1e-9,'the arch springs from the springing point of its post');
+  assert.equal(result.marks,30,'two arch halves, two posts, two feet and one oculus per portal, plus two ties');
+  assert.equal(result.strings,7,'five left strings and two right rails');
+  assert(result.verticalPost<1e-12,'the posts are dead vertical');
   assert(result.springTangent<1e-4,'the arch leaves the post strictly vertical, not merely steep');
+  assert(result.semiCircle<1e-6,'the crown is one semicircle of radius span/2 about a centre on the springing line');
+  assert(result.springLevel<1e-9,'the arch is the upper half of that circle only');
+  assert(result.jointError<1e-9,'both quarters meet at the crown and end on the springing line');
+  assert(result.archSpring<1e-9,'the arch springs from the springing point of its post');
   assert(result.ringTangency<1e-9,'the oculus is tangent to the arch');
   assert(result.ringOnPost<1e-9,'the oculus is tangent to the post');
   assert(result.ringRound<1e-9,'the oculus stays a circle');
+  assert(result.ringLevel<1e-12,'the oculus hangs from the cornice level');
   assert(result.plinthGap<1e-9,'the plinth runs through both feet');
   assert(result.corniceGap<1e-9,'the cornice runs through the capitals');
   assert(result.ridgeGap<1e-9,'the ridge runs through the crowns');
@@ -148,36 +153,34 @@ async function checkArcadeGeometry(page) {
   assert(result.crossBar<1e-9,'no transverse horizontal bar across the spandrel');
   assert(result.spacingError<1e-9,'equal spans on an equal beat');
   assert(result.straightError<.15,'every longitudinal line meets the road vanishing point');
-  assert.equal(result.marks,30,'four portals: two arch halves, two posts, two feet and one oculus each, plus two ties');
-  assert.equal(result.strings,7,'five left strings and two right rails');
+  assert(Math.min(...result.folds.one)>Math.max(...result.folds.two),'the arch is the heaviest line');
+  assert(Math.min(...result.folds.two)>Math.max(...result.folds.three),'posts outweigh ties and braces');
+  assert(Math.min(...result.tierAlpha.one)>Math.max(...result.tierAlpha.two),'the arch is the most opaque line');
+  assert(Math.min(...result.tierAlpha.two)>Math.max(...result.tierAlpha.three),'posts are more opaque than ties and braces');
   const {width,height}=page.viewportSize();
   const aspect=width/height;
-  const folds=result.folds,tierAlpha=result.tierAlpha;
-  assert(Math.min(...folds.one)>Math.max(...folds.two),'the arch is the heaviest line');
-  assert(Math.min(...folds.two)>Math.max(...folds.three),'posts outweigh ties and braces');
-  assert(Math.min(...tierAlpha.one)>Math.max(...tierAlpha.two),'the arch is the most opaque line');
-  assert(Math.min(...tierAlpha.two)>Math.max(...tierAlpha.three),'posts are more opaque than ties and braces');
   if(aspect>=1.7 && aspect<=1.9){
-    assert.equal(result.stretch,2,'16:9 takes the design rise: one span of vertical radius');
-    assert(result.openingRatio>1.24 && result.openingRatio<1.32,
-      'the opening is about 1.28 times taller than it is wide, the readable take on 1:2');
-    assert(result.clearance>=4.5,'the opening clears four and a half metres');
-    assert(result.firstCrownY<0 && result.visibleCrowns===2,
-      'the near two crowns rise out of frame, the far two settle into the canopy');
-    assert(Math.abs(result.literalRatio-2)<1e-12,'the literal reading is exactly 1:2');
-    assert(result.literalCrownsOffTop,'the literal 1:2 lifts every crown off the top of the frame');
+    assert(Math.abs(result.openingRatio-1.5)<=.05,
+      'the 16:9 opening is one and a half times taller than it is wide: '+result.openingRatio);
+    assert(result.clearance>=5.3,'the 16:9 opening clears five metres');
   }else if(aspect>=.43 && aspect<=.50){
-    assert(result.stretch<1.1,'the portrait frame is already full height, so the rise is capped');
-    assert(result.clearance>=2.9 && result.visibleCrowns===4,'portrait should contain all four crowns');
+    // The portrait frame is taller than the 16:9 design lets it be: the post
+    // grows to the tallest value that still keeps all four crowns inside, so
+    // the ratio comes out above 1:1.5 — reported, not bent into the 16:9 one.
+    assert(result.openingRatio>1.5,'portrait keeps a taller-than-wide opening');
+    assert(result.visibleCrowns===4,'portrait should contain all four crowns');
+    assert(result.clearance>2.8,'portrait keeps a tall opening');
   }
-  assert(result.labelGap>3,'no shoulder ring should touch the folio lettering');
+  // The rings sit a whole post height under the folio; the parallax extremes
+  // in avenue-stills only move them a few tens of pixels, so keep real margin.
+  assert(result.labelGap>8,'no shoulder ring should come near the folio lettering');
   return result;
 }
 
 export async function checkCurbComposition(page) {
   const arcade=await checkArcadeGeometry(page);
   // Compare compositor output with only the right installation switched off.
-  // The simulation clock, splat frame, typography and left strings stay fixed.
+  // The simulation clock, the street frame and the left strings stay fixed.
   const group=page.locator('#strings g[mask="url(#right-curb-clearance)"]');
   const withLines=await page.screenshot();
   await group.evaluate(el=>el.style.visibility='hidden');
@@ -205,62 +208,7 @@ export async function checkCurbComposition(page) {
     }
     return {strokes,overType};
   },[withLines,withoutLines].map(x=>x.toString('base64')));
-
-  // Compare the complete material on/off at the same simulation time.
-  // Only pixels reached by the bilinearly sampled field may change.
-  const frost=await page.evaluate(async()=>{
-    const {FrostField}=await import('./src/gfx/frost-field.js');
-    const gl=document.querySelector('canvas#c').getContext('webgl2');
-    const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
-    const draw=()=>window.__act3.advanceTo(window.__act3.state.t);
-    const pixels=(width,height)=>{
-      const data=new Uint8Array(width*height*4);
-      gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,data);
-      return data;
-    };
-    let layer,fw,fh,instances,withMist,withoutMist;
-    const original=FrostField.prototype.render;
-    FrostField.prototype.render=function(...args){
-      const texture=original.apply(this,args);
-      fw=this.target.w;fh=this.target.h;instances=this.count;layer=pixels(fw,fh);
-      return texture;
-    };
-    try{
-      draw();withMist=pixels(w,h);
-      FrostField.prototype.render=()=>null;draw();withoutMist=pixels(w,h);
-    }finally{FrostField.prototype.render=original;draw();}
-    let changed=0,outside=0,streetEdge=0,wet=0,cuts=0,soft=0;
-    for(let i=0;i<layer.length;i+=4){
-      const tau=layer[i+3];
-      if(tau<=5)continue;
-      wet++;
-      if(layer[i+2]/tau>.25)cuts++;
-      if(layer[i+2]===0)soft++;
-    }
-    const alpha=(x,y)=>layer[(Math.min(fh-1,Math.max(0,y))*fw+Math.min(fw-1,Math.max(0,x)))*4+3];
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-      const i=(y*w+x)*4;
-      const diff=Math.max(Math.abs(withMist[i]-withoutMist[i]),Math.abs(withMist[i+1]-withoutMist[i+1]),
-        Math.abs(withMist[i+2]-withoutMist[i+2]));
-      if(diff<=3)continue;
-      if(diff>8)changed++;
-      // Leave the right-hand avenue in landscape and the near road at the
-      // bottom of the two-column portrait print open to the scan.
-      if(w>h ? x>w*.82 : y<h*.08)streetEdge++;
-      const fx=Math.floor((x+.5)*fw/w-.5),fy=Math.floor((y+.5)*fh/h-.5);
-      if(!(alpha(fx,fy)||alpha(fx+1,fy)||alpha(fx,fy+1)||alpha(fx+1,fy+1)))outside++;
-    }
-    return {instances,field:[fw,fh],changedPct:100*changed/(w*h),outside,streetEdge,
-      softPct:100*soft/wet,cutPct:100*cuts/wet};
-  });
-  const ink=await measureInk(page);
-  console.log('curb composition',page.viewportSize(),{...lines,...frost,...arcade,ink:ink.all});
+  console.log('curb composition',page.viewportSize(),{...lines,...arcade});
   assert(lines.strokes>120,'some of the right installation should be on screen');
   assert.equal(lines.overType,0,'right lines crossed the title');
-  assert(frost.instances>0 && frost.instances<1600 && Math.max(...frost.field)<=1024);
-  assert(frost.changedPct>1 && frost.changedPct<75 && frost.outside===0,'mist should affect only its part of the avenue');
-  assert.equal(frost.streetEdge,0,'the open street outside the title should retain its colour and detail');
-  assert(frost.softPct>10 && frost.cutPct>1,'both diffuse mist and refracting facets should be present');
-  assert(ink.all.median>2.6 && ink.all.weakPct<15,'sunlit foliage should separate from the white ink');
-  assert(ink.glyphs.every(g=>g.pixels>150 && g.median>2.3));
 }

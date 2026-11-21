@@ -3,6 +3,7 @@
 // 深度约定：点 shader 直接写 NDC z = (z_world-0.1)/239.9*2-1，所以深度纹理值 d ∈ [0,1]
 // 与视距线性：z_world = d * 239.9 + 0.1。DOF 反推 CoC 不需要逆矩阵。
 import { FBO, program, uniforms, drawFullscreen, unbind } from './gl.js';
+// 旧的雾/晶体折射粒子层已弃用；同类目现在负责「字形向后复制的立体折射玻璃场」。
 import { FrostField } from './frost-field.js';
 
 const VS = `#version 300 es
@@ -111,9 +112,10 @@ uniform vec2 uRes;
 uniform float uTime;
 uniform float uFocus, uDofStrength, uMaxCoc, uFar, uDofOn;
 
-uniform sampler2D tFrost, tFrostStreet, tCrystal;
-uniform bool uFrostOn;
-uniform float uCrystal, uRefr;
+uniform sampler2D tGlassField, tGlassBlur;
+uniform float uGlassOn;
+uniform vec2 uGlassVp;
+uniform float uGlassRefr, uGlassBody, uGlassGhost, uGlassAbsorb, uGlassVeil, uGlassRim;
 
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
@@ -139,59 +141,37 @@ void main(){
 
   // 1px @1440×810 的屏幕尺度：分辨率与像素比变化时偏移/柔化一起缩放
   vec2 px=clamp(uRes.y/810.,.55,2.)/uRes;
-  // 覆盖率梯度在统一控制流里求（分支内的 fwidth 未定义）；
-  // 晶体层也按雾场 alpha 覆盖开关，共享门禁的「只允许场内像素变化」在
-  // 鼠标扰动（晶体被推开）时依然成立。
-  vec4 cry=texture(tCrystal,vUv);
-  float cryFres=clamp(fwidth(cry.a)*2.4,0.,1.);
-  if(uFrostOn){
-    // ---- 雾层（低频）：柔边扩散 + 亮叶吸收，白字可读性的来源 ----
-    vec4 field=texture(tFrost,vUv);
-    if(field.a>.001){
-      vec3 mean=clamp(field.rgb/max(field.a,1./255.),0.,1.);
-      vec2 at=vUv+(mean.rg*2.-1.)*px*3.5;
-      vec2 blur=px*7.;
-      vec2 crossBlur=vec2(blur.x,-blur.y);
-      vec3 soft=.25*(texture(tFrostStreet,at+blur).rgb+texture(tFrostStreet,at-blur).rgb+
-                     texture(tFrostStreet,at+crossBlur).rgb+texture(tFrostStreet,at-crossBlur).rgb);
-      const vec3 luma=vec3(.2126,.7152,.0722);
-      float sun=smoothstep(.30,.91,max(dot(soft,luma),.85*dot(sharp,luma)));
-      // Only the diffuse mass absorbs the bright street behind the letters.
-      float mistMass=max(0.,field.a-field.b);
-      float opacity=.92*(1.-exp(-(5.8+6.4*sun)*mistMass));
-      vec3 shifted=texture(tScene,at).rgb;
-      vec3 through=mix(soft,shifted,.34-.14*sun);
-      vec3 scatter=mix(through,vec3(.32,.29,.24),.10)*(1.-.36*sun);
-      c=mix(c,scatter,opacity);
-      // ---- 晶体层（高频）：逐颗/逐切面折射偏移 + 硬切面明暗 + 短促刺点 ----
-      if(cry.a>.004&&uCrystal>.001){
-        float cov=cry.a;
-        // B 通道带符号：>0.5 接光/亮棱，<0.5 切面暗分界
-        float gs=clamp((cry.b*2.-1.)*1.5,-1.,1.);
-        float bright=max(gs,0.),dark=max(-gs,0.);
-        // 编码方向随视角/时间轻微转动，偏移量默认 10px（uRefr 可调）
-        vec2 dir=cry.rg*2.-1.;
-        float spin=.30*sin(uTime*.6+dot(dir,vec2(5.1,2.7)));
-        vec2 disp=mat2(cos(spin),-sin(spin),sin(spin),cos(spin))*dir*px*uRefr;
-        // 折射：RGB 分量色散加大；磨砂只留 13%，让“被移动的街景”可读
-        vec3 refr=vec3(texture(tScene,vUv+disp*1.35).r,
-                       texture(tScene,vUv+disp).g,
-                       texture(tScene,vUv+disp*.72).b);
-        vec3 frosted=.5*(texture(tFrostStreet,vUv+disp*.45).rgb+
-                         texture(tFrostStreet,vUv+disp*.45+px*7.).rgb);
-        vec3 glass=mix(refr,frosted,.13);
-        // 晶面反射只留一点微光，不抢折射
-        glass=mix(glass,texture(tFrostStreet,vUv+disp*.2).rgb,.05+.06*cryFres);
-        // 厚度吸收 + 冷/暖分离，玻璃感更强
-        glass*=vec3(1.02,1.0,.955)*.93;
-        // 晶体背后还有雾：浓雾处透出雾色，保住标题后的过曝
-        glass=mix(glass,c,clamp(opacity,0.,1.)*.20);
-        float aRefr=cov*(.46+.26*cryFres)*uCrystal;
-        c=mix(c,glass,aRefr);
-        // 短促刺点（尖峰、小面积）+ 切面暗分界（硬边）
-        c+=bright*cov*uCrystal*.95*vec3(1.,.965,.90);
-        c*=1.-dark*cov*uCrystal*.42;
-      }
+  // ---- 立体折射玻璃标题（字形向后复制；取代旧的雾层粒子 + 方晶切面）----
+  // 前层玻璃体 + 两层后置复制字形，各自半透明、大模糊、向消失点错位。
+  // 可读性来自玻璃衬底：玻璃体吸收亮叶（乘性），白字前层仍略透。
+  if(uGlassOn>0.5){
+    vec4 gf=texture(tGlassField,vUv);
+    if(gf.a>.004){
+      const vec3 LUMA=vec3(.2126,.7152,.0722);
+      float front=gf.r, ghost=gf.g, rim=gf.b;
+      vec2 away=uGlassVp-vUv;
+      float dist=max(length(away),1e-4);
+      vec2 dir=away/dist;                       // 指向消失点 = 向后
+      vec2 refr=dir*px*uGlassRefr;
+      // 后层复制字形：更大位移 + 全模糊 + 比前层更亮的折射街景（层间错位可见）
+      vec3 gsharp=texture(tScene,vUv+refr*2.3).rgb;
+      vec3 gsoft=texture(tGlassBlur,vUv+refr*2.9).rgb;
+      vec3 back=mix(gsharp,gsoft,.92)*clamp(uGlassAbsorb*1.75,0.,1.);
+      back+=vec3(.030,.027,.023)*uGlassVeil*1.5;
+      c=mix(c,back,clamp(ghost*uGlassGhost,0.,.90));
+      // 前层玻璃体：厚玻璃 = 折射位移 + 磨砂 + 暖灰吸收。
+      // 吸收是“可读性”的来源：亮叶被压下去，前层白字才立得住。
+      vec3 sharp=texture(tScene,vUv+refr).rgb;
+      vec3 frosted=texture(tGlassBlur,vUv+refr*1.5).rgb;
+      vec3 body=mix(sharp,frosted,.86);
+      float bodyL=dot(body,LUMA);
+      body=mix(body,vec3(bodyL)*vec3(1.06,1.,.88),.34);          // 去饱和，偏暖
+      body*=uGlassAbsorb;                                        // 吸收
+      body+=vec3(.032,.029,.024)*uGlassVeil;                     // 磨砂雾
+      body*=vec3(1.03,1.,.95);
+      c=mix(c,body,clamp(front*uGlassBody,0.,.97));
+      // 棱边：玻璃厚度的高光边（“立体”由这条边成立），取一半强度
+      c+=rim*(1.-.5*front)*vec3(1.,.965,.885)*uGlassRim;
     }
   }
 
@@ -280,11 +260,28 @@ export class Post {
       'tScene', 'tBloom', 'tWide', 'tRays', 'tDof', 'tDepth', 'uBloom', 'uWide', 'uRays',
       'uExposure', 'uLift', 'uContrast', 'uSaturation', 'uCurve', 'uGrain', 'uVignette',
       'uWarmWhite', 'uWarmTint', 'uRes', 'uTime', 'uFocus', 'uDofStrength', 'uMaxCoc', 'uFar', 'uDofOn', 'uShoulder',
-      'uWbOn', 'uWbGain', 'uGreen', 'tFrost', 'tFrostStreet', 'tCrystal', 'uFrostOn', 'uCrystal', 'uRefr',
+      'uWbOn', 'uWbGain', 'uGreen', 'tGlassField', 'tGlassBlur', 'uGlassOn', 'uGlassVp',
+      'uGlassRefr', 'uGlassBody', 'uGlassGhost', 'uGlassAbsorb', 'uGlassVeil', 'uGlassRim',
     ]);
     this.frost = new FrostField(gl);
+    // 磨砂街景：半分辨率预过滤 + 两遍可分离模糊；只在标题期渲染
+    this.streets = new FBO(gl, 2, 2, { hdr: this.hdr });
+    // 玻璃参数（URL 可调，便于定参；缺省值按 1440×810 视觉标定）
+    const q = new URLSearchParams(location.search);
+    const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
+    this.glass = {
+      refr: num('glassRefr', 16.0),     // 折射位移 px @1440×810
+      body: num('glassBody', 0.92),     // 前层玻璃体不透明度
+      ghost: num('glassGhost', 0.52),   // 后置复制字形的强度
+      absorb: num('glassAbsorb', 0.34), // 亮叶吸收（乘性，越小越暗、白字越立得住）
+      veil: num('glassVeil', 1.0),      // 磨砂雾量
+      rim: num('glassRim', 0.16),       // 棱边高光
+      blur: num('glassBlur', 1.7),      // 磨砂模糊半径（半分辨率模糊遍数）
+    };
     this.frame = 0;
     this.enabled = true;
+    // 调试/验收钩子（只读）：让测试能直接读回玻璃场与磨砂街景纹理
+    if (typeof window !== 'undefined') window.__postDebug = this;
   }
 
   resize(w, h) {
@@ -299,6 +296,7 @@ export class Post {
     this.quarterA.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.quarterB.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.frost.resize(w,h);
+    this.streets.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
   }
 
   /** 场景渲染前调用：绑定 scene RT（带深度）；clear 可指定清屏色（抠图调试用洋红） */
@@ -381,16 +379,20 @@ export class Post {
       this._blur(this.quarterB.tex, this.quarterA, 0, 1 / qh, 1.6);
     }
 
-    // ---- composite ----
-    const frostTex=extra.frost ? this.frost.render(camera,this.rt,extra.frost) : null;
-    if(frostTex){
-      // The wide bloom is already in quarterA. Reuse its scratch buffer to
-      // prefilter street colour for diffusion only during the title.
-      this.quarterB.bind();
+    // ---- 标题玻璃场：字形覆盖 → 半分辨率场；街景磨砂预过滤 ----
+    // GFX.glassOn=false 时连场带模糊一起跳过（A/B 与 GPU 计时都用这一处开关）
+    const glassOn = gfx.glassOn !== false;
+    const glassTex = glassOn && extra.frost && extra.frost.mask ? this.frost.render(this.rt, extra.frost) : null;
+    if (glassTex) {
+      // 街景下采样到半分辨率再两遍可分离模糊 → 玻璃体里的“磨砂”样本
+      const sw = this.streets.w, sh = this.streets.h;
+      this.streets.bind();
       gl.useProgram(this.pCopy);
-      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.rt.tex);
-      gl.uniform1i(this.uCopy.tSrc,0);gl.uniform2f(this.uCopy.uTexel,2/w,2/h);
-      drawFullscreen(gl,this.vao);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
+      gl.uniform1i(this.uCopy.tSrc, 0); gl.uniform2f(this.uCopy.uTexel, 2 / w, 2 / h);
+      drawFullscreen(gl, this.vao);
+      this._blur(this.streets.tex, this.halfB, 1 / sw, 0, gfx.glassBlur ?? this.glass.blur);
+      this._blur(this.halfB.tex, this.streets, 0, 1 / sh, gfx.glassBlur ?? this.glass.blur);
     }
     unbind(gl);
     gl.viewport(0, 0, w, h);
@@ -442,15 +444,21 @@ export class Post {
     gl.uniform2f(this.uComp.uRes, w, h);
     gl.uniform1f(this.uComp.uTime, time);
     gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D,frostTex || this.rt.tex);
-    gl.uniform1i(this.uComp.tFrost,6);gl.uniform1i(this.uComp.uFrostOn,frostTex ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,frostTex ? this.quarterB.tex : this.rt.tex);
-    gl.uniform1i(this.uComp.tFrostStreet,7);
-    gl.activeTexture(gl.TEXTURE8);
-    gl.bindTexture(gl.TEXTURE_2D,frostTex ? this.frost.crystal.tex : this.rt.tex);
-    gl.uniform1i(this.uComp.tCrystal,8);
-    gl.uniform1f(this.uComp.uCrystal,gfx.crystalOn===false?0.:(gfx.crystalMix??1.));
-    gl.uniform1f(this.uComp.uRefr,gfx.refrPx??10.);
+    gl.bindTexture(gl.TEXTURE_2D, glassTex || this.rt.tex);
+    gl.uniform1i(this.uComp.tGlassField, 6);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, glassTex ? this.streets.tex : this.rt.tex);
+    gl.uniform1i(this.uComp.tGlassBlur, 7);
+    const glassPass = !!glassTex;
+    gl.uniform1f(this.uComp.uGlassOn, glassPass ? 1 : 0);
+    const vp = extra.frost?.vpUv || [0.5, 0.5];
+    gl.uniform2f(this.uComp.uGlassVp, vp[0], vp[1]);
+    gl.uniform1f(this.uComp.uGlassRefr, gfx.glassRefr ?? this.glass.refr);
+    gl.uniform1f(this.uComp.uGlassBody, gfx.glassBody ?? this.glass.body);
+    gl.uniform1f(this.uComp.uGlassGhost, gfx.glassGhost ?? this.glass.ghost);
+    gl.uniform1f(this.uComp.uGlassAbsorb, gfx.glassAbsorb ?? this.glass.absorb);
+    gl.uniform1f(this.uComp.uGlassVeil, gfx.glassVeil ?? this.glass.veil);
+    gl.uniform1f(this.uComp.uGlassRim, gfx.glassRim ?? this.glass.rim);
     drawFullscreen(gl, this.vao);
     this.frame++;
   }

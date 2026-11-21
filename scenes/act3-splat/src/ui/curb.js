@@ -25,16 +25,16 @@ const tie={
   inner:[.009,.36], high:[.011,.44], mid:[.0095,.38], low:[.0085,.33],
 };
 
-// A portal is drawn in one flat section and then stretched vertically about
-// the springing line. The stretch is affine, so every contact of the section
-// survives it: a circle stays tangent to the members it touched, a vertical
-// stays vertical. That is how the oculus keeps touching the post and the arch
-// while the opening gets taller than it is wide.
-const CAP_RISE=.40;        // capital rise, as a fraction of the half span
-const STRETCH_WIDE=2.00;   // 16:9 — the opening is 1.28 times taller than wide...
-const STRETCH_NARROW=1.05; // ...but the portrait frame is already full height.
-// One gauge for the whole drawing, so line weights stay a hierarchy in both
-// frames: the arch is always the heaviest line, the ties always the lightest.
+// A portal is a straight post carrying a true semicircle: the crown is a half
+// circle of radius span/2 whose centre sits on the springing line, so both
+// sides run dead vertical and meet the arch with a vertical tangent. The 16:9
+// frame asks for an opening one and a half spans tall — a post one span high
+// under the half span of the arch. A portrait frame is taller than it is wide
+// and already full height, so there the post only grows until the nearest
+// crown reaches the top margin; the four crowns stay inside the frame.
+const OPENING=1.5;
+const CAP_RISE=.40;         // capital rise, as a fraction of the half span
+const CROWN_MARGIN=.04;     // portrait: keep this much frame above the near crown
 const gaugeFor=span=>mix(.73,1,clamp((span-1.1)/2));
 
 function samplesFrom(points) {
@@ -61,37 +61,35 @@ function rail({side,offset,height,width,alpha,start,stations=[],approach=[]}) {
 }
 
 // Four transverse portals of equal span. The nearest one passes overhead, the
-// farther three settle into the canopy. The crown and the capitals are joined
+// farther three settle into the canopy. The crowns and the capitals are joined
 // along the road by a single continuous tie on each row.
-function arcade(stations,{span,foot,spring,stretch}) {
+function arcade(stations,{span,foot,spring}) {
   const radius=span/2, gauge=gaugeFor(span);
-  const capRise=CAP_RISE*radius;
-  const lift=y=>spring+stretch*(y-spring);
-  const capTop=lift(spring+capRise);
-  const half=radius, rise=stretch*radius;
-  // The oculus stays a true circle, tangent to the post and to the arch. In
-  // this section the arch is an ellipse (a, b), so the contact station is
-  // found rather than constructed: the centre sits one radius off the post,
-  // and the contact point is where the ellipse normal points at that centre.
-  const ringRadius=.017*span;
-  const normal=t=>{
-    const m=Math.hypot(Math.cos(t)/half,Math.sin(t)/rise);
-    return [Math.cos(t)/half/m,Math.sin(t)/rise/m];
-  };
-  const offPost=t=>half*(Math.cos(t)-1)+ringRadius*(1+normal(t)[0]);
-  let lo=0,hi=Math.PI/2;
-  for(let i=0;i<64;i++){const t=(lo+hi)/2;if(offPost(t)>0)lo=t;else hi=t;}
-  const contact=(lo+hi)/2, n=normal(contact);
-  const touch=[half+half*Math.cos(contact),spring+rise*Math.sin(contact)];
-  const centre=[2*half-ringRadius,touch[1]+ringRadius*n[1]];
-  const ringAngle=Math.atan2(-n[1],-n[0]);
+  const capRise=CAP_RISE*radius, capTop=spring+capRise;
+  // The oculus is a true circle in the left spandrel, tangent to the post, to
+  // the cornice level and to the arch, whose centre is the arch centre. A
+  // circle of radius r at (R-r, H-r) from that centre satisfies
+  // (R-r)^2+(H-r)^2=(R+r)^2, which has the closed form below. It sits on the
+  // left shoulder because the right one now carries the capital and the
+  // cornice, and the folio occupies that corner of the 16:9 frame: the ring
+  // there would slide under the lettering as the pointer parallaxes.
+  const ringRadius=radius*(Math.sqrt(1+capRise/radius)-1)**2;
+  const contact=Math.atan2(capRise-ringRadius,radius-ringRadius);
+  const ringCentre=[ringRadius,spring+capRise-ringRadius];
   // Keep the exact contact station on both curves so the section is tangent
   // to machine precision, not to within a sampling step.
-  const angles=[contact];
-  const circleAngles=[0,Math.PI/2,ringAngle];
+  const unique=list=>{
+    const out=[];
+    for(const value of list.sort((a,b)=>a-b))
+      if(!out.length || value-out[out.length-1]>1e-9)out.push(value);
+    return out;
+  };
+  const angles=[contact],circleAngles=[0,contact,Math.PI/2,Math.PI,3*Math.PI/2];
   for(let i=0;i<=36;i++)angles.push(i*Math.PI/72);
   for(let i=0;i<=48;i++)circleAngles.push(i*Math.PI/24);
-  angles.sort((a,b)=>a-b);circleAngles.sort((a,b)=>a-b);
+  // The touch station is on the far side of the ring centre from the arch.
+  circleAngles.push(2*Math.PI-contact);
+  const archAngles=unique(angles), ringAngles=unique(circleAngles);
   const marks=[];
   const width=name=>ink[name][0]*gauge, alpha=name=>ink[name][1];
   function mark(bay,part,points,name,delay,duration) {
@@ -100,33 +98,29 @@ function arcade(stations,{span,foot,spring,stretch}) {
       delay,duration,length:samples[samples.length-1].s});
   }
   stations.forEach((depth,bay)=>{
-    const at=(x,y)=>road(depth,lift(y),x);
+    const at=(x,y)=>road(depth,y,x);
     const start=1.17+bay*.29;
     for(const sign of [-1,1]){
       const leg=sign<0?0:span;
-      const curve=angles.map(t=>at(radius+sign*radius*Math.cos(t),spring+radius*Math.sin(t)));
+      const curve=archAngles.map(t=>at(radius+sign*radius*Math.cos(t),spring+radius*Math.sin(t)));
       mark(bay,sign<0?'arch-left':'arch-right',curve,'arch',start,.90);
-      // The post runs down to its foot. On the right it continues past the
-      // springing as the capital, whose top is the cornice the oculus hangs
-      // from — there is no bar across the top of the bracket.
-      const post=sign<0
-        ? [road(depth,foot,leg),at(leg,spring)]
-        : [road(depth,foot,leg),at(leg,spring),at(leg,spring+capRise)];
+      // Both posts are dead vertical and both carry the capital up to the
+      // cornice level: the arch springs from the springing point on the shaft,
+      // and no bar crosses the top of either bracket, so the spandrels stay
+      // open. The oculus then has a post to touch on the left shoulder.
+      const post=[at(leg,foot),at(leg,spring),at(leg,capTop)];
       mark(bay,sign<0?'post-left':'post-right',post,sign<0?'post':'respond',start-.12,.26);
     }
     for(const side of [0,span]){
       mark(bay,'foot',[road(depth-.095,foot,side),road(depth+.095,foot,side)],'plinth',start-.12,.24);
     }
-    const ring=circleAngles.map(t=>road(depth,centre[1]+ringRadius*Math.sin(t),
-      centre[0]+ringRadius*Math.cos(t)));
+    const ring=ringAngles.map(t=>at(ringCentre[0]+ringRadius*Math.cos(t),
+      ringCentre[1]+ringRadius*Math.sin(t)));
     mark(bay,'oculus',ring,'ring',start+1.13,.55);
-    // The oculus is a circle in the portal plane, not a stretched oval: keep
-    // its centre so the section can be checked as a true circle.
-    marks[marks.length-1].circle={centre:road(depth,centre[1],centre[0]),radius:ringRadius};
-    // Bay zero carries no bay-to-bay tie of its own: the two long ties added
-    // below run the whole arcade, so only they aim at the road's vanishing point.
+    // Keep the centre so the section can be checked as a true circle.
+    marks[marks.length-1].circle={centre:at(ringCentre[0],ringCentre[1]),radius:ringRadius,level:capTop};
   });
-  mark(0,'ridge',stations.map(d=>road(d,lift(spring+radius),radius)),'ridge',2.06,.86);
+  mark(0,'ridge',stations.map(d=>road(d,spring+radius,radius)),'ridge',2.06,.86);
   mark(0,'cornice',stations.map(d=>road(d,capTop,span)),'cornice',2.10,.90);
   return marks;
 }
@@ -154,15 +148,23 @@ export function composeCurb(w,h,options={}) {
   const span=mix(1.12,3.56,wide),pitch=mix(1.30,3.65,wide);
   const first=mix(near*1.02,5.55,wide);
   const stations=Array.from({length:4},(_,i)=>first+i*pitch/norm);
-  const foot=-.71*scale,spring=mix(1.24,.29,wide),radius=span/2;
-  // The opening height target. `archAspect` is a debug switch: 0 keeps the
-  // design ratio, a number n asks for an opening n times as tall as it is
-  // wide (n=2 is the literal 1:2 from the brief, which lifts every crown off
-  // the top of the 16:9 frame and leaves the posts alone in view).
+  const foot=-.71*scale,radius=span/2;
+  // Height of the straight post, foot to springing line. `archAspect` is a
+  // debug switch: give it n and the opening becomes n spans tall in both
+  // frames (n=1.5 is the 16:9 design, n=1.7 the tallest a portrait can hold).
   const aspect=options.archAspect ?? qf('archAspect',0);
-  const stretch=aspect>0
-    ? Math.max(.40,(aspect*span-spring+foot)/radius)
-    : mix(STRETCH_NARROW,STRETCH_WIDE,wide);
+  let post=OPENING*span-radius;
+  if(aspect>0)post=aspect*span-radius;
+  else if(w<=h){
+    const crownAt=height=>ref.project(road(stations[0],foot+height+radius,radius),w,h).y;
+    let lo=0,hi=8*span;
+    for(let i=0;i<30;i++){
+      const grow=(lo+hi)/2;
+      if(crownAt(grow)>h*CROWN_MARGIN)lo=grow;else hi=grow;
+    }
+    post=(lo+hi)/2;
+  }
+  const spring=foot+post;
   const gauge=gaugeFor(span);
   const heights=[.83*scale,spring,-.28*scale,foot,-.82*scale];
   const specs=[
@@ -199,6 +201,6 @@ export function composeCurb(w,h,options={}) {
   const origin=point(-.105,.04,-.42),top=point(-.105,1.19,-.42),tip=point(1.39,.02,-.30);
   const frost={origin,up:difference(top,origin),along:difference(tip,origin),
     thickness:across.map(v=>v*.51),scale};
-  return {point,paths,marks:arcade(stations,{span,foot,spring,stretch,gauge}),frost,scale,gauge,
-    span,spring,foot,radius,stretch,stations};
+  return {point,paths,marks:arcade(stations,{span,foot,spring}),frost,scale,gauge,
+    span,spring,foot,radius,post,stations};
 }

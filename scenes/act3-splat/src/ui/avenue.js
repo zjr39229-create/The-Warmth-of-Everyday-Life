@@ -4,6 +4,11 @@ import { composeCurb } from './curb.js';
 import { drawLeaf } from './leaf-print.js';
 
 const ns = 'http://www.w3.org/2000/svg';
+// 与 avenue.css 的 --song 同栈：canvas 里画同一字体才能和 DOM 字形对齐
+const SONG='"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif';
+// 线条「低透明度 + 大模糊」：alpha 统一乘这个系数（三级层级的比值不变），
+// 模糊半径在 avenue.css 里按 1440×810 标定。
+const LINE_INK=.58;
 const glyphs = [
  ['M46 10L53 19','M10 28H88','M22 46H77V77Q77 81 67 79','M22 46V81','M50 31V92'],
  ['M11 33H89','M7 59H93','M37 12V47Q38 73 21 90','M66 11V91'],
@@ -13,10 +18,26 @@ const glyphs = [
 const svgNode = tag => document.createElementNS(ns,tag);
 const unit = value => Math.min(1,Math.max(0,value));
 const smooth = value => {const t=unit(value);return t*t*(3-2*t);};
+// 单应：解出的 8 元 b 按 row-major 组成 [[b0,b1,b2],[b3,b4,b5],[b6,b7,1]]，
+// 与 CSS matrix3d 打包一致（见下方 pin）。
+function applyH(m,x,y){const d=m[6]*x+m[7]*y+1;return [(m[0]*x+m[1]*y+m[2])/d,(m[3]*x+m[4]*y+m[5])/d];}
+function invertH(m){
+  // m 行主序 [a b c; d e f; g h 1]：screen = (m·(x,y,1)) / (g x + h y + 1)
+  const a=m[0],b=m[1],c=m[2],d=m[3],e=m[4],f=m[5],g=m[6],h=m[7];
+  const det=a*(e-f*h)-b*(d-f*g)+c*(d*h-e*g);
+  if(!det)return null;
+  const k=1/det;
+  return [
+    (e-f*h)*k, (c*h-b)*k, (b*f-c*e)*k,
+    (f*g-d)*k, (a-c*g)*k, (c*d-a*f)*k,
+    (d*h-e*g)*k, (b*g-a*h)*k, (a*e-b*d)*k,
+  ];
+}
 function pin(element,camera,width,height,points,paperWidth,paperHeight) {
   const corners=points.map(point=>{const p=camera.project(point,width,height);return [p.x,p.y];});
   const mat=solveHomography(paperWidth,paperHeight,corners);
   if(mat)element.style.transform='matrix3d('+[mat[0],mat[3],0,mat[6],mat[1],mat[4],0,mat[7],0,0,1,0,mat[2],mat[5],0,1].join(',')+')';
+  return mat;
 }
 
 // A camera-facing ribbon with a world-space diameter. A vertical world
@@ -94,7 +115,125 @@ export class Title {
       this.characters.push({character,finish,delay:order*.078+col*.13+.52});
     });
     this.strings=el.querySelector('#strings');
+    // 立体折射玻璃：把同一套字形（同一字体/同一排版）画进一张三通道画布，
+    // r=前层字形，g=向后复制的两层字形（各自缩小/向消失点错位/大模糊）。
+    // 场纹理与合成在 post.js / frost-field.js；这里只负责生成字形覆盖。
+    this.glassVersion=0;
+    this.glassDirty=true;
+    this.glassCanvas=document.createElement('canvas');
     window.addEventListener('pointermove',event=>this.pluck(event));
+  }
+  /** 玻璃层：纸张像素下的画布外扩 pad（容模糊与复制层溢出） */
+  glassBox(){
+    return this.vertical
+      ? {w:218,h:228,padX:7,padY:4,svgH:193,vbW:206,vbH:202}
+      : {w:480,h:160,padX:12,padY:5,svgH:109,vbW:428,vbH:100};
+  }
+  /**
+   * 后置复制字形的落点：沿「世界竖面法线背离相机」的方向收向消失点。
+   * @param {number[]} vpPaper 消失点在纸张像素下的坐标
+   */
+  buildGlass(vpPaper){
+    const box=this.glassBox(),pad=34,k=Math.min((box.w-2*box.padX)/box.vbW,box.svgH/box.vbH);
+    const offX=box.padX+(box.w-2*box.padX-box.vbW*k)/2;
+    const offY=box.padY+(box.svgH-box.vbH*k)/2;
+    const paperW=box.w+2*pad,paperH=box.h+2*pad;
+    const scale=2;                                  // 每纸张像素 2 画布像素
+    const cw=Math.round(paperW*scale),ch=Math.round(paperH*scale);
+    const cv=this.glassCanvas;
+    if(cv.width!==cw||cv.height!==ch){cv.width=cw;cv.height=ch;}
+    const ctx=cv.getContext('2d');
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,cw,ch);
+    ctx.globalCompositeOperation='lighter';
+    ctx.textAlign='center';
+    ctx.textBaseline='alphabetic';
+    ctx.font='600 92px '+SONG;
+    // 消失点（纸张像素）→ 视框单位；太远时按方向截断，避免复制层飞出去
+    const vp=[(vpPaper[0]-offX)/k,(vpPaper[1]-offY)/k];
+    const cx=box.vbW*.5,cy=box.vbH*.5;
+    let dx=vp[0]-cx,dy=vp[1]-cy;
+    const d=Math.hypot(dx,dy)||1;
+    if(d>520){dx*=520/d;dy*=520/d;}
+    const vpx=cx+dx,vpy=cy+dy,dl=d>1e-3?Math.min(d,520):520;
+    const ux=(dx/(Math.hypot(dx,dy)||1))||0,uy=(dy/(Math.hypot(dx,dy)||1))||0;
+    // 三层：前层锐一点；后两层逐层缩小、向消失点偏移、模糊更大
+    const layers=[
+      {channel:'#ff0000',s:1,off:0,blur:.9},
+      {channel:'#00ff00',s:.945,off:20,blur:2.8},
+      {channel:'#00ff00',s:.89,off:42,blur:5.2},
+    ];
+    for(const layer of layers){
+      // 画布像素 = (纸张像素 + pad) * scale；纸张像素 = off + k * 视框单位
+      ctx.setTransform(2*k,0,0,2*k,scale*(pad+offX),scale*(pad+offY));
+      ctx.save();
+      if(layer.s!==1){
+        ctx.translate(vpx,vpy);
+        ctx.scale(layer.s,layer.s);
+        ctx.translate(-vpx,-vpy);
+      }
+      if(layer.off)ctx.translate(ux*layer.off*dl/520,uy*layer.off*dl/520);
+      ctx.filter='blur('+(layer.blur*k*scale).toFixed(2)+'px)';
+      ctx.fillStyle=layer.channel;
+      glyphs.forEach((glyph,col)=>{
+        const pose=this.vertical
+          ? {tx:col<2?106:0,ty:(col%2)*102,sx:1}
+          : {tx:[0,83,182,296][col],ty:0,sx:([83,99,114,132][col])*.0096};
+        ctx.save();
+        ctx.translate(pose.tx,pose.ty);
+        ctx.scale(pose.sx,1);
+        ctx.fillText('市井烟火'[col],50,85);
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+    ctx.filter='none';
+    ctx.globalCompositeOperation='source-over';
+    this.glassVersion++;
+    this.glassPaperW=paperW;this.glassPaperH=paperH;
+  }
+  /**
+   * 玻璃层的每帧参数：投影逆矩阵 + 消失点 + 已烘好的字形覆盖画布。
+   * post.js 只用这些数据（不改 main.js 的 frost 传参形状）。
+   */
+  glassField(camera,corners,mat,age,paperW,paperH,width,height){
+    const box=this.glassBox(),pad=34;
+    const inv=mat?invertH(mat):null;
+    this.lastMat=mat;
+    // 消失点 = 世界竖面法线「背离相机」方向的无穷远点。
+    const {right,up,fwd}=camera.basis();
+    const sub=(a,b)=>[b[0]-a[0],b[1]-a[1],b[2]-a[2]];
+    const u=sub(corners[0],corners[1]),v=sub(corners[0],corners[3]);
+    let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+    const nl=Math.hypot(n[0],n[1],n[2])||1;
+    n=n.map(x=>x/nl);
+    if(n[0]*fwd[0]+n[1]*fwd[1]+n[2]*fwd[2]>0)n=n.map(x=>-x);
+    const den=n[0]*fwd[0]+n[1]*fwd[1]+n[2]*fwd[2];
+    const focal=camera.focal(height);
+    let vp=[width*.5,height*.5];
+    if(Math.abs(den)>1e-4){
+      vp=[width*.5+focal*(n[0]*right[0]+n[1]*right[1]+n[2]*right[2])/den,
+          height*.5-focal*(n[0]*up[0]+n[1]*up[1]+n[2]*up[2])/den];
+    }
+    const vpPaper=inv?applyH(inv,vp[0],vp[1]):[paperW*.5,paperH*.5];
+    const baked=this.bakedVp;
+    if(this.glassDirty||!baked||Math.hypot(vpPaper[0]-baked[0],vpPaper[1]-baked[1])>6){
+      this.buildGlass(vpPaper);
+      this.bakedVp=vpPaper;this.glassDirty=false;
+    }
+    // 画布坐标 = 投影逆矩阵（齐次，shader 里再做除法）+ 外扩 pad
+    const toPaper=inv;
+    this.glass={
+      mask:this.glassCanvas,version:this.glassVersion,
+      css:[width,height],paper:[paperW+2*pad,paperH+2*pad],pad,
+      toPaper:toPaper?new Float32Array([toPaper[0],toPaper[3],toPaper[6],
+        toPaper[1],toPaper[4],toPaper[7],toPaper[2],toPaper[5],toPaper[8]]):null,
+      vpUv:[vp[0]/width,1-vp[1]/height],
+      reveal:smooth((age-1.02)/1.30),
+      ghostGain:1,rimGain:1,
+    };
+    // 调试/验收钩子：玻璃字形画布与冻结后的参数（只读用途）
+    if(typeof window!=='undefined')window.__glassView=this;
   }
   pluck(event) {
     if(this.el.hidden) return;
@@ -183,9 +322,11 @@ export class Title {
     this.strings.append(right);
     this.marks=this.curb.marks.map(spec=>{
       const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
-      path.style.opacity=spec.alpha;
+      path.style.opacity=spec.alpha*LINE_INK;
       return {...spec,path};
     });
+    // 字号/版面变了：玻璃层的字形覆盖要重画
+    this.glassDirty=true;
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -194,9 +335,10 @@ export class Title {
     const float=Math.sin(age*.61)*.014;
     const point=(u,y)=>this.curb.point(u,y+float,Math.sin(age*.41)*.012);
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
-    pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
-      this.vertical?218:480,this.vertical?228:160);
-    this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
+    const corners=[point(0,top),point(1,top),point(1,foot),point(0,foot)];
+    const paperW=this.vertical?218:480,paperH=this.vertical?228:160;
+    const mat=pin(this.paper,camera,width,height,corners,paperW,paperH);
+    this.glassField(camera,corners,mat,age,paperW,paperH,width,height);    this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
     this.titleHole.setAttribute('points',outline);this.ribVeil.setAttribute('points',outline);
@@ -206,7 +348,7 @@ export class Title {
       for(const [key,value] of Object.entries({x:r.x-pad,y:r.y-pad,width:r.width+2*pad,height:r.height+2*pad}))
         this.creditHole.setAttribute(key,value);
     }
-    this.frost={...this.curb.frost,lift:float*this.curb.scale,age};
+    this.frost={...this.curb.frost,lift:float*this.curb.scale,age,...(this.glass||{})};
     if(!this.settled) {
       this.strokes.forEach(({path,delay})=>path.style.strokeDashoffset=1-smooth((age-.44-delay)/.49));
       this.characters.forEach(({finish,delay})=>finish.style.opacity=smooth((age-.25-delay)/.37));
@@ -270,7 +412,7 @@ export class Title {
       }
       finishFlash();line.glint.setAttribute('d',lights.join(''));
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
+      line.path.style.opacity=(line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index)))*LINE_INK;
     });
     for(const mark of this.marks)drawMark(mark,project,focal,age);
   }

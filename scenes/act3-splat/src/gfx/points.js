@@ -15,9 +15,10 @@ uniform float uFogOn,uFogDist,uFogMax,uDissolve;
 uniform float uSizeScale;
 uniform float uDetail;
 uniform float uDotRatio;
-// 鼠标扰动：每槽 (屏幕px x, 屏幕px y, 半径px, 年龄s) + 振幅；只在标题阶段传入
+// 鼠标扰动：每槽 (屏幕px x, 屏幕px y, 半径px, 年龄s) + 振幅 + 划动方向；只在标题阶段传入
 uniform vec4 uPokes[6];
 uniform float uPokeAmp[6];
+uniform vec2 uPokeDir[6];
 uniform int uPokeCount;
 out vec3 vCol;
 out float vFog;
@@ -70,31 +71,34 @@ void main(){
     sizePx *= mix(1.0,mix(.88,1.02,smoothstep(2.5,7.5,z)),uDetail);
   }
   gl_PointSize = sizePx * uSizeMul * uDpr * uSizeScale;
-  // 鼠标扰动：屏幕空间高斯冲击 + 阻尼回摆（约 2.5 s 归零，风场继续叠加）。
-  // 叶子权重最高；树干/路面只轻微让位，避免整幅画面像水面一样晃。
+  // 鼠标扰动：只把光标划过的一小片叶子朝划动方向"拉扯"一下，快速阻尼回位。
+  // 半径很窄（约 46 CSS px），远处与静止处不受影响；风场继续叠加。
   if (uPokeCount > 0) {
     vec2 sp = vec2(uW * 0.5 + scr.x, uH * 0.5 - scr.y);
-    float loose = mix(0.14, 1.0, float(foliage));
+    float loose = mix(0.10, 1.0, float(foliage));
     vec2 push = vec2(0.0);
     float swell = 0.0;
     for (int i = 0; i < 6; i++) {
       if (i >= uPokeCount) break;
       vec4 pk = uPokes[i];
       vec2 d = sp - pk.xy;
-      float fall = exp(-dot(d, d) / (2.0 * pk.z * pk.z));
-      float env = exp(-pk.w * 2.15);
-      // 先是一记朝外的冲击（t=0 就最大），然后阻尼回摆穿过零位回到原位；
-      // 同相阵风保证光标附近整片叶片一起动，逐点相位只负责颗粒感。
-      float phi = length(d) * 0.05;
-      float gust = .85 * cos(pk.w * 8.0 + phi * .6) + .25 * sin(pk.w * 13.0 + ph * 3.1 + phi);
-      float a = uPokeAmp[i] * fall * env;
-      vec2 dir = dot(d, d) > 0.04 ? normalize(d) : vec2(0.0);
-      push += dir * gust * a * 92.0;
-      swell += a * gust;
+      float dist = length(d);
+      float fall = exp(-dist * dist / (2.0 * pk.z * pk.z));
+      if (fall < 0.004) continue;
+      float env = exp(-pk.w * 3.4);
+      // 回摆：先被带走、再弹回原位并越过一点，约 0.9 s 归零
+      float osc = cos(pk.w * 12.0 + ph * 0.7);
+      vec2 drag = uPokeDir[i];
+      vec2 inward = dist > 0.5 ? -d / dist : vec2(0.0);
+      vec2 pull = drag * 0.82 + inward * 0.32;
+      float pl = length(pull);
+      pull = pl > 1e-4 ? pull / pl : drag;
+      float a = uPokeAmp[i] * fall * env * osc * loose;
+      push += pull * a * 42.0;
+      swell += abs(a);
     }
-    push *= loose;
     gl_Position.xy += push * 2.0 / vec2(uW, uH);
-    gl_PointSize *= clamp(1.0 + 0.30 * swell * loose, 0.55, 1.8);
+    gl_PointSize *= clamp(1.0 + 0.22 * swell, 0.6, 1.5);
   }
   vCol = col;
   vFog = uFogOn * clamp((1.0 - exp(-z / uFogDist)) * 1.25, 0.0, uFogMax);
@@ -163,7 +167,7 @@ export class PointCloud {
       'uEye', 'uRight', 'uUp', 'uFwd', 'uModel', 'uFocal', 'uW', 'uH',
       'uSizeMul', 'uDpr', 'uTime', 'uDrift', 'uWind', 'uDebug',
       'uFogOn', 'uFogDist', 'uFogMax', 'uFogColor', 'uNearContrast', 'uNearSat',
-      'uDissolve', 'uSizeScale', 'uDotRatio', 'uDetail', 'uPokes', 'uPokeAmp', 'uPokeCount',
+      'uDissolve', 'uSizeScale', 'uDotRatio', 'uDetail', 'uPokes', 'uPokeAmp', 'uPokeDir', 'uPokeCount',
     ]);
     PointCloud._prog = p;
     PointCloud._u = u;
@@ -207,6 +211,7 @@ export class PointCloud {
     if (poke && poke.n > 0) {
       gl.uniform4fv(u.uPokes, poke.xyra);
       gl.uniform1fv(u.uPokeAmp, poke.amp);
+      gl.uniform2fv(u.uPokeDir, poke.dir);
       gl.uniform1i(u.uPokeCount, poke.n | 0);
     } else {
       gl.uniform1i(u.uPokeCount, 0);
