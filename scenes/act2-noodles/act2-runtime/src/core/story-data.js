@@ -433,8 +433,19 @@ export const STORY = {
         note: '黄袄姑娘 + 蓝袄小伙 = 一个整体，第 1 段；**只能在"讨论"(gaze)那一段触发**（原声 0–7.0 s）' },
       { id: 'pair-2', entity: 'pair', round: 2, npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze', minState: 's3', gapSec: 10,
-        audio: './audio/listen_pair_2.ogg',
-        note: '同一组第 2 段（S3 起 + 第 1 段听完隔 10 s + 讨论段）' },
+        // 只播原文件的 0–16.0 s（16 s，源共 24.0 s）。源：素材/音频素材/2-YQ/原声_按图时间点/聆听2_0_16计算.wav
+        // （24.0000 s / 48 kHz / 32f 立体声，带 fact 块）。窗口是**播放参数**，音频字节一个都没处理；
+        // 仓库里的副本只是重命名成 ASCII（listen_pair_2_a.wav，SHA256 与源一致）。
+        // 电平（实测 0–16 s 窗口）：mono RMS −42.54 dB、**等能量 −39.33 dB**（L −41.11 / R −39.48），
+        //   峰值 L −13.29 / R −17.48（整段最响的一下是 0.99 s 左声道的孤峰），无削波无 DC。
+        //   ⚠ 这段左右声道**几乎不相关**（L·R = −0.04）：mono (L+R)/2 比等能量低 3.2 dB，
+        //   而阿姨第 2 段只低 1.9 dB —— 所以"按 mono 对齐"会把它听成 +1.3 dB。
+        //   按等能量对齐：这段 −39.33 dB，阿姨第 2 段 −39.33 dB（同一段代码量的）→ **gain 1.0** 就是等响。
+        // 切口（实测，20 ms 分辨率）：0 s 首样本只有 −0.0008（−62 dBFS），开场 0–0.16 s 有一小段话；
+        //   16.0 s 落在 15.70–16.25 s 的一个**自然停顿**里（切点前后 50 ms 都是 −47 ~ −49 dB，阶跃 −54 dBFS），
+        //   所以两头都不用长淡：0.15 s 进（只压掉开头那一小段的一半）、0.3 s 出（整段在停顿里，纯粹防咔）。
+        audio: { src: './audio/listen_pair_2_a.wav', from: 0, dur: 16.0, gain: 1.0, fadeIn: 0.15, fadeOut: 0.3 },
+        note: '同一组第 2 段（S3 起 + 第 1 段听完隔 10 s + 讨论段；原声 0–16.0 s）' },
       { id: 'child-1', entity: 'child', round: 1, minState: 's2', npc: 'child_01',
         audio: './audio/listen_child_1.ogg', note: '小孩子 第 1 段（只有这一段）' },
     ],
