@@ -50,13 +50,14 @@
 | 我想… | 改这里 |
 |---|---|
 | 让第一口更早/更晚解锁 | `gates[id=bowl-1].when` 里的 `batteryAtLeast` / `sinceEntrySec` |
-| 改口与口之间的冷却 | `gates[bowl-2/3].when[].sinceBiteEndSec` |
-| 改充电速度 | `battery.charge.ratePerSec`（0.25 = 320 s 到 80%） |
-| 改一口面加多少心力 | `battery.gains.bite.amount` |
-| 改聆听每段加多少 | `battery.gains.listen.total`（按槽数均分） |
+| 改第二/三口什么时候解锁 | `gates[bowl-2/3].when[].batteryAtLeast`（2026-11-22 起是**电量**门槛，不再是"等几秒"） |
+| 改充电速度 | `battery.charge.ratePerSec`（**1/3 = 3 s 充 1%，90 s 充 30%**） |
+| 改一口面加多少心力 | `battery.gains.bite.amount`（5 = 一口 +5%） |
+| 改聆听每段加多少 | `battery.gains.listen.total`（按槽数均分；15 / 5 槽 = 每段 3%） |
+| 改加料/抽纸的次数与单次增益 | `battery.gains.saucer.{amount,maxUses}` / `battery.gains.tissue.{amount,maxUses}` |
 | 加/减一段聆听 | `listen.slots[]` 增删一行（电量自动均分） |
 | 换转场交互的表现 | `actTransition.impl` / `onTrigger` / `label` |
-| 改"多少电量才解锁转场" | `gates[id=transition].when[].batteryAtLeast` |
+| 改"多少电量才解锁转场" | `gates[id=transition].when[].batteryAtLeast`（2026-11-22 起**只看电量**） |
 | 改状态 1 的镜头限制 | `states[0].look.*`（**面板**：`?tune=stage`，见 §2.1） |
 | 调"越界有多沉" | `states[].look.pullR`（**唯一的**回拽速率 1/s；第一幕原值 1.4） |
 | 让某一段的左右能转更远 | `states[].look.yawLeftDeg` / `yawRightDeg`（半径；180 基本等于不限） |
@@ -401,12 +402,12 @@ S3 刚听完第一次 → `gap` 剩 9.98 s；隔 10.5 s → 亮；回到 S2 → 
 |---|---|---|
 | `state:enter` | 进入 s0/s1/s2/s3（首帧就发 s0，`reason:'start'`） | `state, index, prev, prevIndex, reason, bites, at` |
 | `battery:change` | 电量**跨过 1% 整数线**时 | `battery, prev, delta, reason, causes, at` |
-| `transition:unlock` | 电量 ≥ 60% **且**蒸汽 ≥ 0.98 的那一刻（每幕一次） | `at, battery, steam, gate, interactId, impl, onTrigger, label` |
+| `transition:unlock` | 电量 ≥ 60% 的那一刻（每幕一次；**只看电量**，2026-11-22 起蒸汽不参与判定） | `at, battery, steam, gate, interactId, impl, onTrigger, label` |
 
 三个取舍值得知道：
 
 - **`battery:change` 按 1% 而不是每帧**。每帧 60 条会把总线变成噪声，订阅方还得自己节流；
-  按整数线走全程 50~60 条。`delta` 是**距上一条**的差（吃一口面通常一次 +4），
+  按整数线走全程 50~60 条。`delta` 是**距上一条**的差（吃一口面通常一次 +5），
   `causes` 记同一批里的多个来源（"充电 + 聆听"同时在涨就两条都在）。
 - **`state:enter` 用"记账 + 每帧对账"**（`_announceState`），不在每个推进点手写 emit。
   以后加调试跳转 / 重播，不用再去补 emit 语句。
@@ -414,7 +415,8 @@ S3 刚听完第一次 → `gap` 剩 9.98 s；隔 10.5 s → 亮；回到 S2 → 
   `STORY.actTransition`。转场负责人换实现 = 改数据表那三个字段，外壳/音频那边不用改代码
   （这也是 `actTransition` 这块数据第一次真的有人读）。
 
-> 解锁 ≠ 转场：解锁只是"【凝视】这时能点了"。玩家点了才进 `ending`，2→3 幕转场本身不归本幕。
+> 解锁 ≠ 转场：解锁只是"【拿起手机】这时能点了"。玩家点了才进相机页，2→3 幕转场本身不归本幕。
+> `steam` 仍然在载荷里（读数/调试用），但它**不再是门槛** —— 画面上的蒸汽只是表现。
 
 ---
 
@@ -444,7 +446,7 @@ lift   = 0.000 + 0.002571429 × B
 | warmth | 0.000 | 0.043 | 0.107 | 0.214 | **0.250** | 0.357 |
 | lift | 0.000 | 0.031 | 0.077 | 0.154 | **0.180** | 0.257 |
 
-- **70 是映射标签，不是"第三口吃完那一刻的实际电量"**（那时只有 ~30%）。
+- **70 是映射标签，不是"第三口吃完那一刻的实际电量"**（那时只有 ~45%）。
   想让"第三口结束就达到现在的暖度"，把 `anchors[1].at` 从 70 改成 30，**代码一行不用动**。
 - `mode: 'curve'` + `keys[]` 是留给以后的扩展位（关键帧），现在不用。
 
@@ -488,9 +490,12 @@ biteLight: {
 |---|---|
 | `batteryAtLeast: v` | 电量 ≥ v（%） |
 | `sinceEntrySec: v` | 入场动画结束后 ≥ v 秒 |
-| `sinceBiteEndSec: v, of: n` | 第 n 口结束（`eat:free`）后 ≥ v 秒 |
+| `sinceBiteEndSec: v, of: n` | 第 n 口结束（`eat:free`）后 ≥ v 秒（**现在没有闸门用它**，留着备用） |
 | `stateAtLeast: 'sN'` | 当前状态 ≥ 该 id（按 `states` 顺序） |
-| `steamAtLeast: v` | 蒸汽 ≥ v（0..1） |
+| `steamAtLeast: v` | 蒸汽 ≥ v（0..1）（**现在没有闸门用它**，留着备用） |
+
+> 2026-11-22：三口的闸门全是 `batteryAtLeast`（1 / 10 / 40），转场闸门也只有 `batteryAtLeast: 60`。
+> 也就是说这一幕的推进**完全由电量驱动** —— "玩得勤就走得快"。
 
 加一种新条件 = 加一个 evaluator 分支；**表的结构不变**。
 
@@ -501,12 +506,15 @@ biteLight: {
 1. 状态顺序 `s0→s3`、bite `0→3`，且参数**逐级放开**（后一态不能更受限）。
 2. `s0` 俯角必须 ≤ −48°（碗在那儿，否则吃不到）。
 3. 三口面各有一道闸门、id 唯一、条件字段都在 `gateSchema` 里。
-4. 充电算术：`ratePerSec × 320 = 80`、`× 120 = 30`。
-5. 电量收支：三口 12 + 加料 0.5 + 聆听 18 ≈ 30%。
+4. 充电算术：`ratePerSec × 3 = 1`（3 s 1%）、`× 90 = 30`、`× 180 = 60`（`× milestone80Sec = 80`）。
+5. 电量收支：三口 15 + 加料 1（2×0.5）+ 抽纸 1（5×0.2）+ 聆听 15（5×3）= **32**；
+   到 60% 还差 28% 只能靠充电 = 84 s。加料/抽纸的**次数上限写在数据表** `maxUses` 里，
+   交互那一侧（`scene/interactions.js`）读它，不许自己写死。
 6. 线性映射：两锚点、斜率、6 个取点数值（改锚点会连带失败，提醒同步文档）。
 7. 聆听槽指向的 NPC 必须在 `props.json` 里且是蒙皮 NPC。
 8. 状态音频清晰度必须能点亮 `audio.json` 的 4 条 bed。
-9. 转场交互：`item` 与 `actTransition.interactId` 一致，且同时要求电量 60% 与蒸汽满。
+9. 转场交互：`item` 与 `actTransition.interactId` 一致，解锁**只看电量 60%**
+   （蒸汽不再参与判定；`steamAtLeast` 这个条件类型仍然可用，只是这道闸门不用了）。
 
 ---
 
@@ -537,12 +545,12 @@ node test/accept-act2.mjs --browser   # 再加一段真浏览器（约 30 s，�
 |---|---|
 | 1 事件契约 | 契约表 / 载荷 / 音频接线，以及**源码里发的事件名都在契约里**（漂移守卫） |
 | 2 四态 | s0→s3 顺序、`state:enter` 四条、每态参数真的写进 `CONFIG.look/dof`、暗角与景深真下发到 post |
-| 3 聆听 | 轮次 + 动作段 + 10 s 冷却 + 每槽约 3.6% + `listen:all` |
-| 4 凝视 / 转场 | 60% 且蒸汽满才解锁、只发一次、载荷来自 `actTransition`、解锁后那件东西真能点 |
+| 3 聆听 | 轮次 + 动作段 + 10 s 冷却 + 每槽 3% + `listen:all` |
+| 4 转场解锁 | 电量到 60% 才解锁（蒸汽不参与）、只发一次、载荷来自 `actTransition`、解锁后那件东西真能点 |
 | 5 时间锁 + 电量 | 连点被挡、锁期内没有焦点、1.7 s 后恢复、`battery:change` 单调不跳变、严格模式零警告 |
 | 6 既有自检 | `test/*.test.mjs` 全部（数据表 / 充电动画 / 明暗包络 / 脉冲 / 视角边界…） |
 
 `--browser` 那一段会**自己起一个静态服务器**（不用先开 `dev_serve.py`），再用 Chrome
-把四个状态各出一张图，并验证"点【聆听】能起来、蒸汽升满就解锁"。
+把四个状态各出一张图，并验证"点【聆听】能起来、电量到 60% 就解锁"。
 
 > 加一段检查 = 在 `test/accept-act2.mjs` 的 `SECTIONS` 里加一行。别再另写一个"验收脚本"。

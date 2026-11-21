@@ -120,10 +120,13 @@ console.log('\n[3] 闸门');
   }
   const bowlGates = S.gates.filter((g) => g.item === 'bowl');
   ok(bowlGates.map((g) => g.bite).join(',') === '1,2,3', '三口面各有一道闸门');
-  ok(bowlGates[0].when.some((c) => c.batteryAtLeast === 3), '第一口要电量 >= 3%');
-  ok(bowlGates[0].when.some((c) => c.sinceEntrySec === 10), '第一口要入场 >= 10 s');
-  ok(bowlGates[1].when.some((c) => c.sinceBiteEndSec === 15 && c.of === 1), '第二口 = 第一口结束后 15 s');
-  ok(bowlGates[2].when.some((c) => c.sinceBiteEndSec === 20 && c.of === 2), '第三口 = 第二口结束后 20 s');
+  ok(bowlGates[0].when.some((c) => c.batteryAtLeast === 1), '第一口要电量 >= 1%');
+  ok(bowlGates[0].when.some((c) => c.sinceEntrySec === 5), '第一口要入场 >= 5 s');
+  // 2026-11-22：2、3 口的闸门从"等时间"改成"看电量"
+  ok(bowlGates[1].when.some((c) => c.batteryAtLeast === 10), '第二口 = 电量 >= 10%');
+  ok(bowlGates[2].when.some((c) => c.batteryAtLeast === 40), '第三口 = 电量 >= 40%');
+  ok(!bowlGates.some((g) => g.when.some((c) => 'sinceBiteEndSec' in c)),
+    '三口的闸门不再用"距上一口几秒"（改由电量决定推进）');
   ok(S.gates.some((g) => g.item === 'listen' && g.when.some((c) => c.stateAtLeast === 's2')),
     '聆听在 s2（吃完两口）解锁');
 
@@ -132,7 +135,8 @@ console.log('\n[3] 闸门');
   ok(!!tr, '有转场交互的闸门');
   ok(tr && tr.item === S.actTransition.interactId, '闸门 item 与 actTransition.interactId 一致');
   ok(tr && tr.when.some((c) => c.batteryAtLeast === 60), '转场交互要电量 >= 60%');
-  ok(tr && tr.when.some((c) => c.steamAtLeast >= 0.9), '转场交互要蒸汽满');
+  // 2026-11-22 导演定：解锁**只看电量**，蒸汽不再参与判定（它只是画面表现）
+  ok(tr && !tr.when.some((c) => 'steamAtLeast' in c), '解锁条件里没有蒸汽（只看电量）');
   // 2026-11-21 导演定：出口从【凝视】换成【拿起手机】→ 相机页 → 白场（照片要真的跨到第三幕）
   ok(S.actTransition.impl === 'camera', '转场交互用相机页（照片跨幕靠它）');
   ok(S.actTransition.interactId === 'phone', '转场交互挂在手机上');
@@ -149,28 +153,35 @@ console.log('\n[3] 闸门');
   ok(S.states[2].interactions.includes('listen'), 's2 起可以聆听');
 }
 
-// --- 4. 电量收支 ---
+// --- 4. 电量收支（2026-11-22 导演定的新盘子） ---
 console.log('\n[4] 电量（心力）收支');
 {
   const B = S.battery;
   const c = B.charge;
   ok(near(c.ratePerSec * c.milestone80Sec, 80, 1e-9),
-    `充电 ${c.ratePerSec} %/s × ${c.milestone80Sec} s = 80%（实算 ${(c.ratePerSec * c.milestone80Sec).toFixed(2)}%）`);
-  ok(near(c.ratePerSec * 120, 30, 1e-9), `2 分钟充电 = ${(c.ratePerSec * 120).toFixed(2)}%`);
+    `充电 ${c.ratePerSec.toFixed(3)} %/s × ${c.milestone80Sec} s = 80%（实算 ${(c.ratePerSec * c.milestone80Sec).toFixed(2)}%）`);
+  ok(near(c.ratePerSec * 3, 1, 1e-9), `3 s 充 1%（实算 ${(c.ratePerSec * 3).toFixed(3)}%）`);
+  ok(near(c.ratePerSec * 90, 30, 1e-9), `90 s 充 30%（实算 ${(c.ratePerSec * 90).toFixed(2)}%）`);
   ok(c.irreversible === true, '插上不可拔');
-  ok(near(c.ratePerSec * 300, 75, 1e-9), '只充电 5 分钟 = 75%（能过 60% 转场线）');
+  ok(near(c.ratePerSec * 180, 60, 1e-9), '只充电 3 分钟 = 60%（干坐着也能到转场线）');
 
   const bite = B.gains.bite.amount * S.advance.max;
-  const saucer = B.gains.saucer.amount * 5;
+  const saucer = B.gains.saucer.amount * B.gains.saucer.maxUses;
+  const tissue = B.gains.tissue.amount * B.gains.tissue.maxUses;
   const listen = B.gains.listen.total;
-  ok(near(bite, 12), `三口面 = ${bite}%`);
-  ok(near(saucer, 0.5), `加料 5 次 = ${saucer}%`);
-  ok(near(listen, 18), `聆听总盘子 = ${listen}%`);
-  ok(B.gains.tissue.amount === 0, '纸巾不加电量');
-  const total = bite + saucer + listen;
-  ok(near(total, 30.5, 0.51), `交互总计 ≈ 30%（实算 ${total}%）`);
+  ok(near(bite, 15), `三口面 = ${bite}%（3 × ${B.gains.bite.amount}）`);
+  ok(near(saucer, 1, 1e-9), `加料 ${B.gains.saucer.maxUses} 次 = ${saucer}%`);
+  ok(near(tissue, 1, 1e-9), `抽纸 ${B.gains.tissue.maxUses} 次 = ${tissue}%`);
+  ok(near(listen, 15, 1e-9), `聆听总盘子 = ${listen}%（5 槽 × 3）`);
+  const total = bite + saucer + tissue + listen;
+  ok(near(total, 32, 1e-9), `交互总计 = ${total}%（32%）`);
+  ok(near(60 - total, 28, 1e-9), `因此到 60% 还差 ${(60 - total).toFixed(0)}% 只能靠充电`);
   ok(B.start === 0, '第二幕从 0% 起（第一幕手机已耗尽）');
   ok(B.transitionAt === 60, '转场阈值 60%');
+  // 次数上限必须写在数据表里（交互那一侧读它，见 scene/interactions.js）
+  ok(B.gains.saucer.maxUses === 2, `加料上限 ${B.gains.saucer.maxUses} 次`);
+  ok(B.gains.tissue.maxUses === 5, `抽纸上限 ${B.gains.tissue.maxUses} 次`);
+  ok(B.gains.saucer.amount > B.gains.tissue.amount, '加料一次比抽纸一次给得多');
 }
 
 // --- 5. 电量 → 亮/暖：一次函数 ---
@@ -232,7 +243,7 @@ console.log('\n[6] 聆听');
   const L = S.listen;
   ok(L.slots.length === 5, `5 个聆听槽（实际 ${L.slots.length}）`);
   const per = S.battery.gains.listen.total / L.slots.length;
-  ok(near(per, 3.6, 1e-9), `每槽电量 = 18 / ${L.slots.length} = ${per.toFixed(2)}%`);
+  ok(near(per, 3, 1e-9), `每槽电量 = ${S.battery.gains.listen.total} / ${L.slots.length} = ${per.toFixed(2)}%`);
   ok(new Set(L.slots.map((s) => s.id)).size === L.slots.length, '槽 id 唯一');
   ok(L.camera.inputLocked === true, '聆听时锁输入');
   ok(L.camera.lockGain > 1, '聆听时虚化加重');
@@ -298,9 +309,10 @@ console.log('\n[7] 蒸汽');
   ok(near(V.afterLastBite.from, V.steps[1].to), '第三口从 30% 起');
   ok(near(V.afterLastBite.to, 1.0), '第三口后到 100%');
   ok(V.afterLastBite.sec >= 5, `过渡够慢（${V.afterLastBite.sec} s）`);
-  // 凝视门槛现在挂在 transition 闸门里
+  // 蒸汽只是画面表现：2026-11-22 起**不再**是转场交互的前置（解锁只看电量）
   const tr = S.gates.find((g) => g.id === 'transition');
-  ok(tr && tr.when.some((c) => c.steamAtLeast >= 0.9), '蒸汽满仍是转场交互的前置');
+  ok(tr && !tr.when.some((c) => 'steamAtLeast' in c), '蒸汽不参与转场判定（只是画面）');
+  ok(!S.gates.some((g) => g.item === 'steam'), '蒸汽本身不再是一个可交互项');
 }
 
 // --- 8. 音频清晰度与既有 4 条 bed 对齐 ---

@@ -125,6 +125,26 @@ export class Interactables {
   }
 
   /**
+   * 「这一件用完了」（次数上限到了：加料 2 次 / 抽纸 5 次…）。
+   *
+   * 和 setEnabled(id,false) 的区别：用完是一次性的，**闸门每帧重算也不能把它再点亮**。
+   * 情节层的 `_applyGates` 会跳过 exhausted 的物件，所以白框/提示不会"点不动却一直亮"。
+   * 想重新开始（重播/切幕）用 `reset(id)`。
+   */
+  exhaust(id) {
+    const it = this.get(id);
+    if (it) { it.enabled = false; it.exhausted = true; }
+    return it;
+  }
+
+  /** 清掉"用完了"的标记（重播/切幕时用） */
+  reset(id) {
+    const it = this.get(id);
+    if (it) it.exhausted = false;
+    return it;
+  }
+
+  /**
    * 光球吸附时点亮；与玩家焦点互不影响，两者并集进 outline。
    * - id 不存在 / enabled=false：安全 no-op（外壳可在启用前提前登记）
    * - highlight(null, false)：清掉所有点亮

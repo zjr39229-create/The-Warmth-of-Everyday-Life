@@ -157,11 +157,11 @@ function secStates() {
     H.chargeOn();
     const seen = ['s0'];
     for (let i = 1; i < S.length; i++) {
-      // 闸门：第 i 口要等够 sinceBiteEndSec（数据表里 15 / 20 s）
-      H.until(() => H.info().gates.bowl, 40);
+      // 闸门现在是"电量到线"（2026-11-22：1% / 10% / 40%），40% 那道要等一会儿 → 模拟时间给足
+      H.until(() => H.info().gates.bowl, 200);
       H.aim('bowl');
       t.ok(H.activate('bowl'), `第 ${i} 口：碗可以点`);
-      H.run(5.2 + 1.6);           // 一口 5.2 s + 参数渐变尾巴 0.5 s
+      H.run(5.0 + 1.6);           // 一口 4.9 s（音效窗口推出来的）+ 参数渐变尾巴 0.5 s
       const info = H.info();
       seen.push(info.state);
       t.ok(info.state === S[i].id, `第 ${i} 口后进入 ${S[i].id}（实际 ${info.state}）`);
@@ -197,9 +197,9 @@ function secListen() {
   const H = makeHarness();
   try {
     H.run(1); H.chargeOn(); H.run(12);
-    // 两口 → s2
+    // 两口 → s2（闸门看电量：1% / 10%，不需要等很久）
     for (let i = 0; i < 2; i++) {
-      H.until(() => H.info().gates.bowl, 40);
+      H.until(() => H.info().gates.bowl, 60);
       H.bite();
     }
     H.run(1);
@@ -233,12 +233,24 @@ function secListen() {
     // 第 2 段：先被状态挡，再被冷却挡，等够了才放
     const r2 = H.listen('listen:auntie-2');
     t.ok(!r2.ok, '第 2 段不能在第 1 段之后马上听', r2.why);
+    // 第三口的闸门现在看电量（40%），等它开再咬
+    H.until(() => H.info().gates.bowl, 200);
     H.bite();
     H.run(1);
     t.ok(H.info().state === 's3', `三口后到 s3（实际 ${H.info().state}）`);
     R = rows();
-    t.ok(!R['auntie-2'].can && R['auntie-2'].reason === 'gap', 's3：第 1 段听完不到 10 s，仍在冷却');
-    t.between(R['auntie-2'].leftSec, 0.1, STORY.listen.slots[1].gapSec, '冷却剩余秒数可读');
+    // 2026-11-22：三口改成"看电量"之后，等 40% 的时间远长于 10 s 冷却，
+    // 所以到 s3 时冷却通常已经自然走完 —— 这里验的是"规则对"，不是"一定还在冷却"。
+    const a2 = R['auntie-2'];
+    const endAt1 = H.info().listen.endAt['auntie-1'] ?? 0;
+    const sinceRound1 = H.story.clock - endAt1;
+    t.ok(a2.can || a2.reason === 'gap', `s3：第 2 段放开（${a2.reason}）`);
+    if (!a2.can) {
+      t.between(a2.leftSec, 0.1, STORY.listen.slots[1].gapSec, '冷却剩余秒数可读');
+    } else {
+      t.ok(sinceRound1 >= STORY.listen.slots[1].gapSec,
+        `冷却（${STORY.listen.slots[1].gapSec} s）已自然走完 ${sinceRound1.toFixed(1)} s —— 电量闸门比它慢`);
+    }
     H.run(11);
     t.ok(rows()['auntie-2'].can, '隔够 10 s 后第 2 段放开');
     // 剩下的都听完（成组的那两槽 id 带 npc 后缀）
@@ -252,24 +264,27 @@ function secListen() {
   return t;
 }
 
-// ---------------------------------------------------------------- 4. 凝视 / 转场解锁
+// ---------------------------------------------------------------- 4. 转场解锁（拿起手机）
 function secTransition() {
-  const t = bag('转场解锁（电量 60% + 蒸汽满 → 【拿起手机】）', 'transition');
+  const t = bag('转场解锁（电量 ≥60% → 【拿起手机】）', 'transition');
   const H = makeHarness();
   try {
     const T = STORY.actTransition;
     const gate = STORY.gates.find((g) => g.id === 'transition');
     t.ok(!!gate, '数据表里有 transition 闸门');
     t.ok(gate.when.some((c) => 'batteryAtLeast' in c), '转场闸门的第一条是电量');
+    // 2026-11-22 导演定：解锁只看电量，蒸汽不再参与判定
+    t.ok(!gate.when.some((c) => 'steamAtLeast' in c), '解锁条件里没有蒸汽（它只是画面表现）');
 
     H.run(1); H.chargeOn(); H.run(12);
-    for (let i = 0; i < 3; i++) { H.until(() => H.info().gates.bowl, 45); H.bite(); }
+    // 闸门现在是"电量到线"（10% / 40%），不是"等几秒" —— 给足模拟时间
+    for (let i = 0; i < 3; i++) { H.until(() => H.info().gates.bowl, 200); H.bite(); }
     H.run(1);
     t.ok(H.info().state === 's3', '三口吃完到 s3');
-    t.ok(!H.info().transitionUnlocked, '蒸汽没满之前没解锁');
+    t.ok(!H.info().transitionUnlocked, '电量没到 60% 时不解锁');
 
-    // 蒸汽升满
-    t.ok(H.until(() => H.count('steam:full') === 1, 20), 'steam:full 发了一次');
+    // 蒸汽照旧升满（现在只是画面，不再卡解锁）
+    t.ok(H.until(() => H.count('steam:full') === 1, 30), 'steam:full 发了一次');
     t.ok(H.info().steam >= 0.98, `蒸汽到满（${H.info().steam.toFixed(2)}）`);
     t.ok(!H.info().transitionUnlocked, '蒸汽满了但电量还没到 60%：仍然不解锁');
 
@@ -281,7 +296,7 @@ function secTransition() {
     t.ok(H.count('transition:unlock') === 1, '只发一次');
     t.ok(missingKeys('transition:unlock', ev).length === 0, '载荷字段齐全', JSON.stringify(ev));
     t.ok(ev.battery >= STORY.battery.transitionAt, `解锁时电量 ${ev.battery}% ≥ ${STORY.battery.transitionAt}%`);
-    t.ok(ev.steam >= 0.98, `解锁时蒸汽 ${ev.steam} ≥ 0.98`);
+    t.ok(ev.steam >= 0, `解锁时蒸汽 ${ev.steam}（读数照带，但不再是门槛）`);
     t.ok(ev.impl === T.impl && ev.interactId === T.interactId, `载荷里的实现来自数据表（${ev.impl} / ${ev.interactId}）`);
     t.ok(ev.label === T.label, `载荷里的提示文案来自数据表（${ev.label}）`);
     t.ok(ev.onTrigger === T.onTrigger, `载荷里的触发去处来自数据表（${ev.onTrigger}）`);
@@ -487,21 +502,17 @@ async function secBrowser() {
     t.ok(after.battery > lis.before + 2, `听完涨了电（${lis.before.toFixed(1)} → ${after.battery.toFixed(1)}）`);
     await page.screenshot({ path: path.join(shots, 'listen.png') });
 
-    // 转场：把最后一段蒸汽升完（借"第三口结束"起那段 9 s ramp）→ 电量已够，应该解锁
-    await page.evaluate(() => {
-      if (!window.__act2.story.info().transitionUnlocked) window.__act2.story.onBiteEnd();
-    });
+    // 转场：2026-11-22 起解锁**只看电量**（这一页进来就是 61%），所以应该已经解锁
     const unlocked = await page.waitForFunction(
       () => window.__act2.story.info().transitionUnlocked, null, { timeout: 30000 })
       .then(() => true).catch(() => false);
-    t.ok(unlocked, '蒸汽升满 + 电量够 → transition:unlock');
+    t.ok(unlocked, '电量够（61%）→ transition:unlock');
     const evUn = await page.evaluate(() => ({
       n: window.__act2.events.counts()['transition:unlock'] || 0,
       p: window.__act2.story.info(),
     }));
     t.ok(evUn.n === 1, `浏览器里也只发一次（${evUn.n}）`);
-    t.ok(evUn.p.battery >= 60 && evUn.p.steam >= 0.98,
-      `解锁时电量 ${evUn.p.battery}% / 蒸汽 ${evUn.p.steam}`);
+    t.ok(evUn.p.battery >= 60, `解锁时电量 ${evUn.p.battery}%（蒸汽 ${evUn.p.steam} 只是读数，不再卡解锁）`);
     await page.screenshot({ path: path.join(shots, 'transition.png') });
 
     t.ok(errors.length === 0, '整段没有页面错误 / 控制台报错', errors.slice(0, 4).join(' | '));

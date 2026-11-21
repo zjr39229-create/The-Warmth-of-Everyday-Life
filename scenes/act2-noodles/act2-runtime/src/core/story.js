@@ -28,7 +28,7 @@ const smooth = (p) => p * p * (3 - 2 * p);
 
 /** 电量涨幅的来源优先级（同一批里混了几种时，报最"有戏"的那个）。
  *  充电是背景底噪、聆听和吃面是玩家主动做的，所以主动的排前面。 */
-const BATTERY_REASONS = ['bite', 'saucer', 'listen', 'charge'];
+const BATTERY_REASONS = ['bite', 'saucer', 'tissue', 'listen', 'charge'];
 
 /** 一次函数：把电量 B 映射成 { bright, warmth, lift }（斜率由两个锚点现算） */
 function mapBattery(map, b) {
@@ -261,6 +261,7 @@ export class StoryLayer {
     // 景深的"全局默认值"快照：每一段没写的字段回落到这里（先加不删，旧配置也能跑）
     this._baseDof = ctx.config ? { ...ctx.config.dof } : {};
     this.lastSaucer = ctx.getSaucerUses ? ctx.getSaucerUses() : 0;
+    this.lastTissue = ctx.getTissueUses ? ctx.getTissueUses() : 0;
     // 脉冲：相位自己累加（`phase += dt / period`），这样改"清晰/模糊时长"时画面不会跳
     this._pulsePhase = 0;      // 0..1（一圈 = 一个"清晰 + 模糊"）
     this._pulseTiming = null;  // 本帧的节奏 { u, clearSec, blurSec, periodSec, duty }
@@ -525,20 +526,14 @@ export class StoryLayer {
       else this.biteRamp = null;
     }
 
-    // ③ 加料（读已用次数，按 spread 秒铺开）
-    const uses = this.ctx.getSaucerUses ? this.ctx.getSaucerUses() : 0;
-    if (uses > this.lastSaucer) {
-      const g = S.battery.gains.saucer;
-      this.pendingGains.push({
-        amount: (g.amount || 0) * (uses - this.lastSaucer),
-        dur: g.sec || 1, t0: this.clock,
-      });
-      this.lastSaucer = uses;
-    }
+    // ③ 加料 / 抽纸（读"已用次数"，按各自 spread 秒铺开）——
+    //    两者是同一套机制（用一次 → 一小笔增益摊几秒），只是来源不同，所以走同一个 helper。
+    this._absorbUses('saucer', this.ctx.getSaucerUses);
+    this._absorbUses('tissue', this.ctx.getTissueUses);
     for (let i = this.pendingGains.length - 1; i >= 0; i--) {
       const g = this.pendingGains[i];
       const el = this.clock - g.t0;
-      if (el <= g.dur) { this.battery += (g.amount * dt) / g.dur; this._battCauses.add('saucer'); }
+      if (el <= g.dur) { this.battery += (g.amount * dt) / g.dur; this._battCauses.add(g.reason); }
       else { this.battery += Math.max(0, g.amount * (1 - el / g.dur)); this.pendingGains.splice(i, 1); }
     }
 
@@ -649,6 +644,22 @@ export class StoryLayer {
       onTrigger: T.onTrigger ?? null,
       label: T.label ?? '',
     });
+  }
+
+  /** 把"某件东西用到第几次"换算成一批按 dur 铺开的增益（加料 / 抽纸共用）。
+   *  key = 'saucer' | 'tissue'：读 STORY.battery.gains[key]，记在自己的 last* 计数上。
+   *  次数上限（maxUses）由**交互那一侧**保证（scene/interactions.js），这里只负责记账。 */
+  _absorbUses(key, getUses) {
+    const g = this.S.battery.gains[key];
+    if (!g || typeof getUses !== 'function') return;
+    const uses = +getUses() || 0;
+    const lastKey = key === 'saucer' ? 'lastSaucer' : 'lastTissue';
+    const last = this[lastKey] ?? 0;
+    if (uses <= last) return;
+    this[lastKey] = uses;
+    const amount = (g.amount || 0) * (uses - last);
+    if (!(amount > 0)) return;
+    this.pendingGains.push({ amount, dur: g.sec || 1, t0: this.clock, reason: key });
   }
 
   /**
@@ -930,7 +941,9 @@ export class StoryLayer {
     // 否则老代码里 interact.setEnabled('steam', true) 设过一次就再也关不掉了。
     for (const item of touched) {
       const it = interact.get(item);
-      if (it) it.enabled = !!open[item];
+      // exhausted = 次数上限用完了（加料 2 次 / 抽纸 5 次…）：闸门再怎么开也不能再点亮，
+      // 否则会出现"白框一直亮、点了没反应"（2026-11-22 加的次数上限让它变成真问题）
+      if (it) it.enabled = !!open[item] && !it.exhausted;
     }
     // 聆听：**逐槽**按 core/listen-rules.js 判定（不是"闸门一开就全亮"）。
     //   规则：S2 只给第一次 / S3 起才放第二轮 / 第二轮要求第一轮听完且隔 gapSec /

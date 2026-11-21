@@ -155,6 +155,9 @@ export function makeHarness(opts = {}) {
   const activated = [];       // 触发记录（谁被点了）
   // phone / powerbank 也要登记：它们现在都在 STORY.gates 里（powerbank 是 s0 唯一能点的，
   // phone 是 60% 的转场出口），闸门只会给"登记过"的对象赋值。
+  // 次数上限跟数据表走（scene/interactions.js 的 SAUCER_MAX / TISSUE_MAX 也读同一处）
+  const SAUCER_MAX = STORY.battery.gains.saucer?.maxUses ?? 2;
+  const TISSUE_MAX = STORY.battery.gains.tissue?.maxUses ?? 5;
   ['bowl', 'saucer', 'tissue', 'steam', 'phone', 'powerbank'].forEach((id, i) => {
     interact.register({
       id,
@@ -165,7 +168,10 @@ export function makeHarness(opts = {}) {
       onActivate: () => {
         activated.push(id);
         if (id === 'bowl') startEat();
-        if (id === 'saucer') saucerUses++;
+        // 加料 / 抽纸都有次数上限 —— 到顶就 exhaust（和 scene/interactions.js 一样）：
+        // 不封顶的话无头跑会"无限加料"，把电量算高；不 exhaust 的话闸门会把它重新点亮。
+        if (id === 'saucer') { if (saucerUses < SAUCER_MAX) saucerUses++; if (saucerUses >= SAUCER_MAX) interact.exhaust(id); }
+        if (id === 'tissue') { if (tissueUses < TISSUE_MAX) tissueUses++; if (tissueUses >= TISSUE_MAX) interact.exhaust(id); }
       },
     });
   });
@@ -178,6 +184,7 @@ export function makeHarness(opts = {}) {
   }
 
   let saucerUses = 0;
+  let tissueUses = 0;
   let nowMs = 0;
   let eatFreeAt = null;       // 这一口的 eat:free 时刻（ms）—— 替身版的"吃面时间轴"
   const EAT_SEC = eatSchedule(EAT, eatTakeFor(EAT.audio.takes, 1)).freeAt;   // 2026-11-21：4.9 s（不再是写死的 5.2）
@@ -194,6 +201,7 @@ export function makeHarness(opts = {}) {
     dofOn: (id, at) => { postCalls.push(['dofOn', id]); },
     dofOff: (id) => { postCalls.push(['dofOff', id]); },
     getSaucerUses: () => saucerUses,
+    getTissueUses: () => tissueUses,
     introActive: () => false,
     emit: (name, payload) => emit(name, payload),
   });
@@ -268,7 +276,12 @@ export function makeHarness(opts = {}) {
     chargeOn() { charge.active = true; return H; },
 
     /** 加一次料 */
-    saucer() { saucerUses++; return H; },
+    /** 加一次料（受数据表上限约束） */
+    saucer() { if (saucerUses < SAUCER_MAX) saucerUses++; return H; },
+    /** 抽一张纸（受数据表上限约束） */
+    tissue() { if (tissueUses < TISSUE_MAX) tissueUses++; return H; },
+    get saucerUses() { return saucerUses; },
+    get tissueUses() { return tissueUses; },
 
     /** 设置某具 NPC 此刻的动作段（'gaze' 之类；不是 rig 就忽略） */
     setSeg(npcId, seg) {

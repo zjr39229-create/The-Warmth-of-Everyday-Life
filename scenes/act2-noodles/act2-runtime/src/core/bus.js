@@ -52,12 +52,13 @@ export const EVENT_CONTRACT = {
   },
   'battery:change': {
     keys: ['battery', 'prev', 'delta', 'reason', 'at'], scope: 'out', cue: null,
-    doc: '电量（心力）跨过 1% 整数线时发一次。reason = charge | bite | saucer | listen（多来源同帧时看 causes）。'
-      + ' 故意不挂音效：它每几秒一条，要声音请自己订阅后节流。',
+    doc: '电量（心力）跨过 1% 整数线时发一次。reason = bite | saucer | tissue | listen | charge'
+      + '（多来源同帧时看 causes）。故意不挂音效：它每几秒一条，要声音请自己订阅后节流。',
   },
   'transition:unlock': {
     keys: ['at', 'battery', 'steam', 'gate', 'interactId', 'impl', 'label'], scope: 'out', cue: 'transition:unlock', once: true,
-    doc: '转场交互【解锁】（电量到线 + 蒸汽满）。解锁 ≠ 转场：玩家点了才走，转场本身不归本幕。'
+    doc: '转场交互【解锁】：电量到 60% 那一刻（2026-11-22 起只看电量，蒸汽不再参与判定）。'
+      + ' 解锁 ≠ 转场：玩家点了才走，转场本身不归本幕。'
       + ' impl / label / interactId 直接来自 STORY.actTransition，转场负责人只换数据。',
   },
 

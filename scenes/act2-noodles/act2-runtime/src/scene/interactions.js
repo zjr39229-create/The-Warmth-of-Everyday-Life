@@ -48,14 +48,18 @@ export function registerTableInteractions({
     onActivate: () => { if (state.phase === 'steam' && !state.ending) startGaze(); },
   });
 
-  // D：抽纸盒（点一下抽一张，最多 3 次；纸屑上抛 + 白 outline + 宋体提示）
+  // D：抽纸盒（点一下抽一张；次数上限在数据表 STORY.battery.gains.tissue.maxUses，2026-11-22 = 5）
+  // 纸屑上抛 + 白 outline + 宋体提示。抽纸**加电量**（每张 +0.2%，见 story-data），
+  // 所以这里必须把"用了几次"报给情节层：window.__tissueUses 就是那条线。
   let paperBurst = null;
   const tisRec = layout.getRec('TISSUE');
   if (tisRec) {
     paperBurst = new PaperBurst();
     stage.add(paperBurst.pts, 'prop');
+    const TISSUE_MAX = CONFIG.story?.data?.battery?.gains?.tissue?.maxUses ?? 5;
     let pulls = 0;
     window.__tissuePulls = 0;
+    window.__tissueUses = 0;
     interact.register({
       id: 'tissue',
       points: tisRec.pts,
@@ -63,11 +67,12 @@ export function registerTableInteractions({
       angle: 8,
       label: '抽 纸',
       onActivate: () => {
-        if (pulls >= 3) return;
+        if (pulls >= TISSUE_MAX) return;
         pulls++;
         window.__tissuePulls = pulls;
+        window.__tissueUses = pulls;                 // ← 情节层读这个算电量
         paperBurst.pull(performance.now(), V3(tisRec.pr.at).addScaledVector(UP, 0.055));
-        if (pulls >= 3) interact.setEnabled('tissue', false);
+        if (pulls >= TISSUE_MAX) interact.exhaust('tissue');   // 用完就彻底灭（闸门每帧重算也不会再点亮）
       },
     });
   }
@@ -87,6 +92,8 @@ export function registerTableInteractions({
     stage.add(saucerFx.fly, 'prop');
     stage.add(saucerFx.persist, 'prop');
     window.__saucerUses = 0;
+    // 次数上限在数据表（STORY.battery.gains.saucer.maxUses，2026-11-22 = 2）
+    const SAUCER_MAX = CONFIG.story?.data?.battery?.gains?.saucer?.maxUses ?? 2;
     let uses = 0;
     interact.register({
       id: 'saucer',
@@ -95,7 +102,7 @@ export function registerTableInteractions({
       angle: 8,
       label: '加 料',
       onActivate: () => {
-        if (uses >= 5) return;
+        if (uses >= SAUCER_MAX) return;
         // sprinkle 返回 false = 上一次还没演完（正在抬碟/撒/放下），这次点击直接忽略
         const ok = saucerFx.sprinkle(performance.now(),
           V3(sauRec.pr.at).addScaledVector(UP, 0.020),
@@ -103,6 +110,7 @@ export function registerTableInteractions({
         if (!ok) return;
         uses++;
         window.__saucerUses = uses;
+        if (uses >= SAUCER_MAX) interact.exhaust('saucer');
       },
     });
   }

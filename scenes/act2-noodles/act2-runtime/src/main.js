@@ -1509,6 +1509,7 @@ async function boot() {
       dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
       dofOff: (id) => dofFocusOff(id),
       getSaucerUses: () => window.__saucerUses || 0,
+      getTissueUses: () => window.__tissueUses || 0,   // 抽纸也加电量（2026-11-22，每张 +0.2%）
       introActive: () => !!(intro && intro.active),
       emit: (name, payload) => emit(name, payload),
     };

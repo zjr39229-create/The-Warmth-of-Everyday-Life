@@ -44,8 +44,8 @@ frame.addEventListener('load', () => {
 | `ready` | — | 对外 | — ·一次 | 场景与资产全部就位、主循环即将开始。外壳收到它才该撤掉 load 层。 |
 | `phase:enter` | `phase`, `prev` | 对外 | — | 演出阶段切换（eat → steam → ending）。和 state:enter（心力四态）是两条不同的轴。 |
 | `state:enter` | `state`, `index`, `prev`, `prevIndex`, `reason`, `bites`, `at` | 对外 | `state:enter` | 进入第 N 个情节状态（s0..s3）。reason = start \| advance \| jump。四态各自的视角/景深/暗角从这里起。 |
-| `battery:change` | `battery`, `prev`, `delta`, `reason`, `at` | 对外 | — | 电量（心力）跨过 1% 整数线时发一次。reason = charge \| bite \| saucer \| listen（多来源同帧时看 causes）。 故意不挂音效：它每几秒一条，要声音请自己订阅后节流。 |
-| `transition:unlock` | `at`, `battery`, `steam`, `gate`, `interactId`, `impl`, `label` | 对外 | `transition:unlock` ·一次 | 转场交互【解锁】（电量到线 + 蒸汽满）。解锁 ≠ 转场：玩家点了才走，转场本身不归本幕。 impl / label / interactId 直接来自 STORY.actTransition，转场负责人只换数据。 |
+| `battery:change` | `battery`, `prev`, `delta`, `reason`, `at` | 对外 | — | 电量（心力）跨过 1% 整数线时发一次。reason = bite \| saucer \| tissue \| listen \| charge（多来源同帧时看 causes）。故意不挂音效：它每几秒一条，要声音请自己订阅后节流。 |
+| `transition:unlock` | `at`, `battery`, `steam`, `gate`, `interactId`, `impl`, `label` | 对外 | `transition:unlock` ·一次 | 转场交互【解锁】：电量到 60% 那一刻（2026-11-22 起只看电量，蒸汽不再参与判定）。 解锁 ≠ 转场：玩家点了才走，转场本身不归本幕。 impl / label / interactId 直接来自 STORY.actTransition，转场负责人只换数据。 |
 | `focus:enter` | `id`, `label` | 对外 | `focus:enter` | 准星落在一件可交互物上（白 outline 同时亮）。silent 的物件不发。 |
 | `focus:exit` | `id`, `label` | 对外 | `focus:exit` | 准星离开上一件可交互物。 |
 | `interact:lock` | `id`, `leftMs`, `lockMs`, `perItemMs` | 对外 | — | 时间锁挡掉了一次点击（手太快）。外壳想让准星抖一下/轻响一声就挂这里。 |

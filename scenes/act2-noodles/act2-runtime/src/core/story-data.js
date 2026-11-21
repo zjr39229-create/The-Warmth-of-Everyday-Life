@@ -43,7 +43,8 @@ export const STORY = {
     on: 'eat:free',
     by: 1,
     max: 3,
-    note: '现在 main.js 是在 eat:done（3.6 s）里 bites++；落地时改成 eat:free（5.2 s），闸门计时与状态推进用同一个时刻。',
+    note: '状态推进与闸门计时都用 eat:free（镜头回正）这一个时刻。'
+        + '一口的时长由 play/eat-timeline.js 按音效窗口现算（2026-11-22：4.9 s），不写死。',
   },
 
   states: [
@@ -235,18 +236,19 @@ export const STORY = {
     // 充电：从插上充电宝那一刻起，按时间累计；插上之后不允许拔
     charge: {
       from: 'powerbank:attach',
-      ratePerSec: 0.25,          // 320 s × 0.25 = 80%
-      milestone80Sec: 320,
+      ratePerSec: 1 / 3,         // 3 s 充 1%（90 s = 30%）
+      milestone80Sec: 240,       // 1/3 × 240 = 80%
       irreversible: true,
-      note: '2 分钟正好 30%。只充电不交互，5 分钟（300 s）= 75%，也能过 60% 的转场线。',
+      note: '导演 2026-11-22 定：3 s 1%，90 s 充 30%。只充电不交互，3 分钟（180 s）= 60%，'
+          + '正好是转场门槛 —— 所以"干坐着不动"也能看完，但会慢一倍。',
     },
 
     // 其它来源（都要求"缓慢增加"，不许一步跳）
     gains: {
-      bite:   { amount: 4,    spread: 'bite-window' },              // 一口 5.2 s 内匀速涨 4%
-      saucer: { amount: 0.1,  spread: 'sec', sec: 2.0 },             // 加一次料 0.1%（5 次 = 0.5%）
-      tissue: { amount: 0 },                                        // 纸巾不加（只是抚慰，不回复心力）
-      listen: { total: 18, distribute: 'even-over-slots', spread: 'listen-audio' },  // 5 槽 → 每槽 3.6%
+      bite:   { amount: 5,    spread: 'bite-window' },               // 一口 4.9 s 内匀速涨 5%
+      saucer: { amount: 0.5,  spread: 'sec', sec: 2.0, maxUses: 2 },  // 加一次料 0.5%（2 次 = 1%）
+      tissue: { amount: 0.2,  spread: 'sec', sec: 1.2, maxUses: 5 },  // 抽一张纸 0.2%（5 次 = 1%，抚慰也算一点心力）
+      listen: { total: 15, distribute: 'even-over-slots', spread: 'listen-audio' },  // 5 槽 → 每槽 3%
     },
 
     // 电量 60%：**只解锁「转场交互」**，解锁不等于转场（见 actTransition）
@@ -302,27 +304,32 @@ export const STORY = {
       note: '⚠ 2026-11-21 起**不再生效**，被上面的 biteLight 取代（乘法 6% 在画面上看不见）。',
     },
 
-    note: '收支核算：充电 30 + 三口面 12 + 加料 0.5 + 聆听 18 = 60.5%（比"2 分钟正好 60%"多 0.5%）。'
-        + '若要严格 60.0%，把加料改成 0.08%/次，或把聆听总盘子改成 17.5%。',
+    note: '收支核算（2026-11-22 导演定）：充电 28 + 三口面 15 + 加料 1 + 纸巾 1 + 聆听 15 = 60.0%。'
+        + '充电按 3 s 1% 算 = 84 s；也就是说"全部交互都做到"的最短路径约 84 s 充电 + 演出时间。',
   },
 
   // ---------------------------------------------------------------- 3. 闸门（谁能点 / 什么时候）
   // 未解锁时的表现（导演口径）：既不高亮白框，也不出现交互键 —— 等于不存在。
+  //
+  // ★ 2026-11-22：三口的闸门从"等时间"改成"看电量"（导演定）——
+  //   时间不再决定推进，**电量（心力）决定**。于是"玩得勤 → 走得快"，
+  //   不再出现"等 15 s 无事可做"的空档。
   gates: [
-    { id: 'bowl-1', item: 'bowl', bite: 1, when: [{ batteryAtLeast: 3 }, { sinceEntrySec: 10 }],
-      note: '充 12 s（3%）且入场满 10 s' },
-    { id: 'bowl-2', item: 'bowl', bite: 2, when: [{ sinceBiteEndSec: 15, of: 1 }],
-      note: '第 1 口结束（镜头回正）后 15 s' },
-    { id: 'bowl-3', item: 'bowl', bite: 3, when: [{ sinceBiteEndSec: 20, of: 2 }],
-      note: '第 2 口结束后 20 s' },
+    { id: 'bowl-1', item: 'bowl', bite: 1, when: [{ batteryAtLeast: 1 }, { sinceEntrySec: 5 }],
+      note: '充 3 s（1%）且入场满 5 s' },
+    { id: 'bowl-2', item: 'bowl', bite: 2, when: [{ batteryAtLeast: 10 }],
+      note: '电量到 10%' },
+    { id: 'bowl-3', item: 'bowl', bite: 3, when: [{ batteryAtLeast: 40 }],
+      note: '电量到 40%（第一轮聆听 + 加料/纸巾都在这一段里赚）' },
     { id: 'saucer', item: 'saucer', when: [{ stateAtLeast: 's1' }] },
     { id: 'tissue', item: 'tissue', when: [{ stateAtLeast: 's1' }] },
     { id: 'listen', item: 'listen', when: [{ stateAtLeast: 's2' }] },
-    // 转场交互（2→3 幕的出口）：电量 60% 且蒸汽满。60% 只解锁，不等于转场。
+    // 转场交互（2→3 幕的出口）：电量 60%。60% 只解锁，不等于转场。
     // 2026-11-21 导演定：出口从【凝视】（推镜 + 泛白）换成【拿起手机】→ 相机页 → 快门 → 白场。
-    // 蒸汽效果本身**保留**（每口一档 + 第三口后 9 s 满），这里的 steamAtLeast 是"画面准备好了"的双保险。
-    { id: 'transition', item: 'phone', when: [{ batteryAtLeast: 60 }, { steamAtLeast: 0.98 }],
-      note: '两项都要：电量到 60%（心力够）且蒸汽满（画面准备好了）。到 60% 时蒸汽早就满了，真正的门槛是电量' },
+    // 2026-11-22：解锁条件**只留电量**（导演口径）。蒸汽满不再参与判定 ——
+    //   蒸汽效果本身仍然保留（每口一档 + 第三口后 9 s 满），只是它不再是门槛。
+    { id: 'transition', item: 'phone', when: [{ batteryAtLeast: 60 }],
+      note: '电量到 60%（心力够）就解锁。蒸汽是画面表现，不参与判定' },
   ],
   gateSchema: {
     // 条件 DSL —— 落地时由 evaluateGate(when, ctx) 解释，加新条件只要加一个分支
@@ -374,7 +381,8 @@ export const STORY = {
       shellFadeSec: 250,
       note: '外壳那条只在 window.parent !== window 时发；单幕打开时只压本幕自己的引擎。',
     },
-    // 每槽电量 = gains.listen.total / slots.length（槽数变了自动均分这 18%）
+    // 每槽电量 = gains.listen.total / slots.length（槽数变了自动均分这 15%）
+    // 2026-11-22 导演定：每段 +3%（5 槽 × 3% = 15%）。
     //
     // 成组：`npc` 写成数组 = 这几具是**一个整体**（点谁都接着放这个组的下一段）。
     // 「蓝袄小伙 + 黄袄姑娘」共享 2 段聆听 → pair-1 / pair-2 的 npc 数组都写这两具。
