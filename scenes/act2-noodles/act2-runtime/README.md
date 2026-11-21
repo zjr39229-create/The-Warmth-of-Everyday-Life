@@ -1814,6 +1814,58 @@ const place = makePlacementTools({
 `pause.offset` 是这一轮新加的通用参数（停在目标之前多少米）。
 原来的 `loiter` 参数整组搬进 `motion._parkedLoiter`，一行就能还原。
 
+### 橙袄姑娘的窗口期：**等玩家**，不按时间排点（2026-11-21）
+
+以前走路 NPC 的窗口只有一种来源：`path.cycle` + `path.win`（按时间排点，到点自己上场）。
+她这一场不是时间，是**玩家干了什么**：
+
+| 什么时候 | 发生什么 | 数据写在哪 |
+|---|---|---|
+| 听完煮面阿姨第 1 段（`auntie-1`）**+1 s** | 在她**现在的出生点**淡入（1.2 s，淡入期间站着不动），沿街走过来 | `motion.cue { when:'end', onListen:'auntie-1', after:1 }` |
+| 走到柜台前 1 m（`pause.at`） | 减速、站定、进**站窗**：发呆（呼吸）+ 每隔一阵向右扭头张望 | `motion.pause.hold` + `motion.stand` |
+| 点第 2 段（`auntie-2`）的**瞬间** | 抬头看阿姨（每帧按她的头现算，偏移 `up` 默认 **0**），同时放音频 | `motion.pause.lookAt` |
+| 第 2 段**放完** | 头回正 → 0.8 s 后继续走 | `motion.pause.hold.releaseAfter` |
+| 走到 `path.length` | 停步 → 淡出 → **再也不会出现** | `path.once` |
+
+```json
+"cue": { "when": "end", "onListen": "auntie-1", "after": 1.0 },
+"stand": { "breath": 0.9, "breathHz": 0.22, "sway": 0.7, "swayHz": 0.06,
+           "dazeSec": 7.0, "lookRight": 42, "lookRightPitch": -3, "headDown": 2,
+           "lookRightIn": 0.9, "lookRightSec": 2.4, "lookRightOut": 1.1, "in": 0.6, "out": 0.4 },
+"pause": { "near": "npc_noodle_cook", "offset": 1.0, "chance": 1, "decel": 0, "accel": 0.9,
+           "hold": { "untilListen": "auntie-2", "releaseAfter": 0.8 },
+           "lookAt": { "npc": "npc_noodle_cook", "up": 0, "in": 0.5, "out": 0.9, "yawMax": 80, "pitchMax": 30 } },
+"path":  { "length": 7.5, "once": 1, "fadeStand": 1, "dh": -0.02 }
+```
+
+三层，各管一件事（都只认数据，没有写死任何人）：
+
+1. **`src/rig/walk-in.js`（聆听事件层）**：`scan()` 除了 `motion.cue` 也认 `pause.hold` / `pause.lookAt`。
+   那一槽**开始** → `inst.headLookWant = 1`；**放完** → `headLookWant = 0` + `inst.holdReleaseAt = now + releaseAfter`。
+   `cue.after` 是"听完再等多久"。`simulate(slot, kind)` 不点交互也能演一遍（走真正的 `start()`/`end()`）。
+2. **`src/rig/instance.js`（状态机 + 站姿叠加层）**：
+   * 有 `cue` 的一具开机就是 `wait` + `fade = 0`（不是站在出生点罚站）；
+   * `pause` 里加了 `_holdTick()`：驻足时长不是常数，而是**一直站到事件来**
+     （没放行时 `dwell` 取 1e3 s → `pauseT` 永远够不着 → gait 停在停步片段、`spScale = 0`）；
+   * 淡出结束 → `gone`：永久隐身，**motion 也冻住**（不会在看不见的地方一直 `travel++`）；
+   * `_standHead()`：站窗的三件事 —— 呼吸（Spine 60% / Chest 40%）、
+     发呆 → 向右扭头 → 停 → 转回（smoothstep 包络），以及抬头看人（每帧 `lookTarget(id)` 现算 yaw/pitch，
+     和 `motions/seat.js` 的 `lookNpc` 同一套）。分层 Chest 18% / Neck 42% / Head 40%，
+     三个权重（站姿 / 抬头 / 包络）都平滑，所以起步那一下头不会啪一下回正。
+   * `path.fadeStand`：淡入那 1.2 s **站着不动** —— "从原地淡入"，不一边显形一边往前迈。
+3. **`src/dev/walk-tune.js`（调参台）**：`?tune=walk` → 选她 → 最下面「窗口 / 事件（聆听驱动）」一组：
+   ① 第1段听完 / ② 第2段开始 / ③ 第2段结束（三个"演一遍"按钮）+ 出现延迟、站窗放行延时、
+   二段终点 `length`、发呆秒数、扭头角/停/进出、呼吸、抬头偏移/抬起/回正，
+   还有一行实时状态（"隐身等出现 还有 0.2 s / 站着（6.2 s）/ 抬头权重 1.00"）。
+
+⚠ **共用周期与窗口体检会跳过她**（她没有轮长）：`sharedCycle()` / `refreshWinNote()` 都按
+`pr.motion.cue` 过滤，面板上写「事件驱动 orange_coat（等聆听）」。
+
+实测（headless CDP 跑了一遍）：听完 +1.00 s 出现（淡入期间 `travel` 一直是 0）→ 4.4 s 走到停点 →
+站住（`standT` 一路涨）→ `standT 9.47 s` 时头**右转 42°** → 第 2 段开始 1.5 s 后头 **−16° / 低 −6.7°**（看阿姨）→
+放完 0.8 s 后回 `walk` → 走完 8.5 m 淡出 → `gone`（`travel` 冻在 8.502）。
+阿姨第 2 段音频 10 s（`listen_auntie_2_a.wav` 1.0–11.0 s），所以站窗通常有十几秒，取决于玩家什么时候点。
+
 ### 贴地修正必须平滑（2026-11-21，用户报"走路一顿一顿"）
 
 现象：身体在**上下**抽（不是脚在滑、也不是根速度抖 —— 前进速度实测恒定 0.98 m/s）。
