@@ -213,7 +213,10 @@ export class Title {
       this.maskRect = { x: sr.left - pr.left, y: sr.top - pr.top, w: sr.width, h: sr.height };
       this.paper.style.transform = tr;
     }
-    const sx = this.maskRect.x, sy = this.maskRect.y;
+    // 校准：实测 DOM 字形墨迹比 maskRect 顶边高 <small> 的高度（12px）→ 遮罩按修正后的 y 光栅
+    const smallEl = this.paper.querySelector('small');
+    const smallShift = smallEl ? smallEl.offsetHeight : 0;
+    const sx = this.maskRect.x, sy = this.maskRect.y - smallShift;
     window.__maskRect = this.maskRect;
     const contentW = this.maskRect.w, svgH = this.maskRect.h;
     const rectKey = [sx, sy, contentW, svgH].map(v => v.toFixed(2)).join(',');

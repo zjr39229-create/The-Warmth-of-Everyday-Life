@@ -1,4 +1,7 @@
-// 毛玻璃坐标系门禁：quad→uv（shader vs 页面数学）＋ 遮罩↔DOM 字形（屏幕空间）
+// 毛玻璃坐标系门禁：
+// A. quad→uv：shader 调试输出（绕过后处理）与页面单应反算逐点一致；
+// B. 逐字形对齐：红遮罩像素与 DOM 墨迹像素都通过同一单应逆变换回纸面，
+//    在每个 DOM 字形的纸面 x 区间内比较中心/尺寸（纸面 px）。
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { stat, readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -31,7 +34,7 @@ page.setDefaultTimeout(30000);
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
 try {
-  await page.goto('http://127.0.0.1:' + server.address().port + '/viewer.html?preload=1&scale=0.85&frostdbg=3');
+  await page.goto('http://127.0.0.1:' + server.address().port + '/viewer.html?preload=1&scale=0.85');
   await page.waitForFunction(() => window.__act3?.ready() || document.querySelector('#err').textContent, {}, { polling: 100 });
   const photo = JSON.parse(await readFile(path.join(root, 'test/fixtures/act2-photo.json'))).dataURL;
   await page.evaluate(url => { for (const [type, payload] of [['photo', { dataURL: url }], ['activate', {}]]) window.postMessage({ v: 1, type, payload }, location.origin); }, photo);
@@ -50,19 +53,27 @@ try {
   await page.evaluate(() => { window.__act3.params.TIME.speed = 1; });
   await seek(20);
   await page.evaluate(() => { window.__act3.params.TIME.speed = 0; });
-  await page.waitForTimeout(400);
-  const snapUrl = await page.evaluate(() => window.__act3.snapshot());
-  await writeFile(path.join(out, 'uv.png'), Buffer.from(snapUrl.split(',')[1], 'base64'));
+  await page.waitForTimeout(500);
+
+  // 红遮罩（canvas 快照）
+  const redUrl = await page.evaluate(() => {
+    window.__frostdbgMode = 1;
+    const u = window.__act3.snapshot();
+    window.__frostdbgMode = 0;
+    return u;
+  });
+  await writeFile(path.join(out, 'red.png'), Buffer.from(redUrl.split(',')[1], 'base64'));
+  // DOM 墨迹（隐藏 canvas / 其他白色 UI，白字不透明）
   await page.evaluate(() => {
     const st = document.createElement('style');
     st.textContent = '#c{visibility:hidden!important} #inscription svg text{fill:#ffffff!important} #strings,#inscription small,#inscription footer,.folio,.colophon,#tapHint,.reply-hint{display:none!important}';
     document.head.append(st);
   });
   await page.waitForTimeout(200);
-  const inkUrl = (await page.screenshot()).toString('base64');
-  await writeFile(path.join(out, 'ink.png'), Buffer.from(inkUrl, 'base64'));
+  const inkBuf = await page.screenshot();
+  await writeFile(path.join(out, 'ink.png'), inkBuf);
 
-  const data = await page.evaluate(async (ink64) => {
+  const data = await page.evaluate(async ([red64, ink64]) => {
     const homography = (src, dst) => {
       const A = [], b = [];
       for (let i = 0; i < 4; i++) {
@@ -79,128 +90,119 @@ try {
         for (let c = col; c < n; c++) A[col][c] /= d; b[col] /= d;
         for (let r = 0; r < n; r++) {
           if (r === col) continue;
-          const f2 = A[r][col]; if (!f2) continue;
-          for (let c = col; c < n; c++) A[r][c] -= f2 * A[col][c];
-          b[r] -= f2 * b[col];
+          const f = A[r][col]; if (!f) continue;
+          for (let c = col; c < n; c++) A[r][c] -= f * A[col][c];
+          b[r] -= f * b[col];
         }
       }
       return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
-    };
-    const invert3 = (m) => {
-      const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8];
-      const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
-      const det = a * A + b * B + c * C; const id = 1 / det;
-      return [A * id, -(b * i - c * h) * id, (b * f - c * e) * id,
-        B * id, (a * i - c * g) * id, -(a * f - c * d) * id,
-        C * id, -(a * h - b * g) * id, (a * e - b * d) * id];
     };
     const pd = window.__postDebug;
     const item = pd.frost.items[0];
     const [Wp, Hp] = item.size;
     const H = homography([[0, 0], [Wp, 0], [Wp, Hp], [0, Hp]], item.quad);
-    const Hi = invert3(H);
-    const fwd = (u, v) => {
-      const x = H[0] * u + H[1] * v + H[2], y = H[3] * u + H[4] * v + H[5], w2 = H[6] * u + H[7] * v + 1;
-      return [x / w2, y / w2];
+    const det = H[0] * (H[4] * H[8] - H[5] * H[7]) - H[1] * (H[3] * H[8] - H[5] * H[6]) + H[2] * (H[3] * H[7] - H[4] * H[6]);
+    const inv = [(H[4] * H[8] - H[5] * H[7]) / det, -(H[1] * H[8] - H[2] * H[7]) / det, (H[1] * H[5] - H[2] * H[4]) / det,
+      -(H[3] * H[8] - H[5] * H[6]) / det, (H[0] * H[8] - H[2] * H[6]) / det, -(H[0] * H[5] - H[2] * H[3]) / det,
+      (H[3] * H[7] - H[4] * H[6]) / det, -(H[0] * H[7] - H[1] * H[6]) / det, (H[0] * H[4] - H[1] * H[3]) / det];
+    const toPaper = (x, y) => {
+      const px = inv[0] * x + inv[1] * y + inv[2], py = inv[3] * x + inv[4] * y + inv[5], w = inv[6] * x + inv[7] * y + inv[8];
+      return [px / w, py / w];
     };
-    const back = (x, y) => {
-      const px = Hi[0] * x + Hi[1] * y + Hi[2], py = Hi[3] * x + Hi[4] * y + Hi[5], w3 = Hi[6] * x + Hi[7] * y + Hi[8];
-      return [px / w3 / Wp, py / w3 / Hp];
+    const load = async (b64) => {
+      const im = new Image(); im.src = 'data:image/png;base64,' + b64; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+      return { w: im.width, h: im.height, d: x.getImageData(0, 0, im.width, im.height).data };
     };
-    const cv = document.querySelector('#c');
-    const dpr = cv.width / innerWidth;
-    const img = new Image(); img.src = window.__act3.snapshot(); await img.decode();
-    const cc = document.createElement('canvas'); cc.width = img.width; cc.height = img.height;
-    const ctx = cc.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
-    const px = ctx.getImageData(0, 0, img.width, img.height).data;
-    const at = (x, y) => {
-      const X = Math.max(0, Math.min(img.width - 1, Math.round(x)));
-      const Y = Math.max(0, Math.min(img.height - 1, Math.round(y)));
-      const i = (Y * img.width + X) * 4;
-      return [px[i], px[i + 1], px[i + 2]];
+    const R = await load(red64), I = await load(ink64);
+    const dpr = document.querySelector('#c').width / innerWidth;
+    const paperPoints = (img, test, scale) => {
+      const pts = [];
+      for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+        const i = (y * img.w + x) * 4;
+        if (test(img.d, i)) pts.push(toPaper(x / scale, y / scale));
+      }
+      return pts;
     };
-    // 红色遮罩帧（mode=1）：直接在屏幕空间取遮罩像素 bbox/重心
-    const grabMode = async (mode) => {
-      window.__frostdbgMode = mode;
+    const redPts = paperPoints(R, (d, i) => d[i] > 150 && d[i + 1] < 60 && d[i + 2] < 60, dpr);
+    const inkPts = paperPoints(I, (d, i) => Math.min(d[i], d[i + 1], d[i + 2]) > 238, 1);
+    // A. uv 采样（同一 H 前向）
+    const fwd = (u, v) => { const x = H[0] * u + H[1] * v + H[2], y = H[3] * u + H[4] * v + H[5], w = H[6] * u + H[7] * v + 1; return [x / w, y / w]; };
+    const grabUV = async () => {
+      window.__frostdbgMode = 3;
       const url = window.__act3.snapshot();
+      window.__frostdbgMode = 0;
       const im = new Image(); im.src = url; await im.decode();
       const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
       const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
       return { w: im.width, h: im.height, d: x.getImageData(0, 0, im.width, im.height).data };
     };
-    const redImg = await grabMode(1);
-    window.__frostdbgMode = 0;
-    let rx0 = 1e9, ry0 = 1e9, rx1 = -1e9, ry1 = -1e9, rN = 0, rcx = 0, rcy = 0;
-    for (let y = 0; y < redImg.h; y++) for (let x = 0; x < redImg.w; x++) {
-      const i = (y * redImg.w + x) * 4;
-      if (redImg.d[i] > 150 && redImg.d[i + 1] < 90 && redImg.d[i + 2] < 90) {
-        rN++; rcx += x / dpr; rcy += y / dpr;
-        rx0 = Math.min(rx0, x / dpr); ry0 = Math.min(ry0, y / dpr); rx1 = Math.max(rx1, x / dpr); ry1 = Math.max(ry1, y / dpr);
+    const U = await grabUV();
+    const at = (img, cssX, cssY) => {
+      const X = Math.max(0, Math.min(img.w - 1, Math.round(cssX * dpr)));
+      const Y = Math.max(0, Math.min(img.h - 1, Math.round(cssY * dpr)));
+      const i = (Y * img.w + X) * 4;
+      return [img.d[i] / 255, img.d[i + 1] / 255];
+    };
+    const pts = [[0.1, 0.1], [0.5, 0.5], [0.9, 0.9], [0.1, 0.9], [0.9, 0.1]];
+    const uvSamples = pts.map(([u, v]) => {
+      const css = fwd(u * Wp, v * Hp);
+      return { want: [u, v], seen: at(U, css[0], css[1]) };
+    });
+    // B. 逐字形区间（DOM text 纸面 x 区间）
+    const svg = document.querySelector('#inscription svg');
+    const glyphRanges = [...svg.querySelectorAll('text')].map(t => {
+      const r = t.getBoundingClientRect();
+      const corners = [[r.x, r.y], [r.x + r.width, r.y], [r.x + r.width, r.y + r.height], [r.x, r.y + r.height]].map(([x, y]) => toPaper(x, y));
+      return {
+        ch: t.textContent,
+        x0: Math.min(...corners.map(p => p[0])), x1: Math.max(...corners.map(p => p[0])),
+        y0: Math.min(...corners.map(p => p[1])), y1: Math.max(...corners.map(p => p[1])),
+      };
+    });
+    const stats = (list, a, b) => {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, n = 0, cx = 0, cy = 0;
+      for (const [x, y] of list) {
+        if (x < a || x > b) continue;
+        n++; cx += x; cy += y;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       }
-    }
-    const maskPixels = { n: rN, cx: rcx / Math.max(1, rN), cy: rcy / Math.max(1, rN), x0: rx0, y0: ry0, x1: rx1, y1: ry1 };
-
-    const pts = [[0.08, 0.08], [0.92, 0.08], [0.92, 0.92], [0.08, 0.92], [0.5, 0.5]];
-    const samples = pts.map(([u, v]) => {
-      const [x, y] = fwd(u * Wp, v * Hp);
-      return { want: [u, v], css: [x, y], color: at(x * dpr, y * dpr), back: back(x, y) };
-    });
-    const s = item.slot;
-    const fctx = pd.frost.canvas.getContext('2d', { willReadFrequently: true });
-    const a = fctx.getImageData(s.x, s.y, s.w, s.h).data;
-    let mx0 = 1e9, my0 = 1e9, mx1 = -1e9, my1 = -1e9;
-    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
-      if (a[(y * s.w + x) * 4 + 3] > 128) { mx0 = Math.min(mx0, x); my0 = Math.min(my0, y); mx1 = Math.max(mx1, x); my1 = Math.max(my1, y); }
-    }
-    const paperMask = { x0: mx0 - 1, y0: my0 - 1, x1: mx1 - 1, y1: my1 - 1 };
-    const mp = [[paperMask.x0, paperMask.y0], [paperMask.x1, paperMask.y0], [paperMask.x1, paperMask.y1], [paperMask.x0, paperMask.y1]].map(([u, v]) => fwd(u, v));
-    const maskScreen = {
-      x0: Math.min(...mp.map(p => p[0])), y0: Math.min(...mp.map(p => p[1])),
-      x1: Math.max(...mp.map(p => p[0])), y1: Math.max(...mp.map(p => p[1])),
+      return n ? { n, x0, y0, x1, y1, cx: cx / n, cy: cy / n } : null;
     };
-    const im2 = new Image(); im2.src = 'data:image/png;base64,' + ink64; await im2.decode();
-    const c2 = document.createElement('canvas'); c2.width = im2.width; c2.height = im2.height;
-    const x2 = c2.getContext('2d', { willReadFrequently: true }); x2.drawImage(im2, 0, 0);
-    const d2 = x2.getImageData(0, 0, im2.width, im2.height).data;
-    const pad = 80;
-    const bx0 = Math.max(0, Math.floor(maskScreen.x0 - pad)), by0 = Math.max(0, Math.floor(maskScreen.y0 - pad));
-    const bx1 = Math.min(im2.width - 1, Math.ceil(maskScreen.x1 + pad)), by1 = Math.min(im2.height - 1, Math.ceil(maskScreen.y1 + pad));
-    let ix0 = 1e9, iy0 = 1e9, ix1 = -1e9, iy1 = -1e9, inkN = 0;
-    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-      const i = (y * im2.width + x) * 4;
-      if (Math.min(d2[i], d2[i + 1], d2[i + 2]) > 238) { inkN++; ix0 = Math.min(ix0, x); iy0 = Math.min(iy0, y); ix1 = Math.max(ix1, x); iy1 = Math.max(iy1, y); }
-    }
-    // DOM 墨迹 → 纸面（用 Hinv 反算四角）
-    const inkPaperPts = [[ix0, iy0], [ix1, iy0], [ix1, iy1], [ix0, iy1]].map(([x, y]) => {
-      const px2 = Hi[0] * x + Hi[1] * y + Hi[2], py2 = Hi[3] * x + Hi[4] * y + Hi[5], w3 = Hi[6] * x + Hi[7] * y + Hi[8];
-      return [px2 / w3, py2 / w3];
+    const perGlyph = glyphRanges.map(g => {
+      const m = stats(redPts, g.x0, g.x1);
+      const k = stats(inkPts, g.x0, g.x1);
+      if (!m || !k) return { ch: g.ch, missing: true, range: g };
+      return {
+        ch: g.ch, range: g,
+        mask: m, ink: k,
+        dx: m.cx - k.cx, dy: m.cy - k.cy,
+        dw: (m.x1 - m.x0) - (k.x1 - k.x0), dh: (m.y1 - m.y0) - (k.y1 - k.y0),
+      };
     });
-    const inkPaper = {
-      x0: Math.min(...inkPaperPts.map(p => p[0])), y0: Math.min(...inkPaperPts.map(p => p[1])),
-      x1: Math.max(...inkPaperPts.map(p => p[0])), y1: Math.max(...inkPaperPts.map(p => p[1])),
-    };
-    return { samples, paperMask, inkPaper, maskPixels, maskScreen, ink: { x0: ix0, y0: iy0, x1: ix1, y1: iy1, n: inkN, crop: [bx0, by0, bx1, by1] }, dpr, canvas: [img.width, img.height] };
-  }, inkUrl);
+    return { uvSamples, perGlyph, counts: { red: redPts.length, ink: inkPts.length } };
+  }, [redUrl.split(',')[1], inkBuf.toString('base64')]);
 
-  console.log('SAMPLES', JSON.stringify(data.samples.map(s => ({ w: s.want, c: s.css, col: s.color, b: s.back }))));
-  console.log('MASK', JSON.stringify({ maskScreen: data.maskScreen, ink: data.ink, paperMask: data.paperMask, inkPaper: data.inkPaper }));
-  for (const s of data.samples) {
-    assert(Math.abs(s.back[0] - s.want[0]) < 0.01 && Math.abs(s.back[1] - s.want[1]) < 0.01, 'page inverse homography mismatch: ' + JSON.stringify(s));
-    if (Math.abs(s.color[0] - s.back[0] * 255) > 14 || Math.abs(s.color[1] - s.back[1] * 255) > 14) {
-      console.log('UV-MISMATCH', JSON.stringify(s));
-    }
+  for (const s of data.uvSamples) {
+    const du = Math.max(Math.abs(s.seen[0] - s.want[0]), Math.abs(s.seen[1] - s.want[1]));
+    assert(du <= 0.006, 'shader uv must match page homography: ' + JSON.stringify(s));
   }
-  const mp = data.maskPixels, ink = data.ink;
-  const icx = (ink.x0 + ink.x1) / 2, icy = (ink.y0 + ink.y1) / 2;
-  const dx = mp.cx - icx, dy = mp.cy - icy;
-  const dw = (mp.x1 - mp.x0) - (ink.x1 - ink.x0), dh = (mp.y1 - mp.y0) - (ink.y1 - ink.y0);
-  console.log('SCREEN', JSON.stringify({ maskPixels: { n: mp.n, cx: mp.cx, cy: mp.cy, box: [mp.x0, mp.y0, mp.x1, mp.y1] }, ink, dx, dy, dw, dh }));
-  assert(mp.n > 8000, 'no frost mask pixels: ' + JSON.stringify(mp));
-  assert(ink.n > 5000, 'no DOM ink in crop: ' + JSON.stringify(ink));
-  assert(Math.abs(dx) <= 4 && Math.abs(dy) <= 4, 'mask must be centred on ink: ' + JSON.stringify({ dx, dy }));
-  assert(Math.abs(dw) <= 12 && Math.abs(dh) <= 12, 'mask size must match ink: ' + JSON.stringify({ dw, dh }));
+  console.log('UV OK: 5 points within 0.006 uv');
+  for (const g of data.perGlyph) {
+    console.log('GLYPH', g.ch, JSON.stringify(g.missing ? 'missing' : {
+      dx: +g.dx.toFixed(2), dy: +g.dy.toFixed(2), dw: +g.dw.toFixed(2), dh: +g.dh.toFixed(2),
+    }));
+  }
+  assert(data.counts.red > 30000 && data.counts.ink > 30000, 'insufficient pixels: ' + JSON.stringify(data.counts));
+  for (const g of data.perGlyph) {
+    assert(!g.missing, 'glyph ' + g.ch + ' missing data');
+    assert(Math.abs(g.dx) <= 2 && Math.abs(g.dy) <= 2, 'glyph ' + g.ch + ' centre mismatch (paper px): ' + JSON.stringify(g));
+    assert(Math.abs(g.dw) <= 6 && Math.abs(g.dh) <= 6, 'glyph ' + g.ch + ' size mismatch (paper px): ' + JSON.stringify(g));
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS frost map: Δ(' + dx.toFixed(1) + ',' + dy.toFixed(1) + ') sizeΔ(' + dw.toFixed(1) + ',' + dh.toFixed(1) + ')');
+  await writeFile(path.join(out, 'report.json'), JSON.stringify(data, null, 1));
+  console.log('PASS frost-map: uv exact + per-glyph alignment within 2px / 6px (paper space)');
 } finally {
   await browser?.close();
   server.closeAllConnections?.();
