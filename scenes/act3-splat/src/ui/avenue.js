@@ -137,6 +137,7 @@ export class Title {
     emit(AUDIO.TITLE,{});
   }
   layout(width,height) {
+    this.maskRect = null;
     this.width=width;this.height=height;
     this.vertical=width/height<=.82;
     this.paper.classList.toggle('vertical',this.vertical);
@@ -203,21 +204,21 @@ export class Title {
     const paperW = vertical ? 218 : 480, paperH = vertical ? 228 : 160;
     const vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
     const svg = this.face;
-    const pcs = getComputedStyle(this.paper);
-    const padL = parseFloat(pcs.paddingLeft) || 0;
-    const padT = parseFloat(pcs.paddingTop) || 0;
-    const padR = parseFloat(pcs.paddingRight) || 0;
-    const small = this.paper.querySelector('small');
-    let smallH = 0;
-    if (small) {
-      const scs = getComputedStyle(small);
-      smallH = small.offsetHeight + (parseFloat(scs.marginTop) || 0) + (parseFloat(scs.marginBottom) || 0);
+    // 标定 <svg> 在题签内的真实布局矩形：临时去掉 matrix3d 量取（transform 不影响布局，同步恢复）
+    if (!this.maskRect) {
+      const tr = this.paper.style.transform;
+      this.paper.style.transform = 'none';
+      const pr = this.paper.getBoundingClientRect();
+      const sr = svg.getBoundingClientRect();
+      this.maskRect = { x: sr.left - pr.left, y: sr.top - pr.top, w: sr.width, h: sr.height };
+      this.paper.style.transform = tr;
     }
-    const contentW = this.paper.clientWidth - padL - padR;
-    const svgH = parseFloat(getComputedStyle(svg).height) || (vertical ? 193 : 109);
-    const sx = padL, sy = padT + smallH;
-    if (!this.frostMaskImg || this.frostMaskLayout !== (vertical ? 'v' : 'h')) {
+    const sx = this.maskRect.x, sy = this.maskRect.y;
+    const contentW = this.maskRect.w, svgH = this.maskRect.h;
+    const rectKey = [sx, sy, contentW, svgH].map(v => v.toFixed(2)).join(',');
+    if (!this.frostMaskImg || this.frostMaskLayout !== (vertical ? 'v' : 'h') || this.frostMaskKey !== rectKey) {
       this.frostMaskLayout = vertical ? 'v' : 'h';
+      this.frostMaskKey = rectKey;
       const cs = getComputedStyle(svg.querySelector('text'));
       const chars = this.characters.map(({ character }) => {
         const t = character.querySelector('text');

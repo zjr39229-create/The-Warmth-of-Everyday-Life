@@ -55,7 +55,7 @@ try {
   await writeFile(path.join(out, 'uv.png'), Buffer.from(snapUrl.split(',')[1], 'base64'));
   await page.evaluate(() => {
     const st = document.createElement('style');
-    st.textContent = '#c{visibility:hidden!important} #inscription svg text{fill:#ffffff!important}';
+    st.textContent = '#c{visibility:hidden!important} #inscription svg text{fill:#ffffff!important} #strings,#inscription small,#inscription footer,.folio,.colophon,#tapHint,.reply-hint{display:none!important}';
     document.head.append(st);
   });
   await page.waitForTimeout(200);
@@ -119,6 +119,27 @@ try {
       const i = (Y * img.width + X) * 4;
       return [px[i], px[i + 1], px[i + 2]];
     };
+    // 红色遮罩帧（mode=1）：直接在屏幕空间取遮罩像素 bbox/重心
+    const grabMode = async (mode) => {
+      window.__frostdbgMode = mode;
+      const url = window.__act3.snapshot();
+      const im = new Image(); im.src = url; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+      return { w: im.width, h: im.height, d: x.getImageData(0, 0, im.width, im.height).data };
+    };
+    const redImg = await grabMode(1);
+    window.__frostdbgMode = 0;
+    let rx0 = 1e9, ry0 = 1e9, rx1 = -1e9, ry1 = -1e9, rN = 0, rcx = 0, rcy = 0;
+    for (let y = 0; y < redImg.h; y++) for (let x = 0; x < redImg.w; x++) {
+      const i = (y * redImg.w + x) * 4;
+      if (redImg.d[i] > 150 && redImg.d[i + 1] < 90 && redImg.d[i + 2] < 90) {
+        rN++; rcx += x / dpr; rcy += y / dpr;
+        rx0 = Math.min(rx0, x / dpr); ry0 = Math.min(ry0, y / dpr); rx1 = Math.max(rx1, x / dpr); ry1 = Math.max(ry1, y / dpr);
+      }
+    }
+    const maskPixels = { n: rN, cx: rcx / Math.max(1, rN), cy: rcy / Math.max(1, rN), x0: rx0, y0: ry0, x1: rx1, y1: ry1 };
+
     const pts = [[0.08, 0.08], [0.92, 0.08], [0.92, 0.92], [0.08, 0.92], [0.5, 0.5]];
     const samples = pts.map(([u, v]) => {
       const [x, y] = fwd(u * Wp, v * Hp);
@@ -149,25 +170,35 @@ try {
       const i = (y * im2.width + x) * 4;
       if (Math.min(d2[i], d2[i + 1], d2[i + 2]) > 238) { inkN++; ix0 = Math.min(ix0, x); iy0 = Math.min(iy0, y); ix1 = Math.max(ix1, x); iy1 = Math.max(iy1, y); }
     }
-    return { samples, paperMask, maskScreen, ink: { x0: ix0, y0: iy0, x1: ix1, y1: iy1, n: inkN, crop: [bx0, by0, bx1, by1] }, dpr, canvas: [img.width, img.height] };
+    // DOM 墨迹 → 纸面（用 Hinv 反算四角）
+    const inkPaperPts = [[ix0, iy0], [ix1, iy0], [ix1, iy1], [ix0, iy1]].map(([x, y]) => {
+      const px2 = Hi[0] * x + Hi[1] * y + Hi[2], py2 = Hi[3] * x + Hi[4] * y + Hi[5], w3 = Hi[6] * x + Hi[7] * y + Hi[8];
+      return [px2 / w3, py2 / w3];
+    });
+    const inkPaper = {
+      x0: Math.min(...inkPaperPts.map(p => p[0])), y0: Math.min(...inkPaperPts.map(p => p[1])),
+      x1: Math.max(...inkPaperPts.map(p => p[0])), y1: Math.max(...inkPaperPts.map(p => p[1])),
+    };
+    return { samples, paperMask, inkPaper, maskPixels, maskScreen, ink: { x0: ix0, y0: iy0, x1: ix1, y1: iy1, n: inkN, crop: [bx0, by0, bx1, by1] }, dpr, canvas: [img.width, img.height] };
   }, inkUrl);
 
-  console.log('MAP', JSON.stringify(data, null, 1));
+  console.log('SAMPLES', JSON.stringify(data.samples.map(s => ({ w: s.want, c: s.css, col: s.color, b: s.back }))));
+  console.log('MASK', JSON.stringify({ maskScreen: data.maskScreen, ink: data.ink, paperMask: data.paperMask, inkPaper: data.inkPaper }));
   for (const s of data.samples) {
     assert(Math.abs(s.back[0] - s.want[0]) < 0.01 && Math.abs(s.back[1] - s.want[1]) < 0.01, 'page inverse homography mismatch: ' + JSON.stringify(s));
     if (Math.abs(s.color[0] - s.back[0] * 255) > 14 || Math.abs(s.color[1] - s.back[1] * 255) > 14) {
       console.log('UV-MISMATCH', JSON.stringify(s));
     }
   }
-  const m = data.maskScreen, ink = data.ink;
-  const dx = (m.x0 + m.x1) / 2 - (ink.x0 + ink.x1) / 2;
-  const dy = (m.y0 + m.y1) / 2 - (ink.y0 + ink.y1) / 2;
-  const dw = (m.x1 - m.x0) - (ink.x1 - ink.x0);
-  const dh = (m.y1 - m.y0) - (ink.y1 - ink.y0);
-  console.log('SCREEN', JSON.stringify({ maskScreen: m, ink, dx, dy, dw, dh }));
+  const mp = data.maskPixels, ink = data.ink;
+  const icx = (ink.x0 + ink.x1) / 2, icy = (ink.y0 + ink.y1) / 2;
+  const dx = mp.cx - icx, dy = mp.cy - icy;
+  const dw = (mp.x1 - mp.x0) - (ink.x1 - ink.x0), dh = (mp.y1 - mp.y0) - (ink.y1 - ink.y0);
+  console.log('SCREEN', JSON.stringify({ maskPixels: { n: mp.n, cx: mp.cx, cy: mp.cy, box: [mp.x0, mp.y0, mp.x1, mp.y1] }, ink, dx, dy, dw, dh }));
+  assert(mp.n > 8000, 'no frost mask pixels: ' + JSON.stringify(mp));
   assert(ink.n > 5000, 'no DOM ink in crop: ' + JSON.stringify(ink));
-  assert(Math.abs(dx) <= 8 && Math.abs(dy) <= 8, 'mask must be centred on ink: ' + JSON.stringify({ dx, dy }));
-  assert(Math.abs(dw) <= 24 && Math.abs(dh) <= 24, 'mask size must match ink: ' + JSON.stringify({ dw, dh }));
+  assert(Math.abs(dx) <= 4 && Math.abs(dy) <= 4, 'mask must be centred on ink: ' + JSON.stringify({ dx, dy }));
+  assert(Math.abs(dw) <= 12 && Math.abs(dh) <= 12, 'mask size must match ink: ' + JSON.stringify({ dw, dh }));
   assert.deepEqual(errors, []);
   console.log('PASS frost map: Δ(' + dx.toFixed(1) + ',' + dy.toFixed(1) + ') sizeΔ(' + dw.toFixed(1) + ',' + dh.toFixed(1) + ')');
 } finally {

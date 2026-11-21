@@ -160,14 +160,15 @@ void main(){
       vec2 uv = vec2(px, py) / pw;
       vec2 ps = vec2(uFrostM[base].w, uFrostM[base + 1].w);
       uv /= ps;
-      if (uFrostDebug > 2.5) { c = vec3(clamp(uv.x, 0.0, 1.0), clamp(uv.y, 0.0, 1.0), 0.0); continue; }
+      if (uFrostDebug > 3.5) { o = vec4(fcss / vec2(1440.0, 810.0), 0.0, 1.0); return; }
+      if (uFrostDebug > 2.5) { o = vec4(clamp(uv.x, 0.0, 1.0), clamp(uv.y, 0.0, 1.0), 0.0, 1.0); return; }
       if (uFrostDebug > 1.5) { c = mix(c, vec3(1.0, 0.0, 0.0), 0.9); continue; }
       if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
       vec4 a = uFrostAtlas[i];
       float m = texture(tFrostMask, a.xy + uv * a.zw).a;
       vec4 p = uFrostParams[i];
       vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
-      if (uFrostDebug > 0.5) c = mix(c, vec3(1.0, 0.0, 0.0), m);
+      if (uFrostDebug > 0.5) { o = vec4(m, 0.0, 0.0, 1.0); return; }
       else c = mix(c, glass, m * p.x);
     }
   }
@@ -508,7 +509,10 @@ export class Post {
     }
     gl.uniform1i(this.uComp.uFrostN, frostN);
     gl.uniform1f(this.uComp.uFrostScale, dpr);
-    gl.uniform1f(this.uComp.uFrostDebug, (typeof location !== 'undefined' && /[?&]frostdbg=3/.test(location.search)) ? 3 : /[?&]frostdbg=2/.test(location.search) ? 2 : /[?&]frostdbg=1/.test(location.search) ? 1 : 0);
+    const modeOverride = (typeof window !== 'undefined' && Number(window.__frostdbgMode)) || 0;
+    const urlMode = (typeof location !== 'undefined' && /[?&]frostdbg=3/.test(location.search)) ? 3
+      : /[?&]frostdbg=2/.test(location.search) ? 2 : /[?&]frostdbg=1/.test(location.search) ? 1 : 0;
+    gl.uniform1f(this.uComp.uFrostDebug, modeOverride || urlMode);
     gl.uniform4fv(this.uComp['uFrostM[0]'], mats);
     gl.uniform4fv(this.uComp['uFrostAtlas[0]'], atlas);
     gl.uniform4fv(this.uComp['uFrostParams[0]'], params);
