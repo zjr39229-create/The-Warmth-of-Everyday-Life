@@ -1,12 +1,20 @@
 {
   "_comment": "音频清单。两种做法都支持：单曲背景=只留一条 bed(from 0)；分阶段=多条 bed 各自 from。文件没做好之前留空，引擎会静默跳过，不报错。",
   "_cueComment": "cues 的 key 就是事件契约里的 cue 名（见 docs/EVENTS.md）。带 \"pending\": true 的条目不会去请求文件（控制台不刷 404）；把音频放进 ./audio/ 之后，把 pending 删掉就通了。",
+  "_bedComment": "beds 的 from = clarity 到多少开始出这一层（S0 0.05 / S1 0.40 / S2 0.72 / S3 1.00）。loopXfade = 循环接缝交叉淡化秒数（0 = 整段硬循环；1~2 分钟的素材建议 1.5）。",
+  "_qualityComment": "quality 是**播放侧**的质感链，文件一个字节都不动：lowpass 截止频率（闷）/ crush 位深+干湿（颗粒噪点）/ flutter 慢速音量抖动（眩晕）。所有 [a,b] = clarity 0 → 1 线性插值（频率是等比插值）。?bedFx=0 整条旁路。",
   "master": 0.8,
+  "quality": {
+    "fade": 1.2,
+    "lowpass": { "freq": [800, 18000], "q": 0.8 },
+    "crush": { "bits": [7.5, 16], "mix": [0.55, 0] },
+    "flutter": { "rate": 0.19, "depth": [0.12, 0] }
+  },
   "beds": [
-    { "id": "street",  "src": "./audio/street.ogg",  "loop": true, "gain": 0.45, "from": 0.0,  "fade": 1.2 },
-    { "id": "kitchen", "src": "./audio/kitchen.ogg", "loop": true, "gain": 0.40, "from": 0.33, "fade": 1.5 },
-    { "id": "voices",  "src": "./audio/voices.ogg",  "loop": true, "gain": 0.35, "from": 0.67, "fade": 1.8 },
-    { "id": "music",   "src": "./audio/music.ogg",   "loop": true, "gain": 0.30, "from": 1.0,  "fade": 2.2 }
+    { "id": "street",  "src": "./audio/street.ogg",  "loop": true, "gain": 0.45, "from": 0.0,  "fade": 1.2, "loopXfade": 1.5 },
+    { "id": "kitchen", "src": "./audio/kitchen.ogg", "loop": true, "gain": 0.40, "from": 0.33, "fade": 1.5, "loopXfade": 1.5 },
+    { "id": "voices",  "src": "./audio/voices.ogg",  "loop": true, "gain": 0.35, "from": 0.67, "fade": 1.8, "loopXfade": 2.0 },
+    { "id": "music",   "src": "./audio/music.ogg",   "loop": true, "gain": 0.30, "from": 1.0,  "fade": 2.2, "loopXfade": 3.0 }
   ],
   "cues": {
     "focus:enter":  [{ "src": "./audio/ui_focus.ogg",  "gain": 0.25 }],

@@ -11,10 +11,10 @@ import { on, cueTable } from '../core/bus.js';
 /** 事件 → 一次性音效名（来自契约表；顺序无所谓） */
 export function cueMap() { return cueTable(); }
 
-export function createAudio({ disabled = false } = {}) {
+export function createAudio({ disabled = false, fx = true, xfade = true } = {}) {
   const backend = (!disabled && (window.AudioContext || window.webkitAudioContext))
     ? new WebAudioBackend() : new NullBackend();
-  const engine = new AudioEngine(backend);
+  const engine = new AudioEngine(backend, { fx, xfade });
 
   // 契约 → 引擎。没订阅的事件不会凭空播放，误播也不可能。
   const subs = [];

@@ -20,7 +20,7 @@ import { RIG, UP } from '../core/config.js';
 export async function mountTuners(ctx) {
   const {
     CONFIG, QS, layout, look, view, canvas, channels, stage,
-    proxyShadow, reflection, vehicle,
+    proxyShadow, reflection, vehicle, audio,
     pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
     applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick,
     pinkPos, pinkInfo, applyPink, aimAtPink, editList, editPick,
@@ -466,6 +466,19 @@ export async function mountTuners(ctx) {
       ],
     });
   }
+  // ?tune=bed：背景音（bed）的质感调参台 —— 闷 / 噪点 / 晃动 + 每条 bed 的音量。
+  // schema 在 dev/bed-tune.js；改完 [复制 JSON] 贴回 audio.json 的 quality 段。
+  // 会**等一下 audio.ready**：清单（4 条 bed 的解码）没到位时面板没有对象可写，
+  // 与其挂一屏红色的 ⚠，不如晚几秒出现。素材还缺时 load() 很快返回，不会卡。
+  if (QS.get('tune') === 'bed') {
+    try {
+      if (audio && audio.ready) await audio.ready;
+      const S = await importFresh('./bed-tune.js');
+      window.__bedTuner = S.mountBedTune(audio);
+    } catch (e) {
+      console.error('[tune=bed] 面板挂载失败（场景照常运行）：', e);
+    }
+  }
   // ?gait=check：步态指标探针（见 dev/gait-check.js）。和 ?gait=old 不冲突
   // （后者只认字面量 'old'），可以叠：?gait=check 单开，或者 ?tune=walk&gait=check 一起。
   if (QS.get('gait') === 'check') {
@@ -633,7 +646,7 @@ export async function mountTuners(ctx) {
   // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
   const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
-    'npcplace', 'auntie', 'cook', 'charge',
+    'npcplace', 'auntie', 'cook', 'charge', 'bed',
     // 下面三个不是"调参台"意义上的 tune，是**情节层开关**（见 main.js 的 STORY_MODE）：
     //   interaction    = 强制开（历史写法；现在不写也是开的）
     //   stage          = 开 + 挂分阶段视角台

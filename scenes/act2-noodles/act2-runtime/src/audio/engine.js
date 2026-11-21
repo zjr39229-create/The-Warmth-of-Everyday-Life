@@ -1,19 +1,23 @@
 // 音频引擎：与后端无关。后端只需要实现 5 个方法（见 web-audio.js / null-backend.js）。
 // 这样以后换实现（WebAudio / <audio> / 视频轨）不用改业务代码。
 import { bedTargetGain, approach, normalizeManifest } from './logic.js';
+import { QUALITY_DEFAULTS, qualityAt, mergeQuality } from './bed-quality.js';
 
 export class AudioEngine {
-  constructor(backend, { log = console.log } = {}) {
+  constructor(backend, { log = console.log, fx = true, xfade = true } = {}) {
     this.backend = backend;
     this.log = log;
-    this.manifest = { master: 0.8, beds: [], cues: {} };
-    this.beds = new Map();      // id → { bed, gain, handle, buf, muted }
+    this.manifest = { master: 0.8, beds: [], cues: {}, quality: null };
+    this.beds = new Map();      // id → { bed, gain, handle, buf, muted, quality }
     this.cues = {};             // name → [{ buf, gain }]
     this.master = 0.8;
     this.clarity = 0;
     this.unlocked = false;
     this._duck = 1;      // 声音锁目标值（1 = 不压）；实际爬坡在 backend.duckBus 上
     this.missing = [];
+    this.fx = fx;         // ?bedFx=0 关掉背景音的质感链（A/B 用）
+    this.xfade = xfade;   // ?bedXfade=0 关掉循环接缝的交叉淡化
+    this.quality = QUALITY_DEFAULTS;
     // 已登记、文件还没到的 cue（audio.json 里写 "pending": true）。
     // 有它就不会去请求一个还不存在的 ogg（控制台少一条 404），文件到了把 pending 删掉即可。
     this.pending = [];
@@ -32,11 +36,25 @@ export class AudioEngine {
     this.manifest = normalizeManifest(raw);
     this.master = this.manifest.master;
     this.backend.setMaster?.(this.master);
+    // 质感链：manifest 里没写就用兜底（S0 闷 + 颗粒），写了以 manifest 为准
+    this.quality = this.manifest.quality || {
+      ...QUALITY_DEFAULTS,
+      lowpass: { ...QUALITY_DEFAULTS.lowpass },
+      crush: { ...QUALITY_DEFAULTS.crush },
+      flutter: { ...QUALITY_DEFAULTS.flutter },
+    };
+    this.manifest.quality = this.quality;   // 调参台的 root 就是 manifest，兜底也要能写
 
+    let pcm = 0;
     for (const bed of this.manifest.beds) {
       const buf = bed.pending ? null : await this._loadBuffer(bed.src);
-      this.beds.set(bed.id, { bed, gain: 0, handle: null, buf });
+      this.beds.set(bed.id, { bed, gain: 0, handle: null, buf, quality: null });
+      if (buf && Number.isFinite(buf.duration)) {
+        pcm += buf.length * buf.numberOfChannels * 4;
+        this.log(`[audio] bed ${bed.id} 就绪：${buf.duration.toFixed(1)} s / ${buf.numberOfChannels} ch`);
+      }
     }
+    if (pcm > 0) this.log(`[audio] 背景音解码后占 ${(pcm / 1048576).toFixed(0)} MB`);
     for (const [name, list] of Object.entries(this.manifest.cues)) {
       this.cues[name] = [];
       for (const c of list) {
@@ -68,15 +86,41 @@ export class AudioEngine {
     // 手势后把已经有增益的层接上
     for (const [id, st] of this.beds) {
       if (st.buf && !st.handle && bedTargetGain(st.bed, this.clarity) > 0) {
-        st.handle = this.backend.playLoop(st.buf, st.gain);
+        st.handle = this._startBed(st);
       }
     }
   }
 
-  /** 世界打开度变化 → 每层目标增益变化 */
+  /** 一条 bed 在**此刻**的质感参数（?bedFx=0 时返回 null = 完全旁路） */
+  _qualityFor(bed) {
+    if (!this.fx) return null;
+    const base = bed.quality ? mergeQuality(this.quality, bed.quality) : this.quality;
+    return base ? qualityAt(base, this.clarity) : null;
+  }
+
+  _startBed(st) {
+    st.quality = this._qualityFor(st.bed);
+    return this.backend.playLoop(st.buf, st.gain, {
+      xfade: this.xfade ? (st.bed.loopXfade ?? 0) : 0,
+      quality: st.quality,
+    });
+  }
+
+  /** 世界打开度变化 → 每层目标增益变化 + 质感链换参数 */
   setClarity(c) {
     this.clarity = Math.max(0, Math.min(1, c));
-    if (this.unlocked) this._syncBeds(true);
+    if (!this.unlocked) return;
+    this._syncBeds(true);
+    this.applyQuality();
+  }
+
+  /** 把当前 clarity 对应的质感参数推到所有正在播的 bed 上（调参台也直接调它） */
+  applyQuality() {
+    for (const [id, st] of this.beds) {
+      if (!st.handle) continue;
+      st.quality = this._qualityFor(st.bed);
+      this.backend.setLoopQuality?.(st.handle, st.quality);
+    }
   }
 
   _syncBeds(startMissing) {
@@ -84,7 +128,7 @@ export class AudioEngine {
       if (!st.buf) continue;
       const target = bedTargetGain(st.bed, this.clarity);
       if (!st.handle && target > 0 && (this.unlocked || startMissing)) {
-        st.handle = this.backend.playLoop(st.buf, st.gain);
+        st.handle = this._startBed(st);
         st.gain = 0;
       }
       if (st.handle && target <= 0 && st.gain <= 0.001) {
@@ -93,13 +137,16 @@ export class AudioEngine {
     }
   }
 
-  /** 每帧调用：把增益平滑到目标 */
+  /** 每帧调用：把增益平滑到目标 + 补排交叉淡化的下一段 */
   tick(dt) {
     if (!this.unlocked) return;
     for (const [id, st] of this.beds) {
       const target = bedTargetGain(st.bed, this.clarity);
       st.gain = approach(st.gain, target, dt, st.bed.fade);
-      if (st.handle) this.backend.setGain(st.handle, st.gain);
+      if (st.handle) {
+        this.backend.setGain(st.handle, st.gain);
+        this.backend.tickLoop?.(st.handle);
+      }
     }
     this._syncBeds(false);
   }
@@ -183,6 +230,26 @@ export class AudioEngine {
   stopWindow(h) {
     if (!h) return;
     try { this.backend.stop(h); } catch (e) { /* 已停过 */ }
+  }
+
+  /** 调试 / 调参台用：每条 bed 此刻的真实状态（含循环周期与质感参数） */
+  bedInfo() {
+    return [...this.beds].map(([id, st]) => {
+      const q = st.quality || this._qualityFor(st.bed) || null;
+      return {
+        id,
+        playing: !!st.handle,
+        gain: +st.gain.toFixed(3),
+        from: st.bed.from ?? 0,
+        xfade: st.handle && Number.isFinite(st.handle.xf) ? st.handle.xf : 0,
+        period: st.handle && Number.isFinite(st.handle.period) ? +st.handle.period.toFixed(2) : null,
+        dur: st.buf && Number.isFinite(st.buf.duration) ? +st.buf.duration.toFixed(2) : null,
+        lowpass: q && q.lowpass ? Math.round(q.lowpass.freq) : null,
+        bits: q && q.crush ? +q.crush.bits.toFixed(1) : null,
+        crush: q && q.crush ? +q.crush.mix.toFixed(2) : null,
+        flutter: q && q.flutter ? +q.flutter.depth.toFixed(2) : null,
+      };
+    });
   }
 
   setMaster(v) {

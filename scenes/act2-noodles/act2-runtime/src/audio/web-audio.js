@@ -1,10 +1,15 @@
 // WebAudio 后端。只实现引擎要的 5 个方法，其余都在 engine 里。
 import { buildWindowCurve, windowMono } from './envelope.js';
+import { crushCurve, fadeCurves, loopPlan } from './bed-quality.js';
+
+// 交叉淡化的曲线数组只算一次（每段都会用）
+const FADE = fadeCurves(33);
 
 export class WebAudioBackend {
-  constructor() {
+  /** @param {AudioContext} [ctx] 传进来就用它（OfflineAudioContext 离线渲染自检用）；不传就自己建一个 */
+  constructor(ctx = null) {
     const AC = window.AudioContext || window.webkitAudioContext;
-    this.ctx = AC ? new AC() : null;
+    this.ctx = ctx || (AC ? new AC() : null);
     this.master = null;
     this.duckBus = null;
     if (this.ctx) {
@@ -48,13 +53,144 @@ export class WebAudioBackend {
     return await this.ctx.decodeAudioData(ab);
   }
 
-  playLoop(buf, gain) {
+  /**
+   * 背景层（bed）：循环播放 + 可选的"质感链"。
+   *
+   * 信号链（从上到下）：
+   *
+   *   段0 ─┐
+   *        ├─ mix ─ [lowpass] ─ [量化] ─ [抖动] ─ g(音量) ─ duckBus
+   *   段1 ─┘
+   *
+   * * **段**：`xfade > 0` 时不用 `src.loop = true`，而是每段各起一个 BufferSource，
+   *   下一段比上一段早 `xfade` 秒开始，两头用等功率曲线交叉 —— 于是 1~2 分钟的素材
+   *   可以无限接下去，接缝处不"咔"也不掉音量。代价：周期 = dur − xfade。
+   *   `xfade = 0` 时退回老行为（一条 source、`loop = true`）。
+   * * **质感链**：节点在这里一次建好，之后只改参数（`setLoopQuality`）。换档时不重连，
+   *   所以不会因为"拆节点"产生咔哒声。
+   * * 全部是播放侧：解码后的 PCM 原样流过，没有任何写回文件的动作。
+   *
+   * @param {AudioBuffer} buf
+   * @param {number} gain
+   * @param {{xfade?:number, quality?:object|null}} o  quality 见 audio/bed-quality.js
+   */
+  playLoop(buf, gain, { xfade = 0, quality = null } = {}) {
+    if (!this.ctx || !buf) return null;
+    const mix = this.ctx.createGain();          // 各段先混到这里，再统一过质感链
+    let node = mix;
+    let lp = null, ws = null, flut = null, lfo = null, lfoGain = null;
+
+    if (quality && quality.lowpass) {
+      lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = Math.min(quality.lowpass.freq, this.ctx.sampleRate * 0.45);
+      lp.Q.value = quality.lowpass.q ?? 0.8;
+      node.connect(lp); node = lp;
+    }
+    if (quality && quality.crush) {
+      ws = this.ctx.createWaveShaper();
+      ws.oversample = 'none';                   // 不加抗混叠平滑，颗粒才是颗粒
+      ws.curve = crushCurve(quality.crush.bits, quality.crush.mix);
+      node.connect(ws); node = ws;
+    }
+    if (quality && quality.flutter) {
+      flut = this.ctx.createGain();             // 基准 1，LFO 加在上面（±depth）
+      flut.gain.value = 1;
+      lfo = this.ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.value = quality.flutter.rate;
+      lfoGain = this.ctx.createGain();
+      lfoGain.gain.value = quality.flutter.depth;
+      lfo.connect(lfoGain).connect(flut.gain);
+      lfo.start();
+      node.connect(flut); node = flut;
+    }
+
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    node.connect(g).connect(this.duckBus || this.master);   // 环境层：受声音锁控制
+
+    const plan = loopPlan(buf.duration, xfade);
+    const h = {
+      buf, g, mix, lp, ws, flut, lfo, lfoGain,
+      xf: plan.xf, period: plan.period, segs: [], nextAt: 0,
+      curveKey: quality && quality.crush ? `${quality.crush.bits}|${quality.crush.mix}` : '',
+      quality,
+    };
+
+    if (h.xf <= 0) {
+      // 老行为：一条 source 整段循环
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf; src.loop = true;
+      src.connect(mix);
+      src.start();
+      h.segs.push({ src, g: null, endAt: Infinity });
+    } else {
+      h.nextAt = this.ctx.currentTime + 0.05;
+      this._pump(h);
+    }
+    return h;
+  }
+
+  /** 补排未来段：任何时刻只留两段（当前 + 下一段），所以后台标签页里漏几帧也接得上。 */
+  _pump(h, want = 2) {
+    const now = this.ctx.currentTime;
+    while (h.segs.length < want) {
+      const when = Math.max(h.nextAt, now + 0.03);
+      this._seg(h, when);
+      h.nextAt = when + h.period;
+    }
+  }
+
+  _seg(h, when) {
+    const dur = h.buf.duration;
     const src = this.ctx.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const g = this.ctx.createGain(); g.gain.value = gain;
-    src.connect(g).connect(this.duckBus || this.master);   // 环境层：受声音锁控制
-    src.start();
-    return { src, g };
+    src.buffer = h.buf;
+    const seg = this.ctx.createGain();
+    src.connect(seg).connect(h.mix);
+    // 等功率交叉：进 sin、出 cos，中点 sin²+cos²=1
+    seg.gain.setValueCurveAtTime(FADE.fin, when, h.xf);
+    seg.gain.setValueCurveAtTime(FADE.fout, when + dur - h.xf, h.xf);
+    src.start(when, 0);
+    src.stop(when + dur);
+    const rec = { src, g: seg, endAt: when + dur };
+    src.onended = () => {
+      try { src.disconnect(); seg.disconnect(); } catch {}
+      const i = h.segs.indexOf(rec);
+      if (i >= 0) h.segs.splice(i, 1);
+    };
+    h.segs.push(rec);
+  }
+
+  /** 每帧：把没排上的下一段补上（交叉淡化循环的排期器） */
+  tickLoop(h) {
+    if (!h || !(h.xf > 0)) return;
+    this._pump(h);
+  }
+
+  /** 换档：把质感链的节点参数推到新值（截止频率带斜坡，量化曲线直接换） */
+  setLoopQuality(h, q) {
+    if (!h || !q) return;
+    const now = this.ctx.currentTime;
+    if (h.lp && q.lowpass) {
+      const f = Math.max(20, Math.min(q.lowpass.freq, this.ctx.sampleRate * 0.45));
+      const ramp = Math.max(0.01, Number.isFinite(q.fade) ? q.fade : 1.2);
+      h.lp.frequency.cancelScheduledValues(now);
+      h.lp.frequency.setValueAtTime(h.lp.frequency.value, now);
+      h.lp.frequency.exponentialRampToValueAtTime(f, now + ramp);
+      h.lp.Q.setTargetAtTime(q.lowpass.q ?? 0.8, now, 0.1);
+    }
+    if (h.ws && q.crush) {
+      const key = `${q.crush.bits}|${q.crush.mix}`;
+      if (key !== h.curveKey) {
+        h.curveKey = key;
+        h.ws.curve = crushCurve(q.crush.bits, q.crush.mix);
+      }
+    }
+    if (h.flut && q.flutter) {
+      h.lfo.frequency.setTargetAtTime(q.flutter.rate, now, 0.2);
+      h.lfoGain.gain.setTargetAtTime(q.flutter.depth, now, 0.2);
+    }
   }
 
   setGain(handle, v) {
@@ -63,6 +199,20 @@ export class WebAudioBackend {
   }
 
   stop(handle) {
+    if (!handle) return;
+    if (handle.segs) {                       // 背景层（可能有多段）
+      for (const s of handle.segs) {
+        try { s.src.stop(); } catch {}
+        try { s.src.disconnect(); s.g && s.g.disconnect(); } catch {}
+      }
+      handle.segs.length = 0;
+      try { handle.lfo && handle.lfo.stop(); } catch {}
+      for (const n of [handle.lp, handle.ws, handle.flut, handle.lfoGain, handle.mix]) {
+        try { n && n.disconnect(); } catch {}
+      }
+      try { handle.g.disconnect(); } catch {}
+      return;
+    }
     try { handle.src.stop(); } catch {}
     try { handle.src.disconnect(); handle.g.disconnect(); } catch {}
   }
@@ -167,6 +317,8 @@ export class NullBackend {
   async unlock() {}
   async loadBuffer() { throw new Error('audio disabled'); }
   playLoop() { return null; }
+  tickLoop() {}
+  setLoopQuality() {}
   setGain() {}
   setDuck() {}
   getDuck() { return 1; }

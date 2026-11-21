@@ -63,14 +63,15 @@ const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调
 //                             （外壳只透传白名单参数、从不带 ?story，所以只有把"无参数"改默认才生效）
 //   · `?tune=nointeraction` → 情节层关 = 旧版第二幕（吃三口 + 凝视）。看静物 / NPC 的干净起点
 //   · `?story=1` / `?story=0` → 显式开 / 显式关，优先级最高（自动验收、A/B 用）
-//   · `?tune=interaction` / `?tune=stage` → 仍然开（历史写法，保留；stage 还要挂视角台）
+//   · `?tune=interaction` / `?tune=stage` / `?tune=bed` → 仍然开（历史写法，保留；
+//       stage 还要挂视角台，bed 要听真实的 S0→S3 分档，所以都不能关情节层）
 //   · 其它 `?tune=<子系统>`（place / pink / npcplace / charge / dof…）→ 情节层关：
 //       摆位台和出图要的是"没有闸门、没有 s0 暗角"的干净场景。
 //       要两者同时开，用 `?story=1&tune=npcplace`（story 那条分支优先）。
 // 不创建时本文件的所有新分支都是死代码，NPC / 光照 / 调参台继续按原样工作。
 const TUNE_PARAM = QS.get('tune');
 const STORY_MODE = QS.has('story') ? QS.get('story') !== '0'
-  : (!QS.has('tune') || TUNE_PARAM === 'interaction' || TUNE_PARAM === 'stage');
+  : (!QS.has('tune') || TUNE_PARAM === 'interaction' || TUNE_PARAM === 'stage' || TUNE_PARAM === 'bed');
 
 // 聆听（2026-11-21）：正片里"什么时候能听"由情节层的闸门（core/listen-rules.js）决定；
 // **没有情节层的模式**（`?tune=<子系统>` / `?tune=nointeraction`）里也挂一份"只管聆听"的宿主
@@ -99,8 +100,17 @@ initCache({ disabled: QS.has('nocache') });
 // 音频：可用 ?mute=1 关掉；没有音频文件时自动静默。
 // 接线是**表驱动**的（src/audio/index.js 读 core/bus.js 的 EVENT_CONTRACT.cue），
 // 所以"加一条交互音"不用改这里，也不改 audio/index.js。
-const audio = createAudio({ disabled: QS.has('mute') });
-audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
+// 背景音两个 A/B 开关（2026-11-21）：
+//   ?bedFx=0     关掉"闷 / 噪点 / 抖动"整条质感链（听原声）
+//   ?bedXfade=0  关掉循环接缝的交叉淡化（整段硬循环）
+const audio = createAudio({
+  disabled: QS.has('mute'),
+  fx: QS.get('bedFx') !== '0',
+  xfade: QS.get('bedXfade') !== '0',
+});
+// ready = 清单加载完（4 条 bed 的 decode 也在里面）。?tune=bed 会等它 —— 背景音没到齐时
+// 面板上的滑块没有对象可写，先等齐再挂，省得满屏红色 ⚠。
+audio.ready = audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
 
 // 事件契约的调试开关（契约表在 core/bus.js，说明书在 docs/EVENTS.md）：
 //   ?events=log     每条总线事件打一行到控制台 —— 音频/转场同学查"这一刻该响什么"用这个
@@ -1384,7 +1394,7 @@ async function boot() {
   const { mountTuners } = await importFresh(new URL('./dev/mount-tuners.js', import.meta.url).href);
   await mountTuners({
     CONFIG, QS, layout, look, view, canvas, channels, stage,
-    proxyShadow, reflection, vehicle,
+    proxyShadow, reflection, vehicle, audio,
     pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
     applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick: () => place.lastPick,
     pinkPos, pinkInfo, applyPink, aimAtPink,

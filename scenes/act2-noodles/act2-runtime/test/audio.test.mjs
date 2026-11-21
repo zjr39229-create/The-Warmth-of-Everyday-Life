@@ -42,7 +42,9 @@ class FakeBackend {
     if (src.includes('missing')) throw new Error('404');
     return { src };
   }
-  playLoop(buf, gain) { const h = { id: ++this.n, gain }; this.loops.set(h.id, h); return h; }
+  playLoop(buf, gain, opts) { const h = { id: ++this.n, gain, opts, q: null }; this.loops.set(h.id, h); return h; }
+  setLoopQuality(h, q) { h.q = q; }
+  tickLoop() {}
   setGain(h, v) { h.gain = v; }
   stop(h) { this.loops.delete(h.id); }
   playOnce() { this.once++; }
@@ -105,6 +107,73 @@ class FakeBackend {
   ok(eng.play('later') === false, 'pending 曲目"播"了也安全返回 false');
   ok(eng.play('ready') === true, '已就绪的曲目正常播');
   ok(eng.missing.length === 0, 'pending 不算"缺失文件"（日志不会吓人）');
+}
+
+// --- 6. 背景音的质感链（2026-11-21）：参数随 clarity 到后端，换档要推、A/B 能关 ---
+// 这一节守的是"闷/噪点"到底有没有真的走到播放节点上：算得再对，没传给后端也听不见。
+{
+  const mkFetch = () => async () => ({ ok: true, json: async () => ({
+    quality: {
+      fade: 0.8,
+      lowpass: { freq: [900, 18000], q: 0.8 },
+      crush: { bits: [8, 16], mix: [0.45, 0] },
+      flutter: { rate: 0.19, depth: [0.12, 0] },
+    },
+    beds: [
+      { id: 'street', src: 'a.ogg', from: 0, gain: 0.5, fade: 0.1, loopXfade: 1.5 },
+      { id: 'music', src: 'b.ogg', from: 1, gain: 0.3, fade: 0.1, loopXfade: 3,
+        quality: { lowpass: { freq: [2000, 18000] } } },   // 单条覆盖
+    ],
+  }) });
+
+  globalThis.fetch = mkFetch();
+  const be = new FakeBackend();
+  const eng = new AudioEngine(be, { log: () => {} });
+  await eng.load('./audio.json');
+  await eng.unlock();
+
+  const st = eng.beds.get('street');
+  ok(!!st.handle, 'clarity=0：street 起播');
+  ok(st.handle.opts.xfade === 1.5, '循环接缝的交叉淡化 1.5 s 传到了后端');
+  ok(st.handle.opts.quality && Math.round(st.handle.opts.quality.lowpass.freq) === 900,
+    `起播时就是 S0 的闷（低通 ${Math.round(st.handle.opts.quality?.lowpass.freq)} Hz）`);
+  ok(st.handle.opts.quality.crush.mix === 0.45 && st.handle.opts.quality.crush.bits === 8,
+    '起播时带着 S0 的量化噪点');
+
+  eng.setClarity(1);
+  for (let i = 0; i < 5; i++) eng.tick(0.05);
+  ok(st.handle.q && Math.round(st.handle.q.lowpass.freq) === 18000, '换到 S3：截止频率被推到 18 kHz');
+  ok(st.handle.q.crush.mix === 0, '换到 S3：干湿归零（完全干净）');
+  ok(st.handle.q.fade === 0.8, '爬坡时长来自 manifest 的 quality.fade');
+
+  const mus = eng.beds.get('music');
+  ok(!!mus.handle, 'clarity=1：music 起来了');
+  ok(Math.round(mus.handle.opts.quality.lowpass.freq) === 18000,
+    'music 的单条覆盖在 clarity=1 时同样到 18 kHz');
+  eng.setClarity(0);
+  ok(Math.round(mus.handle.q?.lowpass.freq ?? 0) === 0 || Math.round(eng.beds.get('street').handle.q.lowpass.freq) === 900,
+    '回到 S0：street 的截止频率回到 900 Hz');
+  ok(Math.round(eng.beds.get('street').handle.q.lowpass.freq) === 900, 'street 确实回到 900 Hz');
+
+  const info = eng.bedInfo();
+  ok(info.length === 2 && info[0].id === 'street' && typeof info[0].lowpass === 'number',
+    'bedInfo() 给出可读的运行状态（调参台状态行用）');
+}
+
+// --- 7. 两个 A/B 开关：?bedFx=0 旁路整条链、?bedXfade=0 退回硬循环 ---
+{
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({
+    quality: { lowpass: { freq: [900, 18000] } },
+    beds: [{ id: 'street', src: 'a.ogg', from: 0, loopXfade: 2 }],
+  }) });
+  const be = new FakeBackend();
+  const eng = new AudioEngine(be, { log: () => {}, fx: false, xfade: false });
+  await eng.load('./audio.json');
+  await eng.unlock();
+  ok(eng.beds.get('street').handle.opts.quality === null, '?bedFx=0：后端拿到 null（节点根本不建）');
+  ok(eng.beds.get('street').handle.opts.xfade === 0, '?bedXfade=0：退回整段硬循环');
+  eng.setClarity(1);
+  ok(eng.beds.get('street').handle.q === null, '旁路时换档也不会去写质感参数');
 }
 
 console.log(fails === 0 ? '\n全部通过' : `\n${fails} 项失败`);
