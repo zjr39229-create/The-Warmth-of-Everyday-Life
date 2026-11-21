@@ -47,6 +47,11 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 export class GrandmaMotion {
   constructor(params = {}) {
+    // ★ 别的动作都有这一行，改写的时候漏了 —— 后果不是"少个标签"：
+    //   调参台按 motion.name 去 dev/motion-tune.js 的注册表里找旋钮，
+    //   name 是 undefined 就整组找不到，面板上直接变成「动作（未知）· 没有开放调参项」，
+    //   人还照常站着/坐着演，看不出哪里不对。任何新动作都必须写 this.name。
+    this.name = 'grandma';
     this.p = {
       // ---- 坐姿几何（和 seat.js / 蓝袄小伙同一套；0.38 = 凳面 0.30 + 髋半径 0.08）----
       seatH: 0.38, hipBack: 0.35,

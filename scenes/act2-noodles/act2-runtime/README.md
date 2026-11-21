@@ -1403,6 +1403,12 @@ GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光
 `main.js` 只留一句 `await mountTuners({...})`，把启动期已经造好的对象与闭包（CONFIG / layout / look /
 摆位器 / 幼童覆盖 / 各种 push 函数）作为依赖注进去。
 
+⚠ **「动作（未知）· 这个动作（undefined）没有开放调参项」= 动作类没写 `this.name`，不是缓存。**
+`makeMotionGroups()` 是拿 `motion.name` 去 `dev/motion-tune.js` 的注册表里找旋钮的，
+名字缺了整组都找不到，而人照常演、状态行也照常印（名字是另从 `props.json` 读的）——
+所以看起来像"改了半天没反应"。**任何新动作的第一行都写 `this.name = 'xxx';`**
+（`grandma.js` 2026-11-21 改写时漏了这一行，用户当场看到的就是这块提示）。
+
 ⚠ **改完调参台的模块，普通刷新可能不生效。** 面板是一堆**动态 import** 的模块
 （`./npc-place-tune.js`、`./motion-tune.js` …），浏览器有时会继续用旧的 —— 于是出现"面板换了一半"：
 `mount-tuners.js` 是新的、`npc-place-tune.js` 还是旧的，面板上每个滑条都停在**最小值**
