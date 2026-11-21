@@ -1,4 +1,4 @@
-﻿// 背景音（bed）调参台（?tune=bed）—— 纯数据 schema，面板本体是 dev/tuner.js。
+// 背景音（bed）调参台（?tune=bed）—— 纯数据 schema，面板本体是 dev/tuner.js。
 //
 // 调的是 audio.json 的 `quality` 段（引擎里是同一个对象，改一下下一帧就生效）：
 //   lowpass  截止频率   —— 闷 / 隔一层墙。S0 建议 700~1200 Hz，S3 开到 18 kHz。
@@ -29,14 +29,17 @@ export function makeBedSchema(audio) {
         { type: 'note',
           text: '这一页改的是 audio.json 的 quality 段（播放侧质感链），文件不动。\n'
               + '每个滑条的 [0] / [1] 是**插值两端**：clarity 0 → 1。S0 实际是 0.05，S3 是 1.00，\n'
-              + '所以 S0 听到的值 ≈ [0] 端再往回一点点（频率是等比插值，差 6%）。' },
+              + '所以 S0 听到的值比 [0] 端再开一点点（频率是等比插值，约高 17%，听不出来）。' },
       ],
     },
     {
       name: '闷 · 低通（模糊的主旋钮）',
       items: [
+        { type: 'note',
+          text: '低通现在串 **2 级**（24 dB/oct）。一级 935 Hz 只把这段素材的重心从 665 Hz 压到 315 Hz，\n'
+              + '听感只是"闷一点"；两级才是"隔一堵墙"。级数在 audio.json 的 quality.lowpass.stages。' },
         { path: p('quality.lowpass.freq', 0), label: '截止 · S0', min: 200, max: 8000, step: 50, fmt: 0, unit: 'Hz',
-          hint: 'S0 时高频全被砍掉 = 听不清。700~900 是"隔一堵墙"，1200 还能听出是街。' },
+          hint: 'S0 时高频全被砍掉 = 听不清。500~700 是"隔两堵墙"，900~1200 还能听出是街。' },
         { path: p('quality.lowpass.freq', 1), label: '截止 · 全开', min: 4000, max: 20000, step: 100, fmt: 0, unit: 'Hz',
           hint: 'S3 的值。16000 以上人耳基本听不出差别，18k 等于透明。' },
         { path: 'quality.lowpass.q', label: 'Q（共振）', min: 0.3, max: 3, step: 0.05, fmt: 2,
@@ -47,11 +50,11 @@ export function makeBedSchema(audio) {
       name: '噪点 · 量化（颗粒的主旋钮）',
       items: [
         { path: p('quality.crush.bits', 0), label: '位深 · S0', min: 3, max: 16, step: 0.5, fmt: 1, unit: 'bit',
-          hint: '7.5 bit（缺省）≈ 量化误差比 bed 低 33 dB：听得见"沙沙"的颗粒。6 bit 就很"坏"了，9~10 bit 只剩毛边。' },
+          hint: '8.5 bit（缺省）≈ 加进去的噪声比 bed 低 19 dB：听得见"沙沙"的颗粒。7 bit 就很"坏"了，10 bit 只剩毛边。' },
         { path: p('quality.crush.bits', 1), label: '位深 · 全开', min: 8, max: 16, step: 0.5, fmt: 1, unit: 'bit',
           hint: '16 = 满幅 32768 级，等于原样。' },
         { path: p('quality.crush.mix', 0), label: '干湿 · S0', min: 0, max: 1, step: 0.01, fmt: 2,
-          hint: '0 = 完全不量化。0.55（缺省）颗粒明显但内容还在；0.8 以上开始像收音机。' },
+          hint: '0 = 完全不量化。0.45（缺省）颗粒明显但底子还在；0.7 以上开始像收音机。' },
         { path: p('quality.crush.mix', 1), label: '干湿 · 全开', min: 0, max: 1, step: 0.01, fmt: 2,
           hint: 'S3 应该是 0（干净）。' },
       ],

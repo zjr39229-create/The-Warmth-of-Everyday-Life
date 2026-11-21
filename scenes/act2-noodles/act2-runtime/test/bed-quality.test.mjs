@@ -22,6 +22,7 @@ console.log('\n[1] clarity 两端 = 定稿锚点');
   const q0 = qualityAt(QUALITY_DEFAULTS, 0);
   const q1 = qualityAt(QUALITY_DEFAULTS, 1);
   ok(q0.lowpass.freq === 800, `S0 端低通 800 Hz（实际 ${q0.lowpass.freq}）`);
+  ok(q0.lowpass.stages === 2, `低通串 2 级（24 dB/oct，实际 ${q0.lowpass.stages}）`);
   ok(q0.crush.bits === 7.5 && q0.crush.mix === 0.55, 'S0 端 7.5 bit / 干湿 0.55');
   ok(q0.flutter.depth === 0.12 && q0.flutter.rate === 0.19, 'S0 端抖动 0.19 Hz / 0.12');
   ok(q1.lowpass.freq === 18000, 'S3 端低通 18 kHz（= 透明）');

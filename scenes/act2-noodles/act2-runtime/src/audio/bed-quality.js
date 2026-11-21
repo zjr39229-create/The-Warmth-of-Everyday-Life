@@ -19,7 +19,7 @@
 /** 缺省质感链。数值 = 建议起点，落盘在 audio.json 的 quality 段，这里只是兜底。 */
 export const QUALITY_DEFAULTS = {
   fade: 1.2,                        // 换档时截止频率爬多久（秒）；0 = 立刻
-  lowpass: { freq: [800, 18000], q: 0.8 },
+  lowpass: { freq: [800, 18000], q: 0.8, stages: 2 },
   crush: { bits: [7.5, 16], mix: [0.55, 0] },
   flutter: { rate: 0.19, depth: [0.12, 0] },
 };
@@ -58,6 +58,10 @@ export function qualityAt(base, clarity) {
     out.lowpass = {
       freq: expAt(q.lowpass.freq, u),
       q: at(q.lowpass.q ?? 0.8, u),
+      // 级数：1 级 = 12 dB/oct（"有点远"），2 级 = 24 dB/oct（"隔一堵墙"）。
+      // 为什么需要多级：素材本身可能已经很暗（白噪音版的重心才 665 Hz），
+      // 一级 935 Hz 只把重心压到 315 Hz，听感是"闷一点"不是"听不清"。
+      stages: Math.max(1, Math.min(4, Math.round(at(q.lowpass.stages ?? 1, u)))),
     };
   }
   if (q.crush) {

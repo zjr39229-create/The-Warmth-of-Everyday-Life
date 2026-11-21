@@ -72,20 +72,34 @@ export class WebAudioBackend {
    *
    * @param {AudioBuffer} buf
    * @param {number} gain
-   * @param {{xfade?:number, quality?:object|null}} o  quality 见 audio/bed-quality.js
+   * @param {{xfade?:number, quality?:object|null, offset?:number, dur?:number}} o
+   *        offset / dur：只循环文件的 [offset, offset+dur) 这一段（dur=0 = 播到结尾）。
+   *        为什么要窗口：素材尾巴上可能带着一段导出残留（换气、一声爆点、静音垫），
+   *        整段硬循环会把那一段也一起循环进去。窗口是**播放参数**，文件不动。
+   *        quality 见 audio/bed-quality.js
    */
-  playLoop(buf, gain, { xfade = 0, quality = null } = {}) {
+  playLoop(buf, gain, { xfade = 0, quality = null, offset = 0, dur = 0 } = {}) {
     if (!this.ctx || !buf) return null;
     const mix = this.ctx.createGain();          // 各段先混到这里，再统一过质感链
     let node = mix;
     let lp = null, ws = null, flut = null, lfo = null, lfoGain = null;
 
+    const off = Math.max(0, Math.min(Number(offset) || 0, Math.max(0, buf.duration - 0.05)));
+    const win = dur > 0 ? Math.min(dur, buf.duration - off) : (buf.duration - off);
+
     if (quality && quality.lowpass) {
-      lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = Math.min(quality.lowpass.freq, this.ctx.sampleRate * 0.45);
-      lp.Q.value = quality.lowpass.q ?? 0.8;
-      node.connect(lp); node = lp;
+      // 级数可调：1 级 12 dB/oct，2 级 24 dB/oct（"隔一堵墙"）。
+      // 素材本身可能已经很暗，一级不够狠，所以要能串两级。
+      const n = Math.max(1, Math.min(4, Math.round(quality.lowpass.stages || 1)));
+      lp = [];
+      for (let i = 0; i < n; i++) {
+        const bq = this.ctx.createBiquadFilter();
+        bq.type = 'lowpass';
+        bq.frequency.value = Math.min(quality.lowpass.freq, this.ctx.sampleRate * 0.45);
+        bq.Q.value = quality.lowpass.q ?? 0.8;
+        node.connect(bq); node = bq;
+        lp.push(bq);
+      }
     }
     if (quality && quality.crush) {
       ws = this.ctx.createWaveShaper();
@@ -110,20 +124,24 @@ export class WebAudioBackend {
     g.gain.value = gain;
     node.connect(g).connect(this.duckBus || this.master);   // 环境层：受声音锁控制
 
-    const plan = loopPlan(buf.duration, xfade);
+    const plan = loopPlan(win, xfade);
     const h = {
       buf, g, mix, lp, ws, flut, lfo, lfoGain,
+      off, win,
       xf: plan.xf, period: plan.period, segs: [], nextAt: 0,
       curveKey: quality && quality.crush ? `${quality.crush.bits}|${quality.crush.mix}` : '',
       quality,
     };
 
     if (h.xf <= 0) {
-      // 老行为：一条 source 整段循环
+      // 老行为：一条 source 循环（窗口用 loopStart / loopEnd 表达）
       const src = this.ctx.createBufferSource();
-      src.buffer = buf; src.loop = true;
+      src.buffer = buf;
+      src.loop = true;
+      src.loopStart = off;
+      src.loopEnd = off + win;
       src.connect(mix);
-      src.start();
+      src.start(0, off);
       h.segs.push({ src, g: null, endAt: Infinity });
     } else {
       h.nextAt = this.ctx.currentTime + 0.05;
@@ -143,7 +161,7 @@ export class WebAudioBackend {
   }
 
   _seg(h, when) {
-    const dur = h.buf.duration;
+    const dur = h.win;                       // 窗口长度（不是文件长度）
     const src = this.ctx.createBufferSource();
     src.buffer = h.buf;
     const seg = this.ctx.createGain();
@@ -151,7 +169,7 @@ export class WebAudioBackend {
     // 等功率交叉：进 sin、出 cos，中点 sin²+cos²=1
     seg.gain.setValueCurveAtTime(FADE.fin, when, h.xf);
     seg.gain.setValueCurveAtTime(FADE.fout, when + dur - h.xf, h.xf);
-    src.start(when, 0);
+    src.start(when, h.off, dur);             // 只播窗口这一段
     src.stop(when + dur);
     const rec = { src, g: seg, endAt: when + dur };
     src.onended = () => {
@@ -172,13 +190,16 @@ export class WebAudioBackend {
   setLoopQuality(h, q) {
     if (!h || !q) return;
     const now = this.ctx.currentTime;
-    if (h.lp && q.lowpass) {
+    // lp 是一串（stage 可能 2 级），逐级推同样的值
+    if (h.lp && h.lp.length && q.lowpass) {
       const f = Math.max(20, Math.min(q.lowpass.freq, this.ctx.sampleRate * 0.45));
       const ramp = Math.max(0.01, Number.isFinite(q.fade) ? q.fade : 1.2);
-      h.lp.frequency.cancelScheduledValues(now);
-      h.lp.frequency.setValueAtTime(h.lp.frequency.value, now);
-      h.lp.frequency.exponentialRampToValueAtTime(f, now + ramp);
-      h.lp.Q.setTargetAtTime(q.lowpass.q ?? 0.8, now, 0.1);
+      for (const bq of h.lp) {
+        bq.frequency.cancelScheduledValues(now);
+        bq.frequency.setValueAtTime(bq.frequency.value, now);
+        bq.frequency.exponentialRampToValueAtTime(f, now + ramp);
+        bq.Q.setTargetAtTime(q.lowpass.q ?? 0.8, now, 0.1);
+      }
     }
     if (h.ws && q.crush) {
       const key = `${q.crush.bits}|${q.crush.mix}`;
@@ -207,7 +228,8 @@ export class WebAudioBackend {
       }
       handle.segs.length = 0;
       try { handle.lfo && handle.lfo.stop(); } catch {}
-      for (const n of [handle.lp, handle.ws, handle.flut, handle.lfoGain, handle.mix]) {
+      const nodes = [...(handle.lp || []), handle.ws, handle.flut, handle.lfoGain, handle.mix];
+      for (const n of nodes) {
         try { n && n.disconnect(); } catch {}
       }
       try { handle.g.disconnect(); } catch {}

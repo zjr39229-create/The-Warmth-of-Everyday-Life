@@ -103,6 +103,8 @@ export class AudioEngine {
     return this.backend.playLoop(st.buf, st.gain, {
       xfade: this.xfade ? (st.bed.loopXfade ?? 0) : 0,
       quality: st.quality,
+      offset: st.bed.offset ?? 0,
+      dur: st.bed.dur ?? 0,
     });
   }
 
@@ -243,6 +245,8 @@ export class AudioEngine {
         from: st.bed.from ?? 0,
         xfade: st.handle && Number.isFinite(st.handle.xf) ? st.handle.xf : 0,
         period: st.handle && Number.isFinite(st.handle.period) ? +st.handle.period.toFixed(2) : null,
+        off: st.handle && Number.isFinite(st.handle.off) ? +st.handle.off.toFixed(2) : null,
+        win: st.handle && Number.isFinite(st.handle.win) ? +st.handle.win.toFixed(2) : null,
         dur: st.buf && Number.isFinite(st.buf.duration) ? +st.buf.duration.toFixed(2) : null,
         lowpass: q && q.lowpass ? Math.round(q.lowpass.freq) : null,
         bits: q && q.crush ? +q.crush.bits.toFixed(1) : null,

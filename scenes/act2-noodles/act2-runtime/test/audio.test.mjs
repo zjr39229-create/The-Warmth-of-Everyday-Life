@@ -120,7 +120,7 @@ class FakeBackend {
       flutter: { rate: 0.19, depth: [0.12, 0] },
     },
     beds: [
-      { id: 'street', src: 'a.ogg', from: 0, gain: 0.5, fade: 0.1, loopXfade: 1.5 },
+      { id: 'street', src: 'a.ogg', from: 0, gain: 0.5, fade: 0.1, loopXfade: 1.5, offset: 2.0, dur: 60 },
       { id: 'music', src: 'b.ogg', from: 1, gain: 0.3, fade: 0.1, loopXfade: 3,
         quality: { lowpass: { freq: [2000, 18000] } } },   // 单条覆盖
     ],
@@ -135,6 +135,8 @@ class FakeBackend {
   const st = eng.beds.get('street');
   ok(!!st.handle, 'clarity=0：street 起播');
   ok(st.handle.opts.xfade === 1.5, '循环接缝的交叉淡化 1.5 s 传到了后端');
+  ok(st.handle.opts.offset === 2.0 && st.handle.opts.dur === 60,
+    '循环窗口（offset 2 s / dur 60 s）传到了后端 —— 素材尾巴有残留时靠它避开');
   ok(st.handle.opts.quality && Math.round(st.handle.opts.quality.lowpass.freq) === 900,
     `起播时就是 S0 的闷（低通 ${Math.round(st.handle.opts.quality?.lowpass.freq)} Hz）`);
   ok(st.handle.opts.quality.crush.mix === 0.45 && st.handle.opts.quality.crush.bits === 8,

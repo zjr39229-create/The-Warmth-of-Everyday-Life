@@ -32,7 +32,7 @@ export function approach(current, target, dt, fade = DEFAULT_FADE) {
 export function normalizeManifest(raw) {
   const m = raw || {};
   const beds = (m.beds || []).filter(b => b && b.id && b.src)
-    .map(b => ({ loop: true, gain: 0.6, from: 0, fade: DEFAULT_FADE, loopXfade: 0, ...b }))
+    .map(b => ({ loop: true, gain: 0.6, from: 0, fade: DEFAULT_FADE, loopXfade: 0, offset: 0, dur: 0, ...b }))
     .sort((a, b) => a.from - b.from);
   const cues = {};
   for (const [k, list] of Object.entries(m.cues || {})) {
