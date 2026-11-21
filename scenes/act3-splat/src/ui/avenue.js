@@ -6,6 +6,12 @@ import { SpotField, cumulative, pointOnPolyline } from './line-noise.js';
 import { LightSheet } from './light-sheet.js';
 
 const ns = 'http://www.w3.org/2000/svg';
+// 固化后的光斑参数（v5 定稿；URL 只保留倍率开关，不再改结构）
+const TUNED = {
+  line: { countLeft: 9, countRight: 6, speed: .85, size: .030, life: 11, wander: .24, spawn: 2.8, gain: 1.1, base: .12 },
+  mark: { longCount: 4, shortCount: 3, speed: .7, longSize: .05, shortSize: .10, life: 10, wander: .22, spawn: 1.8, gain: 1.2, thickness: .9, base: .14 },
+  hover: { gain: 6.0, basePulse: .02 },
+};
 const glyphs = [
  ['M46 10L53 19','M10 28H88','M22 46H77V77Q77 81 67 79','M22 46V81','M50 31V92'],
  ['M11 33H89','M7 59H93','M37 12V47Q38 73 21 90','M66 11V91'],
@@ -23,9 +29,10 @@ function pin(element,camera,width,height,points,paperWidth,paperHeight) {
 
 // A camera-facing ribbon with a world-space diameter. A vertical world
 // segment needs a horizontal screen normal, unlike the pluckable strings.
-function drawMark(mark,project,focal,age) {
+function drawMark(mark,project,focal,age,time=0) {
   const end=mark.length*smooth((age-mark.delay)/mark.duration);
-  if(end<=0){mark.path.setAttribute('d','');return;}
+  if(end<=0){mark.path.setAttribute('d','');if(mark.glint)mark.glint.setAttribute('d','');return;}
+  mark.hits=(mark.hits||[]).filter(hit=>time-hit.time<2.3);
   const points=[];
   for(let i=0;i<mark.samples.length;i++){
     const sample=mark.samples[i];
@@ -35,17 +42,35 @@ function drawMark(mark,project,focal,age) {
     break;
   }
   const left=[],right=[];
+  let flashD='',flashUp=[],flashLow=[];
+  const flush=()=>{if(flashUp.length>1)flashD+='M'+flashUp.concat(flashLow.reverse()).join('L')+'Z';flashUp=[];flashLow=[];};
   for(let i=0;i<points.length;i++){
     const p=points[i],prev=points[Math.max(0,i-1)],next=points[Math.min(i+1,points.length-1)];
     const a=Math.hypot(p.x-prev.x,p.y-prev.y)||1,b=Math.hypot(next.x-p.x,next.y-p.y)||1;
     const ax=(prev.y-p.y)/a,ay=(p.x-prev.x)/a,bx=(p.y-next.y)/b,by=(next.x-p.x)/b;
+    // 指针波纹：沿法向位移 + 局部闪光（与线条同一套公式，位移按屏幕像素）
+    let offset=0,shine=0;
+    for(const hit of mark.hits){
+      const dt=time-hit.time, phase=Math.abs(p.s-hit.s)-dt*3.8;
+      const envelope=Math.exp(-1.65*dt-phase*phase/.48);
+      offset+=6.0*hit.power*.12*envelope*Math.cos(phase*6);
+      shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
+    }
+    const px=p.x+ax*offset, py=p.y+ay*offset;
     // Miter a square capital even when a long straight meets a short arc.
     const r=focal*mark.width/(2*p.z*Math.max(.5,1+ax*bx+ay*by));
     const dx=(ax+bx)*r,dy=(ay+by)*r;
-    left.push((p.x+dx).toFixed(2)+' '+(p.y+dy).toFixed(2));
-    right.push((p.x-dx).toFixed(2)+' '+(p.y-dy).toFixed(2));
+    left.push((px+dx).toFixed(2)+' '+(py+dy).toFixed(2));
+    right.push((px-dx).toFixed(2)+' '+(py-dy).toFixed(2));
+    if(shine>.045){
+      const k=1+shine;
+      flashUp.push((px+dx*k).toFixed(2)+' '+(py+dy*k).toFixed(2));
+      flashLow.push((px-dx*k).toFixed(2)+' '+(py-dy*k).toFixed(2));
+    }else if(flashUp.length)flush();
   }
+  flush();
   mark.path.setAttribute('d','M'+left.concat(right.reverse()).join('L')+'Z');
+  if(mark.glint)mark.glint.setAttribute('d',flashD);
 }
 
 function insideQuad(x,y,quad) {
@@ -127,6 +152,23 @@ export class Title {
         line.last=this.clock; break;
       }
     }
+    // 斗拱/拱/柱/环也一样可以“拨动”
+    for(const mark of this.marks ?? []) {
+      if(!mark.screen||this.clock-(mark.last??-10)<.16) continue;
+      for(let index=1;index<mark.screen.length;index++) {
+        const start=mark.screen[index-1], end=mark.screen[index];
+        const dx=end.x-start.x,dy=end.y-start.y;
+        const side=(x,y)=>dx*(y-start.y)-dy*(x-start.x);
+        const oldSide=side(prev[0],prev[1]),newSide=side(event.clientX,event.clientY);
+        if(oldSide*newSide>0 || oldSide===newSide) continue;
+        const alpha=oldSide/(oldSide-newSide);
+        const along=((prev[0]+alpha*(event.clientX-prev[0])-start.x)*dx+(prev[1]+alpha*(event.clientY-prev[1])-start.y)*dy)/(dx*dx+dy*dy||1);
+        if(along<0 || along>1) continue;
+        const s=start.s+along*(end.s-start.s);
+        (mark.hits=mark.hits||[]).push({s,time:this.clock,power:Math.min(9,1+speed*3)});
+        mark.last=this.clock; break;
+      }
+    }
   }
   setPhoto(url) {
     this.print.src=url;
@@ -199,9 +241,12 @@ export class Title {
     this.light.resize(width,height,this.lightDpr);
     live.append(right);
     this.marks=this.curb.marks.map(spec=>{
-      const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
-      path.style.opacity=spec.alpha;
-      return {...spec,path};
+      const path=svgNode('path'),glint=svgNode('path');
+      glint.classList.add('resonance');
+      ribs.append(path,glint);
+      path.classList.add('curb-mark',spec.part);
+      path.style.opacity=spec.alpha*TUNED.mark.base;
+      return {...spec,path,glint,hits:[],last:-10};
     });
   }
   /**
@@ -318,6 +363,7 @@ export class Title {
       return {x:width*.5+focal*dot(basis.right)/depth,y:height*.5-focal*dot(basis.up)/depth,z:depth,s};
     };
     const dt=Math.max(0,Math.min(.5,time-(this.lastTime??time)));
+    const spotFade=smooth((age-.15)/1.15);   // 光斑整体跟着标题淡入
     this.lastTime=time;
     if(this.light)this.light.begin();
     this.lines.forEach((line,index)=>{
@@ -326,7 +372,7 @@ export class Title {
       line.count=1+Math.floor(smooth((age-index*.075)/1.58)*(line.screen.length-1));
       // 每个光斑沿这条线自己的参数 u 游走；同一条线上同时有多个、各自随机生灭
       const spots=this.spots.update('line'+index,{
-        count:index<5?9:6,speed:.85,size:.030,life:11,wander:.24,spawn:2.8,
+        count:index<5?TUNED.line.countLeft:TUNED.line.countRight,speed:TUNED.line.speed,size:TUNED.line.size,life:TUNED.line.life,wander:TUNED.line.wander,spawn:TUNED.line.spawn,
       },time,dt);
       const pts=line.screen.map(p=>({x:p.x,y:p.y}));
       const cum=cumulative(pts);
@@ -340,8 +386,11 @@ export class Title {
       const vis0=first<0?0:cum[first]/total,vis1=last<0?1:cum[last]/total;
       const mid=line.screen[line.screen.length>>1];
       const baseWidth=focal*line.width/(2*Math.max(.5,mid?mid.z:8));
+      // 光斑跟随“向远处延伸”的书写动画：只有画到的部分才有光斑
+      const drawn=(line.count-1)/Math.max(1,line.screen.length-1);
+      const limit=(vis1>vis0)?Math.max(0,Math.min(1,(drawn-vis0)/Math.max(1e-6,(vis1-vis0)))):0;
       if(this.light&&total>2)this.light.drawSpots(pts,cum,spots,baseWidth,{
-        vis0,vis1,gain:1.1,
+        vis0,vis1,gain:TUNED.line.gain*spotFade,limit,maxHalf:Math.max(2,(vis1-vis0)*total*0.45),
       });
       if(window.__lineDebug){
         this._dbg=this._dbg||{lines:[],marks:[]};
@@ -389,29 +438,37 @@ export class Title {
       line.glint.setAttribute('d',lights.join(''));
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
       // 底稿亮度：平时 0.12；指针扫过（波纹）时回到原来的完整亮度
-      const hover=Math.min(1,hitPeak*6.0);
-      const base=.12+.02*Math.sin(time*.9+index);
+      const hover=Math.min(1,hitPeak*TUNED.hover.gain);
+      const base=TUNED.line.base+TUNED.hover.basePulse*Math.sin(time*.9+index);
       line.path.style.opacity=(line.alpha*(base+(1-base)*hover)).toFixed(3);
       const midNow=line.screen[Math.floor(line.screen.length/2)];
       if(midNow)line.depthPrev=Math.min(1,Math.max(0,(midNow.z-3)/24));
     });
     this.marks.forEach((mark,mi)=>{
       mark.screen=mark.samples.map(project);
-      drawMark(mark,project,focal,age);
+      drawMark(mark,project,focal,age,time);
       if(!this.light)return;
       const long=mark.length>1.0;
       const spots=this.spots.update('mark'+mi,{
-        count: long ? 4 : 3,speed:.7,size: long ? 0.05 : 0.10,life:10,wander:.22,spawn:1.8,
+        count: long?TUNED.mark.longCount:TUNED.mark.shortCount,speed:TUNED.mark.speed,
+        size: long?TUNED.mark.longSize:TUNED.mark.shortSize,life:TUNED.mark.life,
+        wander:TUNED.mark.wander,spawn:TUNED.mark.spawn,
       },time,dt);
+      const reveal=smooth((age-mark.delay)/mark.duration);
       const pts=mark.screen.map(p=>({x:p.x,y:p.y}));
       const cum=cumulative(pts);
       const total=cum[cum.length-1]||1;
       const mid=mark.screen[mark.screen.length>>1];
       const baseWidth=focal*mark.width/(2*Math.max(.5,mid?mid.z:8));
       if(total>2)this.light.drawSpots(pts,cum,spots,baseWidth,{
-        vis0:0,vis1:1,gain:1.2,thickness:0.9,
+        vis0:0,vis1:1,gain:TUNED.mark.gain*spotFade,thickness:TUNED.mark.thickness,limit:reveal,maxHalf:Math.max(2,total*0.45*(0.15+0.85*reveal)),
       });
-      if(window.__lineDebug&&this._dbg)this._dbg.marks[mi]=spots.length;
+      if(window.__lineDebug&&this._dbg){
+        this._dbg.marks[mi]=spots.length;
+        this._dbg.marksMid=this._dbg.marksMid||[];
+        const ms=mark.screen[mark.screen.length>>1];
+        if(ms)this._dbg.marksMid[mi]={x:Math.round(ms.x),y:Math.round(ms.y)};
+      }
     });
     if(this.light)this.light.end();
     // 斗拱/拱等结构底稿：统一很淡（点亮由光斑负责，指针波纹只作用于线条）

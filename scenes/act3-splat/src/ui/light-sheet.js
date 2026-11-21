@@ -78,15 +78,20 @@ export class LightSheet {
     const vis0 = opt.vis0 ?? 0;
     const vis1 = opt.vis1 ?? 1;
     const gain = opt.gain ?? 1;
+    // 书写/延伸进度：只有画到的部分才长光斑，新出现的边缘淡入
+    const limit = opt.limit ?? 1;
     const baseThick = clamp(baseWidth * 1.2 + 0.8, 1.2, 5.5) * (opt.thickness ?? 1);
     for (const spot of spots) {
       if (spot.alpha <= 0.012) continue;
+      if (spot.u > limit) continue;
+      const edgeFade = Math.min(1, Math.max(0, (limit - spot.u) / 0.12));
       const u = vis0 + (vis1 - vis0) * spot.u;
       const d0 = u * total;
-      const halfLen = clamp(spot.size * total * 1.2, 3, total * 0.10) * (opt.length ?? 1);
+      let halfLen = clamp(spot.size * total * 1.2, 3, total * 0.06) * (opt.length ?? 1);
+      if (opt.maxHalf) halfLen = Math.min(halfLen, opt.maxHalf);
       if (halfLen < 4) continue;   // 透视压缩到极短的远端不再放光斑
       const thick = Math.min(baseThick * (spot.heavy ? 1.7 : 1.0) * (0.75 + spot.size * 6), halfLen / 1.6);
-      const alpha = SPOT_ALL ? clamp(spot.amp * gain, 0, 1) : clamp(spot.alpha * spot.amp * gain, 0, 1);
+      const alpha = (SPOT_ALL ? clamp(spot.amp * gain, 0, 1) : clamp(spot.alpha * spot.amp * gain, 0, 1)) * edgeFade * (opt.fade ?? 1);
       this.spindle(pts, cum, d0, halfLen, thick * 2.6, alpha * 0.30);   // 光晕
       this.spindle(pts, cum, d0, halfLen, thick, alpha * 0.95);        // 纺锤本体
       const p = pointAtDistance(pts, cum, d0);

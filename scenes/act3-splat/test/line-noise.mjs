@@ -47,6 +47,32 @@ try {
   await page.mouse.click(30, 200);
   await page.evaluate(() => { window.__act3.params.TIME.speed = 1; window.__lineDebug = true; });
 
+  // 光斑必须跟随“向远处延伸”的出现过程，不能一下全亮
+  const brightAt = async t => {
+    await seek(t);
+    await page.evaluate(() => { window.__act3.params.TIME.speed = 0; });
+    await page.waitForTimeout(140);
+    const n = await page.evaluate(() => {
+      const c = document.querySelector('.light-sheet');
+      const x = c.getContext('2d');
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      let b = 0, sum = 0;
+      for (let i = 0; i < d.length; i += 4) { sum += d[i + 3]; if (d[i + 3] > 150) b++; }
+      return { b, sum, t: window.__act3.state.t, w: c.width, h: c.height };
+    });
+    await page.evaluate(() => { window.__act3.params.TIME.speed = 1; });
+    return n;
+  };
+  const pre = await brightAt(15.2);
+  const early = await brightAt(15.6);
+  const mid = await brightAt(16.4);
+  const late = await brightAt(19.4);
+  console.log('REVEAL', JSON.stringify({ pre: pre.b, early: early.b, mid: mid.b, late: late.b }));
+  assert(pre.b < 30, 'nothing before the reveal starts: ' + JSON.stringify(pre));
+  assert(early.b < 60, 'no spot burst before the lines extend: ' + JSON.stringify({ early, mid, late }));
+  assert(mid.b > 100 || late.b > 100, 'spots must appear once the structure has extended: ' + JSON.stringify({ early, mid, late }));
+
+
   const snapshots = [];
   for (const t of [20, 20.6, 21.2, 21.8, 22.4]) {
     await seek(t);
@@ -135,6 +161,30 @@ try {
   assert(Math.max(...hot.lines) > 0.45, 'hovered line should be bright, not just a little: ' + Math.max(...hot.lines));
   assert(Math.max(...hot.glints) > 40, 'pointer ripple must still draw');
   assert(Math.max(...hot.marks) < 0.2, 'structural marks stay faint (spots reveal them)');
+
+  // 斗拱也要能被指针波纹点亮
+  const markMid = await page.evaluate(() => {
+    const mids = (window.__lineSpots || {}).marksMid || [];
+    for (const m of mids) if (m && m.x > 200 && m.x < innerWidth - 200 && m.y > 120 && m.y < innerHeight - 120) return m;
+    return null;
+  });
+  assert(markMid, 'a visible mark midpoint should be available: ' + JSON.stringify(markMid));
+  for (let k = 0; k <= 6; k++) {
+    await page.mouse.move(markMid.x - 40 + k * 13, markMid.y);
+    await page.waitForTimeout(18);
+  }
+  await page.evaluate(() => { const t = window.__act3.state.t; window.__act3.advanceTo(t + 0.04); });
+  await page.waitForTimeout(80);
+  const markGlint = await page.evaluate(() => {
+    let mx = 0;
+    for (const p of document.querySelectorAll('#strings path.resonance')) {
+      const sib = p.previousElementSibling;
+      if (sib && sib.classList && sib.classList.contains('curb-mark')) mx = Math.max(mx, (p.getAttribute('d') || '').length);
+    }
+    return mx;
+  });
+  console.log('MARK-RIPPLE', markGlint);
+  assert(markGlint > 40, 'pointer ripple must also show on dougong / arches: ' + markGlint);
 
   assert.deepEqual(errors, []);
   await writeFile(path.join(out, 'report.json'), JSON.stringify({ snapshots, px }, null, 1));
