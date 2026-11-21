@@ -2,8 +2,11 @@ import { solveHomography } from '../gfx/screen.js';
 import { emit, AUDIO } from '../core/bus.js';
 import { composeCurb } from './curb.js';
 import { drawLeaf } from './leaf-print.js';
+import { FLOW, seed, linePresence, lineWave, blobAt, streakD, dougongD } from './flow.js';
 
 const ns = 'http://www.w3.org/2000/svg';
+// 运行时总开关：测试里窗口置 __flowOff=true 可临时回到静态线（几何/结构断言需要稳定不透明度）
+const flowOn = () => FLOW.on && !(typeof window !== 'undefined' && window.__flowOff);
 const glyphs = [
  ['M46 10L53 19','M10 28H88','M22 46H77V77Q77 81 67 79','M22 46V81','M50 31V92'],
  ['M11 33H89','M7 59H93','M37 12V47Q38 73 21 90','M66 11V91'],
@@ -177,14 +180,34 @@ export class Title {
     ribs.classList.add('arcade');
     ribs.setAttribute('mask','url(#arcade-clearance)');
     right.setAttribute('mask','url(#right-curb-clearance)');this.creditBounds=null;
-    this.lines=this.curb.paths.map(spec=>{
+    this.lines=this.curb.paths.map((spec,index)=>{
       const path=svgNode('path'),glint=svgNode('path');
       glint.classList.add('resonance');
       path.classList.add('curb-'+spec.side);
       (spec.side==='right' ? right : this.strings).append(path,glint);
-      return {...spec,path,glint,screen:[],hits:[],count:0};
+      return {...spec,path,glint,screen:[],hits:[],count:0,seed:seed(index+(spec.side==='right'?7:0))};
     });
     this.strings.append(right);
+    // 曲线上的流动光斑（拱、环、脊、檐共用一条 additive 路径）
+    this.markGlint=svgNode('path');
+    this.markGlint.classList.add('mark-glint');
+    ribs.append(this.markGlint);
+    this.flowGlint=svgNode('path');
+    this.flowGlint.classList.add('flow-glint');
+    ribs.append(this.flowGlint);
+    this.markSeeds=[];
+    // 沿引导线缓慢前后扫描的斗拱（数量与速度可 URL 调）
+    this.dougong=[];
+    if(flowOn()){
+      const count=Math.min(FLOW.dougong,8);
+      for(let i=0;i<count;i++){
+        const path=svgNode('path');
+        path.classList.add('dougong');
+        ribs.append(path);
+        this.dougong.push({path,track:(i*3+1)%Math.max(1,this.curb.paths.length),
+          seed:seed(40+i),speed:.045+((i*37)%9)/9*.075,dir:i%2?1:-1,scale:.9+((i*13)%7)/7*.5});
+      }
+    }
     this.marks=this.curb.marks.map(spec=>{
       const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
       path.style.opacity=spec.alpha;
@@ -302,12 +325,37 @@ export class Title {
       const depth=dot(basis.fwd);
       return {x:width*.5+focal*dot(basis.right)/depth,y:height*.5-focal*dot(basis.up)/depth,z:depth,s};
     };
+    let flowD='';
     this.lines.forEach((line,index)=>{
       line.hits=line.hits.filter(hit=>time-hit.time<2.3);
       line.screen=line.samples.map(project);
       line.count=1+Math.floor(smooth((age-index*.075)/1.58)*(line.screen.length-1));
-      const upper=[],lower=[],lights=[];
+      const sf=line.seed||(line.seed=seed(index));
+      // 呼吸：每条线按自己的周期在 0..1 之间涨落，约一半时间接近消失
+      const presence=flowOn()?linePresence(time,sf,FLOW.gain):1;
+      const thick=flowOn()?.10+.90*presence:1;
+      const alphaMul=flowOn()?.06+.94*presence:1;
+      const lineLen=line.samples.length?line.samples[line.samples.length-1].s:1;
+      const blobs=flowOn()?blobAt(time,sf):[];
+      const upper=[],lower=[],lights=[],flowLights=[];
       let flashUpper=[],flashLower=[];
+      // 光斑：屏幕空间短亮条（世界尺寸只有 1~2px，必须按像素画才看得见）
+      if(flowOn()&&blobs.length&&lineLen>0&&line.screen.length>2){
+        for(const blob of blobs){
+          const target=blob.u*lineLen;
+          let k=0;
+          while(k<line.screen.length-2&&line.samples[k+1].s<target)k++;
+          const pa=line.screen[Math.max(0,k)],pb=line.screen[Math.min(line.screen.length-1,k+1)];
+          const px=(pa.x+pb.x)*.5,py=(pa.y+pb.y)*.5;
+          const lenPx=Math.max(5,Math.min(20,focal*.085/Math.max(.6,pa.z)));
+          const bright=(.55+.45*Math.sin(time*1.7+sf.phase2))*FLOW.blob;
+          if(bright>.06){
+            const tx=pb.x-pa.x,ty=pb.y-pa.y;
+            flowLights.push(streakD(px,py,tx,ty,lenPx*1.65,lenPx*.42));
+            flowLights.push(streakD(px,py,tx,ty,lenPx,lenPx*(.18+.08*bright)));
+          }
+        }
+      }
       const finishFlash=()=>{
         if(flashUpper.length>1)lights.push('M'+flashUpper.concat(flashLower.reverse()).join('L')+'Z');
         flashUpper=[];flashLower=[];
@@ -322,6 +370,15 @@ export class Title {
           shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
         }
         offset*=line.samples[step].mobility;
+        if(flowOn())offset+=lineWave(time,sf,line.samples[step].s,FLOW.sway)*line.samples[step].mobility;
+        let glow=0;
+        if(flowOn()&&lineLen>0){
+          for(const blob of blobs){
+            const gap=(line.samples[step].s/lineLen-blob.u)/blob.sigma;
+            glow=Math.max(glow,Math.exp(-gap*gap));
+          }
+          glow*=FLOW.blob;
+        }
         let nx=0,ny=0;
         if(line.side==='right'){
           const a=line.screen[Math.max(0,step-1)],b=line.screen[Math.min(step+1,line.screen.length-1)];
@@ -335,16 +392,59 @@ export class Title {
           const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth+ny*dy;
           return x.toFixed(1)+' '+y.toFixed(1);
         };
-        const half=line.width*.5;
+        const half=line.width*.5*thick*(1+.55*glow);
         upper.push(edge(half));lower.push(edge(-half));
         if(shine>.045){
           flashUpper.push(edge(half*shine*1.6));flashLower.push(edge(-half*shine*1.6));
         }else if(flashUpper.length)finishFlash();
       }
-      finishFlash();line.glint.setAttribute('d',lights.join(''));
+      finishFlash();
+      line.glint.setAttribute('d',lights.join(''));
+      if(flowLights.length&&this.flowGlint)flowD+=flowLights.join('');
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
+      line.path.style.opacity=(line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index)))*alphaMul;
     });
+    if(this.flowGlint)this.flowGlint.setAttribute('d',flowD);
+    this.flowTick=(this.flowTick||0)+1;
+    const flowTick=this.flowTick;
     for(const mark of this.marks)drawMark(mark,project,focal,age);
+    // 曲线上的流动光斑：拱/环/脊/檐各有一颗，沿各自长度缓慢循环
+    if(flowOn()&&this.markGlint&&flowTick%2===0){
+      let d='';
+      for(let i=0;i<this.marks.length;i++){
+        const mark=this.marks[i];
+        const sf=this.markSeeds[i]||(this.markSeeds[i]=seed(80+i));
+        if(!mark.samples.length)continue;
+        const u=((time*sf.blobSpeed*1.45+sf.blobPhase)%1+1)%1;
+        const target=u*mark.length;
+        const ss=mark.samples;
+        let k=0;
+        while(k<ss.length-2&&ss[k+1].s<target)k++;
+        const pa=project(ss[Math.max(0,k-1)]),pb=project(ss[Math.min(ss.length-1,k+1)]);
+        const tx=pb.x-pa.x,ty=pb.y-pa.y;
+        const px=(pa.x+pb.x)*.5,py=(pa.y+pb.y)*.5;
+        if(i%2)continue;
+        const lenPx=Math.max(5,Math.min(26,focal*.095/Math.max(.6,pa.z)));
+        if(!(lenPx>1))continue;
+        d+=streakD(px,py,tx,ty,lenPx*1.6,lenPx*.40);
+        d+=streakD(px,py,tx,ty,lenPx,lenPx*.24);
+      }
+      this.markGlint.setAttribute('d',d);
+    }
+    // 移动斗拱：把引导线当轨道，前后缓慢扫描（端点自然淡出）
+    if(flowTick%3!==0)return;
+    for(const g of this.dougong){
+      const line=this.lines[g.track%this.lines.length];
+      if(!line||!line.screen||line.screen.length<3){g.path.setAttribute('d','');continue;}
+      const wave=.5+.5*Math.sin(time*Math.PI*2*g.speed+g.seed.phase);
+      const u=Math.max(0,Math.min(1,.5+(wave-.5)*.92*g.dir));
+      const idx=Math.max(1,Math.min(line.screen.length-2,Math.round(u*(line.screen.length-1))));
+      const p=line.screen[idx],p0=line.screen[idx-1],p1=line.screen[idx+1];
+      const scale=Math.max(5,Math.min(24,focal*.13/Math.max(.6,p.z)))*(g.scale||1);
+      if(!(scale>.25&&scale<90)){g.path.setAttribute('d','');continue;}
+      g.path.setAttribute('d',dougongD(p.x,p.y,p1.x-p0.x,p1.y-p0.y,scale,g.seed.phase+time*.35));
+      const edgeFade=Math.min(1,Math.min(u,.92-u)/.10);
+      g.path.style.opacity=(.14+.20*wave)*(edgeFade>0?Math.max(0,edgeFade):0);
+    }
   }
 }
