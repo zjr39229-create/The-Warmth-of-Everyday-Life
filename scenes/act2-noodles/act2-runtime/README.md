@@ -737,7 +737,7 @@ WebAudio 拿到的是整段解码后的 PCM，偏移/时长都在本地算，跟
 
 | 口 | 文件 · 窗口 | 时长 | gain | 淡入/淡出 | 修音 | 声音锁压到 |
 |---|---|---|---|---|---|---|
-| 1 | `eat_slurp_a.wav` 3.0–6.0 s | 3.000 | 0.24 | 0.80 / 0.65（cos） | 软压缩 −26 dB / 1.4:1 | 4.90 s |
+| 1 | `eat_slurp_a.wav` 3.0–6.0 s | 3.000 | 0.24 | 0.80 / 0.65（cos） | 软压缩 + **highshelf 4 kHz −6 dB** | 4.90 s |
 | 2 | `eat_slurp_a.wav` 6.0–14.272 s | 8.272 | 0.30 | 0.90 / 1.40（cos） | 软压缩 + **highshelf 4 kHz −6 dB** | 8.87 s（咀嚼比镜头长） |
 | 3 | `eat_slurp_b.wav` 12.0–16.981 s | 4.981 | 0.43 | 0.80 / 1.10（cos） | 不压 | 5.58 s |
 
@@ -752,8 +752,8 @@ WebAudio 拿到的是整段解码后的 PCM，偏移/时长都在本地算，跟
 `gain` 下调（0.29→0.24 / 0.37→0.30）+ 新增 **`tame` 软压缩**（超过 −26 dB 才压，1.4:1，安静段一点不动，
 所以咀嚼还在）+ 淡入淡出加长并换**余弦曲线**（`fadeShape:'cos'`，起收没有折角）。
 第三次反馈（"第 2 口还有点炸，淡入淡出还要更明显"）再加两样**播放侧**手段：
-`playWindow` 新增 **`filter`**（BiquadFilter 串在 source 与 gain 之间；第 2 口挂 `highshelf 4 kHz −6 dB`，
->4 kHz 能量占比 8.8 % → 3.3 %），淡入淡出再拉长（见上表）。
+`playWindow` 新增 **`filter`**（BiquadFilter 串在 source 与 gain 之间；**第 1、2 口都挂** `highshelf 4 kHz −6 dB`，
+>4 kHz 能量占比 8.7 %→3.1 % 与 8.8 %→3.3 %，第 3 口不挂），淡入淡出再拉长（见上表）。
 现场旋钮：`?eatFx=0` 关掉软压缩+滤波做 A/B，`?eatFade=1.5` 把三口淡入淡出整体乘系数。
 一条曲线 = 基础增益 × 淡入淡出 × 软压缩，纯函数在 `src/audio/envelope.js`，用 `setValueCurveAtTime`
 落到 GainNode；`playWindow` 的三个可选参数 `fadeShape` / `tame` / `filter` 不传就完全是旧行为。

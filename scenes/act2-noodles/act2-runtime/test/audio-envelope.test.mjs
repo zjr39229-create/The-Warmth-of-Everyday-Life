@@ -152,14 +152,17 @@ ok(rows[0].p90 < ref && rows[1].p90 < ref,
 ok(rows[0].max < rows[2].max && rows[1].max < rows[2].max,
   `第 1、2 口的峰值也都在第 3 口之下（${rows[0].max.toFixed(1)} / ${rows[1].max.toFixed(1)} < ${rows[2].max.toFixed(1)}）`);
 
-console.log('\n[7] 播放侧频率整形：只有第 2 口挂滤波器（导演："第二段再压一点高频"）');
+console.log('\n[7] 播放侧频率整形：第 1、2 口挂同一条 high-shelf，第 3 口不挂');
 {
   const withFilter = EAT.audio.takes.map((t, i) => (t.filter ? i + 1 : 0)).filter(Boolean);
-  ok(withFilter.join(',') === '2', `只有第 2 口挂了 filter（实际：${withFilter.join(',') || '无'}）`);
-  const f = EAT.audio.takes[1].filter;
-  ok(f.type === 'highshelf' || f.type === 'lowpass', `滤波器类型 ${f.type}（削高频）`);
-  ok(f.freq >= 2000 && f.freq <= 8000, `拐点 ${f.freq} Hz 落在"齿音/水声"那一段`);
-  ok(f.gainDb < 0 && f.gainDb >= -12, `高频降 ${f.gainDb} dB（只压一点，不闷）`);
+  ok(withFilter.join(',') === '1,2', `第 1、2 口挂了 filter（实际：${withFilter.join(',') || '无'}）`);
+  const f1 = EAT.audio.takes[0].filter;
+  const f2 = EAT.audio.takes[1].filter;
+  ok(JSON.stringify(f1) === JSON.stringify(f2), '两口的滤波参数一致（导演："第一口也一样的压一下"）');
+  ok(f1.type === 'highshelf' || f1.type === 'lowpass', `滤波器类型 ${f1.type}（削高频）`);
+  ok(f1.freq >= 2000 && f1.freq <= 8000, `拐点 ${f1.freq} Hz 落在"齿音/水声"那一段`);
+  ok(f1.gainDb < 0 && f1.gainDb >= -12, `高频降 ${f1.gainDb} dB（只压一点，不闷）`);
+  ok(!EAT.audio.takes[2].filter, '第 3 口不挂（导演说它本来就舒服）');
 }
 
 console.log(fails ? `\nFAIL ${fails} 项没过\n` : '\nPASS 全部通过\n');
