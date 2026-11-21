@@ -192,7 +192,7 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 - 外壳 v1 没有 `orb:hide`（本幕用 flyTo 兜底）；预载队列 v2 尚未接（`?preload=1` 已支持）。
 - 独立试玩用 `media/photo-placeholder.jpg`；外壳把第二幕照片经 `photo` 消息送入（`setPhoto` 解码后才替换）。
 - 圆拱开口默认按画幅取 1:1.5（16:9 净高 5.34 m，只有最远一道拱顶在画内）；`?archAspect=2` 是字面 1:2 对照，四道拱顶全出画。竖屏按“四拱顶可见”求解（约 1:2.65）。
-- 标题是单层半透明毛玻璃字：clipPath 直接 clone 同源 `<text>`（含书写 mask）→ 与白字同形同动画，无第二层；磨砂底图为一次街景快照（纸张空间 blur 12px、亮度 1.16）+ 白纱 .24，白字 alpha .62；硬边 1.55 px、字内高频 0.023 vs 街景 0.051、亮度中位 ≈199（不透明白字 250）；快照只抓一次（layout 变化重抓），避免低频闪烁；`?frost=0` 回到不透明白字。
+- 标题是单层半透明毛玻璃字：磨砂层用页面 SVG 的 `<mask id="frost-mask">` 裁剪（mask 内容 clone 同一批 `<g><text mask=#avenue-ink-*>`，与白字同字体/同书写动画，无偏移副本），mask 上挂 backdrop-filter blur 22px/亮度 1.20 + 白纱 .30；硬边 1.57 px、字内高频 0.0154 vs 街景 0.0514、亮度中位 213（不透明白字 250）；`?frost=0` 回到不透明白字。
 - 白字绝对软边下限约 1.8 px 来自题签的 3D 贴面栅格化。要 ~1 px 需重排纸面尺寸，未做。
 - 线条是硬边半透明白 + 约 1 px 色散边（`avenue.css` 的 drop-shadow，0 模糊），线条边缘实测 1.02 px；要更淡改 `curb.js` 的 alpha 表。
 - `viewer-local.js` 是预构建离线包：改 JS 后必须 `node tools/build-local.mjs`，否则双击打开的离线入口仍是旧代码。

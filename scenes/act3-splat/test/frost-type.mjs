@@ -75,11 +75,15 @@ try {
   // 裸街景（无字、无磨砂）：用来对比"字形内是否真的被磨砂"
   await page.evaluate(() => {
     document.querySelector('#inscription').style.visibility = 'hidden';
+    const f = document.querySelector('.frost-type');
+    if (f) f.style.visibility = 'hidden';
   });
   await settle();
   const street = await grab();
   await page.evaluate(() => {
     document.querySelector('#inscription').style.visibility = '';
+    const f = document.querySelector('.frost-type');
+    if (f) f.style.visibility = '';
   });
   await settle();
 
