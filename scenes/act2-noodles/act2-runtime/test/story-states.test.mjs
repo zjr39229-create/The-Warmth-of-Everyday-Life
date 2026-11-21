@@ -177,7 +177,6 @@ console.log('\n[4] 电量（心力）收支');
   ok(near(total, 32, 1e-9), `交互总计 = ${total}%（32%）`);
   ok(near(60 - total, 28, 1e-9), `因此到 60% 还差 ${(60 - total).toFixed(0)}% 只能靠充电`);
   ok(B.start === 0, '第二幕从 0% 起（第一幕手机已耗尽）');
-  ok(B.transitionAt === 60, '转场阈值 60%');
   // 次数上限必须写在数据表里（交互那一侧读它，见 scene/interactions.js）
   ok(B.gains.saucer.maxUses === 2, `加料上限 ${B.gains.saucer.maxUses} 次`);
   ok(B.gains.tissue.maxUses === 5, `抽纸上限 ${B.gains.tissue.maxUses} 次`);

@@ -758,37 +758,50 @@ const look = new LookController(view, CONFIG.look, RIG.yaw, CONFIG.startPitch * 
 let FOV_OVERRIDE = 0;                        // ?phoneClose 等调试机位用（0 = 用姿态 FOV）
 let CLOSE_PHONE = null;                      // ?phoneClose=1 时把眼位抬到手机上方俯视
 let drag = false, px = 0, py = 0;
+let dragDistance = 0;
 let skipMove = false;                        // 刚锁定指针时浏览器会甩一个大 delta，丢掉它
 
 const locked = () => document.pointerLockElement === canvas;
 
 function lookBy(dx, dy) {
-  if (state.busy || state.ending) return;
+  if (state.busy || state.ending || camera?.frozen) return;
   // 灵敏度按 FOV 缩放：吃面收窄到 42° 时同步放慢，避免"碗看起来在抖"。
   look.look(dx, dy, view.fov / CONFIG.fov);
 }
 
 canvas.addEventListener('click', () => {
-  const hadFocus = !!(interact && interact.focus);
   if (!locked()) {
-    const r = canvas.requestPointerLock?.();
-    if (r && r.catch) r.catch(() => {});          // 新版 Chrome 返回 Promise
-    // 第一下点击：既锁指针，也触发已经聚焦的物件（避免"点了没反应"）
-    if (hadFocus) onClickActivate();
-    return;
+    const wasDrag = dragDistance > 4;
+    dragDistance = 0;
+    if (wasDrag) return;
+    // 相机页会清掉普通焦点，直接把短按交给快门。
+    if (!camera?.active) {
+      try {
+        const request = canvas.requestPointerLock?.();
+        request?.catch(() => {});
+      } catch { /* 仍可拖动转视角 */ }
+    }
   }
   onClickActivate();
 });
-canvas.addEventListener('mousedown', e => { drag = true; px = e.clientX; py = e.clientY; });
-addEventListener('mouseup', () => { drag = false; });
+canvas.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  drag = true;
+  dragDistance = 0;
+  px = e.clientX;
+  py = e.clientY;
+});
+addEventListener('mouseup', e => { if (e.button === 0) drag = false; });
 addEventListener('mousemove', e => {
   if (locked()) {
     if (skipMove) { skipMove = false; return; }
     lookBy(e.movementX || 0, e.movementY || 0);
     return;
   }
-  if (!drag || state.busy || state.ending) return;
-  lookBy(e.clientX - px, e.clientY - py);
+  if (!drag || state.busy || state.ending || camera?.frozen) return;
+  const dx = e.clientX - px, dy = e.clientY - py;
+  dragDistance += Math.hypot(dx, dy);
+  lookBy(dx, dy);
   px = e.clientX; py = e.clientY;
 });
 document.addEventListener('pointerlockchange', () => {
@@ -800,7 +813,7 @@ document.addEventListener('pointerlockerror', () => {
   const el = document.getElementById('lock');
   if (el) el.textContent = '浏览器拒绝了指针锁定　·　按住鼠标左键拖动也能转视角';
 });
-// X1：交互一律鼠标左键（不再有 E 键）。未锁指针时第一下点击只锁指针。
+// 左键单击触发当前交互，或在相机页按快门。
 function onClickActivate() {
   if (state.busy || state.ending) return;
   if (camera && camera.active) { camera.shutter(performance.now()); return; }
@@ -1455,26 +1468,30 @@ async function boot() {
   if (QS.get('pick') === '1') {
     window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
-  // 所有调参台（?tune=* / ?mhud=* / ?mood=*）的挂载点搬到了 dev/mount-tuners.js。
-  // 这里只把"启动期已经造好的对象与闭包"作为依赖**注入**（不复制、不序列化任何状态），
-  // 面板里改的还是同一个 CONFIG 对象 —— 所以"拖一下下一帧就变"的老行为逐字保留。
-  // 以后加一块面板 = dev/ 里加一个 schema + 那边加一段，main.js 不用再长。
-  const { mountTuners } = await importFresh(new URL('./dev/mount-tuners.js', import.meta.url).href);
-  await mountTuners({
-    CONFIG, QS, layout, look, view, canvas, channels, stage,
-    proxyShadow, reflection, vehicle, audio,
-    pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
-    applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick: () => place.lastPick,
-    pinkPos, pinkInfo, applyPink, aimAtPink,
-    // 摆位台每次改完都要把交互锚点重新对一次：锚点是 register 时 clone 的一份，
-    // 只动 uOrigin/pr.at 的话，「料碟/纸巾」的 prompt 会停在老位置（点不到）。
-    refreshAnchors,
-    editList: () => place.edit.list(), editPick: () => place.edit.pick(),
-    childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
-    vehPathFromConfig,
-    npcPlace,
-    setSwayOn: (v) => { swayOn = v; },
-  });
+  // 调参台共用场景的实时配置，只在相应的调试入口加载。
+  const wantsTuners = QS.has('tune') || QS.has('mood') || QS.get('mhud') === 'child'
+    || ['check', 'legs'].includes(QS.get('gait'));
+  if (wantsTuners) {
+    try {
+      const { mountTuners } = await importFresh(new URL('./dev/mount-tuners.js', import.meta.url).href);
+      await mountTuners({
+        CONFIG, QS, layout, look, view, canvas, channels, stage,
+        proxyShadow, reflection, vehicle, audio,
+        pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
+        applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick: () => place.lastPick,
+        pinkPos, pinkInfo, applyPink, aimAtPink,
+        // 摆位改动后，用当前位置更新注册时复制的交互锚点。
+        refreshAnchors,
+        editList: () => place.edit.list(), editPick: () => place.edit.pick(),
+        childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
+        vehPathFromConfig,
+        npcPlace,
+        setSwayOn: (v) => { swayOn = v; },
+      });
+    } catch (e) {
+      console.warn('[tune] 调参台加载失败', e);
+    }
+  }
 
   // ?litTest=1：路线 A 的双轨验收探针 —— 桌上并排两个一样的盒子：
   //   左 16 字节/点（颜色在 CPU 按 rig 烘死，走现有烘焙材质）
@@ -1828,6 +1845,13 @@ function loop(now) {
   // 时间停在 0，drift/呼吸都不动 → A/B 对比图逐像素稳定
   const dt = FREEZE ? 0 : Math.min(0.05, (now - last) / 1000) * SPEED;
   last = now;
+  if (camera?.frozen) {
+    // 保留拍摄时的场景和视角，继续推进声音与相机转场。
+    (story || listenHost)?.update(dt);
+    audio.tick(dt);
+    stage.frame(view, channels, state.time);
+    return;
+  }
   state.time += dt;
 
   director.update(dt);

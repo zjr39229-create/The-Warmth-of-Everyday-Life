@@ -64,7 +64,7 @@ export class CameraMode {
     this.phone = phoneRec;
     this.up = up.clone();
     this.active = false;
-    this.state = 'idle';          // idle → picking → camera → shutter → frozen
+    this.state = 'idle';          // idle → picking → camera → shutter → birds → dark → whiteout → exit
     this.flash = 0;
     this.photo = null;
     this.t0 = 0;
@@ -186,9 +186,9 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
     this._heldBasis = new THREE.Matrix3();
     this._tmpM4 = new THREE.Matrix4();
     this._corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-    this._flashT = 0;
   }
 
+  get frozen() { return this.active && this.state !== 'picking' && this.state !== 'camera'; }
   get aspect() { return SCREEN_W / SCREEN_H; }
   get screenSize() { return { w: SCREEN_W, h: SCREEN_H }; }
 
@@ -241,7 +241,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
 
   /** 每帧：算 held pose（跟随视角），picking 时插值；返回是否要继续渲染取景 */
   update(now, view) {
-    if (!this.active) return false;
+    if (!this.active || this.frozen) return false;
     const u = this.phone.mat.uniforms;
     const { fwd, right, up } = view.basis();
     // 手机姿态：屏幕大致朝向相机、略转向一侧；整机必须在画内留边距（>=5%），不能被底边切掉。
@@ -274,18 +274,11 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
         justEntered = true;
       }
     } else {
-      // camera / shutter / birds / dark / whiteout / exit：背景保持失焦
+      // 取景期间背景保持失焦。
       this.dof = 1;
       const sway = Math.sin(now * 0.0016) * 0.0015;
       u.uOrigin.value.copy(heldPos).addScaledVector(up, sway);
       u.uBasis.value.copy(m3);
-    }
-    // 快门白闪衰减
-    if (this._flashT > 0) {
-      const dt = now - this._flashT;
-      this.flash = Math.max(0, 1 - dt / 160);
-    } else {
-      this.flash = 0;
     }
     // quad 的 uniform 同步
     const qu = this.mat.uniforms;
@@ -338,7 +331,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
 
   /** 手机位相机取景：由 Stage 在每帧主渲染前调用 */
   renderViewfinder(renderer, scene, allPoints, applyView, mainView) {
-    if (!this.active || this.state === 'idle') return;
+    if (!this.active || this.frozen) return;
     this._renderer = renderer;
     const u = this.phone.mat.uniforms;
     // ★ 取景基必须右手系（right = fwd × up）：手机 uBasis 的第 0 列是它自己的局部 +x，
@@ -376,7 +369,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
     if (this.state !== 'camera') return false;
     this.state = 'shutter';
     this.t0 = now;
-    this._flashT = now;
+    this.flash = 1;
     this.photo = this._capture();
     window.dispatchEvent(new CustomEvent('act2-shot', {
       detail: { t: now, frozen: true, photo: this.photo, rt: [RT_W, RT_H], aspect: this.aspect },
@@ -408,11 +401,14 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
 
   updatePost(now, view) {
     const dt = now - this.t0;
-    if (this.state === 'shutter' && dt > 350) {
-      this.state = 'birds';
-      this.t0 = now;
-      this._birdsT0 = now;
-      this.birds.visible = true;
+    if (this.state === 'shutter') {
+      this.flash = clamp01(1 - dt / 160);
+      if (dt > 350) {
+        this.state = 'birds';
+        this.t0 = now;
+        this._birdsT0 = now;
+        this.birds.visible = true;
+      }
     } else if (this.state === 'birds') {
       this._updateBirds(now, view);
       if (now - this.t0 > 500) { this.state = 'dark'; this.t0 = now; }

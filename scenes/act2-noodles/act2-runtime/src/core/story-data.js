@@ -266,9 +266,6 @@ export const STORY = {
       listen: { total: 15, distribute: 'even-over-slots', spread: 'listen-audio' },  // 5 槽 → 每槽 3%
     },
 
-    // 电量 60%：**只解锁「转场交互」**，解锁不等于转场（见 actTransition）
-    transitionAt: 60,
-
     // —— 电量 → 亮/暖/暗部：一次函数（导演口径：算斜率，不要曲线表） ——
     // 两个锚点：
     //   电量 0%  → 现在的入场观感            bright 0.700 / warmth 0.000 / lift 0.000

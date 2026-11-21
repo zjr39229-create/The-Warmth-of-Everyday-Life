@@ -301,8 +301,9 @@ export class Stage {
   }
 
   frame(view, channels, time) {
-    // 相机模式：先摆好手机（镜像到眼前），再刷主视角 uniform
-    if (this.cameraMode && this.cameraMode.active) this.cameraMode.update(performance.now(), view);
+    const cameraMode = this.cameraMode?.active ? this.cameraMode : null;
+    const cameraNow = cameraMode ? performance.now() : 0;
+    cameraMode?.update(cameraNow, view);
     // 点溅射阴影图必须先渲：它写的是"本帧的"光空间深度，applyUniforms 之后才用得上。
     if (this.shadowMap) this.shadowMap.update();
     this.applyUniforms(view, channels, time);
@@ -371,34 +372,31 @@ export class Stage {
 
         // 相机页取景走另一条渲染（phoneRT，不经 PostFX）—— 世界景深这时必须让位，
         // 否则会和合成里那个屏幕矩形外的均匀模糊叠成"糊两次"。
-        this.post.setDofEnabled(D.enabled !== false && !(this.cameraMode && this.cameraMode.active));
+        this.post.setDofEnabled(D.enabled !== false && !cameraMode);
       }
+    }
+    // 取景和转场时钟也服务于直出模式。
+    if (cameraMode) {
+      cameraMode.renderViewfinder(this.renderer, this.scene, this.points,
+        (v, vp) => this.applyUniforms(v, channels, time, vp), view);
+      cameraMode.updatePost(cameraNow, view);
     }
     // 出图：默认走后期（离屏 + bloom）；?post=0 时严格直出，供 A/B 对比
     const hasSteam = !!(this.steamScene.children.length && (channels.steam ?? 0) > 0.001);
     if (this.post && this.post.enabled) {
-      // 相机模式：先用手机位相机把同一场景渲进 phoneRT（隐藏手机与屏幕 quad）
-      if (this.cameraMode && this.cameraMode.active) {
-        this.cameraMode.renderViewfinder(this.renderer, this.scene, this.points,
-          (v, vp) => this.applyUniforms(v, channels, time, vp), view);
-        this.cameraMode.updatePost(performance.now(), view);
-      }
       // B：先把可交互物画进 mask，再交给合成 pass 做 1px 白 outline
       let outline = null;
       if (this.outlineItems.length && this.outlineEnabled) {
         this.outline.render(this.outlineItems);
         outline = { texture: this.outline.texture, texelX: this.outline.texelX, texelY: this.outline.texelY };
       }
-      this.post.setFlash(this.cameraMode ? this.cameraMode.flash : 0);
-      let cameraFx = null;
-      if (this.cameraMode && this.cameraMode.active) {
-        cameraFx = {
-          dof: this.cameraMode.dof, phoneRect: this.cameraMode.phoneRectUV(view),
-          dark: this.cameraMode.dark, bloomMul: this.cameraMode.bloomMul,
-        };
-      }
+      this.post.setFlash(cameraMode?.flash ?? 0);
+      const cameraFx = cameraMode ? {
+        dof: cameraMode.dof, phoneRect: cameraMode.phoneRectUV(view),
+        dark: cameraMode.dark, bloomMul: cameraMode.bloomMul,
+      } : null;
       this.post.render(this.scene, this.camera, hasSteam ? this.steamScene : null, { outline, time, cameraFx });
-      if (this.cameraMode && this.cameraMode.active) this.cameraMode.renderBirdsOverlay(this.renderer);
+      cameraMode?.renderBirdsOverlay(this.renderer);
     } else {
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.scene, this.camera);

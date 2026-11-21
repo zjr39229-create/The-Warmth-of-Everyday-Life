@@ -508,6 +508,7 @@ export class StoryLayer {
   update(dt) {
     if (!this.active) return;
     this.clock += dt;
+    this._duckExpire();
     // listenOnly：时钟 + 正在播的那一段，别的什么都不推进（没有电量/状态/蒸汽可推）。
     if (this.listenOnly) { if (this.listen) this._tickListen(dt); return; }
     const S = this.S;
@@ -721,8 +722,6 @@ export class StoryLayer {
     // listenOnly：只做"聆听项的开关 + 锚点跟随"，不写亮度/视角/景深/暗角/蒸汽。
     if (this.listenOnly) {
       this._applyGates(interact);
-      // 兜底：聆听被任何路径清掉而声音锁还压着 → 松手（引用计数里只管自己那一份）
-      this._duckExpire();
       this._followListenAnchors();
       return;
     }
@@ -876,9 +875,6 @@ export class StoryLayer {
 
     // —— 闸门 ——
     this._applyGates(interact);
-    // 兜底：聆听状态被别的路径清掉（重播/重置/异常）而声音锁还压着 → 松手
-    // （2026-11-21 起是引用计数：只松 'listen' 这一份，吃面那份还在压就继续压）
-    this._duckExpire();
 
     // —— 聆听项锚点跟随（走路 NPC 也能听） ——
     this._followListenAnchors();
@@ -991,12 +987,12 @@ export class StoryLayer {
   // ---------------------------------------------------------------- 聆听
   _startListen(slot) {
     const { state, dofOn } = this.ctx;
-    if (this.listen || state.busy || this.listenDone[slot.id]) return;
-    // 规则层再挡一次：外壳/光球可以 activateById 绕过"焦点"，但不能绕过规则
+    // 直接触发和高亮共用同一套规则，调试模式可以重听。
     if (!this.listenStatusOf(slot).can) return;
     const L = this.S.listen;
     const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
     const target = this._npcAnchor(npcs[0]);
+    if (!target) return;
     state.busy = true;
     if (dofOn) dofOn('listen', target, { gain: L.camera.lockGain });
     // 轻微拉近的方向（从眼睛指向那个人）
@@ -1005,15 +1001,18 @@ export class StoryLayer {
     const len = Math.hypot(d[0], d[1], d[2]) || 1;
     // 音频：旧写法是字符串（整段播），新写法是 { src, from, dur }（只播原文件的一段）。
     const win = normalizeListenAudio(slot.audio, L.fallbackSec);
-    this.listen = {
+    const listen = {
       slot, t0: this.clock,
       // 时长以**窗口**为准（没有窗口就退回 fallbackSec 的静默占位）。
       // 这个 dur 同时决定电量怎么铺开（见 _tickListen），所以 10 s 的段这里就写 10。
       dur: win.dur || (L.fallbackSec ?? 3),
       eyeDir: [d[0] / len, d[1] / len, d[2] / len],
-      eyeK: 0, phase: 'in', target, paid: 0, realAudio: false,
+      eyeK: 0, phase: 'in', target,
+      credit: this.listenOnly || this.listenDone[slot.id] ? 0 : this._listenShare(),
+      paid: 0, realAudio: false, audioEnded: false,
       handle: null, audio: null,
     };
+    this.listen = listen;
     // 真音频优先走引擎的**窗口播放**（WebAudio start(offset, dur)）：
     //   · "只播原文件的 1.0–11.0 s" 是播放参数 —— 音频字节一个都不处理；
     //   · 不依赖服务器发 HTTP Range（`<audio>` + currentTime 在 dev_serve.py 上会被静默忽略）；
@@ -1021,23 +1020,23 @@ export class StoryLayer {
     // 没引擎 / 文件没到 / 解码失败 → 静默占位，按 dur 结束，流程不阻塞。
     const au = this.ctx.audio;
     if (win.src && au && typeof au.playWindow === 'function') {
-      const mine = this.listen;
       au.playWindow({
         src: win.src, from: win.from, dur: win.dur, gain: win.gain,
         fadeIn: win.fadeIn, fadeOut: win.fadeOut,   // 切口处要不要淡，由数据表决定
         exempt: true,     // ← 主角音：不参与声音锁（环境被压低，台词原样）
-        onEnded: () => this._endListen(),
+        // 停止旧音频也会触发 ended，只记录这一段自己的结束。
+        onEnded: () => { listen.audioEnded = true; },
       }).then((h) => {
         if (!h) return;
         // 解码比这一段还慢 / 这一段已经结束了 / 已经换成别的槽：这张不该再响
-        if (this.listen !== mine || mine.phase === 'out') { au.stopWindow(h); return; }
-        mine.handle = h;
-        mine.realAudio = true;
+        if (this.listen !== listen || listen.phase === 'out') { au.stopWindow(h); return; }
+        listen.handle = h;
+        listen.realAudio = true;
       }).catch(() => { /* 静默占位 */ });
     }
     // 声音锁：环境压低，台词 exempt（见 _duckOn / playWindow 的 exempt）
     this._duckOn();
-    this._emit('listen:start', { slot: slot.id, npc: npcs, dur: this.listen.dur });
+    this._emit('listen:start', { slot: slot.id, npc: npcs, dur: listen.dur });
   }
 
   _tickListen(dt) {
@@ -1052,40 +1051,40 @@ export class StoryLayer {
       if (p >= 1) l.phase = 'play';
     } else if (l.phase === 'out') {
       const p = clamp((this.clock - l.outAt) / (L.camera.returnSec || 1.4), 0, 1);
-      l.eyeK = (L.camera.dollyInM || 0) * (1 - smooth(p));
+      l.eyeK = l.outFrom * (1 - smooth(p));
       if (p >= 1) {
         this.listen = null;
         this._duckOff();          // 镜头回来了才放环境回来（与画面同步）
-        return;
       }
+      return;
     }
 
-    // 电量：这一槽的份额在估算时长里匀速铺开（付满就停；音频比估算长也不会多给）
-    const per = this._listenShare();
+    // 只结算本次有效份额。进入拉回阶段后，电量已经结清。
     const dur = l.dur > 0 ? l.dur : (L.fallbackSec || 3);
-    const left = per - (l.paid || 0);
+    const left = l.credit - l.paid;
     if (left > 0) {
-      const add = Math.min(left, (per * dt) / Math.max(0.5, dur));
+      const add = Math.min(left, (l.credit * dt) / Math.max(0.5, dur));
       this.battery += add;
-      l.paid = (l.paid || 0) + add;
+      l.paid += add;
       this._battCauses.add('listen');
     }
 
-    // 结束判定：没有真实音频时按估算时长结束；有真实音频等 ended；30 s 硬兜底
-    if (!l.realAudio && el >= dur) this._endListen();
-    else if (el > 30 && l.phase !== 'out') this._endListen();
+    // 有音频等 ended，缺失时按估算时长结束，最迟 30 s 兜底。
+    if (l.audioEnded || (!l.realAudio && el >= dur) || el > 30) this._endListen(l);
   }
 
-  _endListen() {
-    const l = this.listen;
+  _endListen(l) {
     const { state, dofOff } = this.ctx;
-    if (!l || l.phase === 'out') return;
-    // ⚠ 先落状态再停音频：停止会触发 onended → 回到这个函数，靠上面这行挡重入。
     l.phase = 'out';
     l.outAt = this.clock;
-    // 收尾：把这一槽的份额补齐（音频实际时长可能与估算不同）
-    const per = this._listenShare();
-    this.battery += Math.max(0, per - (l.paid || 0));
+    l.outFrom = l.eyeK;
+    const remaining = l.credit - l.paid;
+    if (remaining > 0) {
+      this.battery += remaining;
+      l.paid = l.credit;
+      this._battCauses.add('listen');
+    }
+    const first = !this.listenDone[l.slot.id];
     this.listenDone[l.slot.id] = true;
     // 第二轮冷却的起点 = **这一轮听完的时刻**（不是"开始"）——
     // 导演口径："如果第一次聆听是在此阶段完成的，仍然有时间锁的限制"。
@@ -1094,7 +1093,7 @@ export class StoryLayer {
     if (dofOff) dofOff('listen');
     this._stopListenAudio(l);
     this._emit('listen:end', { slot: l.slot.id });
-    if (this._allListened()) this._emit('listen:all', {});
+    if (first && this._allListened()) this._emit('listen:all', {});
   }
 
   /** 停掉这一槽正在播的音频（窗口播放 / 旧版 <audio> 两条都管；幂等） */

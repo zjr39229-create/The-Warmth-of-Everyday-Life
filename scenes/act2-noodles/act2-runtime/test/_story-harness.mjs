@@ -194,6 +194,7 @@ export function makeHarness(opts = {}) {
     startState: opts.startState ?? 0,
     startBattery: opts.startBattery ?? NaN,
     biteLightOff: opts.biteLightOff === true,
+    listenOnly: opts.listenOnly === true,
     listenDbg: false,
     dofOn: (id, at) => { postCalls.push(['dofOn', id]); },
     dofOff: (id) => { postCalls.push(['dofOff', id]); },

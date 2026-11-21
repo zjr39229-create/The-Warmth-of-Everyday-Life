@@ -192,7 +192,7 @@ function secStates() {
 }
 
 // ---------------------------------------------------------------- 3. 聆听
-function secListen() {
+async function secListen() {
   const t = bag('聆听（轮次 / 动作段 / 冷却 / 电量）', 'listen');
   const H = makeHarness();
   try {
@@ -261,6 +261,41 @@ function secListen() {
     t.ok(H.count('listen:all') === 1, 'listen:all 只发一次');
     t.ok(!H.listenInfo().rows.some((r) => r.can), '全听完后不再有任何【聆听】可点');
   } finally { H.dispose(); }
+
+  const delayed = makeHarness({ startState: 2 });
+  try {
+    let finishLoading, endChild;
+    delayed.audio.playWindow = ({ src, onEnded }) => {
+      if (src.includes('auntie')) {
+        return new Promise((resolve) => { finishLoading = () => resolve({ onEnded }); });
+      }
+      endChild = onEnded;
+      return Promise.resolve({ onEnded });
+    };
+    delayed.audio.stopWindow = ({ onEnded }) => queueMicrotask(onEnded);
+    delayed.run(0.1).activate('listen:auntie-1');
+    t.ok(!!finishLoading && delayed.until(() => !delayed.story.listen, 15), '旧录音加载超时后能结束静默占位');
+
+    const before = delayed.story.battery;
+    delayed.run(0.1).activate('listen:child-1');
+    finishLoading?.();
+    await new Promise(setImmediate);
+    delayed.run(0.2);
+    t.ok(!!endChild && delayed.story.listen?.slot.id === 'child-1' && delayed.state.busy,
+      '停止迟到的旧音频不会截断正在播放的新段');
+    endChild?.();
+    delayed.until(() => !delayed.story.listen, 5);
+    const share = STORY.battery.gains.listen.total / STORY.listen.slots.length;
+    t.near(delayed.story.battery - before, share, 1e-6, '录音提前结束只结算一次心力');
+  } finally { delayed.dispose(); }
+
+  const preview = makeHarness({ listenOnly: true });
+  try {
+    preview.run(0.1);
+    t.ok(preview.listen('listen:auntie-1').ok, '仅聆听模式可以播放');
+    t.ok(preview.listen('listen:auntie-1').ok, '仅聆听模式可以重听同一段');
+    t.near(preview.story.battery, 0, 1e-6, '仅聆听模式不结算心力');
+  } finally { preview.dispose(); }
   return t;
 }
 
@@ -272,7 +307,8 @@ function secTransition() {
     const T = STORY.actTransition;
     const gate = STORY.gates.find((g) => g.id === 'transition');
     t.ok(!!gate, '数据表里有 transition 闸门');
-    t.ok(gate.when.some((c) => 'batteryAtLeast' in c), '转场闸门的第一条是电量');
+    const threshold = gate.when.find((c) => 'batteryAtLeast' in c)?.batteryAtLeast;
+    t.ok(Number.isFinite(threshold), '转场闸门有电量门槛');
     // 2026-11-22 导演定：解锁只看电量，蒸汽不再参与判定
     t.ok(!gate.when.some((c) => 'steamAtLeast' in c), '解锁条件里没有蒸汽（它只是画面表现）');
 
@@ -295,7 +331,7 @@ function secTransition() {
     const ev = H.last('transition:unlock');
     t.ok(H.count('transition:unlock') === 1, '只发一次');
     t.ok(missingKeys('transition:unlock', ev).length === 0, '载荷字段齐全', JSON.stringify(ev));
-    t.ok(ev.battery >= STORY.battery.transitionAt, `解锁时电量 ${ev.battery}% ≥ ${STORY.battery.transitionAt}%`);
+    t.ok(ev.battery >= threshold, `解锁时电量 ${ev.battery}% ≥ ${threshold}%`);
     t.ok(ev.steam >= 0, `解锁时蒸汽 ${ev.steam}（读数照带，但不再是门槛）`);
     t.ok(ev.impl === T.impl && ev.interactId === T.interactId, `载荷里的实现来自数据表（${ev.impl} / ${ev.interactId}）`);
     t.ok(ev.label === T.label, `载荷里的提示文案来自数据表（${ev.label}）`);
