@@ -310,32 +310,47 @@ export const MOTION_TUNE = {
         hint: '绑定值 = 脚掌刚好踩平。调大 = 踮脚，调小 = 脚会陷进地里' },
     ],
   },
-  // 奶奶：缓行 → 抚摸小孩后背（两次）→ 坐下 → 前倾发呆（motions/grandma.js）
+  // 奶奶：坐在凳子上发呆 / 环顾（轮播）→ 听完孩子那段伸手摸两下 → 继续发呆（motions/grandma.js）
   grandma: {
-    title: '动作：缓行 / 抚摸 / 坐下',
-    note: '四段是一条连续的表演：淡入 → 走 walkDist → 停下抬手 → 后背下滑两次 → 坐下 → 发呆。\n' +
-          '抚摸目标是世界坐标，在 props 的 strokeTarget / strokeDown（位置不是标量，不进滑条）。',
+    title: '动作：坐着发呆 / 环顾 / 摸两下',
+    note: '**她整场都坐着不动**（走路已取消）。两个变体轮播：① 双手搭腿发呆 dazeSec 秒；' +
+          '② 扭头环顾（关键帧 gazeKeys，串行转过去 + 停，自动算时长）。\n' +
+          '听完 child-1 之后演一次：扭头 → 左手绕到背后摸 strokeCount 次 → 收手、头回正。\n' +
+          '抚摸目标是**世界坐标**（props 的 strokeTarget / strokeDown），位置不是标量，不进滑条；' +
+          '状态行会报「够不够得着」（overshoot = 还差多少米，0 = 够得着）。\n' +
+          '下面这些滑条都是逐帧读的，改完立刻生效（不用重建对象）。',
     items: [
-      { path: 'walkSpeed', label: '走路速度', min: 0.2, max: 1.0, step: 0.01, fmt: 2, unit: 'm/s',
-        hint: '街上那两具 walker 是 0.71 / 0.77 —— 她要更慢，0.5–0.6' },
-      { path: 'walkDist', label: '走多远', min: 1, max: 8, step: 0.05, fmt: 2, unit: 'm' },
-      { path: 'stride', label: '步幅', min: 0.2, max: 0.8, step: 0.01, fmt: 2, unit: 'm' },
-      { path: 'duty', label: '支撑比', min: 0.4, max: 0.8, step: 0.01, fmt: 2 },
-      { path: 'armSwing', label: '摆臂倍率', min: 0, max: 1.5, step: 0.05, fmt: 2,
-        hint: '0.45 = 自然小摆臂；拉到 1 以上就会像 walker 那样甩' },
-      { path: 'lean', label: '走路·前倾', min: -5, max: 20, step: 0.5, fmt: 1, unit: '°' },
-      { path: 'toeOut', label: '走路·外八', min: 0, max: 15, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'lean', label: '上身·前倾', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°',
+        hint: '两个变体共用的"略微前倾"' },
+      { path: 'headDown', label: '上身·低头', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
+      { path: 'breath', label: '上身·呼吸幅度', min: 0, max: 3, step: 0.05, fmt: 2, unit: '°' },
+      { path: 'sway', label: '上身·重心摇摆', min: 0, max: 3, step: 0.05, fmt: 2, unit: '°' },
+      { path: 'dazeSec', label: '轮播·发呆时长', min: 2, max: 30, step: 0.5, fmt: 1, unit: 's' },
+      { path: 'gazeIn', label: '环顾·每帧转过去', min: 0.2, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'handSide', label: '手·两手间距', min: 0.02, max: 0.25, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'restThighUp', label: '手·搭腿高度', min: -0.05, max: 0.20, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'restThighFwd', label: '手·搭腿前后', min: -0.10, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
+        hint: '正 = 往膝盖方向（模型 −y 是前）' },
+      { path: 'elbowBend', label: '手·肘折角', min: 0, max: 60, step: 1, fmt: 0, unit: '°' },
+      { path: 'handRoll', label: '手·掌心翻转', min: -90, max: 60, step: 1, fmt: 0, unit: '°' },
+      { path: 'headTurn', label: '抚摸·扭头看他', min: 0, max: 70, step: 1, fmt: 0, unit: '°' },
+      { path: 'leanPat', label: '抚摸·前倾到', min: 0, max: 70, step: 1, fmt: 0, unit: '°',
+        hint: '够不着就加这个（肩会往前压）；overshoot 还是 > 0 就要挪凳子' },
+      { path: 'twistPat', label: '抚摸·腰扭转', min: 0, max: 30, step: 1, fmt: 0, unit: '°' },
       { path: 'strokeCount', label: '抚摸·次数', min: 1, max: 5, step: 1, fmt: 0 },
-      { path: 'strokeDownT', label: '抚摸·下滑时长', min: 0.2, max: 3, step: 0.05, fmt: 2, unit: 's' },
-      { path: 'strokeUpT', label: '抚摸·回位时长', min: 0.2, max: 3, step: 0.05, fmt: 2, unit: 's' },
-      { path: 'reachIn', label: '抚摸·抬手时长', min: 0.2, max: 2, step: 0.05, fmt: 2, unit: 's' },
-      { path: 'seatH', label: '坐下·髋高', min: 0.2, max: 0.7, step: 0.005, fmt: 3, unit: 'm' },
-      { path: 'hipBack', label: '坐下·髋后移', min: 0, max: 0.6, step: 0.005, fmt: 3, unit: 'm' },
-      { path: 'ankleZ', label: '坐下·踝高', min: 0.05, max: 0.25, step: 0.001, fmt: 4, unit: 'm' },
-      { path: 'kneeOut', label: '坐下·膝外张', min: 0, max: 1, step: 0.01, fmt: 2 },
-      { path: 'footOut', label: '坐下·脚外张', min: 0, max: 20, step: 0.5, fmt: 1, unit: '°' },
-      { path: 'seatLean', label: '坐下·前倾', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
-      { path: 'sitT', label: '坐下·时长', min: 0.5, max: 4, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'strokeDownT', label: '抚摸·往下时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'strokeUpT', label: '抚摸·回位时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'turnT', label: '抚摸·扭头时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'reachT', label: '抚摸·伸手时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'backT', label: '抚摸·收手回正', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
+      { path: 'arcOut', label: '抚摸·绕行外弧', min: 0, max: 0.40, step: 0.01, fmt: 2, unit: 'm',
+        hint: '手"绕过去"的鼓包；0 = 直线插值（会从自己大腿里穿过去）' },
+      { path: 'seatH', label: '坐·髋高', min: 0.24, max: 0.55, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'hipBack', label: '坐·屁股后退', min: 0.15, max: 0.50, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'ankleY', label: '腿·脚往前伸', min: -0.05, max: 0.35, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'ankleZ', label: '腿·脚踝离地', min: 0.04, max: 0.20, step: 0.005, fmt: 3, unit: 'm' },
+      { path: 'kneeOut', label: '腿·膝盖外张', min: 0, max: 1, step: 0.01, fmt: 2 },
+      { path: 'footOut', label: '腿·脚外张', min: 0, max: 20, step: 0.5, fmt: 1, unit: '°' },
     ],
   },
 };
@@ -389,10 +404,12 @@ export function makeMotionGroups(motion) {
 const SEG_LABEL = {
   wipe: '擦柜台', idle: '发呆', look: '看客人',
   pocket: '双手插兜', phone: '掏手机',
+  // 奶奶（2026-11-21 起只剩坐姿）：daze / gaze 是两个发呆变体，pat* 是那一套一次性动作
+  daze: '坐着发呆', gaze: '扭头环顾',
+  patTurn: '扭头看他', patReach: '伸手过去', patStroke: '抚摸后背', patBack: '收手回正',
   hidden: '隐身等待', in: '淡入', walk: '缓行', stop: '收步',
   reach: '抬手', stroke: '抚摸后背', unreach: '收手', sit: '坐下', seated: '坐着发呆',
   stir: '煮面', putDown: '放下勺子', wait: '等面发呆',
-  gaze: '张望/看你',
 };
 
 /** 一个只活在面板里的"序列适配器"：读/写当前 motion 的 sequence 时长。

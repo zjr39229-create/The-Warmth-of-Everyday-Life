@@ -189,6 +189,16 @@ export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
       if (typeof d.camYaw === 'number' && d.camYaw !== null) {
         lines.push(`镜头在她 <b>${d.camYaw.toFixed(0)}°</b>（正 = 右）　环视 ${d.lookYaw.toFixed(0)}°`);
       }
+      // 坐着伸手的动作（奶奶）：肩到手的距离 vs 臂长 —— "够不够得着"只看这两个数。
+      // 这几个字段是**通用**的（哪个 motion 报了就给哪个显示），所以不必在这里判断是谁。
+      if (typeof d.armMax === 'number' && d.armMax > 0 && d.armDist > 0) {
+        lines.push(`肩→手 <b>${d.armDist.toFixed(3)}</b> m / 臂长 ${d.armMax.toFixed(3)} m` +
+          (d.overshoot > 0.002 ? `　⚠ 还差 ${(d.overshoot * 100).toFixed(0)} cm` : '　够得着'));
+      }
+      if (typeof d.gaze === 'number') lines.push(`环顾转头 <b>${d.gaze.toFixed(0)}</b>°（正 = 她的左手边）`);
+      if (typeof d.lean === 'number' && d.variant && String(d.variant).startsWith('pat')) {
+        lines.push(`前倾 <b>${d.lean.toFixed(0)}</b>°　扭头 <b>${d.head.toFixed(0)}</b>°`);
+      }
     }
     return lines.join('\n');
   };

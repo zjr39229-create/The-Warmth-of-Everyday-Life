@@ -8,9 +8,15 @@
 // ★ 用法（props.json 里那一具自己的数据，不写死任何人）：
 //     "motion": { "name": "grandma", "params": {…}, "cue": { "onListen": "child-1" } }
 //   `onListen` = 聆听槽 id（story-data.js 里 listen.slots[].id）。
-//   可选 `lead`（秒，提前多少出发，默认 0）。加第二具只会走过来的人 = 再写一条 cue。
+//   可选 `lead`（秒，提前多少出发，默认 0）。
+//   可选 `when`：
+//     'plan'（默认）= 要**走路**过来的：出发时刻交给让行排点（下面那段口径）；
+//     'end'          = **原地**做个动作的（现在的奶奶：一直坐在凳子上）：什么都不排，
+//                      听完那一刻直接把 `inst.walkInAt` 写成当前时间。
+//     → 两者的区别只有"时刻从哪来"，motion 侧读的都是同一个 `inst.walkInAt`，
+//       所以以后想让一个坐着的人"听到就转头"、或者让一个走路的人"听到就出发"，都不用改 motion。
 //
-// 口径（用户 2026-11-21 定稿）：出发 ≥ **交互开始**，并尽量贴近**交互结束**；
+// 口径（'plan'，用户 2026-11-21 定稿）：出发 ≥ **交互开始**，并尽量贴近**交互结束**；
 //   所以开始时先按"音频多长"估一个结束时刻排一次点；真的听完那一刻如果她还没走，
 //   就用"现在"当锚点重排一次（planDeparture 是纯函数，随便重算）。
 import { planWalkIn, barriersFor } from './traffic.js';
@@ -44,6 +50,7 @@ export function createWalkInCues({ layout, up, on, log } = {}) {
         inst: rec.instance,
         onListen: cue.onListen,
         lead: Number.isFinite(cue.lead) ? cue.lead : 0,
+        when: cue.when === 'end' ? 'end' : 'plan',
       });
     }
     if (cues.length) say(`登记 ${cues.length} 具：${cues.map((c) => `${c.id}←${c.onListen}`).join('  ')}`);
@@ -55,21 +62,33 @@ export function createWalkInCues({ layout, up, on, log } = {}) {
     return depart;
   }
 
-  /** 开始聆听：先按"音频多长"估一个结束时刻，排一次点。 */
+  /** 开始聆听：'plan' 的先按"音频多长"估一个结束时刻排一次点；'end' 的只登记，听完才算。 */
   function start(payload) {
     const slotId = payload && payload.slot;
     if (!slotId) return null;
     const hit = cues.filter((c) => c.onListen === slotId);
     if (!hit.length) return null;
     const dur = Number.isFinite(payload.dur) && payload.dur > 0 ? payload.dur : 3;
+    const recs = pending.get(slotId) || [];
     let last = null;
     for (const cue of hit) {
       const t0 = cue.inst.time;
       const from = t0 + cue.lead;
       const anchor = t0 + dur + cue.lead;
+      if (cue.when === 'end') {
+        // 原地动作：此刻什么都不定，等 listen:end（见 end()）
+        recs.push({ cue, plan: null, t0, anchor });
+        const row = {
+          slot: slotId, walker: cue.id, note: 'start(end)', when: 'end',
+          from: +from.toFixed(2), anchor: +anchor.toFixed(2),
+        };
+        history.push(row); if (history.length > 12) history.shift();
+        say(`${cue.id} 等听完：交互 ${from.toFixed(2)}→${anchor.toFixed(2)}s（原地动作，不排点）`);
+        continue;
+      }
       const plan = planWalkIn({ walker: cue.inst, layout, up, from, anchor });
       _apply(cue, plan.depart);
-      pending.set(slotId, { cue, plan, t0, anchor, at: t0 });
+      recs.push({ cue, plan, t0, anchor });
       const row = {
         slot: slotId, walker: cue.id, note: 'start',
         from: +from.toFixed(2), anchor: +anchor.toFixed(2),
@@ -82,41 +101,56 @@ export function createWalkInCues({ layout, up, on, log } = {}) {
         + `${plan.occupants.length} 条走廊）`);
       last = plan;
     }
+    if (recs.length) pending.set(slotId, recs);
     return last;
   }
 
-  /** 听完：她还没走就按"现在"重排一次（"最近的安全时刻"，可以晚于结束）。 */
+  /** 听完：'end' 的把时刻定在"现在"；'plan' 的还没走就按"现在"重排一次。 */
   function end(payload) {
     const slotId = payload && payload.slot;
     if (!slotId) return null;
-    const rec = pending.get(slotId);
-    if (!rec) return null;
+    const recs = pending.get(slotId);
+    if (!recs) return null;
     pending.delete(slotId);
-    const { cue } = rec;
-    const now = cue.inst.time;
-    if (cue.inst.walkInAt != null && now >= cue.inst.walkInAt - 1e-6) {
-      say(`${cue.id} 已经在走（${cue.inst.walkInAt.toFixed(2)}s 出发），不动`);
-      return null;
+    let last = null;
+    for (const rec of recs) {
+      const { cue } = rec;
+      const now = cue.inst.time;
+      if (cue.when === 'end') {
+        _apply(cue, now);
+        const row = {
+          slot: slotId, walker: cue.id, note: 'end(now)', when: 'end',
+          from: +now.toFixed(2), anchor: +now.toFixed(2), depart: +now.toFixed(3), offset: 0,
+        };
+        history.push(row); if (history.length > 12) history.shift();
+        say(`${cue.id} 听完：${now.toFixed(2)}s 起做那套一次性动作`);
+        continue;                                   // 一次动作不产生 plan
+      }
+      if (cue.inst.walkInAt != null && now >= cue.inst.walkInAt - 1e-6) {
+        say(`${cue.id} 已经在走（${cue.inst.walkInAt.toFixed(2)}s 出发），不动`);
+        continue;
+      }
+      const plan = planWalkIn({ walker: cue.inst, layout, up, from: now, anchor: now });
+      _apply(cue, plan.depart);
+      const row = {
+        slot: slotId, walker: cue.id, note: 'end',
+        from: +now.toFixed(2), anchor: +now.toFixed(2),
+        depart: +plan.depart.toFixed(3), offset: +plan.offset.toFixed(2),
+        occupants: plan.occupants.length, bars: plan.barsText,
+      };
+      history.push(row); if (history.length > 12) history.shift();
+      say(`${cue.id} 听完重排：现在 ${now.toFixed(2)}s → 出发 ${plan.depart.toFixed(2)}`
+        + `（+${Math.max(0, plan.depart - now).toFixed(2)}s）`);
+      last = plan;
     }
-    const plan = planWalkIn({ walker: cue.inst, layout, up, from: now, anchor: now });
-    _apply(cue, plan.depart);
-    const row = {
-      slot: slotId, walker: cue.id, note: 'end',
-      from: +now.toFixed(2), anchor: +now.toFixed(2),
-      depart: +plan.depart.toFixed(3), offset: +plan.offset.toFixed(2),
-      occupants: plan.occupants.length, bars: plan.barsText,
-    };
-    history.push(row); if (history.length > 12) history.shift();
-    say(`${cue.id} 听完重排：现在 ${now.toFixed(2)}s → 出发 ${plan.depart.toFixed(2)}`
-      + `（+${Math.max(0, plan.depart - now).toFixed(2)}s）`);
-    return plan;
+    return last;
   }
 
   /** 调试读数：谁还没走 / 最近几次决策 / 各自的时间轴 */
   function info() {
     return {
       cues: cues.map((c) => ({
-        id: c.id, onListen: c.onListen, lead: c.lead,
+        id: c.id, onListen: c.onListen, lead: c.lead, when: c.when,
         time: +c.inst.time.toFixed(2),
         walkInAt: c.inst.walkInAt == null ? null : +c.inst.walkInAt.toFixed(2),
         left: c.inst.walkInAt == null ? null : +(c.inst.walkInAt - c.inst.time).toFixed(2),
