@@ -322,9 +322,14 @@ export const MOTION_TUNE = {
           '`strokeTarget` / `strokeDown` 是数组（世界坐标）不进滑条，用 `tgtUp` / `strokeLen` 两个活旋钮代替；' +
           '状态行会报「够不够得着」（overshoot）与「实测环绕角 / 肘高」。\n' +
           '下面这些滑条都是逐帧读的，改完立刻生效（不用重建对象）。\n' +
-          '想让它立刻演一遍：动作组里加一行按钮 → ' +
-          '{ type: "button", label: "演一遍抚摸", run: (m) => m.triggerPat() }（tuner 已支持 type:"button"）。',
+          '最上面那个「▶ 演一遍抚摸」按钮 = 立刻从头演一次，不用等剧情（调绕后/收手就靠它）。',
     items: [
+      // 点一下立刻演一遍 —— 以前"触发一次"没有值的形状、只能去控制台敲 triggerPat()，
+      // 调参时想看一眼绕后/收手就得等剧情，等于没法调。
+      { type: 'button', label: '▶ 演一遍抚摸',
+        hint: '立刻从头演那一套：扭头看他 → 左手从身后偏下绕过去、摸 strokeCount 次 → 原路收手、头回正。' +
+          '演出中再点无效（状态行会印「正在演 抚摸后背」），演完自动回发呆；不碰剧情触发。',
+        run: (m) => m.triggerPat() },
       { path: 'lean', label: '上身·前倾', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°',
         hint: '两个变体共用的"略微前倾"' },
       { path: 'headDown', label: '上身·低头', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
