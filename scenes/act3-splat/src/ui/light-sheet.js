@@ -1,22 +1,37 @@
-// 纺锤形光斑 + 光晕的 Canvas 叠加层。
-// 为什么用 Canvas：SVG 一个 path 只有一个 opacity，做不出“沿线透明度连续变化”的
-// 纺锤光斑；逐段拆 SVG 会变成几百个 DOM 节点。Canvas 里用一张径向渐变精灵 stamp，
-// 按切线拉伸成纺锤，再叠一层更大的低透明度做光晕，一次 clear + 几十次 drawImage 就够。
+// 沿折线画“纺锤光斑”的 Canvas 叠加层。
+// 不再用“拉伸椭圆”近似直线：光斑沿折线取一小段，按 sin 曲线生成两端闭合的纺锤形带子，
+// 再沿弦向叠一层线性渐变（中间亮、两端透明），所以曲线、拱、环上都是顺着线走的纺锤。
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// 诊断开关：?spotAll=1 时把所有光斑按满亮度画出，用来检查曲线上的纺锤形状
+const SPOT_ALL = typeof location !== 'undefined' && /[?&]spotAll=1/.test(location.search);
 
-function makeSprite(size = 128, hardness = 0.25) {
+function makeSprite(size = 96) {
+  // 仅用于“亮核”的柔和圆点，保持纺锤主体由几何生成
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const x = c.getContext('2d');
   const g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.10, 'rgba(255,253,246,0.82)');
-  g.addColorStop(hardness, 'rgba(255,250,238,0.42)');
-  g.addColorStop(0.55, 'rgba(255,247,230,0.14)');
-  g.addColorStop(1, 'rgba(255,244,222,0)');
+  g.addColorStop(0.35, 'rgba(255,252,240,0.55)');
+  g.addColorStop(1, 'rgba(255,246,226,0)');
   x.fillStyle = g;
   x.fillRect(0, 0, size, size);
   return c;
+}
+
+// 按累计长度取折线上的点
+export function pointAtDistance(points, cum, d) {
+  const total = cum[cum.length - 1] || 1;
+  const target = clamp(d, 0, total);
+  let lo = 0, hi = cum.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= target) lo = mid; else hi = mid;
+  }
+  const a = points[lo], b = points[Math.min(points.length - 1, lo + 1)];
+  const seg = Math.max(1e-6, cum[lo + 1] - cum[lo]);
+  const t = clamp((target - cum[lo]) / seg, 0, 1);
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
 export class LightSheet {
@@ -27,7 +42,7 @@ export class LightSheet {
     if (anchor && anchor.parentNode === host) host.insertBefore(this.canvas, anchor);
     else host.append(this.canvas);
     this.ctx = this.canvas.getContext('2d');
-    this.sprite = makeSprite(128, 0.30);
+    this.core = makeSprite(96);
     this.w = 0;
     this.h = 0;
     this.dpr = 1;
@@ -50,51 +65,75 @@ export class LightSheet {
   }
 
   /**
-   * 一个元素（线或斗拱）上的一串光斑。
-   * @param {Array<{x:number,y:number}>} points 屏幕折线
+   * 沿折线画一组光斑。
+   * @param {Array<{x:number,y:number}>} pts 屏幕折线
    * @param {Array<number>} cum 累计长度
-   * @param {Array} spots SpotField 的光斑
-   * @param {number} baseWidth 线的屏幕像素宽度
-   * @param {(u:number)=>{x:number,y:number,tx:number,ty:number}} locate 定位函数
-   * @param {object} opt {lengthScale, thicknessScale, gain}
+   * @param {Array} spots SpotField 光斑
+   * @param {number} baseWidth 线在屏幕上的像素宽度
+   * @param {object} opt {vis0, vis1, gain, thickness, length}
    */
-  drawSpots(points, spots, baseWidth, opt = {}) {
-    if (!points || points.length < 2 || !spots || !spots.length) return;
-    const { ctx, sprite } = this;
-    const total = opt.total || 1;
-    const locate = opt.locate;
+  drawSpots(pts, cum, spots, baseWidth, opt = {}) {
+    if (!pts || pts.length < 2 || !spots || !spots.length) return;
+    const total = cum[cum.length - 1] || 1;
+    const vis0 = opt.vis0 ?? 0;
+    const vis1 = opt.vis1 ?? 1;
     const gain = opt.gain ?? 1;
-    const thickBase = clamp(baseWidth * 1.2 + 0.8, 1.2, 5.5) * (opt.thickness ?? 1);
+    const baseThick = clamp(baseWidth * 1.2 + 0.8, 1.2, 5.5) * (opt.thickness ?? 1);
     for (const spot of spots) {
-      if (spot.alpha <= 0.01) continue;
-      const p = locate(spot.u);
-      if (!p) continue;
-      // 远端透视压缩处线段只有几个像素：不在这里堆光斑（否则消失点会聚成一团星芒）
-      if (Math.hypot(p.tx, p.ty) < 4) continue;
-      const angle = Math.atan2(p.ty, p.tx);
-      const halfLen = clamp(spot.size * total * 1.2, 2.5, total * 0.10) * (opt.length ?? 1);
-      let thick = thickBase * (spot.heavy ? 1.7 : 1.0) * (0.75 + spot.size * 6);
-      // 保纺锤的细长比：太厚就压回去，避免变成一块短棒
-      thick = Math.min(thick, halfLen / 1.8);
-      const a = spot.alpha * spot.amp * gain;
-      // 光晕：更大更淡的一层
-      this.stamp(p.x, p.y, angle, halfLen * 2.0, thick * 2.8, a * 0.30);
-      // 纺锤本体：沿切线拉长的径向渐变
-      this.stamp(p.x, p.y, angle, halfLen * 1.15, thick * 1.15, a * 0.95);
-      // 中心更亮的一小团（仍是径向渐变，不会出现硬边矩形）
-      this.stamp(p.x, p.y, angle, halfLen * 0.75, thick * 0.75, a * 0.85);
+      if (spot.alpha <= 0.012) continue;
+      const u = vis0 + (vis1 - vis0) * spot.u;
+      const d0 = u * total;
+      const halfLen = clamp(spot.size * total * 1.2, 3, total * 0.10) * (opt.length ?? 1);
+      if (halfLen < 4) continue;   // 透视压缩到极短的远端不再放光斑
+      const thick = Math.min(baseThick * (spot.heavy ? 1.7 : 1.0) * (0.75 + spot.size * 6), halfLen / 1.6);
+      const alpha = SPOT_ALL ? clamp(spot.amp * gain, 0, 1) : clamp(spot.alpha * spot.amp * gain, 0, 1);
+      this.spindle(pts, cum, d0, halfLen, thick * 2.6, alpha * 0.30);   // 光晕
+      this.spindle(pts, cum, d0, halfLen, thick, alpha * 0.95);        // 纺锤本体
+      const p = pointAtDistance(pts, cum, d0);
+      const r = Math.max(1.2, thick * 0.55);
+      this.ctx.save();
+      this.ctx.globalAlpha = clamp(alpha * 0.7, 0, 1);
+      this.ctx.drawImage(this.core, p.x - r, p.y - r, r * 2, r * 2);
+      this.ctx.restore();
     }
   }
 
-  stamp(x, y, angle, halfLen, halfThick, alpha) {
-    const { ctx, sprite } = this;
+  // 沿折线 d0±halfLen 的纺锤带子（宽度按 sin 曲线收口），用弦向渐变做明暗
+  spindle(pts, cum, d0, halfLen, thickness, alpha) {
+    const { ctx } = this;
+    const steps = 10;
+    const centre = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      centre.push(pointAtDistance(pts, cum, d0 - halfLen + 2 * halfLen * t));
+    }
+    const half = thickness * 0.5;
+    const left = [], right = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const a = centre[Math.max(0, i - 1)], b = centre[Math.min(steps, i + 1)];
+      let tx = b.x - a.x, ty = b.y - a.y;
+      const len = Math.hypot(tx, ty) || 1;
+      tx /= len; ty /= len;
+      const w = half * Math.pow(Math.sin(Math.PI * clamp(t, 0, 1)), 0.85);
+      left.push({ x: centre[i].x - ty * w, y: centre[i].y + tx * w });
+      right.push({ x: centre[i].x + ty * w, y: centre[i].y - tx * w });
+    }
     ctx.save();
-    ctx.globalAlpha = clamp(alpha, 0, 1);
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-    ctx.scale(halfLen / 0.5, halfThick / 0.5);
-    // 精灵本身是 2*size 的圆；用 2*目标半长作为绘制框
-    ctx.drawImage(sprite, -0.5, -0.5, 1, 1);
+    ctx.beginPath();
+    ctx.moveTo(left[0].x, left[0].y);
+    for (let i = 1; i <= steps; i++) ctx.lineTo(left[i].x, left[i].y);
+    for (let i = steps; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y);
+    ctx.closePath();
+    const c0 = centre[0], c1 = centre[steps];
+    const g = ctx.createLinearGradient(c0.x, c0.y, c1.x, c1.y);
+    g.addColorStop(0, 'rgba(255,252,240,0)');
+    g.addColorStop(0.32, 'rgba(255,252,240,' + (alpha * 0.45).toFixed(3) + ')');
+    g.addColorStop(0.5, 'rgba(255,255,250,' + alpha.toFixed(3) + ')');
+    g.addColorStop(0.68, 'rgba(255,252,240,' + (alpha * 0.45).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(255,252,240,0)');
+    ctx.fillStyle = g;
+    ctx.fill();
     ctx.restore();
   }
 

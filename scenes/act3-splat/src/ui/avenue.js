@@ -274,6 +274,8 @@ export class Title {
   }
   update(camera,width,height,time) {
     this.clock=time;
+    this.flowTick=(this.flowTick||0)+1;
+    const flowTick=this.flowTick;
     const age=time-this.start;
     if(this.width!==width || this.height!==height)this.layout(width,height);
     const float=Math.sin(age*.61)*.014;
@@ -338,8 +340,8 @@ export class Title {
       const vis0=first<0?0:cum[first]/total,vis1=last<0?1:cum[last]/total;
       const mid=line.screen[line.screen.length>>1];
       const baseWidth=focal*line.width/(2*Math.max(.5,mid?mid.z:8));
-      if(this.light)this.light.drawSpots(pts,spots,baseWidth,{
-        total,locate:u=>pointOnPolyline(pts,cum,vis0+(vis1-vis0)*u),gain:1.1,
+      if(this.light&&total>2)this.light.drawSpots(pts,cum,spots,baseWidth,{
+        vis0,vis1,gain:1.1,
       });
       if(window.__lineDebug){
         this._dbg=this._dbg||{lines:[],marks:[]};
@@ -348,7 +350,7 @@ export class Title {
         window.__lineSpots=this._dbg;
       }
       const upper=[],lower=[],lights=[];
-      let flashUpper=[],flashLower=[];
+      let flashUpper=[],flashLower=[],hitPeak=0;
       const finishFlash=()=>{
         if(flashUpper.length>1)lights.push('M'+flashUpper.concat(flashLower.reverse()).join('L')+'Z');
         flashUpper=[];flashLower=[];
@@ -361,6 +363,7 @@ export class Title {
           const envelope=Math.exp(-1.65*dt-phase*phase/.48);
           offset+=.010*hit.power*envelope*Math.cos(phase*6);
           shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
+          hitPeak=Math.max(hitPeak,envelope*hit.power*.22);
         }
         offset*=line.samples[step].mobility;
         let nx=0,ny=0;
@@ -385,7 +388,10 @@ export class Title {
       finishFlash();
       line.glint.setAttribute('d',lights.join(''));
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
+      // 底稿亮度：平时 0.12；指针扫过（波纹）时回到原来的完整亮度
+      const hover=Math.min(1,hitPeak*6.0);
+      const base=.12+.02*Math.sin(time*.9+index);
+      line.path.style.opacity=(line.alpha*(base+(1-base)*hover)).toFixed(3);
       const midNow=line.screen[Math.floor(line.screen.length/2)];
       if(midNow)line.depthPrev=Math.min(1,Math.max(0,(midNow.z-3)/24));
     });
@@ -402,14 +408,14 @@ export class Title {
       const total=cum[cum.length-1]||1;
       const mid=mark.screen[mark.screen.length>>1];
       const baseWidth=focal*mark.width/(2*Math.max(.5,mid?mid.z:8));
-      this.light.drawSpots(pts,spots,baseWidth,{
-        total,locate:u=>pointOnPolyline(pts,cum,u),gain:1.2,thickness:0.9,
+      if(total>2)this.light.drawSpots(pts,cum,spots,baseWidth,{
+        vis0:0,vis1:1,gain:1.2,thickness:0.9,
       });
       if(window.__lineDebug&&this._dbg)this._dbg.marks[mi]=spots.length;
     });
     if(this.light)this.light.end();
-    // SVG 结构底稿只在呼吸里轻轻起伏：可见性主要由光斑决定
-    if(this.live)this.live.style.opacity=(.12+.03*(.5+.5*Math.sin(time*.31))).toFixed(3);
+    // 斗拱/拱等结构底稿：统一很淡（点亮由光斑负责，指针波纹只作用于线条）
+    if(flowTick%6===0)for(const mark of this.marks)mark.path.style.opacity=(mark.alpha*.14).toFixed(3);
 
   }
 }

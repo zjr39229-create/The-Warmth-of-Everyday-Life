@@ -116,6 +116,26 @@ try {
   }));
   assert.equal(domInfo.veils, 0, 'no screen-space glow overlay');
   assert.equal(domInfo.lightSheet, 1, 'one shared light sheet');
+  // 指针滑过：线条要回到接近原本的完整亮度，并出现波纹；斗拱底稿保持很淡
+  const readOpacities = () => page.evaluate(() => ({
+    lines: [...document.querySelectorAll('#strings path.curb-left,#strings path.curb-right')].map(p => +(+p.style.opacity || 0).toFixed(3)),
+    marks: [...document.querySelectorAll('#strings path.curb-mark')].map(p => +(+p.style.opacity || 0).toFixed(3)),
+    glints: [...document.querySelectorAll('#strings path.resonance')].map(p => (p.getAttribute('d') || '').length),
+  }));
+  const calm = await readOpacities();
+  for (let k = 0; k <= 16; k++) {
+    await page.mouse.move(120 + k * 55, 700 - k * 26);
+    await page.waitForTimeout(16);
+  }
+  await page.evaluate(() => { const t = window.__act3.state.t; window.__act3.advanceTo(t + 0.05); });
+  await page.waitForTimeout(80);
+  const hot = await readOpacities();
+  console.log('HOVER', JSON.stringify({ calmMax: Math.max(...calm.lines), hotMax: Math.max(...hot.lines), hotGlint: Math.max(...hot.glints), markMax: Math.max(...hot.marks) }));
+  assert(hot.lines.some((o, i) => o > calm.lines[i] + 0.2), 'swept lines must light up to (near) full brightness: ' + JSON.stringify({ calm, hot }));
+  assert(Math.max(...hot.lines) > 0.45, 'hovered line should be bright, not just a little: ' + Math.max(...hot.lines));
+  assert(Math.max(...hot.glints) > 40, 'pointer ripple must still draw');
+  assert(Math.max(...hot.marks) < 0.2, 'structural marks stay faint (spots reveal them)');
+
   assert.deepEqual(errors, []);
   await writeFile(path.join(out, 'report.json'), JSON.stringify({ snapshots, px }, null, 1));
   console.log('PASS spot-gate: transparency-driven spindles, slow random wander, halo, unified for lines+marks');

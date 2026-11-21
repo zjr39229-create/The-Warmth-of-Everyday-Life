@@ -79,6 +79,9 @@ export class SpotField {
       const tOut = clamp01((s.life - age) / Math.max(0.4, s.life - s.attack));
       s.alpha = Math.min(tIn, tOut) * (0.55 + 0.45 * Math.sin(age * s.breathe + s.phase * 2));
       s.alpha = Math.max(0, s.alpha);
+      // 长期不可见的光斑回收重投，避免屏幕上“卡”一个小点不动
+      s.dim = (s.dim || 0) + (s.alpha < 0.02 ? dt : -dt * 2);
+      if (s.dim > 1.4) s.life = Math.min(s.life, age + 0.01);
     }
     for (let i = g.spots.length - 1; i >= 0; i--) if (time - g.spots[i].born > g.spots[i].life) g.spots.splice(i, 1);
     if (g.spots.length < count && dt > 0 && this.rand() < 0.02 * SPOT.rate) this.spawn(g, time, false);
