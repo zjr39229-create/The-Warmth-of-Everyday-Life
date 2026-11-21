@@ -43,6 +43,13 @@ for (const path of ['strokeIn', 'strokeSide']) {
   ok(it && it.min <= -0.15 && it.max >= 0.15, `${path} 双向 ≥15 cm`, it && [it.min, it.max]);
 }
 
+console.log('[4b] 两个"关节角"旋钮（大臂↔胸腔 / 大臂↔小臂）能正负双向调');
+for (const path of ['patShoulder', 'patElbow']) {
+  const it = item(path);
+  ok(!!it, `${path} 存在`);
+  ok(it && it.min <= -60 && it.max >= 60, `${path} 双向 ≥60°`, it && [it.min, it.max]);
+}
+
 console.log('[5] 每根滑条的范围自洽（min < max），path 不重复');
 const sliders = (spec.items || []).filter((it) => it.path && !it.type);
 ok(sliders.length > 28, '滑条数量', sliders.length);
