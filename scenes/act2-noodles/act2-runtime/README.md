@@ -1033,6 +1033,53 @@ phoneUp −0.09 · phoneSide 0.06 · headDown 6 · phoneDown 30 · phoneTurn 5 �
   这是预期状态，不是摆歪了。
 - props.json 的内容变了 → 缓存版本跟着变，**第一次刷新会把 38 MB 点云重下一遍**（之后照常命中缓存）。
 
+### 橙袄姑娘（`npc_orange_coat`）· 站在蓝袄小伙左手边 · 双手插兜
+
+1.60 m / 20 骨 / 受光轨 / **10 mm = 23,915 点**（478 KB）。GLB 在仓库外：
+`orange_coat_character_work/delivery/act2_orange_coat/orange_coat_act2_color0_v001.glb`
+（88,133 顶点 / 156,811 三角 / `COLOR_0` = **线性** u16 VEC4 / 无内嵌贴图 / 低 A-pose，上臂离竖直 23°）。
+重烘一条命令（其余参数在 `data/npc_bake.json` 的 `npc_orange_coat` 条目里）：
+
+```
+python tools/bake_rig.py --id npc_orange_coat \
+  --glb "E:/Grade2/竞赛/零杯/orange_coat_character_work/delivery/act2_orange_coat/orange_coat_act2_color0_v001.glb" \
+  --spacing 0.01 --lit \
+  --out data/rig/npc_orange_coat_lit.bin \
+  --skin-out data/rig/npc_orange_coat_lit.skin.bin \
+  --rig-out data/rig/npc_orange_coat_lit.rig.json
+```
+
+三件必带（已经写进 npc_bake.json，只记 `--id` + `--glb` 就不会漏）：
+
+- `neutral = rig/neutral_apose.json`（空表）—— GLB 自己就是低 A-pose，套成人 `neutral.json` 会把手再转 74°；
+- `vcLinear2srgb: true` —— `COLOR_0` 是线性 u16，不转会**整体暗 2 倍**；
+- `height: 1.6` —— GLB 天生 1.600 m（不像乐谦 0.977 / 奶奶 0.9806 那种"单位不是米"的坑），写死一遍防以后重导出换单位。
+
+**这个资产的验收数据**（2026-11-21）：用上面这条命令重烘，产物与交付方的 `color0_10mm.bin` / `.skin.bin`
+**SHA-256 逐字节一致**；`COLOR_0` 烘法与"原贴图烘法"逐点对齐（|ΔRGB| mean 0.91/255，p95 4.0，无系统偏置）；
+法线 \|n\| = 1.0000、径向朝外 77%（躯干 83%），比包子阿姨（70%）还干净；蒙皮权重和恒 255、≤4 骨、
+脚部主导骨 100%、头部 99.9%；重复位置只 0.05%（单层薄壳，没有内衬双打）；两脚 min z 0.0000 / 0.0004，
+脚尖朝 −y（围巾 mean y −0.143）→ 坐标系和脚底都对。⚠ 交付 GLB 里还躺着一个 42 顶点的 icosphere
+（「棱角球」，原点处 2 m 直径、无材质）：`bake_rig` 只取带 skin 的那一张网格，不会带进来 —— 上面的
+"逐字节一致"就是这么验的。
+
+**位置**：`at` 是**暂定占位** = 蓝袄小伙脚下 + 屏幕左 0.75 m（水平，实测脚底离地 0.000，
+最近的东西就是他，0.75 m，其余 0.9 m 内没有别的物件）。用户待会自己摆：
+
+```
+?tune=npcplace&npc=npc_orange_coat      ← 直接选中她，下拉框里叫「橙袄姑娘」
+```
+
+**动作**：`loiter`，但 sequence **只留插兜一段**（`[["pocket", 24]]`）。她的 `phone` 段要举手机，
+而这条没有 `handProp` —— 切进 phone 会举着一只空手。要开就在面板 [轮播节奏] 里把「掏手机 时长」写成
+>0，同时给 props 那条补一个 `handProp`（照抄 `npc_hoodie` 的 `attach/euler` 再按她的手调）。
+插兜点沿用卫衣小伙定稿的那组（前 0.075 / 下 0.255 / 外 0.1）：她的肩→腕 0.4707 m，
+目标离肩 0.381 m，余量 8 cm，够得着。
+
+**光照**：她是全场**最亮也最饱和**的一个 —— 袄 mean RGB (216,137,38)、亮部饱和 0.52
+（现有 NPC 0.08–0.30）、整体 p50 66（阿姨 27.6 / 奶奶 35 / 周 59）。夜里她会很跳；
+嫌抢戏就给 props 那条加 `"litGain": 0.85`（饺子盘就是这么压的），**不用重烘**。
+
 ### 灰外套小伙（`npc_zhou`）· 坐 S02_C，`seat` 动作：语音输入 / 低头看手机
 
 第 11 具蒙皮 NPC（20 骨 / 85,902 顶点 / 171,840 三角 / `COLOR_0` = u16 VEC4 / 无贴图）。
@@ -1180,6 +1227,19 @@ GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光
 | `sit/seated` | 顺势坐到他**身后**的凳子上（转身之后"身后"也跟着转了），前倾 14°、双手搭腿、发呆 | 髋高 0.38 = 座面 0.30 + 髋 0.08 |
 
 走路时的环视也在这条 motion 里（`lookYaw`/`lookEvery`）—— 以前走路完全不看四周。
+
+**想让她走得快一点（少占用屏幕时间）**：换一条 stride 更长的慢走片段就行，还是一条线 ——
+`motions/grandma.js` 里 `new GaitMotion({ clip: 'cmu_slowwalk_07_05' })`。库里三条慢走的实测差别
+（autoSpeed，零滑步，所以速度/步频都是片段自己的）：
+
+| clip | 自然速度 | 步频 | 在她骨架上的速度 | 走 4.93 m |
+|---|---|---|---|---|
+| `cmu_slowwalk_16_33`（现在） | 0.703 | 116.1 | **0.31 m/s** | 16 s |
+| `cmu_slowwalk_07_05` | 0.983 | 82.3 | ~0.43 m/s | 11.4 s |
+| `cmu_slowwalk_07_04` | 0.953 | 82.8 | ~0.42 m/s | 11.7 s |
+
+现在这条是"小碎步"，07_05 是"长步、更低步频"—— 两种都算缓行，看她该走哪种气质。改完记得
+`walkSpeed` 要跟着改成新的实测值（让行排点用它），`test/walk-in.test.mjs` 里的禁区也要重算。
 
 她坐的那把凳子叫 **`S_grandma`**（白色小圆凳 0.30 m，复用 `S02_lit_ao.bin`，**不新增资产**）。
 **at 已定稿（2026-11-21），是从她走完、转身之后的朝前反算的**：
