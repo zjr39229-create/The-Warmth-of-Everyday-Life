@@ -72,8 +72,10 @@ export class Title {
     if(this.frostOff)document.body.classList.add('frost-off');
     const frost=document.createElement('div');
     frost.className='frost-type';
+    frost.style.opacity='0';
     el.insertBefore(frost,this.paper);
     this.frostDiv=frost;
+    this.frostMaskReady=false;
     this.strokes=[];
     let order=0;
     const defs=svgNode('defs');
@@ -226,6 +228,7 @@ export class Title {
       const url='url('+cv.toDataURL('image/png')+')';
       this.frostDiv.style.maskImage=url;
       this.frostDiv.style.webkitMaskImage=url;
+      this.frostMaskReady=true;
     };
     img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
   }
@@ -262,6 +265,17 @@ export class Title {
         item.style.opacity=f;item.style.transform=`translateY(${(1-f)*6}px)`;
       });
       this.settled=age>5.8;
+    }
+    // 毛玻璃层只在**全部字形的出现动画结束之后**浮现：
+    // 书写/渐显期间只保留一层白字，避免“满字形磨砂层先在那 + 白字再慢慢出现”被看成两层
+    if(this.frostDiv){
+      if(!this.frostFinishAt){
+        let last=0;
+        for(const c of this.characters)last=Math.max(last,c.delay||0);
+        this.frostFinishAt=last+.37;      // 最后一个字的 fill 渐显完成时刻
+      }
+      const frostFade=this.frostOff||!this.frostMaskReady?0:smooth((age-this.frostFinishAt-.05)/.45);
+      this.frostDiv.style.opacity=frostFade.toFixed(3);
     }
     const focal=camera.focal(height),basis=camera.basis();
     const eye=camera.pos;
