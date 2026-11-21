@@ -8,6 +8,7 @@
 //   - 鸟群/压黑/泛白是下一段（本文件先不做），状态到 'frozen' 停住。
 import * as THREE from 'three';
 import { emit } from '../core/bus.js';
+import { cameraBasis, phoneLocalX, quadFlipX, handedness } from './viewfinder-basis.js';
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (t) => t * t * (3 - 2 * t);
@@ -83,6 +84,7 @@ export class CameraMode {
       vertexShader: QUAD_VERT, fragmentShader: QUAD_FRAG,
       uniforms: {
         tView: { value: this.rt.texture },
+        // 每帧由 update() 按手机姿态现算（见 scene/viewfinder-basis.js 铁律 ②），这里只是初值
         uFlipX: { value: 1 },
         uEye: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() },
         uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() },
@@ -190,6 +192,27 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
   get aspect() { return SCREEN_W / SCREEN_H; }
   get screenSize() { return { w: SCREEN_W, h: SCREEN_H }; }
 
+  /**
+   * 诊断/验收用（不参与渲染）：取景基此刻是不是右手系、屏幕该不该翻。
+   * 排障入口：__act2.camera.viewfinderInfo(__act2.view)
+   *   handedness = dot(fwd × up, right) —— +1 才是正常照片（-1 = 拿手机局部 +x 当 right，画面会镜像）
+   *   flipX      = 屏幕 quad 该翻的方向（和 update() 里写进 uniform 的是同一个判据）
+   */
+  viewfinderInfo(view) {
+    const u = this.phone ? this.phone.mat.uniforms : null;
+    if (!u) return null;
+    const e = u.uBasis.value.elements;
+    const cb = cameraBasis(e);
+    const px = phoneLocalX(e);
+    const { right } = view.basis();
+    return {
+      right: cb.right, up: cb.up, fwd: cb.fwd, phoneX: px,
+      handedness: handedness(cb.right, cb.up, cb.fwd),
+      flipX: quadFlipX(px, right.toArray()),
+      sameAsPhoneX: cb.right[0] * px[0] + cb.right[1] * px[1] + cb.right[2] * px[2],
+    };
+  }
+
   /** 从桌面状态拿起手机；返回是否成功 */
   enter(now) {
     if (this.active || !this.phone) return false;
@@ -270,6 +293,8 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
     qu.uRight.value.copy(right); qu.uUp.value.copy(up); qu.uFwd.value.copy(fwd);
     qu.uOrigin.value.copy(u.uOrigin.value);
     qu.uBasis.value.copy(u.uBasis.value);
+    // 屏幕要不要左右翻 uv.x：看手机局部 +x 落在观众哪一侧（现算，不写死）
+    qu.uFlipX.value = quadFlipX(phoneLocalX(u.uBasis.value.elements), right.toArray());
     const focal = (innerHeight * 0.5) / Math.tan(view.fov * Math.PI / 360);
     qu.uFocal.value = focal; qu.uW.value = innerWidth; qu.uH.value = innerHeight;
     qu.uFar.value = 60;
@@ -316,10 +341,14 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.
     if (!this.active || this.state === 'idle') return;
     this._renderer = renderer;
     const u = this.phone.mat.uniforms;
+    // ★ 取景基必须右手系（right = fwd × up）：手机 uBasis 的第 0 列是它自己的局部 +x，
+    //   屏幕朝观众时指向观众**左侧**，直接当 uRight 用 ⇒ 取景 RT 左右镜像（导演 2026-11-22 报的 bug）。
+    //   详见 scene/viewfinder-basis.js 的铁律 ① / ③。
     const b = u.uBasis.value.elements;
-    const right = new THREE.Vector3(b[0], b[1], b[2]);
-    const up = new THREE.Vector3(b[3], b[4], b[5]);
-    const fwd = new THREE.Vector3(b[6], b[7], b[8]);   // local z：远离眼睛
+    const cb = cameraBasis(b);
+    const right = new THREE.Vector3().fromArray(cb.right);
+    const up = new THREE.Vector3().fromArray(cb.up);
+    const fwd = new THREE.Vector3().fromArray(cb.fwd);   // local z：远离眼睛
     const eye = u.uOrigin.value.clone().addScaledVector(fwd, 0.002);
     const phoneView = {
       eye, fov: 88,

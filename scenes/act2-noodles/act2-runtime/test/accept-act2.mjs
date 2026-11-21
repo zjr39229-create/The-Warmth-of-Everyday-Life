@@ -515,6 +515,28 @@ async function secBrowser() {
     t.ok(evUn.p.battery >= 60, `解锁时电量 ${evUn.p.battery}%（蒸汽 ${evUn.p.steam} 只是读数，不再卡解锁）`);
     await page.screenshot({ path: path.join(shots, 'transition.png') });
 
+    // —— 相机页取景方向（2026-11-22 导演报"拿起手机后世界左右颠倒"）——
+    // 不新开一页：直接在刚验完的这一页进相机页（省一次 40 s 载入）。
+    if (!JSON_OUT) console.log('      进相机页看取景方向…');
+    const cam = await page.evaluate(async () => {
+      const A = window.__act2;
+      A.camera.enter(performance.now());
+      await new Promise((r) => setTimeout(r, 1600));
+      const info = A.camera.viewfinderInfo(A.view);
+      return { state: A.camera.state, info, uFlip: A.camera.mat.uniforms.uFlipX.value };
+    });
+    t.ok(cam.state === 'camera', `相机页进得去（state=${cam.state}）`);
+    t.ok(!!cam.info, '取景诊断接口在（__act2.camera.viewfinderInfo）');
+    // handedness = dot(fwd × up, right)：+1 才是正常照片；-1 = 取景 RT 左右镜像（本次的 bug）
+    t.ok(cam.info && cam.info.handedness === 1,
+      `取景基是右手系（handedness=${cam.info && cam.info.handedness}；-1 = 画面镜像）`);
+    t.ok(cam.info && cam.info.sameAsPhoneX < -0.9,
+      `取景 right 与手机局部 +x 反向（点积 ${(cam.info ? cam.info.sameAsPhoneX : 0).toFixed(3)}）`
+      + ' —— 手机局部 +x 指向观众左侧，直接拿它当 right 就会镜像');
+    t.ok(cam.info && cam.uFlip === cam.info.flipX,
+      `屏幕 quad 的 uv 翻向 = 姿态现算值（uniform ${cam.uFlip} / 现算 ${cam.info && cam.info.flipX}）`);
+    await page.screenshot({ path: path.join(shots, 'camera-page.png') });
+
     t.ok(errors.length === 0, '整段没有页面错误 / 控制台报错', errors.slice(0, 4).join(' | '));
     t.ok(strictWarns.length === 0, `?events=strict 下没有契约警告（${strictWarns.length} 条）`,
       strictWarns.slice(0, 4).join('\n'));

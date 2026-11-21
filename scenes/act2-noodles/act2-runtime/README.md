@@ -266,6 +266,12 @@ A1 拍板（2026-11-12）：**默认白桌**（`props.json` 的 T01 → `T01_tab
 - **取景渲染用它自己的投影参数**：`applyUniforms(view, …, {w:RT_W,h:RT_H})` → focal 用 RT 高度、
   W/H 用 RT 尺寸（之前复用主视口导致画面纵向拉伸，已修）；
 - 手机屏幕是 `sampler2D phoneRT` 的 quad（**真实场景第二次渲染，没有假画面**）；
+- **取景基必须是右手系**：`right = fwd × up`（和 `View.basis()` 同约定）。⚠ `uBasis` 的**第 0 列是手机自身
+  的局部 +x**，屏幕朝向观众时它指向观众**左侧** —— 直接拿它当 `uRight`，渲进 `phoneRT` 的照片就是左右
+  镜像的（2026-11-22 导演报的"拿起手机后世界左右颠倒"）。判据/推导收在 `src/scene/viewfinder-basis.js`
+  （铁律 ①②③），`test/viewfinder-basis.test.mjs` 钉死；
+  屏幕 quad 的 `uFlipX` 也不写死，按 `dot(手机局部+x, 观众 right) < 0` 每帧现算；
+  排障：`__act2.camera.viewfinderInfo(__act2.view)` → `handedness` 必须 **+1**（-1 = 镜像）、`sameAsPhoneX` 应 < 0；
 - 快门：`act2-shutter` 事件 / `__act2.camera.shutter()` 双入口幂等（`state!=='camera'` 时 no-op），
   冻结 + 160ms 白闪（`post.js` 的 `uFlash`）+ 把那一帧读回成 JPEG dataURL；
 - 事件：`act2-camera-enter {screenRect, aspect, rt, cornerRadius}`、`act2-shot {t, frozen, photo, rt, aspect}`；
@@ -425,7 +431,7 @@ python tools/gen_asset_manifest.py --check    # 提交前校验
 | `?preload=1` | 预载不启动，等 activate（独立打开时自动失效，否则会冻在待机帧） |
 | `?noIntro=1` | 跳过入场 |
 | `?hud=0` | 隐藏 HUD |
-| `?camera=1` / `?cameraShot=1` | 直接进取景 / 1.6s 后自动快门 |
+| `?camera=1` / `?cameraShot=1` | 直接进取景 / 1.6s 后自动快门（控制台 `__act2.camera.viewfinderInfo(__act2.view)` 看取景基手性，`handedness` 必须是 +1） |
 | `?vehicleNow=1` | 车立即出场 |
 | `?hide=ID1,ID2` | 隐藏指定道具 |
 | `?drift=N` | 缩放逐点漂浮（1=默认；0=完全静止；2=两倍幅度）。A/B 手感用 |
