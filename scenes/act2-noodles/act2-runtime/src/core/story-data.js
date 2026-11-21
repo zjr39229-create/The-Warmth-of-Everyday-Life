@@ -448,7 +448,18 @@ export const STORY = {
         audio: { src: './audio/listen_pair_2_a.wav', from: 3.0, dur: 20.0, gain: 1.27, fadeIn: 0.2, fadeOut: 0.25 },
         note: '同一组第 2 段（S3 起 + 第 1 段听完隔 10 s + 讨论段；原声 3.0–23.0 s）' },
       { id: 'child-1', entity: 'child', round: 1, minState: 's2', npc: 'child_01',
-        audio: './audio/listen_child_1.ogg', note: '小孩子 第 1 段（只有这一段）' },
+        // 整段播（0–7.0 s；源文件 7.0187 s，末尾 18 ms 是数字静音，用窗口参数截掉，没碰字节）。
+        // 源：素材/音频素材/1-JBZ/小孩哥喊妈妈1.wav（**16-bit PCM** / 48 kHz 立体声，带 LIST 块）。
+        // 仓库副本 listen_child_1_a.wav 与源 SHA256 一致（只重命名成 ASCII）。
+        // 电平（实测）：等能量 −33.86 dB（mono −35.45；L −33.31 / R −34.48，相关 0.389），
+        //   峰值 L −14.97 / R −15.29，无削波无 DC。**它比阿姨那两段响 5.5 dB**（喊出来的），
+        //   所以 gain 要压：目标 = 阿姨第 1 段（−41.92）与第 2 段（−39.33）的**等能量中点 −40.62 dB**
+        //   → gain 0.46（出声 −40.62 dB，峰值 −21.7 dBFS，余量充足）。
+        // 切口（实测，20 ms 分辨率）：0–1.10 s 全是房间底噪（−42 ~ −51 dB），**人声 1.10 s 才起**
+        //   （1.10–1.12 已 −33.7 dB）→ 0.3 s 淡入完全走在底噪里，一点不碰那声"妈——"；
+        //   6.05 s 之后是底噪、7.0001 s 之后是**纯 0**（末样本 0.000000）→ 0.3 s 淡出纯粹是收尾听感。
+        audio: { src: './audio/listen_child_1_a.wav', from: 0, dur: 7.0, gain: 0.46, fadeIn: 0.3, fadeOut: 0.3 },
+        note: '小孩子 第 1 段（只有这一段；原声整段 0–7.0 s，人声 1.10 s 起）' },
     ],
     // 可选：某一轮想晚点才可听，给这一槽加 when（语法同 gates）
     roundGate: null,

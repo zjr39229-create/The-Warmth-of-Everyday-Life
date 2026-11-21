@@ -471,11 +471,19 @@ async function secBrowser() {
       return { ok, started, before };
     });
     t.ok(lis.ok && lis.started === 'child-1', `真浏览器里点【聆听】能起来（${JSON.stringify(lis)}）`);
-    const after = await page.evaluate(() => new Promise((r) => setTimeout(() => {
-      const i2 = window.__act2.story.info();
-      r({ done: i2.listenDone, listening: i2.listening, battery: i2.battery });
-    }, 5200)));
-    t.ok(after.done.includes('child-1'), '静默占位结束后这一槽算听完');
+    // 等真的听完（不是固定等几秒）：现在 child-1 有真人声（整段 7.0 s），
+    // 一次聆听 = 拉近 1.2 + 窗口 7.0 + 拉回 1.4 ≈ 9.6 s，固定 5.2 s 会误判成"没听完"。
+    const after = await page.evaluate(() => new Promise((r) => {
+      const t0 = performance.now();
+      const iv = setInterval(() => {
+        const i2 = window.__act2.story.info();
+        if (!i2.listening || performance.now() - t0 > 25000) {
+          clearInterval(iv);
+          r({ done: i2.listenDone, listening: i2.listening, battery: i2.battery, waited: performance.now() - t0 });
+        }
+      }, 200);
+    }));
+    t.ok(after.done.includes('child-1'), `听完这一槽算听过（真播 ${(after.waited / 1000).toFixed(1)} s，原声 7.0 s）`);
     t.ok(after.battery > lis.before + 2, `听完涨了电（${lis.before.toFixed(1)} → ${after.battery.toFixed(1)}）`);
     await page.screenshot({ path: path.join(shots, 'listen.png') });
 
