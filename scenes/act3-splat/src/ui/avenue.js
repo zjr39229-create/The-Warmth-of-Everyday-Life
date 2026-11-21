@@ -231,12 +231,17 @@ export class Title {
       const img = new Image();
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
       this.frostMaskImg = img;
+      window.__frostMaskState = { markupLen: markup.length, src: img.src.slice(0, 40) };
+      img.onload = () => { window.__frostMaskState.loaded = true; window.__frostMaskState.nw = img.naturalWidth; };
+      img.onerror = () => { window.__frostMaskState.error = true; };
     }
     const maskImg = this.frostMaskImg;
     const fade = smooth((age - 2.6) / 0.6);
     const maskReady = !!(maskImg && maskImg.complete && maskImg.naturalWidth > 0);
-    const needRebuild = !maskReady || (time - (this.frostRebuildAt || -9) > 0.4);
-    if (needRebuild) this.frostRebuildAt = time;
+    // 注意：场景时间可能被冻结（截图/测试），节流必须用真实时间，否则图像加载完成后永不重建
+    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+    const needRebuild = !maskReady || (now - (this.frostRebuildAt || -9) > 0.35);
+    if (needRebuild) this.frostRebuildAt = now;
     layer.set('title', {
       size: [paperW, paperH],
       quad: this.frostCorners,

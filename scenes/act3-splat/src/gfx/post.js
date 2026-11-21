@@ -295,6 +295,8 @@ export class Post {
     this.halfB = new FBO(gl, 2, 2, { hdr: this.hdr });
     this.quarterA = new FBO(gl, 2, 2, { hdr: this.hdr });
     this.quarterB = new FBO(gl, 2, 2, { hdr: this.hdr });
+    this.frostA = new FBO(gl, 2, 2, { hdr: this.hdr });
+    this.frostB = new FBO(gl, 2, 2, { hdr: this.hdr });
 
     this.pDof = program(gl, VS, DOF_FS);
     this.uDof = uniforms(gl, this.pDof, ['tColor', 'tDepth', 'uSceneSize', 'uFocus', 'uStrength', 'uMaxCoc', 'uFrame', 'uFar']);
@@ -328,6 +330,8 @@ export class Post {
     this.halfB.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
     this.quarterA.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.quarterB.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+    this.frostA.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.frostB.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
   }
 
   /** 场景渲染前调用：绑定 scene RT（带深度）；clear 可指定清屏色（抠图调试用洋红） */
@@ -414,7 +418,7 @@ export class Post {
     const frostItems = this.frost ? this.frost.prepare(time) : [];
     const frostN = Math.min(4, frostItems.length);
     if (frostN > 0) {
-      this.halfA.bind();
+      this.frostA.bind();
       gl.useProgram(this.pCopy);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
@@ -478,7 +482,7 @@ export class Post {
     gl.uniform1f(this.uComp.uTime, time);
     const dpr = w / Math.max(1, window.innerWidth || w);
     gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D, this.halfA.tex);
+    gl.bindTexture(gl.TEXTURE_2D, this.frostA.tex);
     gl.uniform1i(this.uComp.tFrostBlur, 6);
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, this.frost.tex);
