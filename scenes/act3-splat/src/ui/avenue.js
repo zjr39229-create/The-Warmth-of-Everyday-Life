@@ -6,9 +6,6 @@ import { drawLeaf } from './leaf-print.js';
 const ns = 'http://www.w3.org/2000/svg';
 // 与 avenue.css 的 --song 同栈：canvas 里画同一字体才能和 DOM 字形对齐
 const SONG='"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif';
-// 线条「低透明度 + 大模糊」：alpha 统一乘这个系数（三级层级的比值不变），
-// 模糊半径在 avenue.css 里按 1440×810 标定。
-const LINE_INK=.58;
 const glyphs = [
  ['M46 10L53 19','M10 28H88','M22 46H77V77Q77 81 67 79','M22 46V81','M50 31V92'],
  ['M11 33H89','M7 59H93','M37 12V47Q38 73 21 90','M66 11V91'],
@@ -130,10 +127,10 @@ export class Title {
       : {w:480,h:160,padX:12,padY:5,svgH:109,vbW:428,vbH:100};
   }
   /**
-   * 后置复制字形的落点：沿「世界竖面法线背离相机」的方向收向消失点。
-   * @param {number[]} vpPaper 消失点在纸张像素下的坐标
+   * 玻璃层字形覆盖（硬边，不羽化）：r=前层字形、g=向屏幕左侧错位的单层复制。
+   * 玻璃质感（边缘折射/色散/磨砂）全在 post.js 里按 mask 距离做，mask 本身必须是硬的。
    */
-  buildGlass(vpPaper){
+  buildGlass(){
     const box=this.glassBox(),pad=34,k=Math.min((box.w-2*box.padX)/box.vbW,box.svgH/box.vbH);
     const offX=box.padX+(box.w-2*box.padX-box.vbW*k)/2;
     const offY=box.padY+(box.svgH-box.vbH*k)/2;
@@ -149,31 +146,23 @@ export class Title {
     ctx.textAlign='center';
     ctx.textBaseline='alphabetic';
     ctx.font='600 92px '+SONG;
-    // 消失点（纸张像素）→ 视框单位；太远时按方向截断，避免复制层飞出去
-    const vp=[(vpPaper[0]-offX)/k,(vpPaper[1]-offY)/k];
-    const cx=box.vbW*.5,cy=box.vbH*.5;
-    let dx=vp[0]-cx,dy=vp[1]-cy;
-    const d=Math.hypot(dx,dy)||1;
-    if(d>520){dx*=520/d;dy*=520/d;}
-    const vpx=cx+dx,vpy=cy+dy,dl=d>1e-3?Math.min(d,520):520;
-    const ux=(dx/(Math.hypot(dx,dy)||1))||0,uy=(dy/(Math.hypot(dx,dy)||1))||0;
-    // 三层：前层锐一点；后两层逐层缩小、向消失点偏移、模糊更大
+    const center=[box.vbW*.5,box.vbH*.5];
+    // 两层：前层字形（红）+ 左侧三维错位的单层复制（绿，略缩小并左移）
     const layers=[
-      {channel:'#ff0000',s:1,off:0,blur:.9},
-      {channel:'#00ff00',s:.945,off:20,blur:2.8},
-      {channel:'#00ff00',s:.89,off:42,blur:5.2},
+      {channel:'#ff0000',s:1,dx:0,dy:0},
+      {channel:'#00ff00',s:.94,dx:-22,dy:1.5},
     ];
     for(const layer of layers){
       // 画布像素 = (纸张像素 + pad) * scale；纸张像素 = off + k * 视框单位
       ctx.setTransform(2*k,0,0,2*k,scale*(pad+offX),scale*(pad+offY));
       ctx.save();
       if(layer.s!==1){
-        ctx.translate(vpx,vpy);
+        ctx.translate(center[0],center[1]);
         ctx.scale(layer.s,layer.s);
-        ctx.translate(-vpx,-vpy);
+        ctx.translate(-center[0],-center[1]);
       }
-      if(layer.off)ctx.translate(ux*layer.off*dl/520,uy*layer.off*dl/520);
-      ctx.filter='blur('+(layer.blur*k*scale).toFixed(2)+'px)';
+      if(layer.dx||layer.dy)ctx.translate(layer.dx,layer.dy);
+      ctx.filter='none';
       ctx.fillStyle=layer.channel;
       glyphs.forEach((glyph,col)=>{
         const pose=this.vertical
@@ -193,34 +182,14 @@ export class Title {
     this.glassPaperW=paperW;this.glassPaperH=paperH;
   }
   /**
-   * 玻璃层的每帧参数：投影逆矩阵 + 消失点 + 已烘好的字形覆盖画布。
+   * 玻璃层的每帧参数：投影逆矩阵 + 已烘好的硬边字形覆盖画布。
    * post.js 只用这些数据（不改 main.js 的 frost 传参形状）。
    */
-  glassField(camera,corners,mat,age,paperW,paperH,width,height){
-    const box=this.glassBox(),pad=34;
+  glassField(mat,age,paperW,paperH,width,height){
+    const pad=34;
     const inv=mat?invertH(mat):null;
     this.lastMat=mat;
-    // 消失点 = 世界竖面法线「背离相机」方向的无穷远点。
-    const {right,up,fwd}=camera.basis();
-    const sub=(a,b)=>[b[0]-a[0],b[1]-a[1],b[2]-a[2]];
-    const u=sub(corners[0],corners[1]),v=sub(corners[0],corners[3]);
-    let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
-    const nl=Math.hypot(n[0],n[1],n[2])||1;
-    n=n.map(x=>x/nl);
-    if(n[0]*fwd[0]+n[1]*fwd[1]+n[2]*fwd[2]>0)n=n.map(x=>-x);
-    const den=n[0]*fwd[0]+n[1]*fwd[1]+n[2]*fwd[2];
-    const focal=camera.focal(height);
-    let vp=[width*.5,height*.5];
-    if(Math.abs(den)>1e-4){
-      vp=[width*.5+focal*(n[0]*right[0]+n[1]*right[1]+n[2]*right[2])/den,
-          height*.5-focal*(n[0]*up[0]+n[1]*up[1]+n[2]*up[2])/den];
-    }
-    const vpPaper=inv?applyH(inv,vp[0],vp[1]):[paperW*.5,paperH*.5];
-    const baked=this.bakedVp;
-    if(this.glassDirty||!baked||Math.hypot(vpPaper[0]-baked[0],vpPaper[1]-baked[1])>6){
-      this.buildGlass(vpPaper);
-      this.bakedVp=vpPaper;this.glassDirty=false;
-    }
+    if(this.glassDirty){this.buildGlass();this.glassDirty=false;}
     // 画布坐标 = 投影逆矩阵（齐次，shader 里再做除法）+ 外扩 pad
     const toPaper=inv;
     this.glass={
@@ -228,9 +197,7 @@ export class Title {
       css:[width,height],paper:[paperW+2*pad,paperH+2*pad],pad,
       toPaper:toPaper?new Float32Array([toPaper[0],toPaper[3],toPaper[6],
         toPaper[1],toPaper[4],toPaper[7],toPaper[2],toPaper[5],toPaper[8]]):null,
-      vpUv:[vp[0]/width,1-vp[1]/height],
       reveal:smooth((age-1.02)/1.30),
-      ghostGain:1,rimGain:1,
     };
     // 调试/验收钩子：玻璃字形画布与冻结后的参数（只读用途）
     if(typeof window!=='undefined')window.__glassView=this;
@@ -322,7 +289,7 @@ export class Title {
     this.strings.append(right);
     this.marks=this.curb.marks.map(spec=>{
       const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
-      path.style.opacity=spec.alpha*LINE_INK;
+      path.style.opacity=spec.alpha;
       return {...spec,path};
     });
     // 字号/版面变了：玻璃层的字形覆盖要重画
@@ -338,7 +305,8 @@ export class Title {
     const corners=[point(0,top),point(1,top),point(1,foot),point(0,foot)];
     const paperW=this.vertical?218:480,paperH=this.vertical?228:160;
     const mat=pin(this.paper,camera,width,height,corners,paperW,paperH);
-    this.glassField(camera,corners,mat,age,paperW,paperH,width,height);    this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
+    this.glassField(mat,age,paperW,paperH,width,height);
+    this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
     this.titleHole.setAttribute('points',outline);this.ribVeil.setAttribute('points',outline);
@@ -412,7 +380,7 @@ export class Title {
       }
       finishFlash();line.glint.setAttribute('d',lights.join(''));
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      line.path.style.opacity=(line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index)))*LINE_INK;
+      line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
     });
     for(const mark of this.marks)drawMark(mark,project,focal,age);
   }

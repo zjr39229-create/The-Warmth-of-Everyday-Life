@@ -475,9 +475,9 @@ function pushPoke(x, y, power = 1, force = false) {
   let ux = lastPoke.dx, uy = lastPoke.dy;
   if (dist > 0.5) { ux = dx / dist; uy = dy / dist; }
   if (!ux && !uy) { ux = 1; uy = 0; }
-  const amp = Math.max(0, Math.min(1.5, power * (0.16 + speed / 1500)));
+  const amp = Math.max(0, Math.min(1.0, power * (0.10 + speed / 2600)));
   if (amp < 0.03) return 0;
-  pokes.push({ x, y, t, amp, r: 46, dx: ux, dy: uy });
+  pokes.push({ x, y, t, amp, r: 54, dx: ux, dy: uy });
   while (pokes.length > POKE_MAX) pokes.shift();
   lastPoke = { x, y, t, dx: ux, dy: uy };
   return pokes.length;
@@ -489,7 +489,7 @@ function pokeData() {
   const k = (state.size[0] || 1) / Math.max(1, state.css[0]);
   for (const p of pokes) {
     const age = state.t - p.t;
-    if (age < -0.01 || age > 1.2) continue;
+    if (age < -0.01 || age > 2.4) continue;
     const i = n++;
     pokeBuf[i * 4] = p.x * k;
     pokeBuf[i * 4 + 1] = p.y * k;

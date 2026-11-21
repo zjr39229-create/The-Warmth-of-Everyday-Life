@@ -1,6 +1,6 @@
 # 第三幕 · 市井烟火（act3-splat）运行时
 
-**当前版本（2026-11-21 深夜）**　四道拱改为竖直柱＋真半圆顶：16:9 开口高 5.34 m（1.5 倍跨宽），最近三道拱顶越出上沿、最远一道落进树冠；斗拱顶部横段已删，三级线系（主拱／柱与连系弦／圆撑·檐口·脊线）在同一个消失点上交接，圆撑移到左肩给右上落款留出整幅余量。标题改为**立体折射玻璃字**：同一字形向后复制两层（缩小 + 向消失点错位 + 大模糊），玻璃体把街景折射/磨砂/吸收，白字因此仍读得出。线条与白字统一低透明度 + 大模糊融入画面。树叶吃鼠标划过处的**窄带拉扯**（约 1.2 s 回位），不是整片位移。观众发出的照片与回复收在右下角。现行分镜与验收数据见[梧桐道终章](docs/梧桐道终章.md)。以下保留早期原型记录。
+**当前版本（2026-11-21 深夜 2）**　四道拱是竖直柱＋真半圆顶（16:9 开口高 5.34 m、1:1.5），斗拱顶部横段已删，三级线系在同一消失点交接；圆撑在左肩给右上落款留余量。**所有白色元素恢复硬边干净白**：线条是硬边半透明白 + 约 1 px 冷/暖色散边（drop-shadow，不是 blur）；标题是硬边白字 + 新拟物 liquid glass——字形内部磨砂、轮廓边缘折射与 RGB 色散、轮廓硬边高光，**只提亮不压暗（无暗背板）**；同一字形向屏幕左侧三维错位复制一层做立体感。树叶吃鼠标划过处的**平缓窄带波浪**（约 2.4 s 回位）。观众发出的照片与回复收在右下角。现行分镜与验收数据见[梧桐道终章](docs/梧桐道终章.md)。以下保留早期原型记录。
 
 点云街景 + 手机粒子化 + 悬浮气泡 + 真键盘回复 + 抬头标题收尾。**裸 WebGL2，无 three**。
 入口：`viewer.html`（外壳 `shell.js` 的 act3 URL 指向它，不需要改外壳 URL）。
@@ -51,7 +51,7 @@ pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act3 `
 | 点击 | 手机下坠 + 粒子溶解 + 屏幕熄灭；相机抬头 2.0 s；DOF 从手机对焦拉到街景 |
 | +1.5 s | 外壳光球：`orb:spawn` → 每帧 `orb:project` 沿世界贝塞尔穿过街面（2.6 s） |
 | +2.0 s | 标题以世界竖面四角透视投影写出「市井烟火」（手绘笔顺遮罩），光球飞出画面 |
-| +4.3 s 起 | 不可操作，只剩视差（±1.4° / ±1.0°）与鼠标划过处的窄带拉扯（约 1.2 s 回位） |
+| +4.3 s 起 | 不可操作，只剩视差（±1.4° / ±1.0°）与鼠标划过处的平缓窄带波浪（约 2.4 s 回位） |
 | 之后 | 无限停留，不再发 `end`（外壳不会据此切黑） |
 
 ---
@@ -70,7 +70,7 @@ pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act3 `
 | `?post=0` | 1 | 关掉整条后期（对照"标准像素粒子"用） |
 | `?dof=0/1` `?dofStrength=` `?dofMaxCoc=` `?focusEntry=` `?focusStreet=` | 1 / 0.052 / 0.0145 / 0.26 / 8.5 | 景深 |
 | `?bloom=0/1` `?bloomStrength=` `?bloomThr=` | 1 / 0.24 / 0.84 | bloom |
-| `?glass=0` `?glassRefr=` `?glassAbsorb=` `?glassBlur=` `?glassGhost=` `?glassBody=` `?glassVeil=` `?glassRim=` | 开 / 16 / 0.34 / 1.7 / 0.52 / 0.92 / 1.0 / 0.16 | 标题玻璃字：折射位移（px @1440×810）/ 亮叶吸收（越小越暗、白字越立得住）/ 磨砂模糊 / 后置复制层强度 / 前层体量 / 磨砂雾 / 棱边高光 |
+| `?glass=0` `?glassDisp=` `?glassCopy=` `?glassBody=` `?glassRim=` `?glassMilk=` `?glassLift=` `?glassFrost=` `?glassBlur=` | 开 / 14 / .55 / .94 / .60 / .55 / 1.02 / .92 / 3.0 | 标题 liquid glass：边缘折射位移（px @1440×810）/ 左侧复制层强度 / 前层体量 / 轮廓高光 / 乳白量（只提亮）/ 亮度系数（≥1）/ 内部磨砂比例 / 磨砂模糊半径 |
 | `?archAspect=N` | 0 | 圆拱开口高宽比：0=按画幅（16:9 用 1.5，竖屏取能容纳四拱顶的最大值）；N=指定比例（2 = 字面 1:2，四拱顶全出画） |
 | `?exposure=` `?lift=` `?contrast=` `?sat=` `?curve=` `?grain=` `?vig=` `?nearContrast=` `?shoulder=` | 见 `params.js` | 分级 + 高光 shoulder（默认 0.84） |
 | `?phoneDist=` `?phoneLow=` `?phoneTilt=` | 0.265 / −0.02 / 0.32 | 手机在手里的距离/高度/倾角（A/B 屏占比用） |
@@ -163,7 +163,7 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 ```
 
 后期管线：天空 → 场景点云 → 手机点云（都写 RT + 深度纹理）→ DOF(1/2) → bloom(1/2+1/4) →
-标题期玻璃场（三层字形覆盖 → 半分辨率场 → 磨砂街景预过滤）→ 合成（全分辨率细节 + 按 CoC 混 DOF + 玻璃/折射 + 分级/颗粒/暗角/光柱）。
+标题期 liquid glass（硬边字形 mask → 边缘折射/色散 + 内部磨砂 + 左侧单层复制 → 半分辨率磨砂街景预过滤）→ 合成（全分辨率细节 + 按 CoC 混 DOF + 玻璃 + 分级/颗粒/暗角/光柱）。
 
 ---
 
@@ -176,8 +176,8 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 | `node test/shots.mjs 1280x720 title +post=0 +fog=0` | 标准像素粒子基底 |
 | `node test/bench.mjs 1280x720` | 帧率基准（Radeon 890M / D3D11：**60.1 fps**，worst 21.9 ms；需先起 `tools/dev_serve.py --port 8123`） |
 | `node test/avenue-stills.mjs` | **整页门禁**：拱廊几何/线系层级、标题可读性、晶雾边界、漏天、照片与全流程（PASS） |
-| `node test/title-glass.mjs` | 玻璃字自查：三层字形/同帧开关差分/可读性判据/硬 clip（PASS） |
-| `node test/poke.mjs` | 鼠标扰动：仅标题阶段 / 窄带拉扯 / 1.2 s 全衰减 / 真实指针路径（PASS） |
+| `node test/title-glass.mjs` | 标题 liquid glass 自查：硬边宽度（字/线）、干净白、玻璃亮度比、磨砂、可读性、同帧差分（PASS） |
+| `node test/poke.mjs` | 鼠标扰动：仅标题阶段 / 平缓窄带波浪 / 2.4 s 全衰减 / 真实指针路径（PASS） |
 | `node test/shell-e2e.mjs` | 外壳联调全流程（真键盘 → Enter → 点击 → orb → 标题 → end，PASS） |
 | `node test/photo-test.mjs` | 照片接收端：解码后替换 / 坏图回退 / photo 消息路径（PASS） |
 | `node tools/pointcloud-selftest/probe.mjs …` + `python tools/pointcloud-selftest/report.py --dir …` | **通用点云道具自查**（bbox/连通域/越界组件/点径一致性 → PASS/FAIL；判据见 `docs/验收台账.md`） |
@@ -192,8 +192,9 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 - 外壳 v1 没有 `orb:hide`（本幕用 flyTo 兜底）；预载队列 v2 尚未接（`?preload=1` 已支持）。
 - 独立试玩用 `media/photo-placeholder.jpg`；外壳把第二幕照片经 `photo` 消息送入（`setPhoto` 解码后才替换）。
 - 圆拱开口默认按画幅取 1:1.5（16:9 净高 5.34 m，只有最远一道拱顶在画内）；`?archAspect=2` 是字面 1:2 对照，四道拱顶全出画。竖屏按“四拱顶可见”求解（约 1:2.65）。
-- 标题玻璃字是「字形向后复制 + 屏幕空间折射」的程序化方案（不是物理光追）：`?glassAbsorb=` 越大玻璃越暗、白字越立得住，越小越亮。可读性实测中位 3.44（宽）/4.45（窄），阈值 2.6。
-- 线条与白字的模糊/透明度在 `avenue.css`（`#strings path` 的 `filter: blur`）与 `avenue.js` 的 `LINE_INK`、`#inscription svg text` 的 opacity/blur 里；嫌太糊直接调这三处。
+- 标题是“硬边白字 + 新拟物 liquid glass”：玻璃体只提亮不压暗（玻璃区中位亮度是街景 1.27 倍），可读性 vs 玻璃衬底 2.03（宽）/2.72（窄）、vs 裸街景 2.48/3.61；要更亮改 `?glassMilk/glassLift`，要更强边缘折射改 `?glassRim/glassDisp`。
+- 白字绝对软边下限约 1.8 px 来自题签的 3D 贴面栅格化（与玻璃层无关；玻璃开/关的掩膜边缘 1.81→1.75 px）。要 ~1 px 需重排纸面尺寸，未做。
+- 线条是硬边半透明白 + 约 1 px 色散边（`avenue.css` 的 drop-shadow，0 模糊），线条边缘实测 1.02 px；要更淡改 `curb.js` 的 alpha 表。
 - `viewer-local.js` 是预构建离线包：改 JS 后必须 `node tools/build-local.mjs`，否则双击打开的离线入口仍是旧代码。
 - 手机屏占比、输入条位置按 1280×720 调；标题是世界竖面投影，随视口重排（宽高比 ≤0.82 切两列）。
 - 光柱目前是屏幕空间（以世界太阳方位为准），落点与地面光斑同向但未逐条对齐；可换世界空间带状 billboard。

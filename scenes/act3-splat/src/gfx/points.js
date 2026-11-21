@@ -71,11 +71,11 @@ void main(){
     sizePx *= mix(1.0,mix(.88,1.02,smoothstep(2.5,7.5,z)),uDetail);
   }
   gl_PointSize = sizePx * uSizeMul * uDpr * uSizeScale;
-  // 鼠标扰动：只把光标划过的一小片叶子朝划动方向"拉扯"一下，快速阻尼回位。
-  // 半径很窄（约 46 CSS px），远处与静止处不受影响；风场继续叠加。
+  // 鼠标扰动：光标划过的一小片叶子被轻轻带走、再慢慢荡回原位。
+  // 相位沿轨迹推进（像用细棍画出一道波），衰减慢、振幅小，不是爆点式弹跳。
   if (uPokeCount > 0) {
     vec2 sp = vec2(uW * 0.5 + scr.x, uH * 0.5 - scr.y);
-    float loose = mix(0.10, 1.0, float(foliage));
+    float loose = mix(0.08, 1.0, float(foliage));
     vec2 push = vec2(0.0);
     float swell = 0.0;
     for (int i = 0; i < 6; i++) {
@@ -85,20 +85,20 @@ void main(){
       float dist = length(d);
       float fall = exp(-dist * dist / (2.0 * pk.z * pk.z));
       if (fall < 0.004) continue;
-      float env = exp(-pk.w * 3.4);
-      // 回摆：先被带走、再弹回原位并越过一点，约 0.9 s 归零
-      float osc = cos(pk.w * 12.0 + ph * 0.7);
+      float env = exp(-pk.w * 1.55);
+      float phase = dist * 0.075 + ph * 0.28;
+      float osc = sin(pk.w * 4.6 + phase);
       vec2 drag = uPokeDir[i];
       vec2 inward = dist > 0.5 ? -d / dist : vec2(0.0);
-      vec2 pull = drag * 0.82 + inward * 0.32;
+      vec2 pull = drag * 0.86 + inward * 0.22;
       float pl = length(pull);
       pull = pl > 1e-4 ? pull / pl : drag;
       float a = uPokeAmp[i] * fall * env * osc * loose;
-      push += pull * a * 42.0;
+      push += pull * a * 27.0;
       swell += abs(a);
     }
     gl_Position.xy += push * 2.0 / vec2(uW, uH);
-    gl_PointSize *= clamp(1.0 + 0.22 * swell, 0.6, 1.5);
+    gl_PointSize *= clamp(1.0 + 0.14 * swell, 0.65, 1.35);
   }
   vCol = col;
   vFog = uFogOn * clamp((1.0 - exp(-z / uFogDist)) * 1.25, 0.0, uFogMax);

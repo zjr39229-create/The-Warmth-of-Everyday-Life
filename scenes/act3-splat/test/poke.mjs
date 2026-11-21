@@ -85,9 +85,9 @@ try{
     return window.__act3.pokeCount;
   },[TRAIL_X,TRAIL_Y]);
 
-  // 参照页：完全不扰动，直接到 t=21.5
+  // 参照页：完全不扰动，直接到 t=22.7
   const ref=await open();
-  await seek(ref,21.5);
+  await seek(ref,22.7);
   const refLate=await shot(ref);
   await ref.close();
 
@@ -102,19 +102,19 @@ try{
   await page.screenshot({path:path.join(out,'impulse.jpg'),quality:92,type:'jpeg'});
   const near=await diff(page,[base20,impulse,TRAIL_Y,BAND,OUTSIDE]);
   console.log('drag diff',near);
-  assert(near.bandPct>5,'the swept band should visibly pull the leaves');
-  assert(near.outPct<1.0,'the pull must stay local: '+JSON.stringify(near));
-  assert(near.concentration>.55,'most of the change should sit in the swept band: '+JSON.stringify(near));
+  assert(near.bandPct>4,'the swept band should visibly pull the leaves');
+  assert(near.outPct<.5,'the pull must stay local: '+JSON.stringify(near));
+  assert(near.concentration>.5,'most of the change should sit in the swept band: '+JSON.stringify(near));
 
-  await seek(page,21.5);
+  await seek(page,22.7);
   const decayed=await shot(page);
   await page.screenshot({path:path.join(out,'decayed.jpg'),quality:92,type:'jpeg'});
   const decay=await diff(page,[refLate,decayed,TRAIL_Y,BAND,OUTSIDE]);
   console.log('decayed diff',decay);
-  assert(decay.allPct<.02,'pokes should be gone by ~1.2 s (wind phase is deterministic): '+JSON.stringify(decay));
+  assert(decay.allPct<.02,'pokes should be gone by ~2.4 s (wind phase is deterministic): '+JSON.stringify(decay));
 
   // 真实 pointermove 路径：斜向划过
-  await seek(page,21.6);
+  await seek(page,22.8);
   await page.mouse.move(300,200);
   for(let i=1;i<=8;i++)await page.mouse.move(300+i*40,200+i*22);
   const live=await page.evaluate(()=>({count:window.__act3.pokeCount,n:window.__act3.pokeData().n}));
