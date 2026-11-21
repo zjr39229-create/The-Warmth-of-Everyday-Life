@@ -74,8 +74,7 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #coda .frost-type{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;z-index:0;
   background:rgba(255,253,245,.42);
   backdrop-filter:blur(22px) saturate(1.05) brightness(1.24);
-  -webkit-backdrop-filter:blur(22px) saturate(1.05) brightness(1.24);
-  mask-size:100% 100%;-webkit-mask-size:100% 100%;mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat}
+  -webkit-backdrop-filter:blur(22px) saturate(1.05) brightness(1.24)}
 #inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.72)}
 body.frost-off #coda .frost-type{display:none}
 body.frost-off #inscription svg text{fill:#fffdf5}

@@ -75,7 +75,6 @@ export class Title {
     frost.style.opacity='0';
     el.insertBefore(frost,this.paper);
     this.frostDiv=frost;
-    this.frostMaskReady=false;
     this.strokes=[];
     let order=0;
     const defs=svgNode('defs');
@@ -195,42 +194,41 @@ export class Title {
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
-    this.buildFrostMask();
+    this.buildFrostClip();
   }
-  /** 毛玻璃遮罩：用 DOM 同一套字形（同字体/同 transform）光栅成 alpha 图，再给 frost 层做 mask */
-  buildFrostMask() {
-    if(this.frostOff)return;
+  /**
+   * 毛玻璃裁切：不再用 PNG mask（会和 DOM 字形有字体/度量偏差 → 看起来像第二层）。
+   * 改为在 #inscription 的 SVG 里建 <clipPath>，内容克隆自同一批 <g><text mask=...>，
+   * 因此字体、字形、每字/每笔的书写遮罩动画都与白字完全同源；外层再用
+   * translate(offX,offY) scale(k) 把 viewBox 坐标映射到纸张 CSS px（frost 元素的本地坐标）。
+   */
+  buildFrostClip() {
     const vertical=this.vertical;
     const W=vertical?218:480, H=vertical?228:160;
     const padX=vertical?7:12, padY=vertical?4:5;
     const svgH=vertical?193:109, vbW=vertical?206:428, vbH=vertical?202:100;
+    const contentW=W-2*padX;
+    const k=Math.min(contentW/vbW, svgH/vbH);
+    const offX=padX+(contentW-vbW*k)/2;
+    const offY=padY+(svgH-vbH*k)/2;
     this.frostDiv.style.width=W+'px';
     this.frostDiv.style.height=H+'px';
-    const contentW=W-2*padX;
-    const SONG='"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif';
-    const songCss=SONG.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
-    const parts=this.characters.map(({character})=>{
-      const t=character.querySelector('text');
-      return '<g transform="'+character.getAttribute('transform')+'">'+
-        '<text x="'+t.getAttribute('x')+'" y="'+t.getAttribute('y')+'" text-anchor="middle" fill="#ffffff">'+
-        t.textContent+'</text></g>';
+    let clip=this.frostClip;
+    if(!clip){
+      clip=svgNode('clipPath');
+      clip.id='frost-clip';
+      clip.setAttribute('clipPathUnits','userSpaceOnUse');
+      this.face.append(clip);
+      this.frostClip=clip;
+      this.frostDiv.style.clipPath='url(#frost-clip)';
+      this.frostDiv.style.webkitClipPath='url(#frost-clip)';
+    }
+    const g=svgNode('g');
+    g.setAttribute('transform','translate('+offX.toFixed(3)+','+offY.toFixed(3)+') scale('+k.toFixed(5)+')');
+    this.characters.forEach(({character})=>{
+      g.append(character.cloneNode(true));   // 保留 mask=url(#avenue-ink-*) → 书写动画同步
     });
-    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+contentW+'" height="'+svgH+'" viewBox="0 0 '+vbW+' '+vbH+'">'+
-      '<style>text{font:600 92px '+songCss+';}</style>'+parts.join('')+'</svg>';
-    const img=new Image();
-    const scale=2;
-    img.onload=()=>{
-      const cv=this.frostMaskCanvas??(this.frostMaskCanvas=document.createElement('canvas'));
-      cv.width=W*scale;cv.height=H*scale;
-      const ctx=cv.getContext('2d');
-      ctx.clearRect(0,0,cv.width,cv.height);
-      ctx.drawImage(img,padX*scale,padY*scale,contentW*scale,svgH*scale);
-      const url='url('+cv.toDataURL('image/png')+')';
-      this.frostDiv.style.maskImage=url;
-      this.frostDiv.style.webkitMaskImage=url;
-      this.frostMaskReady=true;
-    };
-    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    clip.replaceChildren(g);
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -266,15 +264,10 @@ export class Title {
       });
       this.settled=age>5.8;
     }
-    // 毛玻璃层只在**全部字形的出现动画结束之后**浮现：
-    // 书写/渐显期间只保留一层白字，避免“满字形磨砂层先在那 + 白字再慢慢出现”被看成两层
+    // 只有一层字：frost 层与白字共用同一批 text/mask，出现动画（逐笔书写/渐显）完全同步，
+    // 整体透明度也跟随 --ink，所以不会出现“先有一层再出现第二层”。
     if(this.frostDiv){
-      if(!this.frostFinishAt){
-        let last=0;
-        for(const c of this.characters)last=Math.max(last,c.delay||0);
-        this.frostFinishAt=last+.37;      // 最后一个字的 fill 渐显完成时刻
-      }
-      const frostFade=this.frostOff||!this.frostMaskReady?0:smooth((age-this.frostFinishAt-.05)/.45);
+      const frostFade=this.frostOff?0:smooth((age-.26)/.82);
       this.frostDiv.style.opacity=frostFade.toFixed(3);
     }
     const focal=camera.focal(height),basis=camera.basis();
