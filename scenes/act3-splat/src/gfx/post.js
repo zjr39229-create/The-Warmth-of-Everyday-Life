@@ -416,7 +416,9 @@ export class Post {
       this._blur(this.quarterB.tex, this.quarterA, 0, 1 / qh, 1.6);
     }
 
-    // ---- 毛玻璃：模糊图（1/4 分辨率两轮可分离高斯）+ mask atlas ----
+    // ---- 毛玻璃：半分辨率场景拷贝（合成 pass 里再做 9-tap 高斯）+ mask atlas ----
+    // 注意：这里绝不能复用 halfA/halfB —— 它们是 bloom 纹理，写进去会让毛玻璃一开
+    // 整屏泛光变样（"毛玻璃一开全屏 pop"）。模糊只在合成 pass 内做，专用 frostA。
     const frostItems = this.frost ? this.frost.prepare(time) : [];
     const frostN = Math.min(4, frostItems.length);
     if (frostN > 0) {
@@ -427,10 +429,6 @@ export class Post {
       gl.uniform1i(this.uCopy.tSrc, 0);
       gl.uniform2f(this.uCopy.uTexel, 1 / w, 1 / h);
       drawFullscreen(gl, this.vao);
-      const hscale = w / Math.max(1, this.halfA.w);
-      const rTex = (this.frostBlurPx || 26) / hscale;
-      this._blur(this.halfA.tex, this.halfB, 1 / this.halfA.w, 0, rTex);
-      this._blur(this.halfB.tex, this.halfA, 0, 1 / this.halfA.h, rTex);
     }
 
     unbind(gl);
@@ -501,10 +499,10 @@ export class Post {
         mats[i * 12 + 4] = Hi[3]; mats[i * 12 + 5] = Hi[4]; mats[i * 12 + 6] = Hi[5]; mats[i * 12 + 7] = ph2;
         mats[i * 12 + 8] = Hi[6]; mats[i * 12 + 9] = Hi[7]; mats[i * 12 + 10] = Hi[8]; mats[i * 12 + 11] = 0;
       }
-      atlas[i * 4] = sl.x / this.frost.atlasSize;
-      atlas[i * 4 + 1] = sl.y / this.frost.atlasSize;
-      atlas[i * 4 + 2] = sl.w / this.frost.atlasSize;
-      atlas[i * 4 + 3] = sl.h / this.frost.atlasSize;
+      atlas[i * 4] = (sl.x + 1) / this.frost.atlasSize;
+      atlas[i * 4 + 1] = (sl.y + 1) / this.frost.atlasSize;
+      atlas[i * 4 + 2] = (sl.w - 2) / this.frost.atlasSize;
+      atlas[i * 4 + 3] = (sl.h - 2) / this.frost.atlasSize;
       params[i * 4] = it.spec.opacity ?? 1;
       params[i * 4 + 1] = it.spec.milk ?? 0.22;
     }

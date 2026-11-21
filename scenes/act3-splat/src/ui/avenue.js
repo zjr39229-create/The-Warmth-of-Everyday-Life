@@ -316,13 +316,17 @@ export class Title {
       this.maskRect = { x: sr.left - pr.left, y: sr.top - pr.top, w: sr.width, h: sr.height };
       this.paper.style.transform = tr;
     }
-    // 校准：实测 DOM 字形墨迹比 maskRect 顶边高 <small> 的高度（12px）→ 遮罩按修正后的 y 光栅
-    const smallEl = this.paper.querySelector('small');
-    const smallShift = smallEl ? smallEl.offsetHeight : 0;
-    const sx = this.maskRect.x, sy = this.maskRect.y - smallShift;
+    // 遮罩直接画在 <svg> 自己的布局矩形上（两者 viewBox/尺寸一致 = 同一像素映射）。
+    // 曾用 maskRect.y - <small>.offsetHeight 做“校准”，那是被 frost-map 测试的
+    // display:none（去掉 small 会让整个 svg 上移 12px）带出来的假对齐；真机上是
+    // 11.6 纸面 px（屏幕上 ~50px）的竖直偏移。不要再用任何经验值。
+    const sx = this.maskRect.x, sy = this.maskRect.y;
     window.__maskRect = this.maskRect;
     const contentW = this.maskRect.w, svgH = this.maskRect.h;
-    const rectKey = [sx, sy, contentW, svgH].map(v => v.toFixed(2)).join(',');
+    // 遮罩光栅倍率：1:1 光栅会在 4x 放大的贴面上把字形边缘糊成 ~4px。
+    // 倍率同时作用在 SVG 源（真矢量光栅，清晰边缘）和 atlas 槽位（见 frost-layer.js）。
+    const MASK_SCALE = 2;
+    const rectKey = [sx, sy, contentW, svgH, MASK_SCALE].map(v => v.toFixed(2)).join(',');
     if (!this.frostMaskImg || this.frostMaskLayout !== (vertical ? 'v' : 'h') || this.frostMaskKey !== rectKey) {
       this.frostMaskLayout = vertical ? 'v' : 'h';
       this.frostMaskKey = rectKey;
@@ -333,7 +337,7 @@ export class Title {
           + '<text x="' + t.getAttribute('x') + '" y="' + t.getAttribute('y') + '" text-anchor="middle" fill="#fff">'
           + t.textContent + '</text></g>';
       }).join('');
-      const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + contentW + '" height="' + svgH
+      const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + (contentW * MASK_SCALE) + '" height="' + (svgH * MASK_SCALE)
         + '" viewBox="0 0 ' + vbW + ' ' + vbH + '"><style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'")
         + ';}</style>' + chars + '</svg>';
       const img = new Image();
@@ -356,9 +360,10 @@ export class Title {
       rebuild: needRebuild,
       opacity: 1.0 * fade,
       milk: 0.14,
-      draw: (ctx) => {
+      scale: MASK_SCALE,
+      draw: (ctx, w, h, sc) => {
         if (!maskImg.complete || !maskImg.naturalWidth) return;
-        ctx.drawImage(maskImg, sx, sy, contentW, svgH);
+        ctx.drawImage(maskImg, sx * sc, sy * sc, contentW * sc, svgH * sc);
       },
     });
   }

@@ -70,7 +70,10 @@ export class FrostLayer {
     let upload = false;
     for (const item of this.items) {
       if (!item.spec || !item.spec.draw || !item.size) continue;
-      const [w, h] = item.size;
+      // scale：遮罩光栅分辨率相对平面尺寸的倍率。1:1 光栅在 4× 放大的贴面上
+      // 会把字形边缘糊成 ~4px，抬到 2× 后边缘 ≈2px，且阈值比对不再有系统性偏移。
+      const sc = item.spec.scale || 1;
+      const w = Math.round(item.size[0] * sc), h = Math.round(item.size[1] * sc);
       if (!item.slot || item.slot.w < w + 2 || item.slot.h < h + 2) {
         item.slot = this._alloc(w, h);
         item.dirty = true;
@@ -82,7 +85,7 @@ export class FrostLayer {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(s.x, s.y, s.w, s.h);
       ctx.translate(s.x + 1, s.y + 1);
-      item.spec.draw(ctx, w, h);
+      item.spec.draw(ctx, w, h, sc);
       ctx.restore();
       item.dirty = false;
       item.lastQuad = item.quad;
