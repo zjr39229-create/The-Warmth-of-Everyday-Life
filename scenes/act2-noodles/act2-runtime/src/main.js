@@ -40,6 +40,7 @@ import { importFresh } from './dev/fresh-import.js';
 // 碗的接触阴影/AO 已移到离线烘焙（tools/bake_props_lit.py 从碗点云实测底心/半径/高度），
 // 运行时不再用 shadow.js 的解析圆柱（那套会因手填坐标/无接触环而"影子和碗分离"）。
 import { Director, installDefaultSteps } from './play/director.js';
+import { eatSchedule, eatTakeFor } from './play/eat-timeline.js';
 import { runDemo } from './play/demo.js';
 import { createAudio } from './audio/index.js';
 import {
@@ -334,6 +335,9 @@ const channels = {
   // 调参台改一下，下一帧 applyUniforms 就读到新值，不需要重启。
   npc: CONFIG.npc,
   litProp: CONFIG.litProp,
+  // 会走的蒙皮 NPC 的"按位置实时算"的环境光（见 gfx/litfield.js / config.litLive）。
+  // 逐件开关在 props.json 的 litLive；这里传的是**对象引用**，调参台拖一下下一帧就变。
+  litLive: CONFIG.litLive,
   // 景深：dof 是参数（CONFIG.dof 的引用，面板改一下下一帧生效），
   // dofTarget 是"焦点跟谁"——默认碗，结尾凝视时换成灶口（见 startGaze）。
   // dofLock 是"对话/特写锁定"的那把锁（at 非空就完全接管焦点），见 dofFocusOn/Off。
@@ -553,6 +557,8 @@ installDefaultSteps(director);
 const eatSteps = () => {
   const M = CONFIG.mood, K = M.keys;
   const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));   // 这是第几口
+  // 时间点全部从 play/eat-timeline.js 推（三口音效长度不同，不能再手写减法对表）
+  const sch = eatSchedule(CONFIG.eat, eatTakeFor(CONFIG.eat.audio.takes, n));
   const midKey = `b${n}mid`;
   const postKey = `b${n}post`;
   // 一口吃完后要落到的"下一口之前"：最后一口落到 steamIn（等凝视那一刻）
@@ -566,11 +572,15 @@ const eatSteps = () => {
       { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in, ease },
       { type: 'mood', to: midKey, ease },
     ] },
-    { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
+    // ★ 镜头到位（lean=1）的这一刻：嗦面音效从这里起、料从这里开始消失。
+    //   导演口径："运镜得运到位、到达碗边了，才能够播放吃面的音效，不然就错位了。"
+    { type: 'emit', name: 'eat:arrive' },
+    { type: 'wait', dur: sch.swapAt - sch.arriveAt },
     { type: 'emit', name: 'eat:swap' },
-    { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
+    { type: 'wait', dur: sch.doneAt - sch.swapAt },
     { type: 'emit', name: 'eat:done' },
-    { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
+    // 嗦完（arrive + particleSec）开始回正；咀嚼/吧唧就落在这 1.3 s 里
+    { type: 'wait', dur: Math.max(0, sch.outStart - sch.doneAt) },
     // 回落后：比吃面中暗一点，但正好是下一口的起点
     { type: 'parallel', dur: CONFIG.eat.out, steps: [
       { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out, ease },
@@ -583,6 +593,23 @@ const eatSteps = () => {
   if (M.preSec > 0) steps.push({ type: 'mood', to: nextPreKey, dur: M.preSec, ease });
   return steps;
 };
+
+// ★ 一口面的"到点"动作：镜头刚到位（0.6 s）—— 嗦面音效 + 料开始消失。
+// 为什么不在 startEat 里做：startEat 是"点了"，这一条是"低头到位"，
+// 两者差 0.6 s，音效早起会听起来像"还没低头就嗦上了"（导演 2026-11-21）。
+on('eat:arrive', () => {
+  const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));
+  const take = eatTakeFor(CONFIG.eat.audio.takes, n);
+  // 嗦面音效：走**和聆听同一条通道** —— playWindow + exempt（直连 master，不被声音锁压）
+  if (take && audio) {
+    audio.playWindow({
+      src: take.src, from: take.from, dur: take.dur, gain: take.gain,
+      fadeIn: take.fadeIn, fadeOut: take.fadeOut, exempt: true,
+    }).then((h) => { state.eatAudio = h; }).catch(() => {});
+  }
+  // 料消失的总时长 = 嗦面那一段（CONFIG.eat.particleSec，三口统一 3 s）
+  if (saucerFx) saucerFx.eatAway(performance.now(), CONFIG.eat.particleSec);
+});
 
 on('eat:swap', () => { if (noodles) noodles.setState(noodles.state + 1); });
 on('eat:done', () => {
@@ -722,9 +749,22 @@ function startEat() {
   promptEl.classList.remove('on');
   state.focus = null;
   if (interact) interact.clearFocus();
-  if (story) story.onBiteStart();   // 情节层：从这里开始"吃满系数"和状态渐变（导演口径）
-  // 加料特效：吃一口 = 碗里的料**随机缓慢消失一半**（导演 2026-11-21）
-  if (saucerFx) saucerFx.eatAway(performance.now(), 5.2);
+  // 这一口的时间表（低头 0.6 → 起声 → 嗦完回正 → 放开手）；三口的音效长度不同
+  const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));
+  const take = eatTakeFor(CONFIG.eat.audio.takes, n);
+  const sch = eatSchedule(CONFIG.eat, take);
+  const total = sch.freeAt;                       // 这一口"到手"的总时长
+  if (story) story.onBiteStart(total);            // 情节层：吃满系数 / 状态渐变都按真实时长走
+  // 声音锁：压到 max(回正结束, 最后一段声音结束)，到点自动松（引用计数，不和聆听互相踩）
+  const A = CONFIG.eat.audio;
+  const duckHost = story || listenHost;
+  if (duckHost && typeof duckHost.duckHold === 'function') {
+    duckHost.duckHold('eat', sch.duckUntil, {      // 从"点击"算起，duckUntil 与它同一根轴
+      to: A.duckTo, inSec: A.duckInSec, outSec: A.duckOutSec,
+      shell: A.shell, shellFadeSec: A.shellFadeSec,
+    });
+  }
+  // 料消失与音效都挪到 eat:arrive（镜头到位那一刻），见下面的 on('eat:arrive')
   director.play(eatSteps());
 }
 
@@ -1475,6 +1515,8 @@ async function boot() {
     get walkIn() { return walkInCues; },
     get layout() { return layout; },          // 蒙皮 NPC 调试：__act2.layout.items.filter(x=>x.isRig)
     get interact() { return interact; },
+    // 音频引擎（调试/验收用）：__act2.audio.duckNow 看声音锁目标，.playWindow({...}) 手试一段窗口
+    get audio() { return audio; },
     get charge() { return charge; },
     get camera() { return camera; },
     get intro() { return intro; },
@@ -1592,6 +1634,11 @@ async function boot() {
   // 放在遮罩揭开之后：不拖慢首屏，而入场还有 5.6 s，够它解码完。
   if (CONFIG.vehicleAudio && CONFIG.vehicleAudio.enabled && QS.get('vehAudio') !== '0' && !QS.has('mute')) {
     audio.preloadWindow(CONFIG.vehicleAudio.src);
+  }
+  // 嗦面音效同理，而且更急：第一口面在入场 10 s 后就能点，2.6 MB + 3.1 MB 两个文件
+  // 首次 fetch+decode 要 1 s 上下 —— 不预热的话第一口的"嗦"会晚起，直接错位。
+  if (!QS.has('mute') && CONFIG.eat.audio && Array.isArray(CONFIG.eat.audio.takes)) {
+    for (const t of CONFIG.eat.audio.takes) if (t.src) audio.preloadWindow(t.src);
   }
   emit(EVENTS.READY);
   // 蒙皮调参台：只在 ?rig=debug 时懒加载（正常播放零开销）

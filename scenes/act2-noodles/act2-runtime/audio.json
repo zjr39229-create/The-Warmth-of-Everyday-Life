@@ -11,11 +11,8 @@
   "cues": {
     "focus:enter":  [{ "src": "./audio/ui_focus.ogg",  "gain": 0.25 }],
     "focus:exit":   [{ "src": "./audio/ui_blur.ogg",   "gain": 0.18 }],
-    "bite":         [
-      { "src": "./audio/bite_1.ogg", "gain": 0.9 },
-      { "src": "./audio/bite_2.ogg", "gain": 0.9 },
-      { "src": "./audio/bite_3.ogg", "gain": 0.9 }
-    ],
+    "bite":         [],
+    "_biteComment": "空数组：2026-11-21 起嗦面音效走 playWindow 窗口通道（CONFIG.eat.audio.takes，exempt 不被声音锁压），不再走这条一次性 cue。留这个 key 是为了契约表里的 cue:'bite' 仍然有名可查、且不会去请求不存在的 bite_*.ogg（以前每次启动 3 条 404）。",
     "clarity":      [{ "src": "./audio/clarity.ogg",   "gain": 0.5 }],
     "ending:begin": [{ "src": "./audio/steam_in.ogg",  "gain": 0.7 }],
     "ending:done":  [{ "src": "./audio/steam_out.ogg", "gain": 0.6 }],

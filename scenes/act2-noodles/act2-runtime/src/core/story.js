@@ -228,7 +228,9 @@ export class StoryLayer {
     this._battCauses = new Set();  // 距上一条 battery:change 以来，电量是被什么加起来的
     this._battSentAt = null;       // 上一条 battery:change 时的电量（算 delta 用）
     this._transitionUnlocked = false;   // transition:unlock 只发一次
-    this._duckActive = false;           // 声音锁是否正压着（聆听期间）
+    this._duckActive = false;           // 声音锁是否正压着（任一来源在压）
+    this._duckHolds = new Map();        // 来源 key → { at（到这一刻自动松）, profile }
+    this._duckProfile = null;           // 这次压着用的是哪套参数（松开时用它算时长）
     this._duckEnabled = ctx.duckEnabled !== false;   // ?duck=0 关掉（A/B）
 
     // 蒸汽
@@ -410,11 +412,14 @@ export class StoryLayer {
   }
 
   // ---------------------------------------------------------------- 事件入口
-  /** 点击【吃面】那一刻（main.startEat 里调）：开始"吃满系数"、明暗包络和状态渐变 */
-  onBiteStart() {
+  /** 点击【吃面】那一刻（main.startEat 里调）：开始"吃满系数"、明暗包络和状态渐变
+   *  @param {number} dur 这一口**到手的总时长**（秒，含低头与回正）——2026-11-21 起三口不一样长，
+   *         由 main 用 play/eat-timeline.js 算好传进来；不传就按旧口径 5.2 s 兜底。 */
+  onBiteStart(dur = 5.2) {
     const B = this.S.battery;
-    const dur = 5.2;   // CONFIG.eat 一口总时长；写死在这里是为了不反向依赖 config
-    this.biteRamp = { amount: (B.gains.bite && B.gains.bite.amount) || 0, dur, t0: this.clock };
+    const sec = Math.max(0.5, Number.isFinite(dur) ? dur : 5.2);
+    this._biteSec = sec;   // 状态渐变 / 脉冲收尾都按这一口的真实时长走（三口不一样长）
+    this.biteRamp = { amount: (B.gains.bite && B.gains.bite.amount) || 0, dur: sec, t0: this.clock };
     // 明暗过渡的起点（每一口都从 0 重新走一遍包络，不会累积）
     this.biteLightT0 = this.clock;
     this.biteReleaseAt = null;
@@ -423,7 +428,7 @@ export class StoryLayer {
       from: { ...this.cur },
       to: this.snapshotState(next),
       t0: this.clock,
-      dur: dur + (this.S.stateBlend.endAfter.sec ?? 0.5),
+      dur: sec + (this.S.stateBlend.endAfter.sec ?? 0.5),
     };
   }
 
@@ -653,8 +658,8 @@ export class StoryLayer {
     // listenOnly：只做"聆听项的开关 + 锚点跟随"，不写亮度/视角/景深/暗角/蒸汽。
     if (this.listenOnly) {
       this._applyGates(interact);
-      // 兜底：listen 被任何路径清掉而声音锁还压着 → 立刻放回（与正片同一句）
-      if (!this.listen && this._duckActive) this._duckOff();
+      // 兜底：聆听被任何路径清掉而声音锁还压着 → 松手（引用计数里只管自己那一份）
+      this._duckExpire();
       this._followListenAnchors();
       return;
     }
@@ -808,8 +813,9 @@ export class StoryLayer {
 
     // —— 闸门 ——
     this._applyGates(interact);
-    // 兜底：listen 被任何路径清掉（重播/重置/异常）而声音锁还压着 → 立刻放回
-    if (!this.listen && this._duckActive) this._duckOff();
+    // 兜底：聆听状态被别的路径清掉（重播/重置/异常）而声音锁还压着 → 松手
+    // （2026-11-21 起是引用计数：只松 'listen' 这一份，吃面那份还在压就继续压）
+    this._duckExpire();
 
     // —— 聆听项锚点跟随（走路 NPC 也能听） ——
     this._followListenAnchors();
@@ -1033,25 +1039,88 @@ export class StoryLayer {
   }
 
   // ---------------------------------------------------------------- 声音锁（ducking）
-  /** 开始聆听：把环境压低（进 0.25 s）。聆听片段自己 exempt，不会被压。 */
-  _duckOn() {
+  // 2026-11-21：从"聆听独占的一个布尔"改成**按来源记账**（引用计数）。
+  // 为什么：现在吃面也要压环境（导演口径"吃面的音效走聆听同一条通道，吃的时候压低环境音"），
+  // 两条路各有各的起止时刻，布尔一开一关会互相踩 —— 吃面松手时会把还在放的聆听对白一起放回来。
+  //
+  // 规则（导演 2026-11-21 定稿）：
+  //   · 谁要压就 duckHold(key, sec, profile)：key 是来源（'listen' / 'eat'），sec 是"多少秒后自动松"（Infinity = 手动松）
+  //   · 最后一个来源松手才真的放回环境；放回的时长用最后那个 profile 的 duckOutSec
+  //   · 压到多少 / 请外壳压多少，由 profile 决定（聆听 0.30，吃面 0.45，见各数据表）
+
+  /**
+   * 压住环境。重复调用同一个 key 只是刷新它的到期时间（幂等）。
+   * @param {string} key  来源：'listen' | 'eat' | …
+   * @param {number} sec  多少秒后自动松开（本层的 clock 秒）；Infinity = 等 duckRelease
+   * @param {object} profile { to, inSec, outSec, shell, shellFadeSec }
+   */
+  duckHold(key, sec = Infinity, profile = null) {
     if (this._duckEnabled === false) return;     // ?duck=0：A/B 用
-    const A = this.S.listen.audio || {};
-    this._duckActive = true;
-    const au = this.ctx.audio;
-    if (au && typeof au.duck === 'function') au.duck(A.duckTo ?? 0.3, A.duckInSec ?? 0.25);
-    this._shellDuck(A, true);
+    const at = Number.isFinite(sec) ? this.clock + Math.max(0, sec) : Infinity;
+    this._duckHolds.set(key, { at, profile: profile || this._listenDuckProfile() });
+    this._duckSync();
   }
 
-  /** 镜头拉回之后再放环境回来（出 0.6 s）—— 与画面同步，不是人声一停就弹回。 */
-  _duckOff() {
-    if (!this._duckActive) return;
-    this._duckActive = false;
-    const A = this.S.listen.audio || {};
-    const au = this.ctx.audio;
-    if (au && typeof au.duck === 'function') au.duck(1, A.duckOutSec ?? 0.6);
-    this._shellDuck(A, false);
+  /** 松开某一个来源（幂等） */
+  duckRelease(key) {
+    if (!this._duckHolds.has(key)) return;
+    this._duckHolds.delete(key);
+    this._duckSync();
   }
+
+  /** 到期的来源自动松手 + 兜底（聆听被异常清掉时不能一直压着）。每帧调一次。 */
+  _duckExpire() {
+    if (!this._duckHolds.size) return;
+    let changed = false;
+    for (const [key, h] of [...this._duckHolds]) {
+      if (this.clock >= h.at) { this._duckHolds.delete(key); changed = true; }
+      // 兜底：聆听状态被别的路径清掉了（重播/重置/异常），但它的账还挂着
+      else if (key === 'listen' && !this.listen) { this._duckHolds.delete(key); changed = true; }
+    }
+    if (changed) this._duckSync();
+  }
+
+  /** 把"当前该压多少"落到总线上（只在开/关那一刻动手，不每帧写） */
+  _duckSync() {
+    const holds = [...this._duckHolds.values()];
+    const want = holds.length > 0;
+    if (want) {
+      if (this._duckActive) return;                       // 已经压着：不重复打斜坡
+      const P = holds[holds.length - 1].profile || {};
+      this._duckActive = true;
+      this._duckProfile = P;
+      const au = this.ctx.audio;
+      if (au && typeof au.duck === 'function') au.duck(P.to ?? 0.3, P.inSec ?? 0.25);
+      this._shellDuck(P, true);
+    } else {
+      if (!this._duckActive) return;
+      this._duckActive = false;
+      const P = this._duckProfile || {};
+      const au = this.ctx.audio;
+      if (au && typeof au.duck === 'function') au.duck(1, P.outSec ?? 0.6);
+      this._shellDuck(P, false);
+      this._duckProfile = null;
+    }
+  }
+
+  /** 聆听那条的 profile（现在从数据表读，和以前 _duckOn 用的同一套数） */
+  _listenDuckProfile() {
+    const A = this.S.listen.audio || {};
+    return {
+      to: A.duckTo ?? 0.3,
+      inSec: A.duckInSec ?? 0.25,
+      outSec: A.duckOutSec ?? 0.6,
+      shell: A.shell,
+      shellFadeSec: A.shellFadeSec,
+    };
+  }
+
+  /** 开始聆听：把环境压低（进 0.25 s）。聆听片段自己 exempt，不会被压。 */
+  _duckOn() { this.duckHold('listen', Infinity, this._listenDuckProfile()); }
+
+  /** 镜头拉回之后再放环境回来（出 0.6 s）—— 与画面同步，不是人声一停就弹回。
+   *  注意：如果吃面也在压着，这里只是松开聆听这一份，环境不会弹回来（引用计数）。 */
+  _duckOff() { this.duckRelease('listen'); }
 
   /** 串联时请**外壳**压它自己的 ambient / bgm 总线（真实环境声在外壳播，本幕压不到）。 */
   _shellDuck(A, on) {

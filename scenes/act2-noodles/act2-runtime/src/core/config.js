@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 // 情节交互数据表：纯数据、无 import，可被 node 直接 import 做自检
 import { STORY } from './story-data.js';
+// 吃面那一口的配置（纯数据、不 import three）：node 的自检要直接读它
+import { EAT } from './eat-config.js';
 
 export const RIG = {
   eye: [2.7435119061990223, 0.17552295376117266, -0.7005540315927244],
@@ -194,6 +196,30 @@ export const CONFIG = {
     wrap: 0.22,
     // 高光强度 / 锐度（归一化 Blinn-Phong，粗糙度大的物件会自动变钝）
     specK: 0.30, specP: 30,
+  },
+  // 蒙皮 NPC 的**位置驱动实时环境光**（2026-11-21）。数值语义与默认值见 gfx/litfield.js 的文件头：
+  //   炉台暖弹 + 招牌天光，按世界距离衰减 → 人从暗巷走进灯下时环境项真的会变。
+  // 为什么单列一组而不是并进 litProp：litProp 是"静物"的全局倍率（乘在每件自己的 litAmb 上、
+  // 只对 shadowReceive 的物件生效）；这一组是"会走的蒙皮 NPC"，两者观众不同、启停条件不同，
+  // 混在一起调一个会顺手改坏另一个。调参台在 ?tune=lit 的最下面一组。
+  // ★ 逐件覆盖：props.json 那条写 "litLive": true（吃这组默认）或 "litLive": {…}（缺的键从这里补）。
+  litLive: {
+    on: true,
+    gain: 1.0,
+    lamp: 1.50,          // 炉台暖弹：强度（× RIG.practical.intensity）
+    lampRange: 5.5,      // 暖弹半径（米）—— 比直射的 4 m 铺得开，否则出灯圈就断崖
+    sign: 0.10,          // 招牌天光：冷白，近场才给（给多了人会发灰）
+    signRange: 9.0,
+    hemi: 1.0,           // 半球：0 = 常量环境（旧行为）
+    up: 1.25, down: 0.42,
+    azK: 0.45,           // 水平方向性（朝店面那侧亮）
+    gndK: 0.50,          // 接触暗部：贴地这一段把环境压到这么多倍（1 = 关）
+    gndR: 0.65,          // 接触暗部的高度（米）
+    wrap: 0.22,          // 明暗交界软化（NPC 原来是 0 = 硬切）
+    dir: 1.0,            // 方向项倍率（= 旧 uLDir）
+    sheen: 0.0,          // 环境镜面（NPC 默认 0）
+    specK: 0.0,          // 主光高光（0 = 关；布料的"一点光"给 0.04~0.08）
+    specP: 28,
   },
   // 地面湿反射（运行时 envmap）：只作用于贴地的场景点，`?refl=0` 完全关掉。
   // 数值沿用 P3 定稿（Lead 的指标：强度上限 0.22、不产生新的纯白像素），
@@ -397,15 +423,9 @@ export const CONFIG = {
       debug: false,       // ?trail=debug：纯品红定位图
     },
   },
-  eat: {
-    in: 0.6,      // 前倾用时
-    swap: 2.4,    // 面条状态切换
-    end: 3.6,     // 咬完
-    hold: 3.9,    // 开始回位
-    out: 1.3,     // 回位用时
-    bites: 3,
-    promptAngle: 8,
-  },
+  // 一口面的节奏 + 嗦面音效。**数据在 core/eat-config.js**（纯数据、不 import three，
+  // 好让 node 自检 test/eat-timeline.test.mjs 直接读它）；这里只是挂上去。
+  eat: EAT,
   // 交互的**时间锁**（2026-11-21 导演要的"连续交互"）：见 scene/interact.js 头注释。
   //   lockSec    触发任何一次之后，全场静默多少秒（这段时间连焦点都不给 → 白框/提示全消失）
   //   perItemSec 同一件东西多久之内只能点一次（抽纸 / 加料靠它防连点）

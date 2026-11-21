@@ -31,9 +31,11 @@ export const STORY = {
     startOn: 'bite:click',                       // 点击【吃面】那一刻
     endAfter: { event: 'eat:free', sec: 0.5 },   // 镜头回正（eat:free）再 0.5 s
     ease: 'smoothstep',
-    biteSec: 5.2,                                // 一口面本身多长（= eat:free 的时刻）
-    note: '一口面本身 5.2 s（CONFIG.eat 的 in/swap/end/hold/out 之和），所以整段过渡约 5.7 s。'
-        + '脉冲强度按 biteSec 收尾：吃完那一刻正好消失，不等 5.7 s 的尾巴。',
+    // 一口面本身多长（= eat:free 的时刻）。**这里只是兜底值**：2026-11-21 起 story.onBiteStart(dur)
+    // 会收到 main 由 play/eat-timeline.js 算出的真实时长（低头 0.6 + 回正 1.3 = 4.9 s，三口一致）。
+    biteSec: 4.9,
+    note: '一口面 4.9 s（低头 0.6 + 嗦面/粒子 3.0 + 回正 1.3），所以整段过渡约 5.4 s。'
+        + '脉冲强度按 biteSec 收尾：吃完那一刻正好消失，不等过渡的尾巴。',
   },
 
   // 状态推进：吃满一口（镜头回正）才进下一态

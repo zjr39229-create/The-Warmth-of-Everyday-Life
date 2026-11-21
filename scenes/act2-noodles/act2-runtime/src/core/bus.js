@@ -115,6 +115,12 @@ export const EVENT_CONTRACT = {
   },
 
   // ——— 场景内部节拍（scope:'in'：不是对外承诺，但音频也可能想用） ———
+  'eat:arrive': {
+    keys: [], scope: 'in', cue: null,
+    doc: '镜头**低头到位**（lean 走到 1，CONFIG.eat.in 那一刻）：嗦面音效从这里起，'
+      + '碗里的料也从这里开始消失。导演口径"运镜得运到位、到达碗边了才播吃面的音效"，'
+      + '所以它比【吃面】点击晚 0.6 s，两者不要混用。',
+  },
   'eat:swap': { keys: [], scope: 'in', cue: null, doc: '吃面时间轴的中点：碗里面的状态换一拍（道具不在乎咬数，走这条）。' },
   'eat:done': { keys: [], scope: 'in', cue: null, doc: '这一口已经吃进嘴里（咬数 +1 的时刻，仍在镜头前倾里）。' },
   'eat:free': { keys: [], scope: 'in', cue: null, doc: '这一口的镜头回正、可以咬下一口；情节状态机在这里推进。' },
