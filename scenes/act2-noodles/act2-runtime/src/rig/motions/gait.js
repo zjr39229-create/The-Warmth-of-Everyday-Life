@@ -54,6 +54,7 @@ const DEFAULTS = {
   kneeSoak: 0,
   kneeSoakBand: 0.02,          // 那条"平"曲线的悬空预算（米）：越大骨盆越平、膝盖越忙
   kneeSoakReach: 0.985,        // 两骨 IK 允许的腿长比例（留 1.5% 余量，别把腿锁死成直杆）
+  stopGroundEase: 0.12,        // 停步/驻足期间贴地量的低通时间（秒）：0 = 不平滑（会跟着摆动脚弹）
   plantPitch: 12,              // 判"全掌放平"的俯仰角（度）：只有放平的帧才算真正的支撑速度
   groundSmooth: 0.05,          // 【旧路径】贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
   toeLen: 0,                   // 虚拟鞋底支撑点：趾尖长度（米）。0 = 自动按 0.197·腿长；<0 = 关
@@ -781,7 +782,11 @@ export class GaitMotion {
     const sp = (Number.isFinite(p.speed) && p.speed > 0 ? p.speed : autoSp) * rate * (inst.speedScale ?? 1);
     const effRate = sp / Math.max(0.05, autoSp);          // 相位率跟着根速度走
     const cyc = (1 / loopDur) * effRate / Math.max(0.5, p.strideBias || 1);
-    inst.phase = ((inst.phase + dt * cyc) % 1 + 1) % 1;
+    // ★ 2026-11-21 第六版：相位推进**挪到 spEff 之后**（见 ③.5）。
+    //   以前 `cyc` 只乘 sp（不含 spScale），于是"减速/停步/驻足"期间**步态片段还在整速循环**：
+    //   姿态已经在往停步片段混，步态那条却还在按走路频率起伏 ⇒ 骨盆在"停下来"的 2.2 s 里
+    //   继续按步频上下窜（实测 ±15 mm、1~1.5 Hz），IK 每分钟都在掰膝盖 ——
+    //   用户看到的"站在店面前面膝盖还在抖"就是这个。
 
     // ③ 三态（2026-11-21）：stop/idle 时姿态源切到**停步片段**，根速度按 smoothstep 收到 0。
     //    · stop 阶段：xs 从 0 走到 1（片段按自己的节奏演"走 → 站定"），交叉淡化 sw 0→1
@@ -827,6 +832,12 @@ export class GaitMotion {
     const xStop = prog * (stopClip ? stopClip.nFrames - 1 : 0);
     const spEff = sp * spScale;
     inst.speed = spEff;
+    // ③.5 相位推进：用**实际地面速度** spEff（= sp × spScale），不是标称 sp。
+    //   于是减速时步态片段跟着慢下来、驻足时冻住 —— 混向停步片段的过程才不会叠出第二个起伏。
+    {
+      const cycEff = (1 / loopDur) * (spEff / Math.max(0.05, autoSp)) / Math.max(0.5, p.strideBias || 1);
+      inst.phase = ((inst.phase + dt * cycEff) % 1 + 1) % 1;
+    }
     // 逐相位根速（footRate=1 时）：位移乘 r(φ)，让支撑脚在世界里钉住。
     //   · 只乘位移，不乘相位速率 ⇒ 步频一个字都不变，变的是"身体这一帧往前挪多少"；
     //   · 停步/驻足期间 spScale→0，r 没有意义，直接跳过（避免停下那几帧被抽一下）；
@@ -965,6 +976,20 @@ export class GaitMotion {
         }
         lift = -this._gz;
       }
+      // ★ 2026-11-21 第七版：**停步/驻足（sw > 0）期间给贴地量加一次低通**。
+      //   原因：`drop` 取的是**两只脚里最深的那只**。正常走路时摆动脚抬得很高、永远赢不了；
+      //   可是交叉淡化到停步片段的过程中，步态那半边的摆动脚会**低于**停步姿势的支撑脚 →
+      //   于是"最深的那只"在两只脚之间来回换，`drop` 就按步频（1.85 Hz）上下窜 ±15 mm，
+      //   骨盆跟着弹 —— 用户看到"站在店面前面也站不稳"。
+      //   停步时人是站着的：几毫米的滞后换一圈不弹，完全值。
+      const tauStop = Math.max(0, p.stopGroundEase ?? 0.12);
+      if (sw > 0.02 && dt > 0) {
+        const k = Math.min(1, dt / Math.max(0.02, tauStop));
+        this._stopZ = this._stopZ == null ? lift : this._stopZ + (lift - this._stopZ) * k;
+        lift = this._stopZ;
+      } else {
+        this._stopZ = lift;
+      }
       sk.p[hips].z += lift;                     // 抬起来（原来是 -= gz，gz = −lift，同一个符号）
       this._dbgDrop = drop;
       this._dbgLift = lift;
@@ -974,7 +999,22 @@ export class GaitMotion {
       //   顺序：① 先把骨盆从"硬值 lift"拉到"平值 soft"（soak 加权）；
       //        ② 逐脚量鞋底离地误差，把踝按回去（屈膝缩短 / 伸膝加长，伸到头就放弃 → 少量悬空）。
       //   ⚠ 只碰"这只脚本来就在地上"（误差 < 25 mm）的腿：摆动腿抬得高，别去拽它。
-      const soak = Math.max(0, Math.min(1, p.kneeSoak ?? 0));
+      //
+      // ★★ 2026-11-21 第五版（用户报"站着时膝盖一直抖"）：这个块**只能在真的在走的时候开**。
+      //   原因：`inst.phase` 在停步/驻足期间**仍然在推进**（cyc 由 sp 决定，spScale 只影响位移），
+      //   于是 `_softAt(phase)` 每帧都不一样 → extra 每帧抖几十毫米 → 骨盆抖、IK 每帧把膝盖
+      //   掰一次 —— 站着的人膝盖就在抖。停步/驻足期间姿态本来就来自停步片段、lift 已经是当帧
+      //   精确值（sw=1 时 lift=drop），根本不需要吸收。
+      //   所以按两个量淡出：停步片段权重 sw（姿态源换了）和 spScale（速度在收）。
+      //   两处都乘起来、平方一下，进出都不跳。
+      // 权重怎么给：**只有 state === 'walk' 且全速**才全额；一进停步/驻足立刻往 0 收。
+      // 收的过程用 0.15 s 的一阶平滑（不然骨盆会在一帧里跳 2 cm）。
+      // 这样"停下来"那 2.2 s 里膝盖完全交给停步片段自己，IK 不去跟交叉淡化打架。
+      const soak0 = Math.max(0, Math.min(1, p.kneeSoak ?? 0));
+      const wantSoak = (st8 === 'walk' && spScale > 0.995) ? soak0 : 0;
+      const kSoak = dt > 0 ? Math.min(1, dt / 0.15) : 1;
+      this._soakW = (this._soakW ?? wantSoak) + (wantSoak - (this._soakW ?? wantSoak)) * kSoak;
+      const soak = Math.max(0, Math.min(1, this._soakW));
       if (soak > 0.001 && this._softTab) {
         const soft = this._softAt(inst.phase, lift);
         const extra = (soft - lift) * soak;
