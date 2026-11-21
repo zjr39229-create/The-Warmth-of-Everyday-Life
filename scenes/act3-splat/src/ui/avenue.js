@@ -6,11 +6,23 @@ import { SpotField, cumulative, pointOnPolyline } from './line-noise.js';
 import { LightSheet } from './light-sheet.js';
 
 const ns = 'http://www.w3.org/2000/svg';
+const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+// 拨动后的“点亮量”：只随时间单调衰减（与波纹相位无关），避免衰减过程里亮度来回抖
+const litOf = (hits, time, tau = 1.6) => {
+  let m = 0;
+  for (const h of hits || []) {
+    const age = time - h.time;
+    if (age < 0) continue;
+    m = Math.max(m, Math.min(1, h.power / 3) * Math.exp(-age / tau));
+  }
+  return m;
+};
+
 // 固化后的光斑参数（v5 定稿；URL 只保留倍率开关，不再改结构）
 const TUNED = {
   line: { countLeft: 9, countRight: 6, speed: .85, size: .030, life: 11, wander: .24, spawn: 2.8, gain: 1.1, base: .12 },
   mark: { longCount: 4, shortCount: 3, speed: .7, longSize: .05, shortSize: .10, life: 10, wander: .22, spawn: 1.8, gain: 1.2, thickness: .9, base: .14 },
-  hover: { gain: 6.0, basePulse: .02 },
+  hover: { gain: 6.0, basePulse: .02, tau: 1.6 },
 };
 const glyphs = [
  ['M46 10L53 19','M10 28H88','M22 46H77V77Q77 81 67 79','M22 46V81','M50 31V92'],
@@ -42,7 +54,8 @@ function drawMark(mark,project,focal,age,time=0) {
     break;
   }
   const left=[],right=[];
-  let flashD='',flashUp=[],flashLow=[],hitPeak=0;
+  const lit=litOf(mark.hits,time,TUNED.hover.tau);
+  let flashD='',flashUp=[],flashLow=[];
   const flush=()=>{if(flashUp.length>1)flashD+='M'+flashUp.concat(flashLow.reverse()).join('L')+'Z';flashUp=[];flashLow=[];};
   for(let i=0;i<points.length;i++){
     const p=points[i],prev=points[Math.max(0,i-1)],next=points[Math.min(i+1,points.length-1)];
@@ -55,7 +68,6 @@ function drawMark(mark,project,focal,age,time=0) {
       const envelope=Math.exp(-1.65*dt-phase*phase/.48);
       offset+=.010*hit.power*envelope*Math.cos(phase*6);
       shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
-      hitPeak=Math.max(hitPeak,envelope*hit.power*.22);
     }
     const shift=offset*focal/Math.max(.5,p.z);
     const px=p.x+ax*shift, py=p.y+ay*shift;
@@ -75,8 +87,7 @@ function drawMark(mark,project,focal,age,time=0) {
   mark.path.setAttribute('d','M'+left.concat(right.reverse()).join('L')+'Z');
   if(mark.glint)mark.glint.setAttribute('d',flashD);
   // 与线条同样的悬停点亮：平时很淡，拨到时回到原本的完整亮度
-  const hover=Math.min(1,hitPeak*6.0);
-  mark.path.style.opacity=(mark.alpha*(TUNED.mark.base+(1-TUNED.mark.base)*hover)).toFixed(3);
+  mark.path.style.opacity=(mark.alpha*(TUNED.mark.base+(1-TUNED.mark.base)*Math.min(1,lit))).toFixed(3);
 }
 
 function insideQuad(x,y,quad) {
@@ -247,13 +258,40 @@ export class Title {
     this.lightDpr=Math.min(2,window.devicePixelRatio||1);
     if(this.lightW!==width||this.lightH!==height||this.lightD!==this.lightDpr){this.lightW=width;this.lightH=height;this.lightD=this.lightDpr;this.light.resize(width,height,this.lightDpr);}
     live.append(right);
-    this.marks=this.curb.marks.map(spec=>{
+    this.marks=this.curb.marks.map((spec,mi)=>{
       const path=svgNode('path'),glint=svgNode('path');
       glint.classList.add('resonance');
       ribs.append(path,glint);
       path.classList.add('curb-mark',spec.part);
       path.style.opacity=spec.alpha*TUNED.mark.base;
-      return {...spec,path,glint,hits:[],last:-10};
+      const out={...spec,path,glint,hits:[],last:-10};
+      if(spec.part==='portal'){
+        // 柱脚向下渐隐：用一层线性渐变 mask 盖在主线与闪光带上，
+        // 优先级最高——波纹/亮斑都穿不过去，下端和水平引导线断开、形成悬空感。
+        const mask=svgNode('mask'),grad=svgNode('linearGradient'),rect=svgNode('rect');
+        mask.id='portal-fade-'+mi;
+        mask.setAttribute('maskUnits','userSpaceOnUse');
+        for(const [k,v] of Object.entries({x:0,y:0,width,height}))mask.setAttribute(k,v);
+        grad.id='portal-fade-grad-'+mi;
+        grad.setAttribute('gradientUnits','userSpaceOnUse');
+        grad.setAttribute('x1',0);grad.setAttribute('y1',0);grad.setAttribute('x2',0);grad.setAttribute('y2',1);
+        const st0=svgNode('stop'),st1=svgNode('stop');
+        st0.setAttribute('offset','0');st0.setAttribute('stop-color','black');
+        st1.setAttribute('offset','1');st1.setAttribute('stop-color','white');
+        grad.append(st0,st1);
+        rect.setAttribute('x',0);rect.setAttribute('y',0);
+        rect.setAttribute('width',width);rect.setAttribute('height',height);
+        rect.setAttribute('fill','url(#'+grad.id+')');
+        mask.append(rect);
+        defs.append(mask,grad);
+        path.setAttribute('mask','url(#'+mask.id+')');
+        glint.setAttribute('mask','url(#'+mask.id+')');
+        const post=spec.pieces&&spec.pieces[0];
+        const postLen=post&&post.samples.length?post.samples[post.samples.length-1].s:1;
+        out.fadeMask=mask;out.fadeGrad=grad;
+        out.fadeS=Math.max(.2,postLen*.18);
+      }
+      return out;
     });
   }
   /**
@@ -406,7 +444,8 @@ export class Title {
         window.__lineSpots=this._dbg;
       }
       const upper=[],lower=[],lights=[];
-      let flashUpper=[],flashLower=[],hitPeak=0;
+      let flashUpper=[],flashLower=[];
+      const lit=litOf(line.hits,time,TUNED.hover.tau);
       const finishFlash=()=>{
         if(flashUpper.length>1)lights.push('M'+flashUpper.concat(flashLower.reverse()).join('L')+'Z');
         flashUpper=[];flashLower=[];
@@ -419,7 +458,6 @@ export class Title {
           const envelope=Math.exp(-1.65*dt-phase*phase/.48);
           offset+=.010*hit.power*envelope*Math.cos(phase*6);
           shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
-          hitPeak=Math.max(hitPeak,envelope*hit.power*.22);
         }
         offset*=line.samples[step].mobility;
         let nx=0,ny=0;
@@ -445,7 +483,7 @@ export class Title {
       line.glint.setAttribute('d',lights.join(''));
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
       // 底稿亮度：平时 0.12；指针扫过（波纹）时回到原来的完整亮度
-      const hover=Math.min(1,hitPeak*TUNED.hover.gain);
+      const hover=Math.min(1,lit);
       const base=TUNED.line.base+TUNED.hover.basePulse*Math.sin(time*.9+index);
       line.path.style.opacity=(line.alpha*(base+(1-base)*hover)).toFixed(3);
       const midNow=line.screen[Math.floor(line.screen.length/2)];
@@ -453,6 +491,17 @@ export class Title {
     });
     this.marks.forEach((mark,mi)=>{
       mark.screen=mark.samples.map(project);
+      if(mark.fadeGrad){
+        const fadeS=mark.fadeS||.2;
+        const bottom=mark.screen[0];
+        let top=null;
+        for(let k=0;k<mark.samples.length;k++)if(mark.samples[k].s>=fadeS){top=mark.screen[k];break;}
+        if(bottom&&top){
+          const g=mark.fadeGrad;
+          g.setAttribute('x1',bottom.x.toFixed(1));g.setAttribute('y1',bottom.y.toFixed(1));
+          g.setAttribute('x2',top.x.toFixed(1));g.setAttribute('y2',top.y.toFixed(1));
+        }
+      }
       drawMark(mark,project,focal,age,time);
       if(!this.light)return;
       const long=mark.length>1.0;
@@ -467,9 +516,22 @@ export class Title {
       const total=cum[cum.length-1]||1;
       const mid=mark.screen[mark.screen.length>>1];
       const baseWidth=focal*mark.width/(2*Math.max(.5,mid?mid.z:8));
+      const fadeS=mark.fadeS||0;
+      const tailFade=u=>{
+        if(!fadeS)return 1;
+        const sW=u*total;
+        const a=Math.min(1,Math.max(0,sW/fadeS)),b=Math.min(1,Math.max(0,(total-sW)/fadeS));
+        return a*a*(3-2*a)*b*b*(3-2*b);
+      };
       if(total>2)this.light.drawSpots(pts,cum,spots,baseWidth,{
-        vis0:0,vis1:1,gain:TUNED.mark.gain*spotFade,thickness:TUNED.mark.thickness,limit:reveal,maxHalf:Math.max(2,total*0.45*(0.15+0.85*reveal)),
+        vis0:0,vis1:1,gain:TUNED.mark.gain*spotFade,thickness:TUNED.mark.thickness,limit:reveal,
+        maxHalf:Math.max(2,total*0.45*(0.15+0.85*reveal)),spotFade:tailFade,
       });
+      if(window.__lineDebug&&this._dbg&&mark.part==='portal'&&mark.fadeGrad&&mark.screen[0]){
+        this._dbg.fade=this._dbg.fade||[tailFade(0),tailFade(0.5),tailFade(1)];
+        this._dbg.fadeMask=!!mark.fadeMask;
+        this._dbg.fadeBottomY=Math.round(mark.screen[0].y);
+      }
       if(window.__lineDebug&&this._dbg){
         this._dbg.marks[mi]=spots.length;
         this._dbg.marksMid=this._dbg.marksMid||[];

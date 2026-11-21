@@ -91,7 +91,7 @@ export class LightSheet {
       if (opt.maxHalf) halfLen = Math.min(halfLen, opt.maxHalf);
       if (halfLen < 4) continue;   // 透视压缩到极短的远端不再放光斑
       const thick = Math.min(baseThick * (spot.heavy ? 1.7 : 1.0) * (0.75 + spot.size * 6), halfLen / 1.6);
-      const alpha = (SPOT_ALL ? clamp(spot.amp * gain, 0, 1) : clamp(spot.alpha * spot.amp * gain, 0, 1)) * edgeFade * (opt.fade ?? 1);
+      const alpha = (SPOT_ALL ? clamp(spot.amp * gain, 0, 1) : clamp(spot.alpha * spot.amp * gain, 0, 1)) * edgeFade * (opt.fade ?? 1) * (opt.spotFade ? opt.spotFade(spot.u) : 1);
       this.spindle(pts, cum, d0, halfLen, thick * 2.6, alpha * 0.30);   // 光晕
       this.spindle(pts, cum, d0, halfLen, thick, alpha * 0.95);        // 纺锤本体
       const p = pointAtDistance(pts, cum, d0);

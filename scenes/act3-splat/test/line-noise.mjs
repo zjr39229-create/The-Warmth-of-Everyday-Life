@@ -219,6 +219,38 @@ try {
   // 与水平引导线同一套逻辑：拨到时整条回到原本亮度
   assert(postState.opacity > 0.4, 'portal must light up like a guide line when plucked: ' + JSON.stringify(postState));
 
+  // 1) 点亮后应平滑衰减：不出现亮度回抖
+  const fadeOut = [];
+  for (let k = 0; k < 7; k++) {
+    await page.waitForTimeout(120);
+    const st = await page.evaluate(() => {
+      let mx = 0;
+      for (const p of document.querySelectorAll('#strings path.curb-left,#strings path.curb-right')) mx = Math.max(mx, +(+p.style.opacity || 0).toFixed(3));
+      return mx;
+    });
+    fadeOut.push(st);
+  }
+  console.log('DECAY', JSON.stringify(fadeOut));
+  const peak = Math.max(...fadeOut);
+  let bumps = 0;
+  for (let k = 1; k < fadeOut.length; k++) if (fadeOut[k] > fadeOut[k - 1] + 0.05) bumps++;
+  assert(peak > 0.4, 'line should still light up: ' + JSON.stringify(fadeOut));
+  assert(bumps === 0, 'after being lit the line must only fade (no brightness jitter): ' + JSON.stringify(fadeOut));
+  assert(fadeOut.at(-1) < peak - 0.10, 'the lit line must actually dim down: ' + JSON.stringify(fadeOut));
+
+  // 2) 斗拱柱脚向下渐隐：mask 存在、两端渐隐值为 0，且亮斑同样被压住
+  const fade = await page.evaluate(() => ({
+    vals: (window.__lineSpots || {}).fade || null,
+    mask: !!(window.__lineSpots || {}).fadeMask,
+    maskedPaths: [...document.querySelectorAll('#strings path.curb-mark')].filter(p => (p.getAttribute('mask') || '').includes('portal-fade')).length,
+    portals: [...document.querySelectorAll('#strings path.curb-mark')].filter(p => p.classList.contains('portal')).length,
+  }));
+  console.log('FADE', JSON.stringify(fade));
+  assert(fade.mask, 'portal must carry a fade mask: ' + JSON.stringify(fade));
+  assert.equal(fade.maskedPaths, fade.portals, 'every portal path must be masked at its feet');
+  assert(fade.vals && fade.vals[0] < 0.02 && fade.vals[2] < 0.02, 'portal feet must be fully faded out: ' + JSON.stringify(fade.vals));
+  assert(fade.vals[1] > 0.95, 'portal body stays opaque away from the feet: ' + JSON.stringify(fade.vals));
+
   assert.deepEqual(errors, []);
   await writeFile(path.join(out, 'report.json'), JSON.stringify({ snapshots, px }, null, 1));
   console.log('PASS spot-gate: transparency-driven spindles, slow random wander, halo, unified for lines+marks');
