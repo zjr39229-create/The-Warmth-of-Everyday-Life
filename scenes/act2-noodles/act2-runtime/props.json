@@ -1010,7 +1010,9 @@
           "footRate": 1,
           "liftSmooth2": 0.02,
           "liftHover": 0.012,
-          "liftSink": 0.008
+          "liftSink": 0.008,
+          "kneeSoak": 1,
+          "kneeSoakBand": 0.02
         },
         "path": {
           "length": 7.5,

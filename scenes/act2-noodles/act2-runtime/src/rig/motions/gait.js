@@ -17,7 +17,7 @@
 import * as THREE from 'three';
 import { gaitPack, pickClip } from '../gaitdb.js';
 import { FootLock } from '../footlock.js';
-import { solveArm } from '../ik.js';
+import { solveArm, solveLeg } from '../ik.js';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -43,6 +43,17 @@ const DEFAULTS = {
   liftSmooth2: 0.02,           // 【第三版】投影平滑的窗口宽度（整圈比例）。0 = 退回旧的低通+回压
   liftHover: 0.006,            // 【第三版】允许的悬空预算（米）：身体平滑换来的脚最多离地这么多
   liftSink: 0.004,             // 【第三版】允许的穿地预算（米）：几毫米穿地，换身体不被尖峰顶起来 3 cm —— 便宜得多
+  // ---- 膝盖吸收（2026-11-21 第四版）----
+  // 为什么还要它：贴地相位表只能二选一 —— 骨盆跟着脚走（身体一圈起伏 55 mm，落地时"坠一下"）
+  // 或者骨盆平滑（脚浮离地 1~2 cm，"踩在软面上"）。两者都是把**腿长变化**丢给了骨盆。
+  // 真实的人不是这样：骨盆基本平着走，膝盖在支撑相里屈/伸把这几十毫米吃掉。
+  // 所以：骨盆用一条**更平**的曲线（softTab），差额交给两条腿的两骨 IK —— 支撑腿多屈一点
+  // （脚陷下去）或少屈一点（脚浮起来），把鞋底重新按回地面。
+  //   kneeSoak = 0   → 老行为（完全靠骨盆）
+  //                 1   → 全部交给膝盖（骨盆最平，膝盖最忙）
+  kneeSoak: 0,
+  kneeSoakBand: 0.02,          // 那条"平"曲线的悬空预算（米）：越大骨盆越平、膝盖越忙
+  kneeSoakReach: 0.985,        // 两骨 IK 允许的腿长比例（留 1.5% 余量，别把腿锁死成直杆）
   plantPitch: 12,              // 判"全掌放平"的俯仰角（度）：只有放平的帧才算真正的支撑速度
   groundSmooth: 0.05,          // 【旧路径】贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
   toeLen: 0,                   // 虚拟鞋底支撑点：趾尖长度（米）。0 = 自动按 0.197·腿长；<0 = 关
@@ -366,6 +377,23 @@ export class GaitMotion {
     return drop;
   }
 
+  /** 只算**一只脚**（鞋底最低点）比 rest 低了多少 —— 膝盖吸收按脚各算各的。
+   *  口径和 _dropOf 完全一致（踝 + 该侧虚拟趾尖/脚跟），只是不分侧就取最深。 */
+  _needSide(sk, g, side) {
+    const k = side === 'L' ? 0 : 1;
+    const fi = g.feet[k];
+    if (fi < 0) return NaN;
+    let need = (g.feetRest[k] ?? g.groundRef) - sk.pos(fi, _v).z;
+    for (const tp of (g.toePts || [])) {
+      if (tp.bone !== fi) continue;
+      sk.worldQuat(tp.bone, _qa);
+      _vt.copy(tp.local).applyQuaternion(_qa).add(sk.pos(tp.bone, _v));
+      const d = tp.rest - _vt.z;
+      if (d > need) need = d;
+    }
+    return need;
+  }
+
   // ---- 贴地相位表（见 apply 里 ⑤ 的注释）----
   /** 一圈采样数（5.6 ms/点 @ 2.15 s 的圈，够）。 */
 
@@ -391,6 +419,7 @@ export class GaitMotion {
     return [clip.name, g.legLen.toFixed(4), g.toePts ? g.toePts.length : 0,
       p.toeLen, p.heelLen, p.groundRef, p.lean, p.sway, p.toeOut, p.headDown, p.armSwingAmp,
       p.liftSmooth2, p.liftHover, p.liftSink, p.liftClear, p.liftSmooth, p.liftDip,
+      p.kneeSoak, p.kneeSoakBand, p.kneeSoakReach,
       p.footRate, p.footRateSmooth, p.footRateMin, p.footRateMax].join(',');
   }
 
@@ -488,6 +517,10 @@ export class GaitMotion {
         hover = Math.max(hover, tab[i] - raw[i]);
       }
     }
+    // ---- 膝盖吸收用的"平曲线"：整圈大高斯，完全不管穿地/悬空 ----
+    // 它只回答一个问题：如果骨盆基本平着走，那一圈里它大致该在哪个高度。
+    // 剩下的差额由支撑腿 IK 吸收（见 apply 里 ⑤.6 / DEFAULTS.kneeSoak 的注释）。
+    this._softTab = this._gaussCyc(raw, Math.max(2, (this.p.kneeSoakBand ?? 0.02) * 8 * N));
     this._liftTab = tab;
     this._liftSig = sig;
     this._liftOwner = g;
@@ -562,6 +595,20 @@ export class GaitMotion {
   _liftAt(ph) {
     const tab = this._liftTab;
     if (!tab) return 0;
+    const M = tab.length;
+    const x = (((ph % 1) + 1) % 1) * M;
+    const i = Math.floor(x), f = x - i;
+    const p0 = tab[(i - 1 + M * 2) % M], p1 = tab[i % M];
+    const p2 = tab[(i + 1) % M], p3 = tab[(i + 2) % M];
+    const f2 = f * f, f3 = f2 * f;
+    return 0.5 * ((2 * p1) + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2
+                + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
+  }
+
+  /** 查"平曲线"（膝盖吸收的骨盆目标）。没表 = 返回当前 lift。 */
+  _softAt(ph, fallback) {
+    const tab = this._softTab;
+    if (!tab) return fallback;
     const M = tab.length;
     const x = (((ph % 1) + 1) % 1) * M;
     const i = Math.floor(x), f = x - i;
@@ -903,6 +950,54 @@ export class GaitMotion {
       sk.p[hips].z += lift;                     // 抬起来（原来是 -= gz，gz = −lift，同一个符号）
       this._dbgDrop = drop;
       this._dbgLift = lift;
+
+      // ⑤.6 膝盖吸收：骨盆改用**更平**的那条曲线，差额交给支撑腿屈/伸（两骨 IK）。
+      //   soak=0：完全靠骨盆（老行为）；soak=1：骨盆最平、膝盖最忙。
+      //   顺序：① 先把骨盆从"硬值 lift"拉到"平值 soft"（soak 加权）；
+      //        ② 逐脚量鞋底离地误差，把踝按回去（屈膝缩短 / 伸膝加长，伸到头就放弃 → 少量悬空）。
+      //   ⚠ 只碰"这只脚本来就在地上"（误差 < 25 mm）的腿：摆动腿抬得高，别去拽它。
+      const soak = Math.max(0, Math.min(1, p.kneeSoak ?? 0));
+      if (soak > 0.001 && this._softTab) {
+        const soft = this._softAt(inst.phase, lift);
+        const extra = (soft - lift) * soak;
+        if (Math.abs(extra) > 2e-5) {
+          sk.p[hips].z += extra;
+          this._dbgSoak = extra;
+        } else {
+          this._dbgSoak = 0;
+        }
+        sk.update();
+        const reach = Math.max(0.8, Math.min(1, p.kneeSoakReach ?? 0.985));
+        let fixed = 0, left = 0;
+        for (const side of ['L', 'R']) {
+          const fi = sk.bone('Foot.' + side);
+          if (fi < 0) continue;
+          // 这只脚的鞋底还差多少才落地：need − L > 0 = 还陷着，< 0 = 已经悬空
+          const need = this._needSide(sk, g, side);
+          if (!Number.isFinite(need)) continue;
+          const err = need - (lift + extra);
+          // ⚠ 只修**踩在地上**的那只脚：摆动腿的 err 是 −100 mm 这种大负数，
+          //   不拦住就会把腿拽直、把抬起来的脚硬按到地上（整条走就废了）。
+          //   在 −8…−2 mm 之间淡出，避免进出"接触带"时修正量跳变。
+          const w = Math.max(0, Math.min(1, (err + 0.008) / 0.006));
+          if (w < 0.02) continue;
+          const tgt = sk.pos(fi, _v).clone();
+          tgt.z += err * w;                          // 陷着 → 抬踝（屈膝）；悬着 → 降踝（伸膝）
+          // solveLeg 会把脚掌按"水平 + footPitch"重新摆平；走路时脚掌的俯仰是要留着的
+          // （脚跟着地 / 蹬地），所以先存下来、解完再还原 —— 脚踝位置由小腿决定，不受影响。
+          const qFoot = new THREE.Quaternion();
+          sk.worldQuat(fi, qFoot);
+          const over = solveLeg(sk, side, tgt, 0, reach, 0);
+          sk.setWorldQuat(fi, qFoot);
+          if (over > 0) left = Math.max(left, over);
+          fixed++;
+        }
+        if (fixed) sk.update();
+        this._dbgKnee = fixed;
+        this._dbgKneeLeft = left;
+      } else {
+        this._dbgSoak = 0; this._dbgKnee = 0; this._dbgKneeLeft = 0;
+      }
     };
     grounded(dt);
 
@@ -988,6 +1083,7 @@ export class GaitMotion {
       // lift = 实际抬了多少（查表值）。lift − drop > 0 的那部分就是"这只脚悬空的毫米数"。
       drop: +(this._dbgDrop ?? 0).toFixed(4), lift: +(this._dbgLift ?? 0).toFixed(4),
       hipZ: hips >= 0 ? +sk.p[hips].z.toFixed(4) : 0,
+      soak: +(this._dbgSoak ?? 0).toFixed(4), knee: this._dbgKnee | 0, kneeLeft: +(this._dbgKneeLeft ?? 0).toFixed(4),
     };
   }
 }
