@@ -1422,6 +1422,8 @@ async function boot() {
       biteLightOff: QS.get('biteLight') === '0',
       // ?listenDbg=1：聆听开关一变就在控制台报"为什么亮/为什么灭"
       listenDbg: QS.has('listenDbg'),
+      // ?duck=0：关掉聆听时的"声音锁"（A/B 对照用）
+      duckEnabled: QS.get('duck') !== '0',
       dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
       dofOff: (id) => dofFocusOff(id),
       getSaucerUses: () => window.__saucerUses || 0,

@@ -228,6 +228,8 @@ export class StoryLayer {
     this._battCauses = new Set();  // 距上一条 battery:change 以来，电量是被什么加起来的
     this._battSentAt = null;       // 上一条 battery:change 时的电量（算 delta 用）
     this._transitionUnlocked = false;   // transition:unlock 只发一次
+    this._duckActive = false;           // 声音锁是否正压着（聆听期间）
+    this._duckEnabled = ctx.duckEnabled !== false;   // ?duck=0 关掉（A/B）
 
     // 蒸汽
     this.steamNow = 0;
@@ -763,6 +765,8 @@ export class StoryLayer {
 
     // —— 闸门 ——
     this._applyGates(interact);
+    // 兜底：listen 被任何路径清掉（重播/重置/异常）而声音锁还压着 → 立刻放回
+    if (!this.listen && this._duckActive) this._duckOff();
 
     // —— 聆听项锚点跟随（走路 NPC 也能听） ——
     for (const li of this.listenItems) {
@@ -886,6 +890,7 @@ export class StoryLayer {
       const mine = this.listen;
       au.playWindow({
         src: win.src, from: win.from, dur: win.dur, gain: win.gain,
+        exempt: true,     // ← 主角音：不参与声音锁（环境被压低，台词原样）
         onEnded: () => this._endListen(),
       }).then((h) => {
         if (!h) return;
@@ -895,6 +900,8 @@ export class StoryLayer {
         mine.realAudio = true;
       }).catch(() => { /* 静默占位 */ });
     }
+    // 声音锁：环境压低，台词 exempt（见 _duckOn / playWindow 的 exempt）
+    this._duckOn();
     this._emit('listen:start', { slot: slot.id, npc: npcs });
   }
 
@@ -911,7 +918,11 @@ export class StoryLayer {
     } else if (l.phase === 'out') {
       const p = clamp((this.clock - l.outAt) / (L.camera.returnSec || 1.4), 0, 1);
       l.eyeK = (L.camera.dollyInM || 0) * (1 - smooth(p));
-      if (p >= 1) { this.listen = null; return; }
+      if (p >= 1) {
+        this.listen = null;
+        this._duckOff();          // 镜头回来了才放环境回来（与画面同步）
+        return;
+      }
     }
 
     // 电量：这一槽的份额在估算时长里匀速铺开（付满就停；音频比估算长也不会多给）
@@ -960,6 +971,43 @@ export class StoryLayer {
       try { if (au && au.stopWindow) au.stopWindow(h); } catch (e) { /* 已停 */ }
     }
     try { if (l.audio) { l.audio.pause(); l.audio = null; } } catch (e) { /* ignore */ }
+  }
+
+  // ---------------------------------------------------------------- 声音锁（ducking）
+  /** 开始聆听：把环境压低（进 0.25 s）。聆听片段自己 exempt，不会被压。 */
+  _duckOn() {
+    if (this._duckEnabled === false) return;     // ?duck=0：A/B 用
+    const A = this.S.listen.audio || {};
+    this._duckActive = true;
+    const au = this.ctx.audio;
+    if (au && typeof au.duck === 'function') au.duck(A.duckTo ?? 0.3, A.duckInSec ?? 0.25);
+    this._shellDuck(A, true);
+  }
+
+  /** 镜头拉回之后再放环境回来（出 0.6 s）—— 与画面同步，不是人声一停就弹回。 */
+  _duckOff() {
+    if (!this._duckActive) return;
+    this._duckActive = false;
+    const A = this.S.listen.audio || {};
+    const au = this.ctx.audio;
+    if (au && typeof au.duck === 'function') au.duck(1, A.duckOutSec ?? 0.6);
+    this._shellDuck(A, false);
+  }
+
+  /** 串联时请**外壳**压它自己的 ambient / bgm 总线（真实环境声在外壳播，本幕压不到）。 */
+  _shellDuck(A, on) {
+    const S = A && A.shell;
+    if (!S) return;
+    try {
+      if (typeof window === 'undefined') return;
+      if (!window.parent || window.parent === window) return;   // 单幕：只压本幕自己的
+      for (const [bus, gain] of Object.entries(S)) {
+        window.parent.postMessage({
+          v: 1, type: 'audio', act: 'act2',
+          payload: { bus, action: 'fade', gain: on ? gain : 1, fade: A.shellFadeSec ?? 250 },
+        }, '*');
+      }
+    } catch (e) { /* 跨域/被拒：不影响聆听本身 */ }
   }
 
   _listenShare() {

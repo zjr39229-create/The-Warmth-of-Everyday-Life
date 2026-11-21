@@ -12,6 +12,7 @@ export class AudioEngine {
     this.master = 0.8;
     this.clarity = 0;
     this.unlocked = false;
+    this._duck = 1;      // 声音锁目标值（1 = 不压）；实际爬坡在 backend.duckBus 上
     this.missing = [];
     // 已登记、文件还没到的 cue（audio.json 里写 "pending": true）。
     // 有它就不会去请求一个还不存在的 ogg（控制台少一条 404），文件到了把 pending 删掉即可。
@@ -122,18 +123,38 @@ export class AudioEngine {
    * 解码结果按 src 缓存：同一段反复听不会重复下载/解码。
    * @returns {Promise<handle|null>} null = 没后端 / 文件缺失 / 解码失败 → 调用方走静默占位
    */
-  async playWindow({ src, from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, onEnded = null } = {}) {
+  async playWindow({ src, from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, exempt = false, onEnded = null } = {}) {
     if (!src) return null;
     const buf = await this._winBuffer(src);
     if (!buf) return null;
     try { await this.backend.unlock?.(); } catch (e) { /* 没解锁就静默播不出来，不阻塞流程 */ }
     try {
-      return this.backend.playWindow(buf, { from, dur, gain, fadeIn, fadeOut, onEnded }) || null;
+      return this.backend.playWindow(buf, { from, dur, gain, fadeIn, fadeOut, exempt, onEnded }) || null;
     } catch (e) {
       this.log('[audio] playWindow 失败', e.message);
       return null;
     }
   }
+
+  /**
+   * 声音锁（ducking）：把"环境"（bed / 事件音 / 车辆音效）整体压到 target，sec 秒过去。
+   *
+   * 压在**总线节点**上（`backend.duckBus`），所以 bed 的每帧增益算式一行都不用改 ——
+   * 只在节点上乘一次，不会出现"总线压一次、bed 再压一次"的双重衰减。
+   * 聆听对白自己 `playWindow({exempt:true})`，不参与。
+   *
+   * @param {number} target 1 = 原样，0.3 = 压到 30%
+   * @param {number} sec    渐变时长（秒）
+   */
+  duck(target = 1, sec = 0.3) {
+    const v = Math.max(0, Math.min(1, Number.isFinite(target) ? target : 1));
+    this._duck = v;
+    try { this.backend.setDuck?.(v, sec); } catch (e) { /* 没后端（静音/无 WebAudio）就算了 */ }
+    return v;
+  }
+
+  /** 当前声音锁的目标值（读数是目标，不是节点上正在爬的瞬时值） */
+  get duckNow() { return this._duck ?? 1; }
 
   /**
    * 提前把一段音频解码进缓存 —— 车辆音效"第一趟不能晚"。

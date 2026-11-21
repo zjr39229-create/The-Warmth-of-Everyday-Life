@@ -4,12 +4,35 @@ export class WebAudioBackend {
     const AC = window.AudioContext || window.webkitAudioContext;
     this.ctx = AC ? new AC() : null;
     this.master = null;
+    this.duckBus = null;
     if (this.ctx) {
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.8;
       this.master.connect(this.ctx.destination);
+      // 环境总线（"声音锁"的执行点）：bed / 事件音 / 车辆音效都接到这条上，
+      // 聆听时整体压低；聆听对白的窗口用 playWindow({exempt:true}) 直连 master 绕开它。
+      // 放在**节点**上做，bed 的每帧增益算式一行都不用改 —— 少一处重复相乘。
+      this.duckBus = this.ctx.createGain();
+      this.duckBus.gain.value = 1;
+      this.duckBus.connect(this.master);
     }
   }
+
+  /** 环境总线增益：v=1 原样，v=0.3 = 压到 30%（≈ −10.5 dB），sec 秒线性过去 */
+  setDuck(v, sec = 0.3) {
+    if (!this.ctx || !this.duckBus) return;
+    const g = this.duckBus.gain;
+    const now = this.ctx.currentTime;
+    const to = Math.max(0.0001, Math.min(1, Number.isFinite(v) ? v : 1));
+    const t = Math.max(0.01, Number.isFinite(sec) ? sec : 0.3);
+    try {
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(to, now + t);
+    } catch (e) { g.value = to; }
+  }
+
+  getDuck() { return this.duckBus ? this.duckBus.gain.value : 1; }
 
   get available() { return !!this.ctx; }
 
@@ -27,7 +50,7 @@ export class WebAudioBackend {
     const src = this.ctx.createBufferSource();
     src.buffer = buf; src.loop = true;
     const g = this.ctx.createGain(); g.gain.value = gain;
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.duckBus || this.master);   // 环境层：受声音锁控制
     src.start();
     return { src, g };
   }
@@ -46,7 +69,7 @@ export class WebAudioBackend {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain(); g.gain.value = gain;
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.duckBus || this.master);   // 事件音：受声音锁控制
     src.start();
     src.onended = () => { try { src.disconnect(); g.disconnect(); } catch {} };
     return { src, g };
@@ -69,12 +92,13 @@ export class WebAudioBackend {
    *        只作用于播放增益，不改文件 —— "切口听着像硬切"时全靠这两个数。
    * @returns {{src:AudioBufferSourceNode, g:GainNode}|null}
    */
-  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, onEnded = null } = {}) {
+  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, exempt = false, onEnded = null } = {}) {
     if (!this.ctx || !buf) return null;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    src.connect(g).connect(this.master);
+    // exempt = 这是"主体音"（聆听对白），不参与声音锁；其余（车辆等环境音）接到 duck 总线
+    src.connect(g).connect(exempt ? this.master : (this.duckBus || this.master));
     const offset = Math.max(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
     const left = Math.max(0, buf.duration - offset);
     const end = dur == null ? left : Math.max(0, Math.min(dur, left));
@@ -113,6 +137,8 @@ export class NullBackend {
   async loadBuffer() { throw new Error('audio disabled'); }
   playLoop() { return null; }
   setGain() {}
+  setDuck() {}
+  getDuck() { return 1; }
   stop() {}
   playOnce() {}
   playWindow() { return null; }   // 静音时"窗口播放"也静默（时长由调用方按数据表兜底）

@@ -199,6 +199,10 @@ export class Vehicle {
     if (now < this._audioAt) return;
     // 页面被切走/卡顿导致错过整趟：别再补一声
     if (this.t0 != null && now > this.t0 + this.dur * 1000 + 2000) { this._audioFired = true; return; }
+    // 音频上下文还没跑起来（单幕打开、玩家还没点过任何东西）：这一趟干脆不响。
+    // 否则会在解锁的那一刻把排队的几趟一起放出来（听起来像"炸一下"）。
+    const ctx = this.audio && this.audio.backend && this.audio.backend.ctx;
+    if (ctx && ctx.state !== 'running') { this._audioFired = true; return; }
     this._audioFired = true;
     const cfg = this.audioCfg;
     try {

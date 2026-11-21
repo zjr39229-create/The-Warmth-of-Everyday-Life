@@ -359,6 +359,19 @@ export const STORY = {
       inputLocked: true,    // 聆听期间鼠标不控制视角（和吃面一样）
     },
     subtitle: false,        // 暂时不做字幕
+
+    // 声音锁（ducking，2026-11-21）：聆听时把"环境"压低，让台词浮出来。
+    //   · 压的是**环境总线**：其它 bed / 事件音 / 车辆经过的音效 —— 聆听片段自己 exempt（不压）；
+    //   · 进 0.25 s、出 0.6 s；"出"的时机在**镜头拉回之后**（与画面同步，不是人声一停环境就弹回来）；
+    //   · 串联时另外请外壳把它的 ambient / bgm 总线也压一下（真实环境声是外壳在播，本幕压不到）。
+    audio: {
+      duckTo: 0.30,            // 环境压到 30%（≈ −10.5 dB）
+      duckInSec: 0.25,
+      duckOutSec: 0.60,
+      shell: { ambient: 0.30, bgm: 0.45 },   // 请外壳压的总线（gain 相对总线默认 unity）
+      shellFadeSec: 250,
+      note: '外壳那条只在 window.parent !== window 时发；单幕打开时只压本幕自己的引擎。',
+    },
     // 每槽电量 = gains.listen.total / slots.length（槽数变了自动均分这 18%）
     //
     // 成组：`npc` 写成数组 = 这几具是**一个整体**（点谁都接着放这个组的下一段）。
