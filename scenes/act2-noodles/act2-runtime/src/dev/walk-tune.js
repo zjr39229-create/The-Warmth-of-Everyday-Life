@@ -420,6 +420,34 @@ export function mountWalkTune(ctx) {
     fmt: (v) => v.toFixed(2) + ' s',
     title: '从 rest 混进步态用多久。混合期间不推位移（否则"姿势没动、人已滑出半米"）。',
   }));
+  // 贴地的两个预算（第三版）：身体多平滑 vs 脚多贴地，这一对旋钮就是那条权衡曲线。
+  // 拖完要重建相位表 —— 参数进了 _liftSigOf，下一次 apply 会自动重建，但重建要摆 128 次姿势，
+  // 放在拖动过程中会卡，所以这里只在松手（change）时把表作废。
+  syncers.push(slider(body, {
+    label: '贴地平滑', min: 0.005, max: 0.12, step: 0.005,
+    get: () => P('liftSmooth2', 0.02),
+    set: (v, commit) => { setParam('liftSmooth2', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 100).toFixed(1) + '% 圈',
+    title: '相位表的平滑窗口（整圈比例）。越大身体越顺，代价是脚最多悬空 liftHover 那么多。',
+  }));
+  syncers.push(slider(body, {
+    label: '允许悬空', min: 0, max: 0.04, step: 0.001,
+    get: () => P('liftHover', 0.006),
+    set: (v, commit) => { setParam('liftHover', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 1000).toFixed(1) + ' mm',
+    title: '脚最多离地多少（换身体不被尖峰顶起来）。0 = 脚绝对贴地，但身体会跟着片段的尖峰跳。',
+  }));
+  syncers.push(slider(body, {
+    label: '允许穿地', min: 0, max: 0.02, step: 0.001,
+    get: () => P('liftSink', 0.004),
+    set: (v, commit) => { setParam('liftSink', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 1000).toFixed(1) + ' mm',
+    title: '脚最多陷进地面多少。几毫米穿地在夜里看不出来，比"身体被顶起来 3 cm"便宜得多。',
+  }));
+  {
+    const row = document.createElement('div'); body.appendChild(row);
+    button('重建贴地相位表', () => { dropLiftTab(); sync(); }, row);
+  }
   {
     const row = document.createElement('div'); body.appendChild(row);
     const b = button('逐帧贴地：开', () => {
@@ -541,6 +569,12 @@ export function mountWalkTune(ctx) {
       if (k === 'speed' && v > 0) mo.p.speed = v;
     }
     if (commit) refreshExport();
+  }
+
+  /** 作废贴地/根速相位表：下一次 apply 会按新参数重建（摆 128 次姿势，别在拖动中调）。 */
+  function dropLiftTab() {
+    const r = rec(); const mo = r && r.instance && r.instance.motion;
+    if (mo) { mo._liftOwner = null; mo._liftSig = ''; mo._rateTab = null; mo._liftTab = null; }
   }
 
   /** 两个端点 → 路径（yaw / length / dh）并落到画面上。 */

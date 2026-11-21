@@ -1007,7 +1007,10 @@
           "pocketUp": -0.255,
           "pocketSide": 0.1,
           "pocketBend": 6,
-          "footRate": 1
+          "footRate": 1,
+          "liftSmooth2": 0.02,
+          "liftHover": 0.012,
+          "liftSink": 0.008
         },
         "path": {
           "length": 7.5,

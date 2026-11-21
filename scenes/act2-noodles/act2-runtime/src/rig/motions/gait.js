@@ -40,6 +40,9 @@ const DEFAULTS = {
   liftDip: 0.018,              // 回压核的宽度（更宽 ⇒ 身体被提前托起来，不是被尖角弹起来）
   liftClear: 0.0005,           // 表上额外留白（米）：保证插值后也不穿地
   liftSlack: 0,                // 0 = 完全信表（推荐）；>0 时当帧值超出表这么多才改用当帧值
+  liftSmooth2: 0.02,           // 【第三版】投影平滑的窗口宽度（整圈比例）。0 = 退回旧的低通+回压
+  liftHover: 0.006,            // 【第三版】允许的悬空预算（米）：身体平滑换来的脚最多离地这么多
+  liftSink: 0.004,             // 【第三版】允许的穿地预算（米）：几毫米穿地，换身体不被尖峰顶起来 3 cm —— 便宜得多
   plantPitch: 12,              // 判"全掌放平"的俯仰角（度）：只有放平的帧才算真正的支撑速度
   groundSmooth: 0.05,          // 【旧路径】贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
   toeLen: 0,                   // 虚拟鞋底支撑点：趾尖长度（米）。0 = 自动按 0.197·腿长；<0 = 关
@@ -387,6 +390,7 @@ export class GaitMotion {
     const p = this.p;
     return [clip.name, g.legLen.toFixed(4), g.toePts ? g.toePts.length : 0,
       p.toeLen, p.heelLen, p.groundRef, p.lean, p.sway, p.toeOut, p.headDown, p.armSwingAmp,
+      p.liftSmooth2, p.liftHover, p.liftSink, p.liftClear, p.liftSmooth, p.liftDip,
       p.footRate, p.footRateSmooth, p.footRateMin, p.footRateMax].join(',');
   }
 
@@ -434,19 +438,55 @@ export class GaitMotion {
 
     const sigB = (this.p.liftSmooth ?? 0.004) * N;     // 基础低通（周期比例）
     const sigR = (this.p.liftDip ?? 0.018) * N;        // 回压核（更宽）
-    const base = this._gaussCyc(raw, sigB);
-    const over = new Float64Array(N);
-    for (let i = 0; i < N; i++) over[i] = Math.max(0, raw[i] - base[i]);
-    const raise = this._gaussCyc(over, sigR);
-    let need = 0;
-    for (let i = 0; i < N; i++) if (over[i] > 1e-9) need = Math.max(need, over[i] / Math.max(raise[i], 1e-9));
     const clear = Math.max(0, this.p.liftClear ?? 0.0005);
-    const tab = new Float64Array(N);
+    let tab;
     let pen = 0, hover = 0;
-    for (let i = 0; i < N; i++) {
-      tab[i] = base[i] + raise[i] * need * 1.02 + clear;
-      pen = Math.max(pen, raw[i] - tab[i]);
-      hover = Math.max(hover, tab[i] - raw[i]);
+
+    // ★★ 2026-11-21 第三版：**带悬空预算的投影平滑**（默认路径）。
+    //   用户报的"落地瞬间整个人下落又回升"：`drop(φ)` 在换脚那一下会跳 20–40 mm
+    //   （新落地那只脚比旧支撑脚深/浅一截），而 σ=0.4% 的基础低通只磨了半个采样点 ⇒
+    //   身体只能跟着这个跳变在一两帧里掉 3 cm，再回来 —— 那是"坠"，不是"沉"。
+    //   把 σ 直接调大又会变成"脚悬在 1~2 cm 的软面上"（上一轮就是这么修的，被用户否了）。
+    //   所以改成一个**约束优化**：在这条带子 [drop, drop+budget] 里找最平滑的那条曲线 ——
+    //     ① 先高斯（σ 大得多，平滑窗口 ≈ 170 ms）；
+    //     ② 夹回带内（下界 drop 保证不穿地，上界 drop+budget 保证悬空不超过 budget）；
+    //     ③ 反复投影几次，收敛到"该触的时候触、该平滑的地方平滑"。
+    //   budget 默认 6 mm：比一个点径还小，肉眼看不出来；换来的是身体不再跳。
+    const budget = Math.max(0, this.p.liftHover ?? 0.006);
+    const sink = Math.max(0, this.p.liftSink ?? 0.004);
+    const sigW = Math.max(1, (this.p.liftSmooth2 ?? 0.02) * N);
+    if (this.p.liftSmooth2 !== 0) {
+      tab = Float64Array.from(raw);
+      for (let it = 0; it < 8; it++) {
+        const sm = this._gaussCyc(tab, sigW);
+        let moved = 0;
+        for (let i = 0; i < N; i++) {
+          const v = Math.max(raw[i] - sink, Math.min(raw[i] + budget, sm[i]));
+          moved += Math.abs(v - tab[i]);
+          tab[i] = v;
+        }
+        if (moved / N < 1e-6) break;          // 收敛了就别再磨（省时间）
+      }
+      // 收尾：过冲兜底（Catmull-Rom 插值可能比采样点低零点几毫米）
+      for (let i = 0; i < N; i++) {
+        tab[i] += clear;
+        pen = Math.max(pen, raw[i] - tab[i]);
+        hover = Math.max(hover, tab[i] - raw[i]);
+      }
+    } else {
+      // 旧路径（A/B 用）：基础低通 + 回压
+      const base = this._gaussCyc(raw, sigB);
+      const over = new Float64Array(N);
+      for (let i = 0; i < N; i++) over[i] = Math.max(0, raw[i] - base[i]);
+      const raise = this._gaussCyc(over, sigR);
+      let need = 0;
+      for (let i = 0; i < N; i++) if (over[i] > 1e-9) need = Math.max(need, over[i] / Math.max(raise[i], 1e-9));
+      tab = new Float64Array(N);
+      for (let i = 0; i < N; i++) {
+        tab[i] = base[i] + raise[i] * need * 1.02 + clear;
+        pen = Math.max(pen, raw[i] - tab[i]);
+        hover = Math.max(hover, tab[i] - raw[i]);
+      }
     }
     this._liftTab = tab;
     this._liftSig = sig;
@@ -861,6 +901,8 @@ export class GaitMotion {
         lift = -this._gz;
       }
       sk.p[hips].z += lift;                     // 抬起来（原来是 -= gz，gz = −lift，同一个符号）
+      this._dbgDrop = drop;
+      this._dbgLift = lift;
     };
     grounded(dt);
 
@@ -942,6 +984,10 @@ export class GaitMotion {
       contact, lock: lockInfo,
       loco: st8, stopP: +(inst.stopP ?? 0).toFixed(3),
       stopClip: stopClip ? stopClip.name : null, stopBlend: +sw.toFixed(2),
+      // 贴地两兄弟（探针/调参台用）：drop = 最低那只脚比 rest 低多少（= 至少要抬多高），
+      // lift = 实际抬了多少（查表值）。lift − drop > 0 的那部分就是"这只脚悬空的毫米数"。
+      drop: +(this._dbgDrop ?? 0).toFixed(4), lift: +(this._dbgLift ?? 0).toFixed(4),
+      hipZ: hips >= 0 ? +sk.p[hips].z.toFixed(4) : 0,
     };
   }
 }
