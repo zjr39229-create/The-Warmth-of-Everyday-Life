@@ -10,8 +10,9 @@ function makeSprite(size = 128, hardness = 0.25) {
   const x = c.getContext('2d');
   const g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(hardness, 'rgba(255,253,246,0.92)');
-  g.addColorStop(0.55, 'rgba(255,248,232,0.35)');
+  g.addColorStop(0.10, 'rgba(255,253,246,0.82)');
+  g.addColorStop(hardness, 'rgba(255,250,238,0.42)');
+  g.addColorStop(0.55, 'rgba(255,247,230,0.14)');
   g.addColorStop(1, 'rgba(255,244,222,0)');
   x.fillStyle = g;
   x.fillRect(0, 0, size, size);
@@ -26,7 +27,7 @@ export class LightSheet {
     if (anchor && anchor.parentNode === host) host.insertBefore(this.canvas, anchor);
     else host.append(this.canvas);
     this.ctx = this.canvas.getContext('2d');
-    this.sprite = makeSprite(128, 0.22);
+    this.sprite = makeSprite(128, 0.30);
     this.w = 0;
     this.h = 0;
     this.dpr = 1;
@@ -63,7 +64,7 @@ export class LightSheet {
     const total = opt.total || 1;
     const locate = opt.locate;
     const gain = opt.gain ?? 1;
-    const thickBase = clamp(baseWidth * 1.3 + 1.0, 1.3, 7) * (opt.thickness ?? 1);
+    const thickBase = clamp(baseWidth * 1.2 + 0.8, 1.2, 5.5) * (opt.thickness ?? 1);
     for (const spot of spots) {
       if (spot.alpha <= 0.01) continue;
       const p = locate(spot.u);
@@ -72,7 +73,9 @@ export class LightSheet {
       if (Math.hypot(p.tx, p.ty) < 4) continue;
       const angle = Math.atan2(p.ty, p.tx);
       const halfLen = clamp(spot.size * total * 1.2, 2.5, total * 0.10) * (opt.length ?? 1);
-      const thick = thickBase * (spot.heavy ? 1.9 : 1.0) * (0.75 + spot.size * 6);
+      let thick = thickBase * (spot.heavy ? 1.7 : 1.0) * (0.75 + spot.size * 6);
+      // 保纺锤的细长比：太厚就压回去，避免变成一块短棒
+      thick = Math.min(thick, halfLen / 1.8);
       const a = spot.alpha * spot.amp * gain;
       // 光晕：更大更淡的一层
       this.stamp(p.x, p.y, angle, halfLen * 2.0, thick * 2.8, a * 0.30);

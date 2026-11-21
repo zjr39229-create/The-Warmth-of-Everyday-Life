@@ -403,7 +403,7 @@ export class Title {
       const mid=mark.screen[mark.screen.length>>1];
       const baseWidth=focal*mark.width/(2*Math.max(.5,mid?mid.z:8));
       this.light.drawSpots(pts,spots,baseWidth,{
-        total,locate:u=>pointOnPolyline(pts,cum,u),gain:1.2,thickness:1.15,
+        total,locate:u=>pointOnPolyline(pts,cum,u),gain:1.2,thickness:0.9,
       });
       if(window.__lineDebug&&this._dbg)this._dbg.marks[mi]=spots.length;
     });

@@ -66,7 +66,7 @@ try {
   // DOM 墨迹（隐藏 canvas / 其他白色 UI，白字不透明）
   await page.evaluate(() => {
     const st = document.createElement('style');
-    st.textContent = '#c{visibility:hidden!important} #inscription svg text{fill:#ffffff!important} #strings,#inscription small,#inscription footer,.folio,.colophon,#tapHint,.reply-hint{display:none!important}';
+    st.textContent = '#c{visibility:hidden!important} #inscription svg text{fill:#ffffff!important} #strings,#inscription small,#inscription footer,.folio,.colophon,#tapHint,.reply-hint,.light-sheet{display:none!important}';
     document.head.append(st);
   });
   await page.waitForTimeout(200);
