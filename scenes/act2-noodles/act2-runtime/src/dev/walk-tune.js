@@ -569,7 +569,155 @@ export function mountWalkTune(ctx) {
     title: '从站定混回步态、速度 0→v 的时长。起步那一帧会把相位对齐到最近的触地帧。',
   }));
 
-  // ---------------------------------------------------------------- ⑥ 状态 / 导出
+  // ---------------------------------------------------------------- ⑥ 窗口 / 事件（聆听驱动）
+  // 「她什么时候出现、站多久、什么时候抬头」——这一组只对**有 cue 的人**（橙袄姑娘）有意义。
+  // 数据全部读写 props 那一条本身（pr.motion.cue / .stand / .pause.hold / .pause.lookAt），
+  // 所以面板上拖完，导出的 JSON 就是可直接粘回 props.json 的那一份。
+  sec('窗口 / 事件（聆听驱动）');
+  const evNote = document.createElement('div'); evNote.className = 'note'; body.appendChild(evNote);
+  {
+    const row = document.createElement('div'); body.appendChild(row);
+    button('① 第1段听完', () => { const w = window.__walkIn; if (w) w.simulate('auntie-1', 'end'); evTick(); }, row);
+    button('② 第2段开始', () => { const w = window.__walkIn; if (w) w.simulate('auntie-2', 'start'); evTick(); }, row);
+    button('③ 第2段结束', () => { const w = window.__walkIn; if (w) w.simulate('auntie-2', 'end'); evTick(); }, row);
+  }
+  button('把她放回"还没出现"', () => {
+    const i = inst(); if (!i) return;
+    i.walkInAt = null; i.state = 'wait'; i.fade = 0; i.travel = 0;
+    i.holdDone = false; i.holdT = 0; i.holdReleaseAt = null; i.headLookWant = 0;
+    i.standing = false; i.gone = false; i._headW = 0; i._standW = 0;
+    i.resetPath();
+    evTick();
+  });
+  const evStat = document.createElement('div'); evStat.className = 'note'; body.appendChild(evStat);
+
+  const MOT = () => (rec() && rec().pr.motion) || null;
+  /** 只读：**绝不创建**。给其它走路 NPC 建出一个空 cue 会让它们被当成"事件驱动"，轮长就丢了。 */
+  const peek = (key, parentKey) => {
+    const m = MOT(); if (!m) return null;
+    const p = parentKey ? m[parentKey] : m;
+    if (!p || typeof p !== 'object') return null;
+    const o = p[key];
+    return (o && typeof o === 'object') ? o : null;
+  };
+  /** 写：缺就建。 */
+  const make = (key, parentKey) => {
+    const m = MOT(); if (!m) return null;
+    const p = parentKey ? (m[parentKey] || (m[parentKey] = {})) : m;
+    return p[key] || (p[key] = {});
+  };
+  const cueG = () => peek('cue'), cueM = () => make('cue');
+  const standG = () => peek('stand'), standM = () => make('stand');
+  const holdG = () => peek('hold', 'pause'), holdM = () => make('hold', 'pause');
+  const lookG = () => peek('lookAt', 'pause'), lookM = () => make('lookAt', 'pause');
+  const val = (o, k, d) => (o && Number.isFinite(o[k]) ? o[k] : d);
+  /** 事件层的 scan() 把 after / releaseAfter 抄成了标量，改完要重扫一次才生效。 */
+  const rescan = () => { const w = window.__walkIn; if (w && w.scan) w.scan(); };
+
+  syncers.push(slider(body, {
+    label: '出现延迟 after', min: 0, max: 5, step: 0.1,
+    get: () => val(cueG(), 'after', 1.0),
+    set: (v, c) => { const o = cueM(); if (!o) return; o.after = v; if (c) { rescan(); refreshExport(); } },
+    fmt: (v) => v.toFixed(1) + ' s',
+    title: '听完那一槽之后再过多久才淡入。0 = 一放完就出现。',
+  }));
+  syncers.push(slider(body, {
+    label: '站窗·放行延时', min: 0, max: 3, step: 0.05,
+    get: () => val(holdG(), 'releaseAfter', 0.8),
+    set: (v, c) => { const o = holdM(); if (!o) return; o.releaseAfter = v; if (c) { rescan(); refreshExport(); } },
+    fmt: (v) => v.toFixed(2) + ' s',
+    title: '第 2 段放完 → 头回正 → 再等多久继续走。给 0 会一边回正一边起步。',
+  }));
+  syncers.push(slider(body, {
+    label: '二段终点 length', min: 0.5, max: 25, step: 0.1,
+    get: () => val(path() || {}, 'length', 7.5),
+    set: (v, c) => { const P = path(); if (!P) return; P.length = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(1) + ' m',
+    title: '整条路的总长（= 第二个阶段的终点）：她从起点走这么远，然后淡出、不再出现。' +
+           '方向由 at/yaw 定（平行店面），所以"设终点"实际上只是设这个数。',
+  }));
+  syncers.push(slider(body, {
+    label: '发呆多久', min: 1, max: 20, step: 0.5,
+    get: () => val(standG(), 'dazeSec', 7),
+    set: (v, c) => { const o = standM(); if (!o) return; o.dazeSec = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(1) + ' s',
+    title: '站窗里"发呆"持续多久，然后才扭头张望一次。',
+  }));
+  syncers.push(slider(body, {
+    label: '扭头角 lookRight', min: 0, max: 70, step: 1,
+    get: () => val(standG(), 'lookRight', 42),
+    set: (v, c) => { const o = standM(); if (!o) return; o.lookRight = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(0) + '°',
+    title: '张望那一下向**她的右手边**转多少度（正数 = 向右，内部自己取负）。',
+  }));
+  syncers.push(slider(body, {
+    label: '扭头·停', min: 0.2, max: 6, step: 0.1,
+    get: () => val(standG(), 'lookRightSec', 2.4),
+    set: (v, c) => { const o = standM(); if (!o) return; o.lookRightSec = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(1) + ' s',
+  }));
+  syncers.push(slider(body, {
+    label: '扭头·转过去', min: 0.2, max: 3, step: 0.05,
+    get: () => val(standG(), 'lookRightIn', 0.9),
+    set: (v, c) => { const o = standM(); if (!o) return; o.lookRightIn = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(2) + ' s',
+  }));
+  syncers.push(slider(body, {
+    label: '扭头·转回来', min: 0.2, max: 3, step: 0.05,
+    get: () => val(standG(), 'lookRightOut', 1.1),
+    set: (v, c) => { const o = standM(); if (!o) return; o.lookRightOut = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(2) + ' s',
+  }));
+  syncers.push(slider(body, {
+    label: '呼吸 breath', min: 0, max: 3, step: 0.1,
+    get: () => val(standG(), 'breath', 0.9),
+    set: (v, c) => { const o = standM(); if (!o) return; o.breath = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(1) + '°',
+    title: '站着时的呼吸起伏（Spine 60% / Chest 40%）。0 = 一张静止的照片。',
+  }));
+  syncers.push(slider(body, {
+    label: '抬头·偏移 up', min: -0.3, max: 0.6, step: 0.01,
+    get: () => val(lookG(), 'up', 0),
+    set: (v, c) => { const o = lookM(); if (!o) return; o.up = v; if (c) refreshExport(); },
+    fmt: (v) => fmt(v, 2) + ' m',
+    title: '瞄阿姨的头骨根部再往上多少米。0 = 正好看头（你要的"偏移改成 0"）。',
+  }));
+  syncers.push(slider(body, {
+    label: '抬头·抬起', min: 0.1, max: 2, step: 0.05,
+    get: () => val(lookG(), 'in', 0.5),
+    set: (v, c) => { const o = lookM(); if (!o) return; o.in = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(2) + ' s',
+  }));
+  syncers.push(slider(body, {
+    label: '抬头·回正', min: 0.1, max: 2, step: 0.05,
+    get: () => val(lookG(), 'out', 0.9),
+    set: (v, c) => { const o = lookM(); if (!o) return; o.out = v; if (c) refreshExport(); },
+    fmt: (v) => v.toFixed(2) + ' s',
+  }));
+
+  /** 这一组的状态行：演到哪一步了（"她还在等 / 在走 / 站着 / 抬头 / 走了 / 没了"） */
+  function evTick() {
+    const i = inst();
+    const m = MOT();
+    if (!i || !m) { evNote.textContent = '（先在上面选一具）'; evStat.textContent = ''; return; }
+    if (!(m.cue && m.cue.onListen)) {
+      evNote.textContent = '这一具不是事件驱动（path.cue）；这一组只对"等聆听事件"的人有用。';
+      evStat.textContent = '';
+      return;
+    }
+    const hd = i.headDbg || {};
+    const wait = i.walkInAt == null ? '（还没被叫）'
+      : (i.walkInAt - i.time > 0 ? `还有 ${(i.walkInAt - i.time).toFixed(2)} s` : '到点了');
+    const step = i.gone ? '演完，不再出现'
+      : (i.state === 'wait' ? `隐身等出现 ${wait}`
+        : (i.state === 'in' ? '正在淡入'
+          : (i.standing ? `站着（${(i.holdT || 0).toFixed(2)} s，发呆/张望）`
+            : (i.state === 'pause' ? '在柜台前减速/再起步' : i.state))));
+    evNote.textContent = `${i.state}　${step}　${i.holdDone ? '站窗已放行' : (i.holdReleaseAt != null ? `放行于 ${i.holdReleaseAt.toFixed(2)}s` : '站窗未放行')}`;
+    evStat.textContent = `抬头权重 ${((i._headW || 0)).toFixed(2)}　头：转 ${num(hd.turn, 1)}° / 低 ${num(hd.pitch, 1)}°　站姿权重 ${num(hd.sw, 2)}`;
+  }
+
+  // ---------------------------------------------------------------- ⑦ 状态 / 导出
   const stat = document.createElement('div'); stat.className = 'stat'; body.appendChild(stat);
   const ta = document.createElement('textarea'); body.appendChild(ta);
   {
@@ -637,10 +785,14 @@ export function mountWalkTune(ctx) {
     return r;
   }
 
-  /** 所有走路 NPC 里最大的轮长（换台/开机时用它统一，免得把别人已经调好的窗口截短）。 */
+  /** 所有走路 NPC 里最大的轮长（换台/开机时用它统一，免得把别人已经调好的窗口截短）。
+   *  ★ 事件驱动的人（path.cue）**没有轮长**，不参与：她的窗口是"等玩家"等出来的。 */
   function sharedCycle() {
     let v = 0;
-    for (const r of walkRecs()) v = Math.max(v, Number(r.pr.motion.path.cycle) || 0);
+    for (const r of walkRecs()) {
+      if (r.pr.motion.cue) continue;
+      v = Math.max(v, Number(r.pr.motion.path.cycle) || 0);
+    }
     return v || 22;
   }
 
@@ -652,6 +804,7 @@ export function mountWalkTune(ctx) {
     let changed = false;
     for (const r of walkRecs()) {
       const P = r.pr.motion.path;
+      if (r.pr.motion.cue) continue;          // 事件驱动的人没有轮长/窗口，别给她加
       if (Math.abs((Number(P.cycle) || 0) - cyc) > 1e-9) changed = true;
       P.cycle = cyc;
       if (Array.isArray(P.win)) {
@@ -683,21 +836,27 @@ export function mountWalkTune(ctx) {
   function refreshWinNote() {
     const list = walkRecs().map((r) => ({
       id: r.pr.id,
+      ev: !!(r.pr.motion.cue && r.pr.motion.cue.onListen),
       win: Array.isArray(r.pr.motion.path.win) ? r.pr.motion.path.win : [0, 0],
     })).sort((a, b) => a.win[0] - b.win[0]);
     const cyc = sharedCycle();
-    const parts = list.map((o) => `${o.id.replace(/^npc_|_01$/g, '')} [${o.win[0]}, ${o.win[1]})`);
+    const evs = list.filter((o) => o.ev);
+    const timed = list.filter((o) => !o.ev);
+    const parts = timed.map((o) => `${o.id.replace(/^npc_|_01$/g, '')} [${o.win[0]}, ${o.win[1]})`);
     let bad = '';
-    for (let k = 1; k < list.length; k++) {
-      const prev = list[k - 1].win, cur = list[k].win;
-      if (cur[0] < prev[1] - 1e-6) bad += `　⚠ ${list[k - 1].id} 与 ${list[k].id} 窗口重叠（会撞上）`;
+    for (let k = 1; k < timed.length; k++) {
+      const prev = timed[k - 1].win, cur = timed[k].win;
+      if (cur[0] < prev[1] - 1e-6) bad += `　⚠ ${timed[k - 1].id} 与 ${timed[k].id} 窗口重叠（会撞上）`;
       else if (cur[0] - prev[1] > 1.0) bad += `　· 空档 ${(cur[0] - prev[1]).toFixed(1)} s（街上没人）`;
     }
-    if (list.length) {
-      const last = list[list.length - 1].win;
+    if (timed.length) {
+      const last = timed[timed.length - 1].win;
       if (cyc - last[1] > 1.0) bad += `　· 尾部空档 ${(cyc - last[1]).toFixed(1)} s`;
     }
-    winNote.textContent = `轮长 ${cyc.toFixed(1)} s（全体共用）　${parts.join('　')}` + bad;
+    const evText = evs.length
+      ? `　｜ 事件驱动 ${evs.map((o) => o.id.replace(/^npc_|_01$/g, '') + '（等聆听）').join('、')}`
+      : '';
+    winNote.textContent = `轮长 ${cyc.toFixed(1)} s（全体共用）　${parts.join('　')}` + bad + evText;
   }
 
   /** 两个端点对调（反向走）：先按当前世界端点算好，再把基准换成它们。 */
@@ -767,7 +926,7 @@ export function mountWalkTune(ctx) {
   }
 
   // 每帧（rAF）刷新状态行 + 时间条。面板关掉自动停。
-  let rafId = 0, alive = true, fpsT = 0, fpsN = 0, fpsV = 0;
+  let rafId = 0, alive = true, fpsT = 0, fpsN = 0, fpsV = 0, evT = 0;
   const tick = (now) => {
     if (!alive) return;
     const i = inst(), P0 = path();
@@ -808,6 +967,7 @@ export function mountWalkTune(ctx) {
     }
     fpsN++;
     if (now - fpsT > 500) { fpsV = Math.round((fpsN * 1000) / (now - fpsT)); fpsN = 0; fpsT = now; }
+    if (now - evT > 250) { evT = now; evTick(); }
     const fe = document.getElementById('wk-fps');
     if (fe) fe.textContent = fpsV + ' fps';
     rafId = requestAnimationFrame(tick);
@@ -898,10 +1058,14 @@ export function mountWalkTune(ctx) {
           pause: +(P0.pause ?? 3),
           fadeIn: +(P0.fadeIn ?? 1.2),
           ...(P0.stop != null ? { stop: +(P0.stop).toFixed(2) } : {}),
-          cycle: +(P0.cycle ?? 0),
-          win: (Array.isArray(P0.win) ? P0.win : [0, 0]).map((v) => +(+v).toFixed(2)),
+          ...(P0.once ? { once: 1 } : {}),
+          ...(P0.cycle ? { cycle: +(P0.cycle ?? 0) } : {}),
+          ...(Array.isArray(P0.win) ? { win: P0.win.map((v) => +(+v).toFixed(2)) } : {}),
           ...(P0.dh ? { dh: +(P0.dh).toFixed(4) } : {}),
         },
+        // 事件驱动的那些字段：原样带出来（面板上拖的就是它们）
+        ...(r.pr.motion.cue ? { cue: { ...r.pr.motion.cue } } : {}),
+        ...(r.pr.motion.stand ? { stand: { ...r.pr.motion.stand } } : {}),
         ...(r.pr.motion.pause ? {
           pause: {
             near: r.pr.motion.pause.near || '',
@@ -910,6 +1074,8 @@ export function mountWalkTune(ctx) {
             dwell: +(r.pr.motion.pause.dwell ?? 1.0),
             decel: +(r.pr.motion.pause.decel ?? 0),
             accel: +(r.pr.motion.pause.accel ?? 0.7),
+            ...(r.pr.motion.pause.hold ? { hold: { ...r.pr.motion.pause.hold } } : {}),
+            ...(r.pr.motion.pause.lookAt ? { lookAt: { ...r.pr.motion.pause.lookAt } } : {}),
           },
         } : {}),
       },
