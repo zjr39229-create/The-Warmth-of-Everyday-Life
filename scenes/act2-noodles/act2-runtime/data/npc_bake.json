@@ -248,6 +248,13 @@
       },
       "_note": "灰外套小伙（周）。GLB 在仓库外：E:/Grade2/竞赛/零杯/zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb，所以本条不写 glb —— bake_rig.py 只用这里的 spacing / height / legStretch，glb 走 --glb 传绝对路径。间距按 3.5~4 m 视距取 0.01（≈8,300 点）。★ legStretch：交付模型的髋/身高 = 46.7%（卫衣小伙 51%），腿偏短、读成「壮实」；k=1.12 只沿 z 拉腿 —— 脚底不动、37%..51% 身高那段用 smoothstep 收口（正好藏在衣摆下面）、躯干整体上移 4.4%，骨头的 z 跟着同一个映射走（ibm 由 Mn 反算，中立姿势逐点不变）。height 是拉完再量再缩，所以落盘就是 1.68 m（≈ 髋 0.822 / 踝 0.100）。⚠ 必须带 --neutral 随附的 neutral_rest.json（空表）。"
     },
+    "npc_orange_coat": {
+      "spacing": 0.01,
+      "height": 1.6,
+      "neutral": "rig/neutral_apose.json",
+      "vcLinear2srgb": true,
+      "_note": "橙袄姑娘（1.60 m / 20 骨 / 受光轨 / 10 mm = 23,920 点）。GLB 在仓库外：E:/Grade2/竞赛/零杯/orange_coat_character_work/delivery/act2_orange_coat/orange_coat_act2_color0_v001.glb，所以本条不写 glb —— bake_rig.py 只用这里的 spacing / height / neutral / vcLinear2srgb，glb 走 --glb 传绝对路径。三件必带（全在本条里，bake_rig 只认 --id 和 --glb）：height=1.6 —— GLB 天生就是 1.600 m（不像乐谦 0.977 / 奶奶 0.9806 那种「单位不是米」的坑），写死一遍是防以后重新导出换单位；neutral=rig/neutral_apose.json（空表）—— GLB 自己就是低 A-pose（上臂离竖直 23°），套成人 neutral.json 会把手臂再转 74° 折进身体；vcLinear2srgb —— COLOR_0 是**线性** u16 VEC4，不转会整体暗 2 倍（和乐谦背面、黑蓝外套同一类坑）。⚠ 交付 GLB 里还躺着一个 42 顶点 icosphere（叫「棱角球」，原点处、2 m 直径、无材质）：bake_rig 只取带 skin 的那一张网格，不会带进来 —— 我用同一套参数（--spacing 0.01 --lit）重烘过，产物与交付件 SHA-256 逐字节一致。⚠ 只出 --lit 轨（20 B：反照率 + 八面体法线，运行时受光），不出 16 B 烘色轨。"
+    },
     "npc_grandma": {
       "spacing": 0.011,
       "height": 1.65,
