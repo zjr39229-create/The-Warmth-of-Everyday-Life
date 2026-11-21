@@ -1,9 +1,13 @@
 // 街道让行 + 进场排点（src/rig/traffic.js / src/rig/walk-in.js）的回归测试。
 //
-// 为什么要有这份：这套数的"正确"只体现在**具体时刻**上（她 0.55 m/s 走到交叉点要 4.3 s、
+// 为什么要有这份：这套数的"正确"只体现在**具体时刻**上（她 0.31 m/s 走到交叉点要 7.4 s、
 // 两个 walker 每个 36 s 周期各占一段），肉眼看不出错没错 —— 而它一旦错了，表现是
 // "人从别人身上穿过去"，出图时根本看不出来。所以把 docs/NPC-GRANDMA-PLAN.md 里
 // 实测出来的那几个数**钉死**成断言。
+//
+// ⚠ 她的速度改了（0.55 → 0.31 m/s，2026-11-21 改 autoSpeed）之后，两段禁区整体前移了
+// 约 3.2 s：tHer = 2.29 m / 0.31 = 7.4 s（以前 4.2 s）。禁区不是"越早越安全"，
+// 她是**横穿**两条走廊，所以走慢了反而更早就撞上 —— 改速度必须同时重跑这份测试。
 //
 // 同时守一条扩展性：**加一具新 walkNPC 不用改代码**（只要它在 props 里带 path{cycle,win}）。
 //
@@ -94,7 +98,9 @@ console.log('\n[3] walkerSpec：路程/速度都从这一具自己的 props 推'
 {
   const spec = walkerSpec(grandma, { up: UP });
   ok('路程 = walkDist 4.93', near(spec.length, 4.93, 1e-6), `→ ${spec.length}`);
-  ok('速度 = walkSpeed 0.55', near(spec.speed, 0.55, 1e-6), `→ ${spec.speed}`);
+  // 2026-11-21：她的走姿改成 autoSpeed（gait 用实测支撑脚速度 0.31 m/s，构造上零滑步），
+  // props 里的 walkSpeed 只是给这里排点用的名义值，必须与实测一致。
+  ok('速度 = walkSpeed 0.31', near(spec.speed, 0.31, 1e-6), `→ ${spec.speed}`);
   // 二维基是任意的（只用来做数学），所以不能断言某个分量 —— 断言**关系**：
   // 她的朝向必须等于「街口 → 凳子」那条向量（这才是"一条直线走过去"的含义）。
   const F = groundFrame(UP);
@@ -113,9 +119,9 @@ console.log('\n[4] 禁区：每个 36 s 周期里只有两段不能走（其余 
   const { bars } = barriersFor(grandma, { layout: scene2, up: UP, from: 0, until: 36 });
   const inCycle = bars.filter((b) => b.b > 0 && b.a < 36);
   ok('两段禁区', inCycle.length === 2, `→ ${inCycle.length}：${inCycle.map((b) => `[${b.a.toFixed(2)},${b.b.toFixed(2)}]`).join(' ')}`);
-  ok('乐谦那段 = [6.13, 11.14]', near(inCycle[0].a, 6.13, 0.03) && near(inCycle[0].b, 11.14, 0.03),
+  ok('乐谦那段 = [2.91, 7.91]', near(inCycle[0].a, 2.91, 0.05) && near(inCycle[0].b, 7.91, 0.05),
     `→ [${inCycle[0]?.a.toFixed(2)}, ${inCycle[0]?.b.toFixed(2)}]`);
-  ok('蓝袄那段 = [13.46, 18.46]', near(inCycle[1].a, 13.46, 0.03) && near(inCycle[1].b, 18.46, 0.03),
+  ok('蓝袄那段 = [10.16, 15.16]', near(inCycle[1].a, 10.16, 0.05) && near(inCycle[1].b, 15.16, 0.05),
     `→ [${inCycle[1]?.a.toFixed(2)}, ${inCycle[1]?.b.toFixed(2)}]`);
   const blocked = inCycle.reduce((s, b) => s + (b.b - b.a), 0);
   ok('被占 ~10 s / 36 s（≈28%）', near(blocked, 10.0, 0.1), `→ ${blocked.toFixed(2)} s`);
@@ -127,11 +133,12 @@ console.log('\n[5] planWalkIn：出发 ≥ 交互开始，且尽量贴近交互�
   // 拿第 4 节算出来的那两段禁区当基准（不写死"哪一秒安全"，只写"口径对不对"）
   const bars = barriersFor(grandma, { layout: scene2, up: UP, from: 0, until: 40 }).bars;
   const free = (t) => !bars.some((b) => t >= b.a - 1e-9 && t <= b.b + 1e-9);
-  const r1 = planWalkIn({ walker: grandma, layout: scene2, up: UP, from: 11, anchor: 15 });
-  ok('11→15：安全就贴着结束走（落在禁区内 = 不合格）', free(r1.depart) && r1.depart >= 11 - 1e-9, `→ ${r1.depart.toFixed(2)}`);
-  ok('11→15：比"结束"更早出发（交互还没完）', r1.offset < 0, `→ ${r1.offset.toFixed(2)} s`);
-  const r2 = planWalkIn({ walker: grandma, layout: scene2, up: UP, from: 10, anchor: 16 });
-  ok('10→16：最近的安全点在结束之后 → 等（offset > 0）', r2.offset > 0 && free(r2.depart), `→ ${r2.offset.toFixed(2)} s`);
+  // 她 0.31 m/s 走 2.29 m 到交叉点 = 7.4 s，所以两段禁区整体前移（0.55 m/s 时是 4.2 s）
+  const r1 = planWalkIn({ walker: grandma, layout: scene2, up: UP, from: 9, anchor: 12 });
+  ok('9→12：安全就贴着结束走（落在禁区内 = 不合格）', free(r1.depart) && r1.depart >= 9 - 1e-9, `→ ${r1.depart.toFixed(2)}`);
+  ok('9→12：比"结束"更早出发（交互还没完）', r1.offset < 0, `→ ${r1.offset.toFixed(2)} s`);
+  const r2 = planWalkIn({ walker: grandma, layout: scene2, up: UP, from: 14, anchor: 14.5 });
+  ok('14→14.5：最近的安全点在结束之后 → 等（offset > 0）', r2.offset > 0 && free(r2.depart), `→ ${r2.offset.toFixed(2)} s`);
   const r3 = planWalkIn({ walker: grandma, layout: scene2, up: UP, from: 24, anchor: 28 });
   ok('24→28：那段全空 → 正好 28 出发', near(r3.depart, 28, 0.02), `→ ${r3.depart.toFixed(2)}`);
   const r4 = planWalkIn({ walker: grandma, layout: scene2, up: UP, from: 6, anchor: 8 });

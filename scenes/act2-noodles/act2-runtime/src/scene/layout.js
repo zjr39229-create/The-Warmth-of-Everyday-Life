@@ -632,6 +632,21 @@ export class Layout {
         try {
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
+        // ★ 2026-11-21：**朝向每帧刷**。以前 uBasis 只在建材质时写一次，等于"运行时不能转身"；
+        //   奶奶走完要转过来面向小孩拍背（不转身左手够不到），所以这一行是那次改动的前提。
+        //   fwd 没变时算出来的矩阵与建材质时逐字节相同，对别的 NPC 零影响。
+        {
+          const f = it.instance.fwd, u = this.up;
+          const rx = u.y * f.z - u.z * f.y;
+          const ry = u.z * f.x - u.x * f.z;
+          const rz = u.x * f.y - u.y * f.x;
+          const rl = Math.hypot(rx, ry, rz) || 1;
+          // 和建材质时那句 .set(r.x, −f.x, up.x, r.y, …) 完全同构（Matrix3.set 按行给参数）
+          it.mat.uniforms.uBasis.value.set(
+            rx / rl, -f.x, u.x,
+            ry / rl, -f.y, u.y,
+            rz / rl, -f.z, u.z);
+        }
         it.pts.userData.fade = it.instance.fade;
         // ★ 2026-11-21：蒙皮 NPC 的 uFade 必须在这里**直接写**。
         //   stage.frame() 只刷它自己台账里的 Points，rig 的点云不在那份台账里 →

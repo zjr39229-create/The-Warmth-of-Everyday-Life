@@ -623,16 +623,16 @@
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        5.4166,
-        1.3838,
-        -1.7565
+        5.2948,
+        1.422,
+        -2.0664
       ],
       "yaw": 0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "白色小圆凳（0.30 m，给奶奶坐的那把）。资产复用米色圆凳 S02_lit_ao.bin（0.30 m 高 × 0.31 m 直径，14,509 点，和 S02_A…E / S_mid 同一份 bin，受光参数照抄），所以**不新增资产、不用重跑台账**。\n★ at 定稿（2026-11-21 第二次修正）—— **由奶奶本人的朝向反算，不是另摆一个位置**：\n  origin = npc_grandma.at + fwd(yaw 262°) × walkDist 4.93 = (5.070, 1.388, -1.805)\n  凳心   = origin − fwd × hipBack 0.35          = (5.4166, 1.3838, -1.7565)   ← 就是这里的 at\n  高度   = 落在地面平面上（dot(p, UP) + 1.1194 = 0，实测 0.000）\n  这样她坐下时髋正好落在凳心（髋高 0.38 = 座面 0.30 + 0.08），脚在原点上不动。\n★ 上一版 at 是「她站的右脚边 0.45 m」的占位，实测髋离凳心 0.352 m（人坐在凳子旁边的空气里）。\n  根因是朝向：上一版按「凳心 → 小孩」的方位（328.6°）算就座点，而她实际的 yaw 是 262°（走向小孩的方向），\n  两个「朝前」差 66° → 髋必然偏出去。以后她的 walkDist / yaw / hipBack 任何一项变了，\n  都要按上面那三行重算这里（或者给 npc_grandma 加 \"seat\": {\"id\":\"S_grandma\",\"back\":0.35} 让 layout 每帧按凳子反推 —— 代价是摆位台改不动她）。\n★ 净空（地面二维）：S02_D 0.762 m / pink_stool_4 0.680 m / 小孩 0.757 m —— 不叠不压。"
+      "note": "白色小圆凳（0.30 m，给奶奶坐的那把）。资产复用米色圆凳 S02_lit_ao.bin（0.30 m 高 × 0.31 m 直径，14,509 点，和 S02_A…E / S_mid 同一份 bin，受光参数照抄），所以**不新增资产、不用重跑台账**。\n★ at 定稿（2026-11-21 第三次修正）—— 由「她停下之后的**实际朝向**」反算：\n  origin  = npc_grandma.at + fwd(yaw 262°) × walkDist 4.93        = (5.064, 1.388, -1.806)\n  朝前    = 从她看向抚摸目标（strokeTarget）= yaw **−41.53°**（转身之后）\n  凳心    = origin − 朝前 × hipBack 0.35                          = (5.2948, 1.4220, -2.0664)  ← 这里的 at\n  高度    = 落在地面平面上（dot(p, UP) + 1.1194 = 0，实测 0.000）\n★ 为什么和上一版差 0.37 m：她走完会**原地转身面向小孩**（否则左手够不到他的后背），\n  \"身后\"跟着转了 56° —— 凳心必须用转头之后的朝前算。上一版按走路朝向算，髋会落在凳子外侧 0.37 m。\n  她以后只要动了 walkDist / yaw / hipBack / strokeTarget / 转身开关，这里都要按上面三行重算。\n★ 实测（坐定后）：髋↔凳心水平 **0.0000 m**、髋高 **0.380 m**（= 座面 0.30 + 髋 0.08）。\n★ 净空：S02_D 0.776 m / 小孩 0.833 m / pink_stool_4 0.668 m —— 不叠不压。"
     },    {
       "id": "pink_stool",
       "ao": 1,
@@ -975,6 +975,45 @@
       "note": "卫衣小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 15,182 点）。站在阿姨擦抹布的摊位旁边，背对街、面朝摊位发呆；按 loiter 的 sequence 轮播「双手插兜 12s → 左手掏手机低头 14s」。★ 2026-11-20 定稿：at / yaw 与 loiter 的十个参数全部来自用户 ?tune=npcplace 的导出（u 0.245 / v −1.155 / z −0.02 / yaw 20 是相对占位 [7.0,1.078,0.75] 的增量，at 已经是算好的世界坐标 —— 别再拿 u/v 重算一遍）。插兜点收得比默认近（前 0.075、外 0.1），是让手腕落在袋鼠兜口而不是伸到衣服外面；因此脚底离地 −0.02 m（他把人压低了 2 cm 让脚踩实），摆位台会提示「⚠ 不在地面」，是预期的。资产来源 hoodie_character_work/delivery/act2_hoodie/hoodie_act2_color0_v002.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表；他自己的绑定姿势就是低 A-pose，用成人那份会把手再压下去）。"
     },
     {
+      "id": "npc_orange_coat",
+      "space": "local",
+      "at": [
+        2.4458,
+        0.8274,
+        2.5108
+      ],
+      "yaw": 52,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_orange_coat_lit.rig.json",
+      "bin": "./data/rig/npc_orange_coat_lit.bin",
+      "skin": "./data/rig/npc_orange_coat_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "loiter",
+        "params": {
+          "pocketFwd": 0.075,
+          "pocketUp": -0.255,
+          "pocketSide": 0.1,
+          "phoneFwd": 0.27,
+          "phoneUp": -0.09,
+          "phoneSide": 0.06,
+          "headDown": 4,
+          "phoneDown": 30,
+          "phoneTurn": 5,
+          "lean": 3,
+          "sequence": [
+            [
+              "pocket",
+              24
+            ]
+          ]
+        }
+      },
+      "note": "橙袄姑娘（1.60 m / 20 骨 / 受光轨 / 10 mm = 23,920 点）。站在蓝袄小伙（S02_A）左手边 0.78 m，和那排凳子同向（yaw 52 = 面朝灶台）。★ at 是**暂定占位**：= 蓝袄小伙脚下 + 沿 S02_A→S02_B 的**反方向** 0.78 m（水平位移，实测脚底离地 0.000），用户待会要用 ?tune=npcplace&npc=npc_orange_coat 重新摆。★ 动作暂时只用 loiter 的**插兜**一段（sequence 只留 pocket 24 s）：她的 phone 段要举手机，而这条没有 handProp，切进 phone 会举着一只空手 —— 要开就在面板 [轮播节奏] 里把「掏手机 时长」写成 >0，同时给这条补一个 handProp（照抄 npc_hoodie 的 attach/euler 再按她的手调）。插兜点沿用卫衣小伙定稿的那一组（前 0.075 / 下 0.255 / 外 0.1），她的肩→腕 0.4707 m 够得着（目标离肩 0.381，余量 8 cm）。★ 资产来源 orange_coat_character_work/delivery/act2_orange_coat/orange_coat_act2_color0_v001.glb（COLOR_0 = **线性** u16 VEC4 / 88,133 顶点 / 156,811 三角），烘焙三件必带（已写进 data/npc_bake.json 的这条）：neutral=neutral_apose.json（GLB 本来就是低 A-pose，上臂离竖直 23°，套成人 neutral 会把手再转 74°）、vcLinear2srgb（不转会整体暗 2 倍）、height 1.6（GLB 天生 1.600 m，写死一遍防以后换单位）。★ 反照率是全场最亮最饱和的一个（袄 mean RGB (216,137,38) / 亮部饱和 0.52，现有 NPC 0.08–0.30 / 整体 p50 66 对 27.6–59）：夜里她会很跳 —— 嫌抢戏就给这条加 \"litGain\": 0.85（饺子盘就是这么压的），不用重烘。⚠ 交付的 GLB 里还躺着一个 42 顶点的 icosphere（叫「棱角球」，原点处、2 m 直径、无材质）：bake_rig 只取带 skin 的那一张网格，不会带进来 —— 我用同一套参数重烘过，产物与交付件 SHA-256 逐字节一致。"
+    },
+    {
       "id": "npc_zhou",
       "space": "local",
       "at": [
@@ -1299,8 +1338,11 @@
       "motion": {
         "name": "grandma",
         "params": {
-          "walkSpeed": 0.55,
+          "autoSpeed": true,
+          "walkSpeed": 0.31,
           "walkDist": 4.93,
+          "strokeHand": "L",
+          "faceTarget": true,
           "strokeTarget": [
             4.738,
             0.593,
@@ -1319,7 +1361,7 @@
           "onListen": "child-1"
         }
       },
-      "note": "奶奶（1.65 m / 22 骨 / 受光轨 / 11 mm = 18,055 点）。**位置和动作都是占位**：at / yaw 暂按「S_mid 那把空着的米色圆凳（0.30 m）正前方」算 —— 也就是她坐下时的模型原点位置（= 凳心 + 朝前 × hipBack 0.35，yaw 52 与旁边那一排坐着的人同向）；先用 ?tune=npcplace 摆，定稿后把 at / yaw 抄回来。现在挂的是 stand 的纯 idle（手垂在身侧），只为了让人在场景里看得见；故意**不写 seat 引用** —— 那会让 layout 每帧按凳子重算 at，摆位台就白摆了。\n★ 资产原始单位只有 0.9806（Tripo 原样，和乐谦同一类坑），bake 必须 --height 1.65（写在 data/npc_bake.json 的 npc_grandma 里，只记 --id 和 --glb 就行）。\n★ 坐姿已经用 seat 实测过一轮（seatH 0.38 / hipBack 0.35 / ankleZ 0.1166）：髋 z 0.380 = 正好落在凳心，踝 z 0.1166 = 鞋底贴地（delta 0），膝 z 0.358，头顶 ≈ 1.21 m（站姿 1.65）；大腿近水平、小腿向后斜下约 40°（脚在髋前 0.15 m）—— 和旁边四个坐着的成人是同一套几何。\n★ 走路基线：walk.js 的 ankleZ 默认 0.1074 必须被 motion.params.ankleZ = 0.1171 覆盖，否则鞋会陷进地面 1 cm；腿长（髋→踝）0.685 m，按 walker（0.7643）的比例 stride ≈ 0.94；抬脚高度按老年人给 0.03–0.04（walker 是 0.05 以上）。\n★ 抬臂 >35–40° 时腋下会成「蝙蝠翼」（袖子与衣身是同一个面，没有布料解算），走路/坐下/端碗都在安全区。\n★ 贴图自带烘焙阴影（Tripo 投影贴图），接进受光轨后偏暗就用 litGain 单独压；这次烘的是全局 ambient（sum），位置定稿后建议补 lightAt 再烘一次（local SH 才是 NPC 融进环境的根）。"
+      "note": "奶奶（1.65 m / 22 骨 / 受光轨 / 11 mm = 18,055 点）。**位置定稿、动作已落地**（2026-11-21）：她**一直在场上**（等待时站立发呆 / 每 6–10 s 踱两步再站住，fade 恒 1，不再淡入），听完小孩那段从站姿直接起步走 4.93 m（autoSpeed 0.31 m/s / 116 步/分 / 零滑步），收步用 gait 的 stop 片段，停下后**原地转 56° 面向小孩**，用**左手**摸他后背两次（实测差 1.2 cm），再顺势坐到身后的 `S_grandma` 上（髋↔凳心 0.0000 m）。故意**不写 seat 引用** —— 那会让 layout 每帧按凳子重算 at，摆位台就白摆了。凳子位置必须用「转身之后」的朝前反算，公式和两次踩坑见 README 的奶奶一节 / docs/NPC-GRANDMA-PLAN.md §3.1。\n★ 资产原始单位只有 0.9806（Tripo 原样，和乐谦同一类坑），bake 必须 --height 1.65（写在 data/npc_bake.json 的 npc_grandma 里，只记 --id 和 --glb 就行）。\n★ 坐姿已经用 seat 实测过一轮（seatH 0.38 / hipBack 0.35 / ankleZ 0.1166）：髋 z 0.380 = 正好落在凳心，踝 z 0.1166 = 鞋底贴地（delta 0），膝 z 0.358，头顶 ≈ 1.21 m（站姿 1.65）；大腿近水平、小腿向后斜下约 40°（脚在髋前 0.15 m）—— 和旁边四个坐着的成人是同一套几何。\n★ 走路基线：walk.js 的 ankleZ 默认 0.1074 必须被 motion.params.ankleZ = 0.1171 覆盖，否则鞋会陷进地面 1 cm；腿长（髋→踝）0.685 m，按 walker（0.7643）的比例 stride ≈ 0.94；抬脚高度按老年人给 0.03–0.04（walker 是 0.05 以上）。\n★ 抬臂 >35–40° 时腋下会成「蝙蝠翼」（袖子与衣身是同一个面，没有布料解算），走路/坐下/端碗都在安全区。\n★ 贴图自带烘焙阴影（Tripo 投影贴图），接进受光轨后偏暗就用 litGain 单独压；这次烘的是全局 ambient（sum），位置定稿后建议补 lightAt 再烘一次（local SH 才是 NPC 融进环境的根）。"
     }
   ],
   "pending": [
