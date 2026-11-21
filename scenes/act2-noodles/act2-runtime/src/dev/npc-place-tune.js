@@ -217,10 +217,10 @@ export function makeNpcPlaceStatus(placement, probe, eyeInfo) {
               + `（要让它们有感觉：前倾更多、或把目标往她那边拉近，让肩→手 ≲ 0.42 m）`
             : '　（越大两根肘旋钮越好使）'));
       }
-      // 两个**关节角**的实测值（拖 patShoulder / patElbow 时看这两个数对目标角度）
-      if (typeof d.shoulderDeg === 'number' && d.patW > 0.001) {
-        lines.push(`大臂↔躯干 <b>${d.shoulderDeg.toFixed(0)}</b>°（0 = 垂下 / 90 = 平举）　`
-          + `大臂↔小臂 <b>${d.elbowDeg.toFixed(0)}</b>°（180 = 伸直）`
+      // 两个**水平面**关节角的实测值（拖 patShoulder / patElbow 时看这两个数对目标角度）
+      if (typeof d.shoulderYaw === 'number' && d.patW > 0.001) {
+        lines.push(`大臂水平 <b>${d.shoulderYaw.toFixed(0)}</b>°（0 = 正前方 / + = 往她左手边）　`
+          + `小臂相对大臂 <b>${d.elbowYaw.toFixed(0)}</b>°（水平面内）`
           + (d.wristGap > 0.01 ? `　⚠ 手腕离目标 ${(d.wristGap * 100).toFixed(0)} cm（关节角拧过头了）` : ''));
       }
       if (typeof d.gaze === 'number') lines.push(`环顾转头 <b>${d.gaze.toFixed(0)}</b>°（正 = 她的左手边）`);

@@ -111,12 +111,12 @@ export class GrandmaMotion {
       strokePalmBend: 0,           // 手腕上下折（度）：让掌心贴平他的背 / 立起来
       strokePalmTurn: 0,           // 手掌绕竖轴转（度）：掌心朝他的头侧 / 脚侧
       // ★ 两个"关节角"旋钮（用户 2026-11-21：「肘能不能动起来，允许调大臂小臂夹角；
-      //   肩膀能不能动起来，允许调大臂与胸腔的夹角」）
-      // 它们是**在 IK 解出来的姿势上再转一个角**（0 = 完全保持 IK 的自然姿势），
-      // 所以拖它们会让手离开 strokeTarget —— 面板会报"手腕离目标多远"。
-      // 想看绝对角度：状态行报实测「大臂 vs 垂下」和「大臂小臂夹角（180 = 直）」，拖到读到想要的数就行。
-      patShoulder: 0,              // 肩再抬/压多少（度，正 = 大臂往上抬、负 = 往躯干里收）
-      patElbow: 0,                 // 肘再折多少（度，正 = 往伸直方向、负 = 折起来）
+      //   肩膀能不能动起来，允许调大臂与胸腔的夹角」→ 第二版：**两个角都要在水平面里**）
+      // 做法：在 IK 解出来的姿势上，把关节**绕竖直轴**再转一个角 —— 于是大臂 / 小臂在
+      // **水平面**里摆（左右绕），不改抬/压。0 = 完全保持 IK 的自然姿势。
+      // 想让手臂抬高/压低：用前倾、`strokeElbowDrop`、`tgtUp`（那些才是竖直平面里的量）。
+      patShoulder: 0,              // 大臂水平摆角（度）：正 = 往她的左手边（孩子那侧），负 = 往右手边
+      patElbow: 0,                 // 小臂相对大臂的水平角（度）：正 = 往她的左手边折，负 = 往右手边
       // ------------------------------ 绕行（去/回的路上） ------------------------------
       // 路线：手腕从腿上出发，先经过一个"身后 + 偏下"的中间点，再进到后背上
       //   （模型空间：+x = 她的左手边、+y = 往后、+z = 上）
@@ -157,8 +157,8 @@ export class GrandmaMotion {
     this.lastElbowUp = 0;        // 实测：肘离地高（m，模型 +z）
     this.lastWristUp = 0;        // 实测：手腕离地高（m）
     this.lastElbowRadius = 0;    // 实测：肘能转的圆的半径（m）—— 0 = 手臂拉直、肘旋钮没行程
-    this.lastShoulderDeg = 0;    // 实测：大臂与"躯干垂下"方向的夹角（0 = 垂下，90 = 平举）
-    this.lastElbowDeg = 180;     // 实测：大臂小臂夹角（180 = 完全伸直）
+    this.lastShoulderYaw = 0;    // 实测：大臂在**水平面**里的方位（0 = 正前方，+ = 往她的左手边）
+    this.lastElbowYaw = 0;       // 实测：小臂相对大臂的**水平面**夹角（+ = 往她的左手边折）
     this.lastWristGap = 0;       // 实测：手腕离 strokeTarget 多远（拖 patShoulder / patElbow 时变大）
     this._armLen = null;         // { L1 上臂, L2 小臂 }（enter 时量一次）
   }
@@ -623,55 +623,33 @@ export class GrandmaMotion {
     this._palmTilt(sk, 'L', num(p.strokePalmBend, 0) * w, num(p.strokePalmTurn, 0) * w);
   }
 
-  /** 两个**关节角**旋钮（在 IK 结果上叠加；w = 抚摸权重，所以路上不会动）
-   *  · patShoulder：绕「大臂 × 上」再转 → 大臂相对**躯干垂下方向**的夹角变大/变小
-   *    （正 = 抬起来，负 = 收进躯干；此刻的大臂方向取自 IK 的解，所以 0 = 完全不动）
-   *  · patElbow：绕「大臂 × 小臂」再转 → 大臂小臂夹角（180 = 伸直）
-   *    **正 = 折起来、负 = 往伸直方向打开**。实测（2026-11-21）：+60° ⇒ 170° → 110°；
-   *    −60° 会转过 180° 变成"反折"（几何上 230° ≡ 130°，看着像胳膊肘朝后拐），
-   *    所以这里把行程夹在 18°…178° —— 只做人体能做的范围。
-   *  ⚠ 它们转的是**关节**，所以手会离开 `strokeTarget`——面板会报「手腕离目标 x cm」。 */
+  /** 两个**水平面**关节角旋钮（在 IK 结果上叠加；w = 抚摸权重，所以路上不会动）
+   *
+   *  用户 2026-11-21 第一版做成了**竖直平面**里的角（抬/压 + 折/伸），他纠正：
+   *  「我期待的参数是水平面里面的角度」—— 抚摸时真正要对的是"大臂绕她身体转到哪、小臂再往哪折"，
+   *  这两个都是**俯视看下去的角度**（yaw），跟抬手压手无关。
+   *
+   *  做法：两条都绕**竖直轴**（模型 +z）转，枢轴分别是肩 / 肘：
+   *   · patShoulder：大臂在水平面里摆（正 = 往她的左手边 = 孩子那侧）
+   *   · patElbow：小臂相对大臂在水平面里折（正 = 往她的左手边）
+   *  这样"角度差多少 = 旋钮转多少"，读数可以直接照着对；抬/压用别的旋钮
+   *  （前倾 `leanPat`、`strokeElbowDrop`、`tgtUp`）。
+   *  ⚠ 转的是关节，手一定会离开 `strokeTarget` —— 面板会报「手腕离目标 x cm」。 */
   _patAngles(sk, w) {
     const p = this.p;
     const dS = num(p.patShoulder, 0) * clamp01(w);
     const dE = num(p.patElbow, 0) * clamp01(w);
     if (!dS && !dE) return;
-    const ua = sk.bone('UpperArm.L'), la = sk.bone('LowerArm.L'), hd = sk.bone('Hand.L');
-    if (ua < 0 || la < 0 || hd < 0) return;
-    if (dS) {
-      sk.pos(ua, _sS);
-      sk.pos(la, _sK);
-      _vA.copy(_sK).sub(_sS);                 // 大臂方向
-      if (_vA.lengthSq() > 1e-10) {
-        _vA.normalize();
-        // 绕 (大臂 × 上) 转 +δ ⇒ 大臂往上抬（Rodrigues：n×u 正是"上"在 ⊥u 上的分量）
-        _vB.crossVectors(_vA, Z);
-        if (_vB.lengthSq() > 1e-8) sk.rotateWorld('UpperArm.L', _vB.normalize(), dS);
-      }
-    }
-    if (dE) {
-      sk.pos(ua, _sS);
-      sk.pos(la, _sK);
-      sk.pos(hd, _sH);
-      _vA.copy(_sK).sub(_sS);
-      _vB.copy(_sH).sub(_sK);
-      if (_vA.lengthSq() > 1e-10 && _vB.lengthSq() > 1e-10) {
-        _vA.normalize();
-        _vB.normalize();
-        // 当前的大臂小臂夹角（180 = 伸直）。正 dE 让这个角变小（折起来），负 dE 让它变大。
-        const cur = 180 - Math.acos(Math.max(-1, Math.min(1, _vA.dot(_vB)))) * 180 / Math.PI;
-        // 行程夹住：折到 18° 为止，伸到 178° 为止（再往前就"反折"成肘朝后，人做不到）
-        const d = dE > 0 ? Math.min(dE, cur - 18) : Math.max(dE, cur - 178);
-        if (Math.abs(d) > 1e-6) {
-          // 绕 (大臂 × 小臂) 转 +δ ⇒ 两段的夹角变小
-          _vC.crossVectors(_vA, _vB);
-          if (_vC.lengthSq() > 1e-8) sk.rotateWorld('LowerArm.L', _vC.normalize(), d);
-        }
-      }
-    }
+    const ua = sk.bone('UpperArm.L'), la = sk.bone('LowerArm.L');
+    if (ua < 0 || la < 0) return;
+    // 绕竖直轴（穿过各自的关节头）转 ⇒ 水平面内摆；水平角可以直接相加，不用夹行程
+    if (dS) sk.rotateWorld('UpperArm.L', Z, dS);
+    if (dE) sk.rotateWorld('LowerArm.L', Z, dE);
   }
 
-  /** 实测两个关节角（给面板读数）：大臂 vs 垂下、大臂小臂夹角（180 = 完全伸直）
+  /** 实测两个**水平面**关节角（给面板读数；模型 −y = 她的正前方，+ = 往她的左手边）
+   *  · lastShoulderYaw：大臂的水平方位（0 = 正前方，+90 = 她的左手边，±180 = 正后方）
+   *  · lastElbowYaw：小臂相对大臂的水平夹角（0 = 同向，+ = 往她的左手边折）
    *  ⚠ 必须先 `sk.update()`：`sk.pos()` 读的是 `world` 矩阵，而 `rotateWorld()` 是"先 update
    *  再改四元数"，所以刚转完那一下 world 还是**转之前**的。不补这一步，读数会比真实姿势慢一次
    *  （2026-11-21 踩过：旋钮转了 60°，状态行却一直显示 170°，看着像"旋钮没接上"）。 */
@@ -682,12 +660,14 @@ export class GrandmaMotion {
     sk.pos(ua, _sS);
     sk.pos(la, _sK);
     sk.pos(hd, _sH);
-    _vA.copy(_sK).sub(_sS);
-    _vB.copy(_sH).sub(_sK);
-    const nu = _vA.length() || 1, nf = _vB.length() || 1;
-    this.lastShoulderDeg = Math.acos(Math.max(-1, Math.min(1, -_vA.z / nu))) * 180 / Math.PI;
-    const phi = Math.acos(Math.max(-1, Math.min(1, _vA.dot(_vB) / (nu * nf)))) * 180 / Math.PI;
-    this.lastElbowDeg = 180 - phi;
+    _vA.copy(_sK).sub(_sS);          // 大臂
+    _vB.copy(_sH).sub(_sK);          // 小臂
+    // 大臂的水平方位：从"她正前方 (0,−1)"量到 (x,y)，+ = 往她的左手边
+    this.lastShoulderYaw = Math.atan2(_vA.x, -_vA.y) * 180 / Math.PI;
+    // 小臂相对大臂：水平投影的叉积（+ = 小臂往她的左手边偏）
+    const cross2 = _vA.x * _vB.y - _vA.y * _vB.x;
+    const dot2 = _vA.x * _vB.x + _vA.y * _vB.y;
+    this.lastElbowYaw = Math.atan2(cross2, dot2) * 180 / Math.PI;
   }
 
   /** 手腕的两维额外朝向（抚摸时用；模型空间）
@@ -768,8 +748,8 @@ export class GrandmaMotion {
       wristUp: +this.lastWristUp.toFixed(3),
       elbowUp: +this.lastElbowUp.toFixed(3),
       elbowR: +this.lastElbowRadius.toFixed(3),
-      shoulderDeg: +this.lastShoulderDeg.toFixed(1),
-      elbowDeg: +this.lastElbowDeg.toFixed(1),
+      shoulderYaw: +this.lastShoulderYaw.toFixed(1),
+      elbowYaw: +this.lastElbowYaw.toFixed(1),
       wristGap: +this.lastWristGap.toFixed(3),
       paused: this.p.paused === true,
       patW: +this._patHandW.toFixed(2),

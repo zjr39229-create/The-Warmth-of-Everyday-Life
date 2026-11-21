@@ -43,7 +43,7 @@ for (const path of ['strokeIn', 'strokeSide']) {
   ok(it && it.min <= -0.15 && it.max >= 0.15, `${path} 双向 ≥15 cm`, it && [it.min, it.max]);
 }
 
-console.log('[4b] 两个"关节角"旋钮（大臂↔胸腔 / 大臂↔小臂）能正负双向调');
+console.log('[4b] 两个"水平面关节角"旋钮（大臂 / 小臂）能正负双向调');
 for (const path of ['patShoulder', 'patElbow']) {
   const it = item(path);
   ok(!!it, `${path} 存在`);
