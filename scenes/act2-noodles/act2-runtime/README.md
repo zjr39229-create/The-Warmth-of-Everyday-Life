@@ -1491,6 +1491,12 @@ const place = makePlacementTools({
 3. 手臂走方向通道、手指（Hand）继承小臂局部姿态。
 4. 风格七参（`lean / armSwingAmp / sway / headDown / toeOut / strideBias / groundRef`）默认全 0/1，
    **不写参数就是 mocap 原样**；写了按模型空间沿骨链累加。
+5. **回环接缝修正**（`seamFix`，2026-11-21）：库里每条片段的首尾都不严格相接（`index.json` 的
+   `seamDeg`，6°–20°），播到相位 1→0 会跳一下 —— 奶奶用的 `cmu_slowwalk_16_33`（缝 9.1°）
+   实测**左脚踝单帧抬高 97 mm**，每 2 s 一次，看着就是"走路绊了一下"。现在把这点误差按相位
+   摊到整个循环（`Q(φ) = Δ(φ) · slerp(I, Δ(1)⁻¹Δ(0), φ)`），接缝两侧同值 → 连续；
+   实测稳态里脚的单帧位移从 **97 mm 降到 ≤ 9 mm**（黑袄 6.3 mm，乐谦那一段没采到 walk 帧）。
+   关掉：`gait.p.seamFix = false`（回到按数据原样播）。
 
 **时间错位（走廊只有 0.6 m 宽）**：`path.cycle` + `path.win = [a, b]`。
 一轮 `cycle` 秒，这具只在 `[a,b)` 里出现并走完一趟，其余时间隐身（fade=0）。

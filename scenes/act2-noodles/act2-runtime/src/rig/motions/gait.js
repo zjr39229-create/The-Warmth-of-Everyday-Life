@@ -51,11 +51,17 @@ const DEFAULTS = {
   // 停步**时长**不在这里：它属于路径（`path.stop`），因为 instance 要提前按它算"提前多久开始停"。
   // 不写 path.stop 时默认 = 停步片段自己的长度（约 2.2 s），见 stopDuration()。
   stopBlend: 0.25,             // 步态 → 停步片段的交叉淡化时长（秒）
+  // ---- 回环接缝（2026-11-21）----
+  // 库里每条片段的首尾差（index.json 的 seamDeg）在 6°–20° 之间，播到相位 1→0 会跳一下：
+  // 奶奶的左脚踝实测**单帧抬高 97 mm**（每 2 s 一次）。开着就把这点误差按相位摊到整个循环上
+  // （见 _seamCorr 的注释），接缝两侧同值 → 不跳。false = 回退到"按数据原样播"。
+  seamFix: true,
 };
 
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 const _qw = new THREE.Quaternion(), _lq = new THREE.Quaternion();
 const _qdA = new THREE.Quaternion(), _qdB = new THREE.Quaternion();   // 两条片段的采样（交叉淡化用）
+const _qdC = new THREE.Quaternion();                                  // 回环接缝修正用
 const _v = new THREE.Vector3(), _vA = new THREE.Vector3(), _vB = new THREE.Vector3();
 const IDENT = new THREE.Quaternion();
 
@@ -262,6 +268,39 @@ export class GaitMotion {
     return out.copy(_qa).multiply(g.restW[i]);       // Δ · rest
   }
 
+  /** 回环接缝修正（2026-11-21）：库里的片段**首尾并不严格相接**（index.json 里每条都带
+   *  `seamDeg`，奶奶用的 16_33 是 9.1°、乐谦 02_02 13.8°、黑袄 07_01 19.5°）。
+   *  播到相位 1→0 那一帧姿态会跳一下 —— 实测奶奶的左脚踝**单帧抬高 97 mm**（每 2 s 一次），
+   *  看着就是"走路绊了一下"。这是数据问题（重定向后首尾没对齐），不是姿势代码的问题。
+   *
+   *  做法：把接缝误差**摊到整个循环上**，而不是在接缝处硬掰：
+   *     Q(φ) = Δ(φ) · slerp(I, C, φ),  C = Δ(1)⁻¹ · Δ(0)
+   *  于是 φ=0 处不偏（= Δ(0)），φ→1 处正好补到 Δ(0) —— 接缝两侧同值，连续。
+   *  代价是整段姿态被"慢慢拧"最多 seamDeg 度（每帧 0.1° 级别，看不出来），换来没有跳变。
+   *
+   *  为什么不在接缝处做 crossfade：那会把两侧的姿态平均，脚会"悬在中间高度"约 0.4 s；
+   *  摊到全周期则是原姿势的连续变形，脚不会浮。
+   *  @returns {Array<THREE.Quaternion|null>|null} 每根骨的修正（已缓存在 g 上，每具骨架一份）
+   */
+  _seamCorr(g, clip) {
+    if (this.p.seamFix === false) return null;
+    if (!(clip && clip.seamDeg > 4 && clip.loop)) return null;
+    const cache = g._seam || (g._seam = {});
+    if (cache[clip.name] !== undefined) return cache[clip.name];
+    const corr = new Array(g.map.length).fill(null);
+    for (let i = 0; i < g.map.length; i++) {
+      if (g.map[i] < 0 && g.arm[i] < 0) continue;
+      this._deltaInto(g, clip, 0, i, _qdA);
+      this._deltaInto(g, clip, clip.nFrames - 1, i, _qdB);
+      // ⚠ 必须 **new 一个**：_qdB 是模块级暂存，不 clone 的话 22 条 corr 全指向同一个对象，
+      //   缓存下来的就是"最后一根骨"的修正，而且会随着后面收步混合的采样被改写
+      //   （第一版就是这么错的：整具人被拧了 169°，脚跑到地面以下 0.16 m）。
+      corr[i] = new THREE.Quaternion().copy(_qdB).invert().multiply(_qdA);
+    }
+    cache[clip.name] = corr;
+    return corr;
+  }
+
   /** 按当前速度挑一条停步片段（一次性、不循环）。挑错了也不崩：拿不到就返回 null（退回减速走）。 */
   _stopClipFor(pack, speed) {
     const want = this.p.stopClip;
@@ -379,6 +418,9 @@ export class GaitMotion {
 
     // ② 采样：帧间 slerp（相位 = 归一化时间；我们没有跨片段同步，所以不需要相位表）
     const x = inst.phase * (nF - 1);
+    // 回环接缝：把首尾的误差按相位线性摊开（见 _seamCorr 的注释），接缝两侧就同值了。
+    const seamC = this._seamCorr(g, clip);
+    const seamW = seamC ? inst.phase : 0;
 
     // ④ 世界朝向：w = Δ · w_rest（模型空间），再逐骨反解局部
     const st = this._styleInto(sk, inst.phase);
@@ -402,6 +444,10 @@ export class GaitMotion {
     for (let i = 0; i < sk.n; i++) {
       if (g.inherit[i] && sk.parent[i] >= 0) continue;
       this._deltaInto(g, clip, x, i, _qdA);
+      // 接缝修正要在"收步片段混合"之前：它只属于步态片段，不该把停步片段也拧一下
+      if (seamW > 0 && seamC && seamC[i]) {
+        _qdA.multiply(_qdC.copy(IDENT).slerp(seamC[i], seamW));
+      }
       if (sw > 0.001) {
         this._deltaInto(g, stopClip, xStop, i, _qdB);
         _qdA.slerp(_qdB, sw);
@@ -442,6 +488,11 @@ export class GaitMotion {
     };
     if (hips >= 0) {
       let hx = hipLerp(clip, x, 0), hy = hipLerp(clip, x, 1);
+      if (seamW > 0) {
+        // 髋的水平位移同样按相位摊开（否则接缝处根位置也会跳一下），且在停步混合之前
+        hx += (hipLerp(clip, 0, 0) - hipLerp(clip, nF - 1, 0)) * seamW;
+        hy += (hipLerp(clip, 0, 1) - hipLerp(clip, nF - 1, 1)) * seamW;
+      }
       if (sw > 0.001) {
         hx += (hipLerp(stopClip, xStop, 0) - hx) * sw;
         hy += (hipLerp(stopClip, xStop, 1) - hy) * sw;
