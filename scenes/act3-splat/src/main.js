@@ -347,6 +347,8 @@ function updateDOM() {
   }
   if (bubbles) bubbles.update(W, H, state.t, ch.bubbleOp);   // 已不使用（消息在手机屏内）
   if (state.phase === 'title') titleUi.update(camera, W, H, state.t);
+  if (titleUi && titleUi.frostShapes) titleUi.frostShapes(post.frost);
+  else post.frost.clear();
 }
 
 function renderFrame() {

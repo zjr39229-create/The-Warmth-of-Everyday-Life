@@ -153,7 +153,7 @@ viewer.html              入口（canvas + #ui DOM 层 + #pick 就绪探针）
 styles.css               气泡 / 输入条 / 标题 / 提示 / 载入
 src/main.js              启动、阶段机、主循环、外壳消息、调试接口 window.__act3
 src/core/{params,camera,bus,msg,tween}.js
-src/gfx/{gl,points,sky,post,screen}.js     GL 工具 / 点云 / 天空 / 后期 / 手机屏单应
+src/gfx/{gl,points,sky,post,screen,frost-layer}.js     GL 工具 / 点云 / 天空 / 后期 / 手机屏单应
 src/scene/{phone,lightshafts}.js           手机点云 / 丁达尔光柱
 src/play/act3.js         文案 + 世界锚点 + 光球轨迹
 src/ui/{bubbles,input,title,hud}.js

@@ -67,15 +67,9 @@ export class Title {
     this.print=el.querySelector('#print-photo');
     const face=this.face=this.paper.querySelector('svg');
     this.footer=this.paper.querySelector('footer');
-    // 单层字的半透明毛玻璃：frost 层用 1x 字形遮罩（PNG，与纸张像素 1:1，不做 mask-size 缩放）
-    // 裁切，层内用 backdrop-filter 磨砂；层与题签共用同一个 matrix3d，透明度跟随 --ink。
+    // 毛玻璃由 gfx/frost-layer.js 在渲染管线里做（真实模糊 + 屏幕空间形状遮罩）
     this.frostOff=new URLSearchParams(location.search).get('frost')==='0';
     if(this.frostOff)document.body.classList.add('frost-off');
-    const frost=document.createElement('div');
-    frost.className='frost-type';
-    frost.style.opacity='0';
-    el.insertBefore(frost,this.paper);
-    this.frostDiv=frost;
     this.strokes=[];
     let order=0;
     const defs=svgNode('defs');
@@ -195,59 +189,49 @@ export class Title {
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
-    this.frostMaskBuilt = false;
   }
-  /**
-   * 磨砂遮罩：按 SVG 元素在题签里的真实布局位置（<small> 在 svg 上方，top 不是 padY）
-   * 把字形光栅进纸张像素画布 → 作为 frost 层的 mask-image（1:1，不设 mask-size）。
-   */
-  buildFrostMask() {
-    if (this.frostOff) return;
+  /** 把标题注册到可复用毛玻璃层（形状在屏幕空间光栅，与 DOM 字形同源） */
+  frostShapes(layer) {
+    if (!layer) return;
+    if (this.frostOff || this.el.hidden) { layer.remove('title'); return; }
+    const age = this.clock - this.start;
+    if (age < 2.6) { layer.remove('title'); return; }
+    const svg = this.face;
+    const rect = svg.getBoundingClientRect();
+    if (!rect || rect.width < 4 || rect.height < 4) { layer.remove('title'); return; }
+    const ctm = svg.getScreenCTM();
+    if (!ctm) { layer.remove('title'); return; }
     const vertical = this.vertical;
-    const W = vertical ? 218 : 480, H = vertical ? 228 : 160;
     const vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
-    const pcs = getComputedStyle(this.paper);
-    const padX = parseFloat(pcs.paddingLeft) || 0;
-    const padY = parseFloat(pcs.paddingTop) || 0;
-    // svg 在 <small> 之下：真实 top = padding + small 占位（含 margin）
-    const small = this.paper.querySelector('small');
-    let smallH = 0;
-    if (small) {
-      const scs = getComputedStyle(small);
-      smallH = small.offsetHeight + (parseFloat(scs.marginTop) || 0) + (parseFloat(scs.marginBottom) || 0);
+    if (!this.frostMaskImg || this.frostMaskLayout !== (vertical ? 'v' : 'h')) {
+      this.frostMaskLayout = vertical ? 'v' : 'h';
+      const cs = getComputedStyle(svg.querySelector('text'));
+      const chars = this.characters.map(({ character }) => {
+        const t = character.querySelector('text');
+        return '<g transform="' + character.getAttribute('transform') + '">'
+          + '<text x="' + t.getAttribute('x') + '" y="' + t.getAttribute('y') + '" text-anchor="middle" fill="#fff">'
+          + t.textContent + '</text></g>';
+      }).join('');
+      const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + vbW + '" height="' + vbH + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">'
+        + '<style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'") + ';}</style>' + chars + '</svg>';
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+      this.frostMaskImg = img;
     }
-    const sw = this.paper.clientWidth - padX - (parseFloat(pcs.paddingRight) || 0);
-    const sh = parseFloat(getComputedStyle(this.face).height) || (vertical ? 193 : 109);
-    if (!sw || !sh) return;
-    const sx = padX, sy = padY + smallH;
-    const cs = getComputedStyle(this.face.querySelector('text'));
-    const chars = this.characters.map(({ character }) => {
-      const t = character.querySelector('text');
-      return '<g transform="' + character.getAttribute('transform') + '">'
-        + '<text x="' + t.getAttribute('x') + '" y="' + t.getAttribute('y') + '" text-anchor="middle" fill="#fff">'
-        + t.textContent + '</text></g>';
-    }).join('');
-    const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + sw + '" height="' + sh + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">'
-      + '<style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'") + ';}</style>' + chars + '</svg>';
-    const img = new Image();
-    img.onload = () => {
-      const cv = this.frostMaskCanvas ?? (this.frostMaskCanvas = document.createElement('canvas'));
-      cv.width = W; cv.height = H;
-      const ctx = cv.getContext('2d');
-      ctx.clearRect(0, 0, W, H);
-      ctx.drawImage(img, sx, sy, sw, sh);
-      let nonEmpty = 0;
-      try {
-        const dd = ctx.getImageData(0, 0, W, H).data;
-        for (let i = 3; i < dd.length; i += 4) if (dd[i] > 8) nonEmpty++;
-      } catch (e) { nonEmpty = -1; }
-      if (nonEmpty < 1000) { this.frostMaskBuilt = false; return; } // 字体未就绪等：下一帧重试
-      const url = cv.toDataURL('image/png');
-      this.frostDiv.style.maskImage = 'url(' + url + ')';
-      this.frostDiv.style.webkitMaskImage = 'url(' + url + ')';
-      this.frostMaskBuilt = true;
-    };
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+    const maskImg = this.frostMaskImg;
+    const opacity = smooth((age - 2.6) / 0.6);
+    layer.set('title', {
+      rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+      opacity: 0.92 * opacity,
+      milk: 0.20,
+      rebuild: this.clock - (this.frostRebuildAt || -9) > 0.4,
+      draw: (ctx) => {
+        if (!maskImg.complete || !maskImg.naturalWidth) return;
+        ctx.transform(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f);
+        ctx.drawImage(maskImg, 0, 0, vbW, vbH);
+      },
+    });
+    if (this.clock - (this.frostRebuildAt || -9) > 0.4) this.frostRebuildAt = this.clock;
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -262,8 +246,6 @@ export class Title {
       .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
-    if(!this.frostOff&&!this.frostMaskBuilt)this.buildFrostMask();
-    if(this.frostDiv&&this.paper.style.transform)this.frostDiv.style.transform=this.paper.style.transform;
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
@@ -288,8 +270,6 @@ export class Title {
       });
       this.settled=age>5.8;
     }
-    // 与白字同一份 --ink 曲线：出现/淡入同时发生
-    if(this.frostDiv)this.frostDiv.style.opacity=(this.frostOff?0:smooth((age-.26)/.82)).toFixed(3);
     const focal=camera.focal(height),basis=camera.basis();
     const eye=camera.pos;
     const project=({p,s})=>{

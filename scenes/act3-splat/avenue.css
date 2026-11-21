@@ -72,14 +72,8 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 /* 字形本体：不透明干净白（硬边、无 blur、无玻璃/副本层） */
 /* 单层字的半透明毛玻璃：字形内背景做磨砂（硬边遮罩、平面），白字半透明叠在上面 */
 #inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.72)}
-#coda .frost-type{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;z-index:0;
-  background:rgba(255,253,245,.14);
-  backdrop-filter:blur(34px) saturate(1.08) brightness(1.22);
-  -webkit-backdrop-filter:blur(34px) saturate(1.08) brightness(1.22);
-  mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat}
 #inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.40)}
-body.frost-off #coda .frost-type{display:none}
-body.frost-off #inscription svg text{fill:#fffdf5}
+body.frost-off body.frost-off #inscription svg text{fill:#fffdf5}
 #inscription,.folio,.colophon,#tapHint,.reply-hint,.pick-inner,#replybar::before{font-family:var(--roman),var(--song);font-weight:normal}
 #screen,#screen .notice,#reply{font-family:var(--handset)}
 #localPick:not([hidden]){display:inline-flex;align-items:center;position:relative;overflow:hidden;border:1px solid #c6af93;border-radius:2em;padding:.4em 1em;cursor:pointer}

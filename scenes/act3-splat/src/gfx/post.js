@@ -3,6 +3,7 @@
 // 深度约定：点 shader 直接写 NDC z = (z_world-0.1)/239.9*2-1，所以深度纹理值 d ∈ [0,1]
 // 与视距线性：z_world = d * 239.9 + 0.1。DOF 反推 CoC 不需要逆矩阵。
 import { FBO, program, uniforms, drawFullscreen, unbind } from './gl.js';
+import { FrostLayer } from './frost-layer.js';
 // 旧的雾/晶体折射粒子层已弃用；同类目现在负责「字形向后复制的立体折射玻璃场」。
 
 const VS = `#version 300 es
@@ -101,6 +102,11 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D tScene, tBloom, tWide, tRays, tDof, tDepth;
+uniform sampler2D tFrostBlur, tFrostMask;
+uniform int uFrostN;
+uniform vec4 uFrostRect[4];
+uniform vec4 uFrostAtlas[4];
+uniform vec4 uFrostParams[4];
 uniform float uBloom, uWide, uRays;
 uniform float uExposure, uLift, uContrast, uSaturation, uCurve, uGrain, uVignette, uShoulder;
 uniform vec3 uWarmWhite, uWarmTint;
@@ -125,6 +131,23 @@ void main(){
     c = mix(sharp, texture(tDof, vUv).rgb, w);
   }
   c += (texture(tBloom, vUv).rgb + texture(tWide, vUv).rgb * uWide) * uBloom;
+
+  // ---- 毛玻璃：真实 GPU 模糊图 × 屏幕空间形状遮罩 ----
+  if (uFrostN > 0) {
+    vec3 blur = texture(tFrostBlur, vUv).rgb;
+    vec2 f = gl_FragCoord.xy;
+    for (int i = 0; i < 4; i++) {
+      if (i >= uFrostN) break;
+      vec4 r = uFrostRect[i];
+      vec2 local = (f - r.xy) / r.zw;
+      if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) continue;
+      vec4 a = uFrostAtlas[i];
+      float m = texture(tFrostMask, a.xy + vec2(local.x, 1.0 - local.y) * a.zw).a;
+      vec4 p = uFrostParams[i];
+      vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
+      c = mix(c, glass, m * p.x);
+    }
+  }
 
   // 丁达尔光柱：加色；亮处少加（叶隙/暗部更明显）
   if (uRays > 0.001) {
@@ -215,8 +238,10 @@ export class Post {
     this.uBlur = uniforms(gl, this.pBlur, ['tSrc', 'uDir']);
     this.pCopy = program(gl, VS, COPY_FS);
     this.uCopy = uniforms(gl, this.pCopy, ['tSrc', 'uTexel']);
+    this.frost = new FrostLayer(gl);
     this.pComp = program(gl, VS, COMP_FS);
     this.uComp = uniforms(gl, this.pComp, ['tScene','tBloom','tWide','tRays','tDof','tDepth',
+      'tFrostBlur','tFrostMask','uFrostN','uFrostRect[0]','uFrostAtlas[0]','uFrostParams[0]',
       'uBloom','uWide','uRays','uExposure','uLift','uContrast','uSaturation','uCurve','uGrain',
       'uVignette','uWarmWhite','uWarmTint','uRes','uTime','uFocus','uDofStrength','uMaxCoc','uFar',
       'uDofOn','uShoulder','uWbOn','uWbGain','uGreen']);
@@ -319,6 +344,23 @@ export class Post {
       this._blur(this.quarterB.tex, this.quarterA, 0, 1 / qh, 1.6);
     }
 
+    // ---- 毛玻璃：模糊图（1/4 分辨率两轮可分离高斯）+ mask atlas ----
+    const frostItems = this.frost ? this.frost.prepare(time) : [];
+    const frostN = Math.min(4, frostItems.length);
+    if (frostN > 0) {
+      this.quarterA.bind();
+      gl.useProgram(this.pCopy);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
+      gl.uniform1i(this.uCopy.tSrc, 0);
+      gl.uniform2f(this.uCopy.uTexel, 1 / w, 1 / h);
+      drawFullscreen(gl, this.vao);
+      const qscale = w / Math.max(1, this.quarterA.w);
+      const rTex = (this.frostBlurPx || 12) / qscale;
+      this._blur(this.quarterA.tex, this.quarterB, 1 / this.quarterA.w, 0, rTex);
+      this._blur(this.quarterB.tex, this.quarterA, 0, 1 / this.quarterA.h, rTex);
+    }
+
     unbind(gl);
     gl.viewport(0, 0, w, h);
     gl.useProgram(this.pComp);
@@ -368,6 +410,32 @@ export class Post {
     gl.uniform3fv(this.uComp.uWarmTint, look.warmTint);
     gl.uniform2f(this.uComp.uRes, w, h);
     gl.uniform1f(this.uComp.uTime, time);
+    const dpr = w / Math.max(1, window.innerWidth || w);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.quarterA.tex);
+    gl.uniform1i(this.uComp.tFrostBlur, 6);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, this.frost.tex);
+    gl.uniform1i(this.uComp.tFrostMask, 7);
+    const rects = new Float32Array(16), atlas = new Float32Array(16), params = new Float32Array(16);
+    for (let i = 0; i < frostN; i++) {
+      const it = frostItems[i];
+      const r = it.rect, sl = it.slot;
+      rects[i * 4] = r.x * dpr;
+      rects[i * 4 + 1] = (h / dpr - (r.y + r.h)) * dpr;
+      rects[i * 4 + 2] = r.w * dpr;
+      rects[i * 4 + 3] = r.h * dpr;
+      atlas[i * 4] = sl.x / this.frost.atlasSize;
+      atlas[i * 4 + 1] = sl.y / this.frost.atlasSize;
+      atlas[i * 4 + 2] = sl.w / this.frost.atlasSize;
+      atlas[i * 4 + 3] = sl.h / this.frost.atlasSize;
+      params[i * 4] = it.spec.opacity ?? 1;
+      params[i * 4 + 1] = it.spec.milk ?? 0.22;
+    }
+    gl.uniform1i(this.uComp.uFrostN, frostN);
+    gl.uniform4fv(this.uComp['uFrostRect[0]'], rects);
+    gl.uniform4fv(this.uComp['uFrostAtlas[0]'], atlas);
+    gl.uniform4fv(this.uComp['uFrostParams[0]'], params);
     drawFullscreen(gl, this.vao);
     this.frame++;
   }
