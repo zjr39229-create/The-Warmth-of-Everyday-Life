@@ -53,7 +53,7 @@ frame.addEventListener('load', () => {
 | `bite` | `index`, `total` | 对外 | `bite` | 吃完第 index 口（1 起）。 |
 | `clarity` | `value` | 对外 | `clarity` | 世界清晰度（音频/画面的"打开度"）换了一档，value 0..1。 |
 | `steam:full` | `value` | 对外 | `steam:full` ·一次 | 蒸汽升到满（画面"准备好了"），转场的第二个条件。 |
-| `listen:start` | `slot`, `npc` | 对外 | — | 开始聆听某一槽（npc 是数组，成组的槽会有两个人）。 |
+| `listen:start` | `slot`, `npc`, `dur` | 对外 | — | 开始聆听某一槽（npc 是数组，成组的槽会有两个人）。dur = 这一段**预计**多长（秒），＝音频窗口长度；剧情/音频之外的系统（比如"谁听完了该出场"）用它排时刻，不要自己再猜。 |
 | `listen:end` | `slot` | 对外 | — | 这一槽听完（第二轮冷却从这里起算）。 |
 | `listen:all` | — | 对外 | — ·一次 | 全部聆听槽都听完了。 |
 | `ending:begin` | — | 对外 | `ending:begin` ·一次 | 凝视转场开始（推镜 + 泛白）。阶段同时切到 ending。 |

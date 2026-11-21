@@ -244,6 +244,16 @@ export class StoryLayer {
     // ?listenDbg=1：聆听开关变化时在控制台喊一声（理由码一起打）
     this._dbgListen = ctx.listenDbg === true;
     this.listen = null;        // {slot, t0, dur, phase:'in'|'play'|'out', …}
+    // listenOnly（2026-11-21）：**没有情节层的模式**（?tune=<子系统> / ?tune=nointeraction）
+    // 也要能用【聆 听】。这时本层只做"注册 + 判定 + 播放 + 声音锁 + 推镜"，
+    // 一行都不碰电量 / 状态 / 蒸汽 / 亮度 / 视角限制 —— 判定也只留"有人在、音频在"
+    // （见 _listenCtx 的 listenOnly 分支）。正片（STORY_MODE）仍然走原来的完整规则。
+    this.listenOnly = ctx.listenOnly === true;
+    // listenFree = 不做"第几口面 / 第几轮 / 听了几次 / 在哪一段"这些**叙事**判定，
+    // 只留"一次听一个""主角别正忙"。
+    //   · listenOnly（没有情节层的模式）自动 = true；
+    //   · 正片里 `?listen=always` 也能单独打开（调试：不用先充电吃面就能听，其余照常）。
+    this.listenFree = this.listenOnly || ctx.listenAlways === true;
     this.biteEndAt = {};       // 第 n 口结束的时刻（闸门 sinceBiteEndSec 用）
     this._baseSens = ctx.config ? ctx.config.look.sens : 0.002;
     // 景深的"全局默认值"快照：每一段没写的字段回落到这里（先加不删，旧配置也能跑）
@@ -312,6 +322,29 @@ export class StoryLayer {
 
   /** 聆听现场（喂给 listen-rules 的 ctx）：纯数据，测试也能照着造 */
   _listenCtx(slot) {
+    if (this.listenFree) {
+      // 没有情节层就没有"第几口面 / 第几轮 / 听了几次"，这些条件全部不成立 ——
+      // 只保留"一次只能听一个"和"主角正忙"（吃面/相机/出场）这两条**手速级**的约束。
+      // requireSeg 也放行：那一段是剧情安排（谁在什么时候讨论），普通模式里没有剧情。
+      const seg = {};
+      if (slot && slot.requireSeg) {
+        const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
+        for (const n of npcs) seg[n] = slot.requireSeg;
+      }
+      return {
+        clock: this.clock,
+        stateIndex: (this.S.states || []).length,   // 永远"已经到最后一段"
+        stateIds: (this.S.states || []).map((s) => s.id),
+        done: {},                                    // 听过的槽照样能再听（普通模式是调试/预览）
+        prevDone: true,
+        // 第二轮槽的 gapSec 是"离上一轮听完多久"，普通模式没有上一轮 ——
+        // 给一个足够久远的时刻，等价于"冷却早就过了"（写 null 会被当成"刚听完，还差 gapSec 秒"）。
+        prevEndAt: -1e6,
+        seg,
+        listening: !!this.listen,
+        busy: !!(this.ctx.state && this.ctx.state.busy),
+      };
+    }
     const states = this.S.states || [];
     const done = this.listenDone;
     let prevDone = true, prevEndAt = null;
@@ -417,6 +450,8 @@ export class StoryLayer {
   update(dt) {
     if (!this.active) return;
     this.clock += dt;
+    // listenOnly：时钟 + 正在播的那一段，别的什么都不推进（没有电量/状态/蒸汽可推）。
+    if (this.listenOnly) { if (this.listen) this._tickListen(dt); return; }
     const S = this.S;
 
     // 入场结束的判定：不依赖具体事件名，入场没在播就算"已经入场"
@@ -615,6 +650,14 @@ export class StoryLayer {
   apply() {
     if (!this.active) return;
     const { channels, stage, config, audio, interact, state } = this.ctx;
+    // listenOnly：只做"聆听项的开关 + 锚点跟随"，不写亮度/视角/景深/暗角/蒸汽。
+    if (this.listenOnly) {
+      this._applyGates(interact);
+      // 兜底：listen 被任何路径清掉而声音锁还压着 → 立刻放回（与正片同一句）
+      if (!this.listen && this._duckActive) this._duckOff();
+      this._followListenAnchors();
+      return;
+    }
     const S = this.S;
 
     // 没在过渡时每帧重新采样当前状态：数据表 / 调参台的改动**下一帧就生效**
@@ -769,6 +812,12 @@ export class StoryLayer {
     if (!this.listen && this._duckActive) this._duckOff();
 
     // —— 聆听项锚点跟随（走路 NPC 也能听） ——
+    this._followListenAnchors();
+  }
+
+  /** 聆听项的锚点跟着 NPC 走：走路的那几具每帧都在动，写死一个落点就会"点不到人"。
+   *  正片和 listenOnly 都要，所以单独拎出来。 */
+  _followListenAnchors() {
     for (const li of this.listenItems) {
       if (!li.item) continue;
       const a = this._npcAnchor(li.npcId, 1.15);
@@ -817,6 +866,9 @@ export class StoryLayer {
 
   _applyGates(interact) {
     if (!interact) return;
+    // listenOnly：**只**管聆听项，碰都不碰吃面/加料/手机那几道闸门 ——
+    // 那几件在普通模式里归旧的交互流程（?tune=nointeraction 的吃三口就靠它）。
+    if (this.listenOnly) { this._applyListenGates(interact, true); return; }
     const open = {};
     const touched = new Set();
     for (const g of this.S.gates) {
@@ -834,14 +886,20 @@ export class StoryLayer {
     // 聆听：**逐槽**按 core/listen-rules.js 判定（不是"闸门一开就全亮"）。
     //   规则：S2 只给第一次 / S3 起才放第二轮 / 第二轮要求第一轮听完且隔 gapSec /
     //   黄袄+蓝袄那一组只在"讨论"(gaze)那一段可触发。理由会一起记下来给调试面板。
-    this._pollListenSeg();
-    const listenOpen = this.S.gates
+    const listenOpen = this.listenFree || this.S.gates
       .filter((g) => g.item === 'listen')
       .some((g) => g.when.every((c) => this._cond(c)));
-    this.listenGateOpen = !!listenOpen;
+    this._applyListenGates(interact, listenOpen);
+  }
+
+  /** 聆听项的开关：`open=false` 时全灭（闸门没开），`open=true` 时逐槽按 listen-rules 重算。
+   *  正片和 listenOnly 共用这一段 —— 两边的差别只在 _listenCtx 给的"现场"不同。 */
+  _applyListenGates(interact, open) {
+    this._pollListenSeg();
+    this.listenGateOpen = !!open;
     for (const li of this.listenItems) {
       if (!li.item) continue;
-      const st = listenOpen ? this.listenStatusOf(li.slot) : { can: false, reason: 'stage' };
+      const st = open ? this.listenStatusOf(li.slot) : { can: false, reason: 'stage' };
       const was = li.item.enabled;
       li.item.enabled = !!st.can;
       li.status = st;
@@ -903,7 +961,7 @@ export class StoryLayer {
     }
     // 声音锁：环境压低，台词 exempt（见 _duckOn / playWindow 的 exempt）
     this._duckOn();
-    this._emit('listen:start', { slot: slot.id, npc: npcs });
+    this._emit('listen:start', { slot: slot.id, npc: npcs, dur: this.listen.dur });
   }
 
   _tickListen(dt) {

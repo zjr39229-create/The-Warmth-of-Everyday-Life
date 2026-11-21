@@ -9,6 +9,8 @@ import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift 
 // 情节交互层：只在 ?tune=interaction 时创建（见 STORY_MODE），不创建 = 现有行为一字不变。
 // 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
 import { StoryLayer } from './core/story.js';
+// "听完这段就有人走过来"：把聆听事件换算成一次进场时刻（街道让行的排点在 rig/traffic.js）。
+import { createWalkInCues } from './rig/walk-in.js';
 import { setEyeSource, setLookTargetSource, setInstanceSource } from './rig/eye.js';
 import { loadGaitPack } from './rig/gaitdb.js';
 import { setGaitForceOld } from './rig/motions/index.js';
@@ -68,6 +70,16 @@ const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调
 const TUNE_PARAM = QS.get('tune');
 const STORY_MODE = QS.has('story') ? QS.get('story') !== '0'
   : (!QS.has('tune') || TUNE_PARAM === 'interaction' || TUNE_PARAM === 'stage');
+
+// 聆听（2026-11-21）：正片里"什么时候能听"由情节层的闸门（core/listen-rules.js）决定；
+// **没有情节层的模式**（`?tune=<子系统>` / `?tune=nointeraction`）里也挂一份"只管聆听"的宿主
+// —— 同一张 listen 表、同一套播放 / 声音锁 / 推镜，只是不推进电量 / 状态 / 蒸汽。
+// 于是"走到小孩跟前按【聆 听】"在摆位、走路、出光这些模式里都能用（奶奶的进场就挂在这上面）。
+//   ?listen=0       关掉（只影响没有情节层的模式）
+//   ?listen=always  正片里也放开闸门（调试用：不用先充电、吃面就能听）
+const LISTEN_PARAM = QS.get('listen') || '';
+const LISTEN_OFF = LISTEN_PARAM === '0';
+const LISTEN_ALWAYS = LISTEN_PARAM === 'always';
 // 情节层依赖充电（"心力"只有充电宝这一个入口，且第一口面要求电量 ≥3%）。
 // 但 NPC 施工期间 CONFIG.charge.enabled 被关掉了 —— 这里只对情节模式强制打开，
 // 默认模式仍然完全听 CONFIG 的（关着就是关着）。
@@ -517,7 +529,9 @@ let vehicle = null;        // 后街车辆
 let talk = null;
 let proxyShadow = null;    // 代理阴影：骨头胶囊 → 场景点压暗（见 scene/proxy-shadow.js）
 let reflection = null;     // 地面湿反射：运行时 envmap 查表（见 gfx/reflection.js）
-let story = null;          // 情节交互层（只在 ?tune=interaction 时创建，见 STORY_MODE）
+let story = null;          // 情节交互层（正片 = 完整；其它模式见 listenHost）
+let listenHost = null;     // "只管聆听"的同款宿主（!STORY_MODE 时创建，见 LISTEN_OFF）
+let walkInCues = null;     // "听完这段就有人走过来"的排点层（见 rig/walk-in.js）
 
 // ---------------------------------------------------------------- 演出
 const director = new Director({
@@ -1408,9 +1422,12 @@ async function boot() {
   };
   window.__stats = stats;
   // 情节交互层：所有依赖都就位了（交互表 / 充电时间线 / 台词 / 相机）才创建。
-  // 只有 ?tune=interaction 才走这里；默认模式不创建 = 行为与改前完全一致。
-  if (STORY_MODE) {
-    story = new StoryLayer({
+  //   · 正片（STORY_MODE）         → 完整情节层（电量 / 状态 / 闸门 / 蒸汽 / 聆听）
+  //   · 没有情节层的模式（!STORY_MODE）→ **只管聆听**的同一个类（listenOnly）：
+  //     聆听项照样注册、照样播、照样压环境音和推镜，但不推进电量 / 状态 / 蒸汽。
+  //     以前这些模式里连【聆 听】都没有，于是"奶奶什么时候进来"根本没法在现场触发。
+  if (STORY_MODE || !LISTEN_OFF) {
+    const storyCtx = {
       story: CONFIG.story.data,
       state, channels, view, look, config: CONFIG, stage, interact, layout, charge, audio,
       up: UP.toArray(),
@@ -1422,6 +1439,8 @@ async function boot() {
       biteLightOff: QS.get('biteLight') === '0',
       // ?listenDbg=1：聆听开关一变就在控制台报"为什么亮/为什么灭"
       listenDbg: QS.has('listenDbg'),
+      // ?listen=always：正片里也放开聆听的叙事闸门（其余照常）
+      listenAlways: LISTEN_ALWAYS,
       // ?duck=0：关掉聆听时的"声音锁"（A/B 对照用）
       duckEnabled: QS.get('duck') !== '0',
       dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
@@ -1429,13 +1448,31 @@ async function boot() {
       getSaucerUses: () => window.__saucerUses || 0,
       introActive: () => !!(intro && intro.active),
       emit: (name, payload) => emit(name, payload),
-    });
-    console.log('[story] 情节交互层已启用（?tune=interaction）');
+    };
+    if (STORY_MODE) {
+      story = new StoryLayer(storyCtx);
+      console.log('[story] 情节交互层已启用（正片 / ?tune=interaction）');
+    } else {
+      listenHost = new StoryLayer({ ...storyCtx, listenOnly: true });
+      console.log('[listen] 聆听宿主已挂上（本模式没有情节层，只开聆听）');
+    }
+  }
+  // 谁"听完某段就走进来"：数据写在 props.json 的 motion.cue（现在只有奶奶 ← child-1）。
+  // 这层只算**出发时刻**（街道让行），怎么走进来由那具 NPC 自己的 motion 负责。
+  if (layout) {
+    walkInCues = createWalkInCues({ layout, up: UP.toArray(), on });
+    window.__walkIn = walkInCues;
   }
   // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例
   window.__act2 = {
     view, state, stage, channels,          // channels：亮度/暖度/蒸汽等实时通道（调试面板读它）
-    get story() { return story; },          // ?tune=interaction 时的情节层（info() 看电量/状态/闸门）
+    get story() { return story; },          // 正片时的情节层（info() 看电量/状态/闸门）
+    // 聆听宿主：正片 = story 本身；其它模式 = 只管聆听的那一份。
+    //   __act2.listen.listenInfo()      每个槽此刻能不能点 + 为什么
+    //   __act2.listen.interact.activateById('listen:child-1')   直接触发（绕过聚焦）
+    get listen() { return story || listenHost; },
+    // "听完这段谁走过来"：__act2.walkIn.info() 看排点；.start({slot:'child-1',dur:6}) 手动演一遍
+    get walkIn() { return walkInCues; },
     get layout() { return layout; },          // 蒙皮 NPC 调试：__act2.layout.items.filter(x=>x.isRig)
     get interact() { return interact; },
     get charge() { return charge; },
@@ -1660,9 +1697,10 @@ function loop(now) {
   state.time += dt;
 
   director.update(dt);
-  // 情节交互层（?tune=interaction）：推进电量/状态/蒸汽，并把参数下发到各子系统。
+  // 情节交互层（正片）或"只管聆听"的宿主（其它模式）：推进时钟 + 把参数下发到各子系统。
   // 必须在 director 之后 —— 亮度三通道要盖掉旧 mood 关键帧；look 参数要赶在 look.update 之前。
   if (story) { story.update(dt); story.apply(); }
+  else if (listenHost) { listenHost.update(dt); listenHost.apply(); }
   audio.tick(dt);
   if (noodles) noodles.update(dt);
 
@@ -1690,6 +1728,7 @@ function loop(now) {
     // 情节层：yaw 限制 + 聆听时的轻微拉近。
     // 必须压在这一帧的 eye/fov 之后 —— 否则姿态会把它盖掉。
     if (story) story.postLook();
+    else if (listenHost) listenHost.postLook();
   }
   if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
   // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）

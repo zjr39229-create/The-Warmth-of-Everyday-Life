@@ -6,9 +6,15 @@
 // 相位调度、上身表演（抚摸）、坐下过渡和坐姿。
 //
 // 触发（不写死时间，交给调用方）：
-//   inst.gmStartAt = <场景时钟秒>;   故事层在交互那一刻算出来（见 src/rig/grandma-timing.js）
-//   inst.gmStroke  = { target:[x,y,z], down:[dx,dy,dz] }   可选：运行时改抚摸目标（世界坐标）
+//   inst.walkInAt   = <场景时钟秒>；由 src/rig/walk-in.js 按"听完那段就过来" + 街道让行排出来
+//                     （props 里这一具的 `motion.cue = { onListen: 'child-1' }` 就是接线）。
+//   inst.gmStartAt  = 老名字，等价（手写时刻 / 控制台调试时用）。
+//   inst.gmStroke   = { target:[x,y,z], down:[dx,dy,dz] }   可选：运行时改抚摸目标（世界坐标）
 // 都没有就一直是隐身 —— 所以这具 NPC 接进场景后不会自己动。
+//
+// ⚠ 模型空间的轴（2026-11-21 踩过两次）：x=右 / y=后 / z=上。
+//   "前倾"是绕 **X** 转；绕 Z 是扭腰。以前坐下和抚摸都写成了绕 Z，肩位几乎不动（实测 0.01 m），
+//   看起来像"弯腰"其实一点没弯 —— 而这也正是"手够不到小孩后背"的真因（见 _pickStrokeSide）。
 //
 // 坐标：模型空间 x=右 y=后 z=上、脚底 z=0；世界 = origin + right·x + (−fwd)·y + UP·z。
 import * as THREE from 'three';
@@ -32,8 +38,21 @@ export class GrandmaMotion {
       fadeIn: 1.2, decelDist: 0.55, stopDur: 0.9,
       // ---- 抚摸（世界坐标；默认值对的是现在这具小孩，动了要改）
       strokeTarget: [4.738, 0.593, -1.432], strokeDown: [0, 0.181, 0],
+      // 用哪只手：'auto' = 当场按"哪边肩膀离目标近"选（站位一变就自己跟着变）；'L'/'R' = 强制。
+      // 她现在是**侧对**小孩站的（朝街 yaw 262），近的是右手：实测左肩到后背 0.92 m、
+      // 右肩 0.75 m，而臂展只有 0.48 m —— 用左手根本够不到，会变成"手悬在空中"。
+      // 以后让她转身面向小孩，auto 会自动换成左手（也就是用户原本描述的"左手"）。
+      strokeHand: 'auto',
       strokeCount: 2, strokeDownT: 1.0, strokeUpT: 0.7, strokeArc: 0.05,
-      reachIn: 0.6, reachOut: 0.5, headTurn: 26, leanIn: 6,
+      reachIn: 0.6, reachOut: 0.5, headTurn: 26, leanIn: 26,
+      // 弯腰的三个量：髋前俯 + 腰前倾 + 微蹲。真实的人弯腰摸小孩主要靠**髋**，
+      // 只转腰肩下不去（腰以上只有 0.31 m，转 48° 也只前送 0.23 m）。
+      // 实测（肩→后背）：不弯 0.75 → 髋 34° 0.67 → +微蹲 0.18 0.48（= 臂展）。
+      hipLean: 38, hipDrop: 0.18,
+      // 抚摸时躯干朝小孩转多少度（+Z 把右肩往前送）。她侧对小孩站着，不转就伸不过去。
+      twistIn: 30,
+      // 还差最后一点时把手往自己这边收多少米（兜底，见 apply 里的注释）
+      strokeNear: 0.10,
       // ---- 坐下（和 seat.js 同一套凳子几何；ankleZ 是她的踝高）
       seatH: 0.38, hipBack: 0.35, ankleZ: 0.1166, ankleY: 0.20, ankleX: 0.14,
       kneeOut: 0.30, footOut: 0.20, sitT: 1.8, seatLean: 14, seatHeadDown: 10,
@@ -50,7 +69,29 @@ export class GrandmaMotion {
     this.tPh = 0;              // 本阶段已用时
     this._standHip = null;     // 站起来时的髋高度（坐下过渡的起点）
     this._strokeT = 0;
+    this._strokeSide = null;   // 'L'/'R'：本次用哪只手（enter 时重算）
+    this._reachWarned = false; // 够不到只提醒一次（每帧刷屏没用）
     this._hipsI = -1;
+  }
+
+  /** 抚摸用哪只手：默认按"哪边肩膀离目标近"选。
+   *  为什么不是写死左手：她站在小孩**侧后方**，两只肩到后背差 0.23 m，
+   *  而臂展只有 0.48 m —— 远的那只手伸过去是够不到的（会变成"手悬在空中"）。
+   *  站位一改（比如让她转身面对小孩），这个选择自动跟着变。 */
+  _pickStrokeSide(sk, inst) {
+    const want = this.p.strokeHand;
+    if (want === 'L' || want === 'R') return want;
+    this._strokePoint(inst, 0.5, _w);
+    const tgt = this.worldToModel(inst, _w, new THREE.Vector3());
+    const dist = (name) => {
+      const i = sk.bone(name);
+      return i < 0 ? Infinity : sk.pos(i, new THREE.Vector3()).distanceTo(tgt);
+    };
+    const dL = dist('UpperArm.L'), dR = dist('UpperArm.R');
+    const side = dL <= dR ? 'L' : 'R';
+    console.log(`[grandma] 抚摸用${side === 'L' ? '左' : '右'}手`
+      + `（肩→后背：左 ${dL.toFixed(2)} m / 右 ${dR.toFixed(2)} m）`);
+    return side;
   }
 
   /** 阶段顺序（debugState / 调参台显示用） */
@@ -65,6 +106,9 @@ export class GrandmaMotion {
     this.gait.enter(sk, inst);
     this.ph = 'hidden';
     this.tPh = 0;
+    this._strokeT = 0;
+    this._strokeSide = null;
+    this._reachWarned = false;
   }
 
   /** 世界 → 模型空间（uBasis 的逆）。solveArm / solveLeg 的目标都要模型空间。 */
@@ -93,7 +137,8 @@ export class GrandmaMotion {
       inst.fade = 0;
       inst.speedScale = 0;
       this.gait.apply(sk, inst, dt);                 // 保持站姿（速度 0 = 不动）
-      if (inst.gmStartAt != null && inst.time >= inst.gmStartAt) this._to('in');
+      const at = inst.walkInAt != null ? inst.walkInAt : inst.gmStartAt;
+      if (at != null && inst.time >= at) this._to('in');
       return;
     }
 
@@ -128,9 +173,12 @@ export class GrandmaMotion {
     // ---------- 抬手 → 抚摸（两次） → 收手 ----------
     if (this.ph === 'reach' || this.ph === 'stroke' || this.ph === 'unreach') {
       inst.speedScale = 0;
-      this._standPose(sk, inst);                     // 腿保持站姿（脚钉在地上）
       const inW = this.ph === 'reach' ? clamp01(this.tPh / p.reachIn)
         : this.ph === 'unreach' ? 1 - clamp01(this.tPh / p.reachOut) : 1;
+      // ⚠ 顺序是定死的：髋弯/微蹲 → 腰弯 → 手臂 IK → 腿 IK。
+      //   腿必须**最后**解（脚的目标钉在模型空间；髋一转腿根就动，先解腿会把脚抬离地面）。
+      //   手臂必须在髋/腰之后解（IK 读的是"当下"的肩位）。
+      this._standPose(sk, inst, p.hipLean * inW, p.hipDrop * inW);
       // 两次下滑：每轮 = 下滑(down) + 回位(up)
       let u = 0;
       if (this.ph === 'stroke') {
@@ -147,14 +195,31 @@ export class GrandmaMotion {
       if (inW > 0.001) {
         const tgt = this.worldToModel(inst, _w, _t);
         tgt.x -= p.strokeArc * arc;
-        const ov = solveArm(sk, 'L', tgt, 0);
-        // 上身跟着过去一点点 + 低头看手
-        sk.rotateWorld('Chest', new THREE.Vector3(0, 0, 1), -p.leanIn * inW);
+        if (!this._strokeSide) this._strokeSide = this._pickStrokeSide(sk, inst);
+        // 还差一点时往自己这边收（沿"她→目标"的水平方向）。这是**兜底**：
+        // 站位一旦让她差几厘米，手会停在空中；收一点至少读得出"在摸"，同时把差值报出来。
+        if (p.strokeNear) {
+          const hd = Math.hypot(tgt.x, tgt.y) || 1;
+          const s = Math.max(0, 1 - p.strokeNear / hd);
+          tgt.x *= s; tgt.y *= s;
+        }
+        // 腰朝小孩转（+Z 把右肩往前送）→ 再前倾（+X 是前倾轴）
+        sk.rotateWorld('Spine', new THREE.Vector3(0, 0, 1),
+          (this._strokeSide === 'R' ? 1 : -1) * p.twistIn * inW);
+        sk.rotateWorld('Spine', new THREE.Vector3(1, 0, 0), p.leanIn * inW * 0.6);
+        sk.rotateWorld('Chest', new THREE.Vector3(1, 0, 0), p.leanIn * inW * 0.4);
+        sk.rotateWorld('Head', new THREE.Vector3(1, 0, 0), (p.seatHeadDown + 6) * inW);   // 低头看手
         sk.rotateWorld('Head', new THREE.Vector3(0, 0, 1), p.headTurn * inW * 0.35);
-        sk.rotateWorld('Head', new THREE.Vector3(1, 0, 0), -p.seatHeadDown * 0.5 * inW);
-        if (ov > 0) { /* 够不到时不要太用力 */ }
+        const ov = solveArm(sk, this._strokeSide || 'L', tgt, 0);
+        if (ov > 0 && !this._reachWarned) {
+          this._reachWarned = true;
+          console.warn(`[grandma] 抚摸够不到：还差约 ${(ov * 100).toFixed(0)} cm`
+            + `（臂展 0.48 m；把她摆近 ~${ov.toFixed(2)} m，或调 leanIn/hipLean/hipDrop）`);
+        }
       }
-      if (this.ph === 'reach' && this.tPh >= p.reachIn) this._to('stroke');
+      if (this.ph === 'reach') {
+        if (this.tPh >= p.reachIn) this._to('stroke');
+      }
       if (this.ph === 'stroke') {
         this._strokeT += dt;
         const total = p.strokeCount * (p.strokeDownT + p.strokeUpT);
@@ -182,10 +247,11 @@ export class GrandmaMotion {
         if (p.footOut) sk.rotateWorld('Foot.' + side, new THREE.Vector3(0, 0, 1), sx * p.footOut * k);
       }
       sk.rotateWorld('Hips', new THREE.Vector3(0, 0, 1), -lerp(2, -2, k));
-      sk.rotateWorld('Spine', new THREE.Vector3(0, 0, 1), -p.seatLean * k);
-      sk.rotateWorld('Spine', new THREE.Vector3(1, 0, 0), p.seatLean * k * 0.35);
-      sk.rotateWorld('Head', new THREE.Vector3(0, 0, 1), -p.seatLean * k * 0.5);
-      sk.rotateWorld('Head', new THREE.Vector3(1, 0, 0), -p.seatHeadDown * k);
+      // ⚠ 前倾绕 **X**（x=右 / y=后 / z=上）。以前这里写的是绕 Z —— 那是"扭腰"不是"前倾"，
+      //   实测肩位只走 0.01 m，等于没弯腰（2026-11-21 改正）。
+      sk.rotateWorld('Spine', new THREE.Vector3(1, 0, 0), p.seatLean * k);
+      sk.rotateWorld('Head', new THREE.Vector3(1, 0, 0), p.seatHeadDown * k);       // 低头发呆
+      sk.rotateWorld('Head', new THREE.Vector3(0, 0, 1), p.seatLean * k * 0.12);    // 顺手偏一点点
       if (k > 0.6) this._handsOnThighs(sk, (k - 0.6) / 0.4);
       if (this.ph === 'sit' && t >= 1) this._to('seated');
       // 坐着时呼吸 / 摇摆
@@ -199,15 +265,20 @@ export class GrandmaMotion {
     }
   }
 
-  /** 站定：髋回到静止高度 + 两只脚钉在地上（不用 gait —— 它可能冻在腾空相位）。 */
-  _standPose(sk, inst) {
-    if (this._hipsI >= 0) sk.p[this._hipsI].set(0, this._standHipY, this._standHip);
+  /** 站定：髋回静止高度（可再往下蹲一点）+（可选）髋部前俯 + 两只脚钉在地上。
+   *  （不用 gait —— 它可能冻在"一只脚腾空"的相位上，实测踝高会留在 0.245 m。）
+   *  @param {number} [hipLean] 髋前俯（度，绕模型 X 轴，+ = 前倾）
+   *  @param {number} [hipDrop] 髋下蹲（米）。两者都**必须在解腿之前**给：
+   *         腿根跟着髋走，先解腿再转髋/降髋会把脚从地上带起来。 */
+  _standPose(sk, inst, hipLean = 0, hipDrop = 0) {
+    if (this._hipsI >= 0) sk.p[this._hipsI].set(0, this._standHipY, this._standHip - hipDrop);
+    if (hipLean) sk.rotateWorld('Hips', new THREE.Vector3(1, 0, 0), hipLean);
     for (const side of ['L', 'R']) {
       const sx = side === 'L' ? 1 : -1;
       _t.set(sx * 0.105, 0.06, this.p.ankleZ + 0.0005);
       solveLeg(sk, side, _t, 0, this.p.reach, 0);
     }
-    sk.rotateWorld('Spine', new THREE.Vector3(0, 0, 1), this.p.lean * 0.5);
+    sk.rotateWorld('Spine', new THREE.Vector3(1, 0, 0), this.p.lean * 0.5);
   }
 
   /** 停下之后的上身小动作（呼吸 / 轻微摆动）。 */

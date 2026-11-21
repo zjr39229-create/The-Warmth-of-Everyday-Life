@@ -93,8 +93,9 @@ export const EVENT_CONTRACT = {
     doc: '蒸汽升到满（画面"准备好了"），转场的第二个条件。',
   },
   'listen:start': {
-    keys: ['slot', 'npc'], scope: 'out', cue: null,
-    doc: '开始聆听某一槽（npc 是数组，成组的槽会有两个人）。',
+    keys: ['slot', 'npc', 'dur'], scope: 'out', cue: null,
+    doc: '开始聆听某一槽（npc 是数组，成组的槽会有两个人）。dur = 这一段**预计**多长（秒），'
+      + '＝音频窗口长度；剧情/音频之外的系统（比如"谁听完了该出场"）用它排时刻，不要自己再猜。',
   },
   'listen:end': {
     keys: ['slot'], scope: 'out', cue: null,
