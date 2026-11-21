@@ -1,6 +1,6 @@
-// 可复用毛玻璃层：DOM 侧只提供“屏幕空间的形状遮罩”，模糊与合成都在 WebGL 后处理里做。
-// 形状画在 mask atlas（1024²）里，遮罩坐标就是屏幕 CSS px → 合成时按每个元素的屏幕矩形取 alpha，
-// 因此不存在 CSS mask/clipPath/backdrop-filter 的偏移与静默降级问题。
+// 可复用毛玻璃层：形状遮罩在“元素自己的平面坐标”里光栅（不经过屏幕投影），
+// 合成时把 quad（四角屏幕坐标）→ 平面坐标的单应矩阵交给 shader 做逐像素反投影。
+// 这样 3D 透视贴面（matrix3d）上的毛玻璃与 DOM 的字形/平面完全同一套投影，不会歪。
 export class FrostLayer {
   constructor(gl) {
     this.gl = gl;
@@ -23,25 +23,28 @@ export class FrostLayer {
   /**
    * @param {string} id
    * @param {object} spec
-   *   rect: {x,y,w,h} 屏幕 CSS px（左上角原点）
-   *   draw(ctx, rect): 在 ctx 里以“屏幕 CSS px”坐标绘制形状（内部已 translate 到元素左上角）
-   *   opacity / milk / blur: 合成参数
+   *   size: [w,h]         元素平面尺寸（遮罩按这个尺寸光栅）
+   *   draw(ctx,w,h)       在平面坐标 (0..w,0..h) 画形状
+   *   quad: [4][x,y]      平面四角 → 屏幕 CSS px（顺序 TL,TR,BR,BL）
+   *   opacity, milk
    */
   set(id, spec) {
     let item = this.items.find(i => i.id === id);
     if (!item) {
-      item = { id, slot: null, dirty: true, lastRect: null, lastAt: -1 };
+      item = { id, slot: null, dirty: true, lastQuad: null };
       this.items.push(item);
     }
     item.spec = spec;
     if (spec.rebuild) item.dirty = true;
-    const r = spec.rect;
-    const last = item.lastRect;
-    if (!last || Math.abs(last.x - r.x) > 1.5 || Math.abs(last.y - r.y) > 1.5
-      || Math.abs(last.w - r.w) > 2 || Math.abs(last.h - r.h) > 2) {
-      item.dirty = true;
+    const q = spec.quad, last = item.lastQuad;
+    if (!last) item.dirty = true;
+    else {
+      let moved = 0;
+      for (let i = 0; i < 4; i++) moved = Math.max(moved, Math.hypot(q[i][0] - last[i][0], q[i][1] - last[i][1]));
+      if (moved > 1.5) item.dirty = true;
     }
-    item.rect = r;
+    item.quad = q;
+    item.size = spec.size;
   }
 
   remove(id) {
@@ -62,17 +65,15 @@ export class FrostLayer {
     return slot;
   }
 
-  /** 每帧调用：需要的遮罩重建（屏幕矩形变化 / dirty）→ 上传 atlas */
-  prepare(time) {
+  prepare() {
     const gl = this.gl;
-    let uploadAll = false;
+    let upload = false;
     for (const item of this.items) {
-      const r = item.rect;
-      if (!r || !item.spec || !item.spec.draw) continue;
-      if (!item.slot || item.slot.w < r.w + 2 || item.slot.h < r.h + 2) {
-        item.slot = this._alloc(r.w, r.h);
+      if (!item.spec || !item.spec.draw || !item.size) continue;
+      const [w, h] = item.size;
+      if (!item.slot || item.slot.w < w + 2 || item.slot.h < h + 2) {
+        item.slot = this._alloc(w, h);
         item.dirty = true;
-        uploadAll = true; // 新槽位：整张 atlas 重新上传最稳
       }
       if (!item.dirty) continue;
       const s = item.slot;
@@ -80,14 +81,14 @@ export class FrostLayer {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(s.x, s.y, s.w, s.h);
-      ctx.beginPath(); ctx.rect(s.x, s.y, s.w, s.h); ctx.clip();
-      ctx.translate(s.x - r.x + 1, s.y - r.y + 1);
-      item.spec.draw(ctx, r);
+      ctx.translate(s.x + 1, s.y + 1);
+      item.spec.draw(ctx, w, h);
       ctx.restore();
       item.dirty = false;
-      uploadAll = true;
+      item.lastQuad = item.quad;
+      upload = true;
     }
-    if (uploadAll) {
+    if (upload) {
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.canvas);

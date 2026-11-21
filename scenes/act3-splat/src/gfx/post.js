@@ -104,9 +104,10 @@ out vec4 o;
 uniform sampler2D tScene, tBloom, tWide, tRays, tDof, tDepth;
 uniform sampler2D tFrostBlur, tFrostMask;
 uniform int uFrostN;
-uniform vec4 uFrostRect[4];
+uniform vec4 uFrostM[12];
 uniform vec4 uFrostAtlas[4];
 uniform vec4 uFrostParams[4];
+uniform float uFrostScale;
 uniform float uBloom, uWide, uRays;
 uniform float uExposure, uLift, uContrast, uSaturation, uCurve, uGrain, uVignette, uShoulder;
 uniform vec3 uWarmWhite, uWarmTint;
@@ -132,17 +133,24 @@ void main(){
   }
   c += (texture(tBloom, vUv).rgb + texture(tWide, vUv).rgb * uWide) * uBloom;
 
-  // ---- 毛玻璃：真实 GPU 模糊图 × 屏幕空间形状遮罩 ----
+  // ---- 毛玻璃：模糊图 × 在元素平面坐标里光栅的遮罩（逐像素反投影）----
   if (uFrostN > 0) {
     vec3 blur = texture(tFrostBlur, vUv).rgb;
-    vec2 f = gl_FragCoord.xy;
+    vec2 fcss = gl_FragCoord.xy / uFrostScale;
     for (int i = 0; i < 4; i++) {
       if (i >= uFrostN) break;
-      vec4 r = uFrostRect[i];
-      vec2 local = (f - r.xy) / r.zw;
-      if (local.x < 0.0 || local.x > 1.0 || local.y < 0.0 || local.y > 1.0) continue;
+      int base = i * 3;
+      vec3 sp = vec3(fcss, 1.0);
+      float px = dot(sp, uFrostM[base].xyz);
+      float py = dot(sp, uFrostM[base + 1].xyz);
+      float pw = dot(sp, uFrostM[base + 2].xyz);
+      if (abs(pw) < 1e-6) continue;
+      vec2 uv = vec2(px, py) / pw;
+      vec2 ps = vec2(uFrostM[base].w, uFrostM[base + 1].w);
+      uv /= ps;
+      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
       vec4 a = uFrostAtlas[i];
-      float m = texture(tFrostMask, a.xy + vec2(local.x, 1.0 - local.y) * a.zw).a;
+      float m = texture(tFrostMask, a.xy + uv * a.zw).a;
       vec4 p = uFrostParams[i];
       vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
       c = mix(c, glass, m * p.x);
@@ -216,6 +224,49 @@ void main(){
 
 const FAR = 240.0;
 
+// 单应：4 组对应点 → 3×3（row-major，映射 src→dst）
+function homography(src, dst) {
+  const A = [];
+  const b = [];
+  for (let i = 0; i < 4; i++) {
+    const [u, v] = src[i], [x, y] = dst[i];
+    A.push([u, v, 1, 0, 0, 0, -u * x, -v * x]); b.push(x);
+    A.push([0, 0, 0, u, v, 1, -u * y, -v * y]); b.push(y);
+  }
+  const n = 8;
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+    [A[col], A[piv]] = [A[piv], A[col]];
+    [b[col], b[piv]] = [b[piv], b[col]];
+    const d = A[col][col];
+    if (Math.abs(d) < 1e-12) return null;
+    for (let c = col; c < n; c++) A[col][c] /= d;
+    b[col] /= d;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = A[r][col];
+      if (!f) continue;
+      for (let c = col; c < n; c++) A[r][c] -= f * A[col][c];
+      b[r] -= f * b[col];
+    }
+  }
+  return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
+}
+
+function invert3(m) {
+  const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-12) return null;
+  const id = 1 / det;
+  return [
+    A * id, -(b * i - c * h) * id, (b * f - c * e) * id,
+    B * id, (a * i - c * g) * id, -(a * f - c * d) * id,
+    C * id, -(a * h - b * g) * id, (a * e - b * d) * id,
+  ];
+}
+
 export class Post {
   constructor(gl, triVAO, caps) {
     this.gl = gl;
@@ -241,7 +292,6 @@ export class Post {
     this.frost = new FrostLayer(gl);
     this.pComp = program(gl, VS, COMP_FS);
     this.uComp = uniforms(gl, this.pComp, ['tScene','tBloom','tWide','tRays','tDof','tDepth',
-      'tFrostBlur','tFrostMask','uFrostN','uFrostRect[0]','uFrostAtlas[0]','uFrostParams[0]',
       'uBloom','uWide','uRays','uExposure','uLift','uContrast','uSaturation','uCurve','uGrain',
       'uVignette','uWarmWhite','uWarmTint','uRes','uTime','uFocus','uDofStrength','uMaxCoc','uFar',
       'uDofOn','uShoulder','uWbOn','uWbGain','uGreen']);
@@ -348,17 +398,17 @@ export class Post {
     const frostItems = this.frost ? this.frost.prepare(time) : [];
     const frostN = Math.min(4, frostItems.length);
     if (frostN > 0) {
-      this.quarterA.bind();
+      this.halfA.bind();
       gl.useProgram(this.pCopy);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
       gl.uniform1i(this.uCopy.tSrc, 0);
       gl.uniform2f(this.uCopy.uTexel, 1 / w, 1 / h);
       drawFullscreen(gl, this.vao);
-      const qscale = w / Math.max(1, this.quarterA.w);
-      const rTex = (this.frostBlurPx || 12) / qscale;
-      this._blur(this.quarterA.tex, this.quarterB, 1 / this.quarterA.w, 0, rTex);
-      this._blur(this.quarterB.tex, this.quarterA, 0, 1 / this.quarterA.h, rTex);
+      const hscale = w / Math.max(1, this.halfA.w);
+      const rTex = (this.frostBlurPx || 26) / hscale;
+      this._blur(this.halfA.tex, this.halfB, 1 / this.halfA.w, 0, rTex);
+      this._blur(this.halfB.tex, this.halfA, 0, 1 / this.halfA.h, rTex);
     }
 
     unbind(gl);
@@ -412,19 +462,23 @@ export class Post {
     gl.uniform1f(this.uComp.uTime, time);
     const dpr = w / Math.max(1, window.innerWidth || w);
     gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D, this.quarterA.tex);
+    gl.bindTexture(gl.TEXTURE_2D, this.halfA.tex);
     gl.uniform1i(this.uComp.tFrostBlur, 6);
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, this.frost.tex);
     gl.uniform1i(this.uComp.tFrostMask, 7);
-    const rects = new Float32Array(16), atlas = new Float32Array(16), params = new Float32Array(16);
+    const mats = new Float32Array(48), atlas = new Float32Array(16), params = new Float32Array(16);
     for (let i = 0; i < frostN; i++) {
       const it = frostItems[i];
-      const r = it.rect, sl = it.slot;
-      rects[i * 4] = r.x * dpr;
-      rects[i * 4 + 1] = (h / dpr - (r.y + r.h)) * dpr;
-      rects[i * 4 + 2] = r.w * dpr;
-      rects[i * 4 + 3] = r.h * dpr;
+      const sl = it.slot;
+      const [pw2, ph2] = it.size;
+      const H = homography([[0, 0], [pw2, 0], [pw2, ph2], [0, ph2]], it.quad);
+      const Hi = H && invert3(H);
+      if (Hi) {
+        mats[i * 12] = Hi[0]; mats[i * 12 + 1] = Hi[1]; mats[i * 12 + 2] = Hi[2]; mats[i * 12 + 3] = pw2;
+        mats[i * 12 + 4] = Hi[3]; mats[i * 12 + 5] = Hi[4]; mats[i * 12 + 6] = Hi[5]; mats[i * 12 + 7] = ph2;
+        mats[i * 12 + 8] = Hi[6]; mats[i * 12 + 9] = Hi[7]; mats[i * 12 + 10] = Hi[8]; mats[i * 12 + 11] = 0;
+      }
       atlas[i * 4] = sl.x / this.frost.atlasSize;
       atlas[i * 4 + 1] = sl.y / this.frost.atlasSize;
       atlas[i * 4 + 2] = sl.w / this.frost.atlasSize;
@@ -433,7 +487,8 @@ export class Post {
       params[i * 4 + 1] = it.spec.milk ?? 0.22;
     }
     gl.uniform1i(this.uComp.uFrostN, frostN);
-    gl.uniform4fv(this.uComp['uFrostRect[0]'], rects);
+    gl.uniform1f(this.uComp.uFrostScale, dpr);
+    gl.uniform4fv(this.uComp['uFrostM[0]'], mats);
     gl.uniform4fv(this.uComp['uFrostAtlas[0]'], atlas);
     gl.uniform4fv(this.uComp['uFrostParams[0]'], params);
     drawFullscreen(gl, this.vao);

@@ -190,19 +190,32 @@ export class Title {
       return {...spec,path};
     });
   }
-  /** 把标题注册到可复用毛玻璃层（形状在屏幕空间光栅，与 DOM 字形同源） */
+  /**
+   * 把标题注册到可复用毛玻璃层：遮罩在“纸面坐标”里光栅（字形正立），
+   * 由 quad（纸面四角屏幕投影）在 shader 里逐像素反投影 —— 与 DOM 的 3D 贴面同一投影。
+   */
   frostShapes(layer) {
     if (!layer) return;
     if (this.frostOff || this.el.hidden) { layer.remove('title'); return; }
     const age = this.clock - this.start;
     if (age < 2.6) { layer.remove('title'); return; }
-    const svg = this.face;
-    const rect = svg.getBoundingClientRect();
-    if (!rect || rect.width < 4 || rect.height < 4) { layer.remove('title'); return; }
-    const ctm = svg.getScreenCTM();
-    if (!ctm) { layer.remove('title'); return; }
     const vertical = this.vertical;
+    const paperW = vertical ? 218 : 480, paperH = vertical ? 228 : 160;
     const vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
+    const svg = this.face;
+    const pcs = getComputedStyle(this.paper);
+    const padL = parseFloat(pcs.paddingLeft) || 0;
+    const padT = parseFloat(pcs.paddingTop) || 0;
+    const padR = parseFloat(pcs.paddingRight) || 0;
+    const small = this.paper.querySelector('small');
+    let smallH = 0;
+    if (small) {
+      const scs = getComputedStyle(small);
+      smallH = small.offsetHeight + (parseFloat(scs.marginTop) || 0) + (parseFloat(scs.marginBottom) || 0);
+    }
+    const contentW = this.paper.clientWidth - padL - padR;
+    const svgH = parseFloat(getComputedStyle(svg).height) || (vertical ? 193 : 109);
+    const sx = padL, sy = padT + smallH;
     if (!this.frostMaskImg || this.frostMaskLayout !== (vertical ? 'v' : 'h')) {
       this.frostMaskLayout = vertical ? 'v' : 'h';
       const cs = getComputedStyle(svg.querySelector('text'));
@@ -212,26 +225,25 @@ export class Title {
           + '<text x="' + t.getAttribute('x') + '" y="' + t.getAttribute('y') + '" text-anchor="middle" fill="#fff">'
           + t.textContent + '</text></g>';
       }).join('');
-      const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + vbW + '" height="' + vbH + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">'
-        + '<style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'") + ';}</style>' + chars + '</svg>';
+      const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + contentW + '" height="' + svgH
+        + '" viewBox="0 0 ' + vbW + ' ' + vbH + '"><style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'")
+        + ';}</style>' + chars + '</svg>';
       const img = new Image();
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
       this.frostMaskImg = img;
     }
     const maskImg = this.frostMaskImg;
-    const opacity = smooth((age - 2.6) / 0.6);
+    const fade = smooth((age - 2.6) / 0.6);
     layer.set('title', {
-      rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
-      opacity: 0.92 * opacity,
-      milk: 0.20,
-      rebuild: this.clock - (this.frostRebuildAt || -9) > 0.4,
+      size: [paperW, paperH],
+      quad: this.frostCorners,
+      opacity: 0.95 * fade,
+      milk: 0.16,
       draw: (ctx) => {
         if (!maskImg.complete || !maskImg.naturalWidth) return;
-        ctx.transform(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f);
-        ctx.drawImage(maskImg, 0, 0, vbW, vbH);
+        ctx.drawImage(maskImg, sx, sy, contentW, svgH);
       },
     });
-    if (this.clock - (this.frostRebuildAt || -9) > 0.4) this.frostRebuildAt = this.clock;
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -240,8 +252,6 @@ export class Title {
     const float=Math.sin(age*.61)*.014;
     const point=(u,y)=>this.curb.point(u,y+float,Math.sin(age*.41)*.012);
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
-    this.frostCorners=[point(0,top),point(1,top),point(1,foot),point(0,foot)]
-      .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
     this.frostCorners=[point(0,top),point(1,top),point(1,foot),point(0,foot)]
       .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
