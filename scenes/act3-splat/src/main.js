@@ -699,6 +699,7 @@ window.__act3 = {
   get anchors() { return anchors; },
   get params() { return { CAM, LOOK, GFX, TIME }; },
   advanceTo,
+  render: renderFrame,
   sendText: (t) => doSend(t),
   click: () => putPhoneDown(),
   // 扰动通道（截图/回归用）：poke 坐标是视口 CSS px；返回当前活跃扰动数

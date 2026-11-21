@@ -135,7 +135,18 @@ void main(){
 
   // ---- 毛玻璃：模糊图 × 在元素平面坐标里光栅的遮罩（逐像素反投影）----
   if (uFrostN > 0) {
-    vec3 blur = texture(tFrostBlur, vUv).rgb;
+    // 9-tap 高斯（在已 1/2 下采样的场景上）：不依赖 _blur pass，避免其静默失效
+    vec2 bt = 1.0 / uRes;
+    vec3 blur = vec3(0.0);
+    blur += texture(tFrostBlur, vUv + vec2(-1.0, -1.0) * bt * 18.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2( 0.0, -1.0) * bt * 18.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2( 1.0, -1.0) * bt * 18.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2(-1.0,  0.0) * bt * 18.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv                        ).rgb * 0.25;
+    blur += texture(tFrostBlur, vUv + vec2( 1.0,  0.0) * bt * 18.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2(-1.0,  1.0) * bt * 18.0).rgb * 0.0625;
+    blur += texture(tFrostBlur, vUv + vec2( 0.0,  1.0) * bt * 18.0).rgb * 0.125;
+    blur += texture(tFrostBlur, vUv + vec2( 1.0,  1.0) * bt * 18.0).rgb * 0.0625;
     vec2 fcss = gl_FragCoord.xy / uFrostScale;
     for (int i = 0; i < 4; i++) {
       if (i >= uFrostN) break;
@@ -292,6 +303,7 @@ export class Post {
     this.frost = new FrostLayer(gl);
     this.pComp = program(gl, VS, COMP_FS);
     this.uComp = uniforms(gl, this.pComp, ['tScene','tBloom','tWide','tRays','tDof','tDepth',
+      'tFrostBlur','tFrostMask','uFrostN','uFrostM[0]','uFrostAtlas[0]','uFrostParams[0]','uFrostScale',
       'uBloom','uWide','uRays','uExposure','uLift','uContrast','uSaturation','uCurve','uGrain',
       'uVignette','uWarmWhite','uWarmTint','uRes','uTime','uFocus','uDofStrength','uMaxCoc','uFar',
       'uDofOn','uShoulder','uWbOn','uWbGain','uGreen']);
