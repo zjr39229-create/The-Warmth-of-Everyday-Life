@@ -995,7 +995,7 @@
         "params": {
           "clip": "cmu_walk_07_01",
           "speed": 0,
-          "rate": 1,
+          "rate": 0.78,
           "strideBias": 1.0,
           "lean": 0,
           "armSwingAmp": 0,
@@ -1017,7 +1017,7 @@
           "cycle": 36,
           "win": [
             0,
-            14
+            16
           ]
         },
         "pause": {
@@ -1026,7 +1026,7 @@
           "chance": 1,
           "dwell": 2.0,
           "decel": 0,
-          "accel": 0.8
+          "accel": 0.9
         },
         "_parkedLoiter": {
           "pocketFwd": 0.075,
