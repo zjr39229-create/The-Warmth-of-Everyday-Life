@@ -409,7 +409,14 @@ export const STORY = {
         // （16.0 s / 48 kHz / 32f 立体声）。窗口是**播放参数**（WebAudio start(offset, dur)），
         // 音频字节一个都没处理；仓库里的副本只是重命名成 ASCII（listen_auntie_2_a.wav）。
         // gain 是播放侧增益：这段现场收音峰值只有 −17.5 dBFS，被街景床压住就抬这个数（不动文件）。
-        audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 1.0 },
+        // 0.90 才是"和第 1 段一样响"的点；这里留 1.0 —— 第 2 段是主体对白，让它压第 1 段一头。
+        // 切口判断（实测，50 ms 分辨率）：
+        //   1.0 s 落在 0.9–1.8 s 的一整段安静空隙里（50 ms RMS −47 ~ −49 dB，台词 1.80 s 才起）
+        //         → 硬起只有 0.00044 的阶跃（−67 dBFS），给 0.25 s 淡入纯粹是把句子"涨"进来；
+        //   11.0 s 落在台词（10.00–10.58 s，峰值 −21.9 dB）收完之后的余音里
+        //         （10.85–11.00 s 已降到 −46 ~ −48 dB）→ 出 0.35 s 刚好把最后一口余音收干净，
+        //         再长就吃到 10.50–10.58 s 那句最响的话（0.5 s 斜坡会压到 −36 dB 的内容），所以不能过半秒。
+        audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 1.0, fadeIn: 0.25, fadeOut: 0.35 },
         note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s；原声 1–11 s）' },
       { id: 'pair-1', entity: 'pair', round: 1, minState: 's2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze',
