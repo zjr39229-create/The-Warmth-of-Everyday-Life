@@ -31,6 +31,11 @@ export const DOF_SCHEMA = {
           hint: '低于这个俯角开始往"碗"那边拉焦点' },
         { path: 'dof.pitchFar', label: '低头→近·终点', min: 0, max: 80, step: 0.5, fmt: 1, unit: '°',
           hint: '超过这个俯角就完全对到碗。必须大于"起点"，否则映射是反的（状态栏会报警）' },
+        { path: 'dof.pin', label: '钉死权重（仅调试）', min: 0, max: 1, step: 0.05, fmt: 2,
+          hint: '0 = 跟俯仰走；1 = 完全钉在 pinDist。正片里由 STORY.states[].dof.pin 每帧写（S1 = 1），'
+              + '这里拖一下能立刻看到"钉死/松开"的区别（下一帧会被情节层覆盖）' },
+        { path: 'dof.pinDist', label: '钉死距离', min: 0.2, max: 3, step: 0.05, fmt: 2, unit: 'm',
+          hint: '钉死时对到多远（S1 = 1.15 m ≈ 桌面远端）' },
       ],
     },
     {

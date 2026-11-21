@@ -354,20 +354,23 @@ console.log('\n[10] 景深 / 脉冲');
   ok(near(S.states[2].dof.maxCoc, 7) && near(S.states[2].dof.farDist, 10) && near(S.states[2].dof.smooth, 0.2),
     'S2 = boot 时的全局默认（上限 7 / 远 10 m / 平滑 0.2）');
 
-  // ── S1 的"焦点钉在桌上"（2026-11-21 导演口径）：
+  // ── S1 的"焦点钉在桌上"（2026-11-21 导演口径，2026-11-22 换了实现）：
   //    吃完第一口，交互区只剩这张桌子，所以焦点不再跟俯仰走。
-  //    nearDist === farDist 是让 stage.js 的指数插值退化成常数的那个开关：
-  //    fd = exp(ln(near)*s + ln(far)*(1-s)) ≡ near，抬头也不会回焦。
+  //    实现从 `nearDist === farDist`（暗号）改成**显式权重** `pin / pinDist`：
+  //      fd = exp(ln(自动焦点)*(1-pin) + ln(pinDist)*pin)
+  //    旧写法在"松开"时 nearDist 从 1.15 插到 0，会穿过 stage.js 的 0.2 m 夹子，
+  //    第 2 口实测焦点跌到 0.20 m 再硬跳回 0.43（+112% 单帧）—— 所以必须钉住这条回归。
   {
     const d = S.states[1].dof;
-    ok(Math.abs(d.nearDist - d.farDist) < 1e-9,
-      `S1 焦点钉死（nearDist = farDist = ${d.nearDist}）：抬头不回焦`);
-    ok(d.nearDist > 1.0 && d.nearDist < 1.4,
-      `S1 钉在桌面远端附近（实测桌面点云到眼 p99 = 1.15 m，现在 ${d.nearDist}）`);
+    ok(d.pin === 1, `S1 用显式权重钉死（pin = ${d.pin}）`);
+    ok(d.pinDist > 1.0 && d.pinDist < 1.4,
+      `S1 钉在桌面远端附近（实测桌面点云到眼 p99 = 1.15 m，现在 ${d.pinDist}）`);
     ok(d.farK >= 3.5,
       `S1 远侧拉硬 ${d.farK}：桌沿外 15 cm 之内就糊满（1.45 做不到，只到 5.5 px）`);
-    ok(S.states[0].dof.nearDist !== S.states[0].dof.farDist, 'S0 不许钉死（还要靠脉冲"看不清"）');
-    ok(S.states[2].dof.nearDist !== S.states[2].dof.farDist, 'S2 不许钉死（第 2 口起重新跟着碗走）');
+    ok((S.states[0].dof.pin ?? 0) === 0, 'S0 不钉死（还要靠脉冲"看不清"）');
+    ok((S.states[2].dof.pin ?? 0) === 0, 'S2 不钉死（第 2 口起重新跟着碗走）');
+    ok(d.nearDist === 0 && S.states[2].dof.nearDist === 0,
+      'S1/S2 的 nearDist 一致（都=0）：插值不会再"穿过 0"');
   }
 
   for (const s of S.states) {

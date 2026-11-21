@@ -343,6 +343,15 @@ export class Stage {
           const far = Math.max(near, D.farDist ?? 10);
           fd = Math.exp(Math.log(near) * s + Math.log(far) * (1 - s));
         }
+        // ③ 显式"钉死"权重（2026-11-22）：pin 0 → 完全用上面算出来的距离；
+        //    pin 1 → 完全钉在 pinDist。中间在对数空间插值 —— 两条都是**合法的焦点距离**，
+        //    所以不会像以前 nearDist=farDist 的暗号那样，松开时穿过 0.2 m 的夹子再硬跳。
+        //    （第 2 口实测：旧写法 0.20 → 0.43，+112% 一帧跳变；新写法全程单调）
+        const pin = Math.min(1, Math.max(0, D.pin ?? 0));
+        if (pin > 0) {
+          const pinD = Math.max(0.2, D.pinDist ?? 1.15);
+          fd = Math.exp(Math.log(fd) * (1 - pin) + Math.log(pinD) * pin);
+        }
         this.post.setDofFocus(fd);
 
         // ② 锁定权重 0..1：焦点"啪"地切过去很假，虚化放大也要一起渐变。

@@ -136,6 +136,10 @@ const LOOK_FIELDS = [
 const DOF_FIELDS = [
   // ⚠ `on` 不在表里：数据表的 on 只表示"这一段想不想开"，**不能覆盖 URL 的一票否决**
   //   （?dof=0 关的是整条管线）。两者的合并见 apply()。
+  // pin / pinDist：显式"钉死"权重（0..1）与目标距离。0 = 跟俯仰走，1 = 完全钉死。
+  //   加进这张表才能被状态渐变插值（以前用 nearDist=farDist 当暗号，松开时会穿过 0）。
+  { key: 'pin', config: 'pin' },
+  { key: 'pinDist', config: 'pinDist' },
   { key: 'maxCoc', config: 'maxCoc' },        // 虚化上限（900p 像素）
   { key: 'nearDist', config: 'nearDist' },    // auto：低头最近对到多远（0 = 用实时碗距）
   { key: 'farDist', config: 'farDist' },      // auto：抬头对到多远

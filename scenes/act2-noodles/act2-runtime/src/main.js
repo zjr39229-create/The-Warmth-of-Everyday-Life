@@ -337,6 +337,7 @@ const HIDE_PROMPT = QS.get('prompt') === '0';
 
 const channels = {
   lean: 0,               // 0 = 常态姿态, 1 = 吃面弯腰
+  fovLean: 0,            // FOV 用的"慢半拍"跟随量（见 loop 里的 fovLagSec）
   steam: 0,              // 蒸汽强度
   drift: 1,              // 逐点漂浮的"开关/强度"（0 = 完全静止）
   driftScale: 1,         // ?drift= 的全局缩放（与 drift 分开，避免被姿态覆盖）
@@ -1318,6 +1319,11 @@ async function boot() {
   // ?smooth=0.2 试更重的阻尼 —— 手感对比不用改代码。
   if (QS.has('smooth')) look.smoothTime = +QS.get('smooth');
   if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
+  // ?fovLag=N：吃面时 FOV 比身体慢半拍的时间常数（0 = 和身体同步，旧行为）。
+  // 导演口径"身体先动、镜头跟上"；A/B 时 ?fovLag=0 就能回到改前那一下的"急"。
+  if (QS.has('fovLag')) CONFIG.posture.fovLagSec = Math.max(0, +QS.get('fovLag') || 0);
+  // ?pin=0/1：临时把"焦点钉死"权重钉住（排障/出图用；正片里由 STORY 每帧写）
+  if (QS.has('pin')) CONFIG.dof.pin = Math.min(1, Math.max(0, +QS.get('pin') || 0));
   // ?gaze=1 直接跳到结尾（跳过三口），用来单独验证推镜与白屏
   // ?clip=npc_boss:look_up —— 调试：boot 后播一次指定 clip。
   // 单次 clip（loop:false）播完会按 props.json 的 onEnd 自动切回；用于验证动作与过渡。
@@ -1795,7 +1801,14 @@ function loop(now) {
       && !FREEZE && swayOn;
     look.update(dt, { sway: couldSway });
     view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
-    view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
+    // FOV 比身体**慢半拍**（2026-11-22，导演："身体先动、镜头跟上"）。
+    // 一阶跟随：channels.fovLean 每帧追 lean，τ = CONFIG.posture.fovLagSec（默认 0.22 s）。
+    // 效果：身体 0.6 s 到位，FOV 还要再花 ~0.4 s 追上 → 那 8° 的收窄被摊薄，
+    // 峰值角速度从 20 °/s 掉下来，"进"那一下不再显得急。0 = 和 lean 完全同步（旧行为）。
+    const fovLag = Math.max(0, CONFIG.posture.fovLagSec || 0);
+    if (fovLag <= 0) channels.fovLean = l;
+    else channels.fovLean += (l - channels.fovLean) * (1 - Math.exp(-dt / fovLag));
+    view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * channels.fovLean);
     // 情节层：yaw 限制 + 聆听时的轻微拉近。
     // 必须压在这一帧的 eye/fov 之后 —— 否则姿态会把它盖掉。
     if (story) story.postLook();
