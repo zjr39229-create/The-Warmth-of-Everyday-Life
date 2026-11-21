@@ -22,9 +22,9 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #strings .curb-mark{filter:drop-shadow(.8px 0 0 #a9cdff9c) drop-shadow(-.8px 0 0 #ffd2a098)}
 #strings .arcade{filter:drop-shadow(.8px 0 0 #a9cdff9c) drop-shadow(-.8px 0 0 #ffd2a098)}
 /* 流动光斑 / 移动斗拱：暖白 + 冷边，和共振线同一套光学语言 */
-#strings .mark-glint{fill:#fffdf6;filter:drop-shadow(0 0 3px #ffeec7)}
-#strings .flow-glint{fill:#fff9e6;opacity:.92}
-#strings .dougong{fill:#fff3dc;stroke:#6a5238;stroke-width:.45;stroke-opacity:.55}
+#strings .mark-glint{fill:#fffdf6;filter:none}
+#strings .flow-glint{fill:#fff9e6;opacity:.92;filter:none}
+#strings .dougong{fill:#fff6e4;stroke:#423222;stroke-width:1.05;stroke-opacity:.78;paint-order:stroke fill;filter:none}
 
 #inscription{position:absolute;left:0;top:0;transform-origin:0 0;width:480px;height:160px;box-sizing:border-box;padding:5px 12px;color:#fffcf3;opacity:var(--ink);font:11px/1.4 var(--song)}
 #inscription svg{width:100%;height:109px;display:block;overflow:visible}

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const out = path.resolve(root, '../.tmp/act3-print/flow-stills');
+const out = path.resolve(root, '../../.tmp/act3-print/flow-stills');
 await mkdir(out, { recursive: true });
 const { chromium } = createRequire(new URL('../../act1-phone/act1-scene/package.json', import.meta.url))('playwright-core');
 const times = (process.argv[2] || '18.5,20,21.6,23.2').split(',').map(Number);

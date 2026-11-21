@@ -204,7 +204,8 @@ export class Title {
         const path=svgNode('path');
         path.classList.add('dougong');
         ribs.append(path);
-        this.dougong.push({path,track:(i*3+1)%Math.max(1,this.curb.paths.length),
+        const tracks=[1,5,3,6,0,4];
+        this.dougong.push({path,track:tracks[i%tracks.length],
           seed:seed(40+i),speed:.045+((i*37)%9)/9*.075,dir:i%2?1:-1,scale:.9+((i*13)%7)/7*.5});
       }
     }
@@ -284,6 +285,8 @@ export class Title {
   }
   update(camera,width,height,time) {
     this.clock=time;
+    this.flowTick=(this.flowTick||0)+1;
+    const flowTick=this.flowTick;
     const age=time-this.start;
     if(this.width!==width || this.height!==height)this.layout(width,height);
     const float=Math.sin(age*.61)*.014;
@@ -337,6 +340,22 @@ export class Title {
       const alphaMul=flowOn()?.06+.94*presence:1;
       const lineLen=line.samples.length?line.samples[line.samples.length-1].s:1;
       const blobs=flowOn()?blobAt(time,sf):[];
+      const N=line.samples.length;
+      if(flowOn()&&(!line.flow||flowTick%2===0)){
+        const off=new Float32Array(N),mul=new Float32Array(N);
+        for(let i=0;i<N;i++){
+          const sm=line.samples[i];
+          off[i]=lineWave(time,sf,sm.s,FLOW.sway)*sm.mobility;
+          let glow=0;
+          if(lineLen>0)for(const blob of blobs){
+            const gap=(sm.s/lineLen-blob.u)/blob.sigma;
+            glow=Math.max(glow,Math.exp(-gap*gap));
+          }
+          mul[i]=1+.55*glow*FLOW.blob;
+        }
+        line.flow={off,mul};
+      }
+      const flowOffsets=line.flow?line.flow.off:null,flowMuls=line.flow?line.flow.mul:null;
       const upper=[],lower=[],lights=[],flowLights=[];
       let flashUpper=[],flashLower=[];
       // 光斑：屏幕空间短亮条（世界尺寸只有 1~2px，必须按像素画才看得见）
@@ -370,15 +389,7 @@ export class Title {
           shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
         }
         offset*=line.samples[step].mobility;
-        if(flowOn())offset+=lineWave(time,sf,line.samples[step].s,FLOW.sway)*line.samples[step].mobility;
-        let glow=0;
-        if(flowOn()&&lineLen>0){
-          for(const blob of blobs){
-            const gap=(line.samples[step].s/lineLen-blob.u)/blob.sigma;
-            glow=Math.max(glow,Math.exp(-gap*gap));
-          }
-          glow*=FLOW.blob;
-        }
+        if(flowOffsets)offset+=flowOffsets[step];
         let nx=0,ny=0;
         if(line.side==='right'){
           const a=line.screen[Math.max(0,step-1)],b=line.screen[Math.min(step+1,line.screen.length-1)];
@@ -392,7 +403,7 @@ export class Title {
           const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth+ny*dy;
           return x.toFixed(1)+' '+y.toFixed(1);
         };
-        const half=line.width*.5*thick*(1+.55*glow);
+        const half=line.width*.5*thick*(flowMuls?flowMuls[step]:1);
         upper.push(edge(half));lower.push(edge(-half));
         if(shine>.045){
           flashUpper.push(edge(half*shine*1.6));flashLower.push(edge(-half*shine*1.6));
@@ -402,11 +413,9 @@ export class Title {
       line.glint.setAttribute('d',lights.join(''));
       if(flowLights.length&&this.flowGlint)flowD+=flowLights.join('');
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      line.path.style.opacity=(line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index)))*alphaMul;
+      if(flowTick%3===0)line.path.style.opacity=(line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index)))*alphaMul;
     });
     if(this.flowGlint)this.flowGlint.setAttribute('d',flowD);
-    this.flowTick=(this.flowTick||0)+1;
-    const flowTick=this.flowTick;
     for(const mark of this.marks)drawMark(mark,project,focal,age);
     // 曲线上的流动光斑：拱/环/脊/檐各有一颗，沿各自长度缓慢循环
     if(flowOn()&&this.markGlint&&flowTick%2===0){
@@ -432,7 +441,7 @@ export class Title {
       this.markGlint.setAttribute('d',d);
     }
     // 移动斗拱：把引导线当轨道，前后缓慢扫描（端点自然淡出）
-    if(flowTick%3!==0)return;
+    if(flowTick%4!==0)return;
     for(const g of this.dougong){
       const line=this.lines[g.track%this.lines.length];
       if(!line||!line.screen||line.screen.length<3){g.path.setAttribute('d','');continue;}
@@ -440,11 +449,11 @@ export class Title {
       const u=Math.max(0,Math.min(1,.5+(wave-.5)*.92*g.dir));
       const idx=Math.max(1,Math.min(line.screen.length-2,Math.round(u*(line.screen.length-1))));
       const p=line.screen[idx],p0=line.screen[idx-1],p1=line.screen[idx+1];
-      const scale=Math.max(5,Math.min(24,focal*.13/Math.max(.6,p.z)))*(g.scale||1);
+      const scale=Math.max(8,Math.min(15,focal*.10/Math.max(.6,p.z)))*(g.scale||1);
       if(!(scale>.25&&scale<90)){g.path.setAttribute('d','');continue;}
       g.path.setAttribute('d',dougongD(p.x,p.y,p1.x-p0.x,p1.y-p0.y,scale,g.seed.phase+time*.35));
       const edgeFade=Math.min(1,Math.min(u,.92-u)/.10);
-      g.path.style.opacity=(.14+.20*wave)*(edgeFade>0?Math.max(0,edgeFade):0);
+      g.path.style.opacity=(.55+.22*wave)*(edgeFade>0?Math.max(0,edgeFade):0);
     }
   }
 }
