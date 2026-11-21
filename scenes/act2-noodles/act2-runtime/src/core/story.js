@@ -18,7 +18,7 @@
 
 import { STORY } from './story-data.js';
 import { pulse01, pulseEnv, pulseTiming } from './pulse.js';
-import { listenStatus, listenTable, LISTEN_REASONS } from './listen-rules.js';
+import { listenStatus, listenTable, pendingListenPairs, LISTEN_REASONS } from './listen-rules.js';
 import { EVENTS } from './bus.js';
 
 const DEG = Math.PI / 180;
@@ -276,31 +276,55 @@ export class StoryLayer {
   // ---------------------------------------------------------------- 初始化
   /** 把所有聆听槽注册成可交互项（每具 NPC 一个；成组的两具各注册一个，指向同一槽）
    *  注册只是为了"能聚焦/能点亮"，**能不能点**每帧由 _applyGates 按 listen-rules 重算。 */
-  _registerListenItems() {
+  _registerListenItems(quiet = true) { this._syncListenItems({ quiet }); }
+
+  /** 把**缺的**聆听项补上（每帧都会调，代价 = 槽数 × NPC 数，可忽略）。
+   *
+   *  ⚠ 2026-11-21 的事故（"有时候小孩子的【聆听】不出现"，复现方式：把 child_01 的 bin 打成 404）：
+   *    这里原来只在开机扫一次，而且 `!rec.pts` 直接 continue 掉。
+   *    可 `layout.load()` 是**允许单件失败**的（网络抖一下 / 有人正在重烘那个 bin → 404，
+   *    它会留一条 pts=null 的占位记录继续建别的）—— 失败的那一具就永远没有【聆听】了，
+   *    而界面上**没有任何提示**：`listenInfo()` 还会说"可听"（它只看规则，不看有没有交互项）。
+   *    现在：谁到齐了给谁补登记（晚一秒到也能补上），缺谁就喊一声（每个槽只喊一次）。 */
+  _syncListenItems({ quiet = false } = {}) {
     const { interact, layout, V3 } = this.ctx;
-    if (!interact || !layout) return;
+    if (!interact || !layout) return 0;
     const L = this.S.listen;
-    this.listenEndAt = {};      // slotId → 听完那一刻（秒）：第二轮冷却从这里算
-    this.listenSeg = {};        // npcId → 此刻动作段名（只对写了 requireSeg 的槽有兴趣）
-    for (const slot of L.slots) {
-      const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
-      for (const npcId of npcs) {
-        const rec = layout.getRec(npcId);
-        if (!rec || !rec.pts) continue;
-        const itemId = `listen:${slot.id}${npcs.length > 1 ? ':' + npcId : ''}`;
-        const item = interact.register({
-          id: itemId,
-          points: rec.pts,
-          // Interactables 要的是 THREE.Vector3（内部会 clone），不能直接给数组
-          anchor: V3(this._npcAnchor(npcId, 1.15)),
-          angle: 12,
-          label: L.label ?? '聆 听',
-          enabled: false,
-          onActivate: () => this._startListen(slot),
-        });
-        this.listenItems.push({ itemId, slot, npcId, item });
-      }
+    const have = new Set(this.listenItems.map((li) => li.itemId));
+    const has = (id) => have.has(id) || !!interact.get(id);
+    let added = 0;
+    for (const { slot, npcId, itemId } of pendingListenPairs(L.slots, has)) {
+      const rec = layout.getRec(npcId);
+      if (!rec || !rec.pts) { this._warnMissingItem(slot, npcId); continue; }
+      const a = this._npcAnchor(npcId, 1.15) || [0, 0, 0];
+      const item = interact.register({
+        id: itemId,
+        points: rec.pts,
+        // Interactables 要的是 THREE.Vector3（内部会 clone），不能直接给数组
+        anchor: V3(a),
+        angle: 12,
+        label: L.label ?? '聆 听',
+        enabled: false,
+        onActivate: () => this._startListen(slot),
+      });
+      this.listenItems.push({ itemId, slot, npcId, item });
+      added++;
+      if (!quiet) console.log(`[listen] 补登记 ${itemId}（${npcId} 这时才进场景）`);
     }
+    return added;
+  }
+
+  /** 某一槽的 NPC 此刻不在场景里 → 每个 (槽, npc) 只喊一次，并把 `layout.failed` 一起打出来
+   *  （那里面就是"为什么不在"的直接答案）。 */
+  _warnMissingItem(slot, npcId) {
+    if (!this._missingWarned) this._missingWarned = new Set();
+    const key = `${slot.id}|${npcId}`;
+    if (this._missingWarned.has(key)) return;
+    this._missingWarned.add(key);
+    const failed = (this.ctx.layout && this.ctx.layout.failed) || [];
+    console.warn(`[listen] 槽 ${slot.id} 没有交互项：${npcId} 不在场景里`
+      + `（layout 失败：${failed.map((f) => f.id).join('、') || '无'}）`
+      + ' —— 这一槽不会有【聆 听】；若是资产没到，刷新一次多半就好，反复出现就查那个 bin');
   }
 
   /** 每帧把"这一具此刻在动作序列的哪一段"读进来（seat 动作才有 seg；别的给 null）。
@@ -324,6 +348,11 @@ export class StoryLayer {
 
   /** 聆听现场（喂给 listen-rules 的 ctx）：纯数据，测试也能照着造 */
   _listenCtx(slot) {
+    // 这一槽有没有交互项（没登记上 = 那一具还没进场景）。规则层据此直接给 noitem，
+    // 而不是"可听但点不到"—— 后者是最误导的一种读数（2026-11-21 的事故就是这样）。
+    const withItem = new Set(this.listenItems.map((li) => li.slot.id));
+    const noItem = {};
+    if (slot && !withItem.has(slot.id)) noItem[slot.id] = true;
     if (this.listenFree) {
       // 没有情节层就没有"第几口面 / 第几轮 / 听了几次"，这些条件全部不成立 ——
       // 只保留"一次只能听一个"和"主角正忙"（吃面/相机/出场）这两条**手速级**的约束。
@@ -343,6 +372,7 @@ export class StoryLayer {
         // 给一个足够久远的时刻，等价于"冷却早就过了"（写 null 会被当成"刚听完，还差 gapSec 秒"）。
         prevEndAt: -1e6,
         seg,
+        noItem,
         listening: !!this.listen,
         busy: !!(this.ctx.state && this.ctx.state.busy),
       };
@@ -364,6 +394,7 @@ export class StoryLayer {
       prevDone,
       prevEndAt,
       seg: this.listenSeg,
+      noItem,
       listening: !!this.listen,
       busy: !!(this.ctx.state && this.ctx.state.busy),
     };
@@ -375,16 +406,20 @@ export class StoryLayer {
   /** 全部槽的读数（调试面板 / 自动验收 / __act2.story.listenInfo()） */
   listenInfo() {
     const slots = this.S.listen.slots || [];
+    const withItem = new Set(this.listenItems.map((li) => li.slot.id));
     const rows = slots.map((slot) => ({
       id: slot.id,
       entity: slot.entity || null,
       round: slot.round || 1,
       reqSeg: slot.requireSeg || null,
+      hasItem: withItem.has(slot.id),
       ...this.listenStatusOf(slot),
     }));
     for (const r of rows) r.reasonText = LISTEN_REASONS[r.reason] || r.reason;
     return {
       rows,
+      // 没有交互项的槽（那一具不在场景里）—— 验收/排查直接看这个，别只看 rows[].can
+      missing: rows.filter((r) => !r.hasItem).map((r) => r.id),
       done: Object.keys(this.listenDone),
       endAt: { ...this.listenEndAt },
       seg: { ...this.listenSeg },
@@ -403,12 +438,18 @@ export class StoryLayer {
     }
   }
 
+  /** NPC 头顶上方的锚点（世界坐标）。**拿不到就返回 null**，别返回 [0,0,0]：
+   *  锚点掉到世界原点会让白框/提示跑到街心，比"没有"更误导。
+   *  ⚠ 两种都可能缺：只有 props（实例还没建）/ 载入失败（实例和 at 都没有）。 */
   _npcAnchor(npcId, dy) {
     const { layout, up } = this.ctx;
     const rec = layout && layout.getRec(npcId);
-    if (!rec) return [0, 0, 0];
-    const o = (rec.instance && rec.instance.origin) || rec.pr.at;
-    return [o.x + up[0] * dy, o.y + up[1] * dy, o.z + up[2] * dy];
+    if (!rec) return null;
+    const o = rec.instance && rec.instance.origin;
+    const a = o ? [o.x, o.y, o.z]
+      : (Array.isArray(rec.pr && rec.pr.at) ? rec.pr.at.slice(0, 3) : null);
+    if (!a || !a.every((v) => Number.isFinite(v))) return null;
+    return [a[0] + up[0] * dy, a[1] + up[1] * dy, a[2] + up[2] * dy];
   }
 
   // ---------------------------------------------------------------- 事件入口
@@ -827,6 +868,8 @@ export class StoryLayer {
     for (const li of this.listenItems) {
       if (!li.item) continue;
       const a = this._npcAnchor(li.npcId, 1.15);
+      // 这一帧拿不到（实例还没建/位置暂时无效）就保留上一次的锚点，别把 NaN 写进去
+      if (!a) continue;
       li.item.anchor.set(a[0], a[1], a[2]);
     }
   }
@@ -901,6 +944,9 @@ export class StoryLayer {
   /** 聆听项的开关：`open=false` 时全灭（闸门没开），`open=true` 时逐槽按 listen-rules 重算。
    *  正片和 listenOnly 共用这一段 —— 两边的差别只在 _listenCtx 给的"现场"不同。 */
   _applyListenGates(interact, open) {
+    // 先补登记：哪一具这会儿才进场景（资产重试成功 / 晚一点才建出来），它的【聆听】就补上。
+    // 每帧一次、只扫"缺的"，所以正常情况下这里什么都不做（见 _syncListenItems 的注释）。
+    this._syncListenItems();
     this._pollListenSeg();
     this.listenGateOpen = !!open;
     for (const li of this.listenItems) {

@@ -861,13 +861,18 @@ async function boot() {
     }
   }
   // ---------------------------------------------------------- 幼童 NPC（child_01）
-  // 默认值就是出厂值，所以这里调不调都一样；?tune=child 打开后才真正用得上。
+  // 默认值就是出厂值，所以这里调不调都一样；?tune=child 打开后才能真正用得上。
   {
     if (applyChild()) {
       const s = childShadeProbe();
       console.log(`[child] yaw ${CONFIG.child.yaw}°  光影 正/顶/侧 ${s.front}/${s.top}/${s.side}  对比 ${s.contrast}:1`);
     } else {
-      console.warn(`[child] props.json 里没有 ${CONFIG.child.id}`);
+      // 这句话以前写的是"props.json 里没有 child_01" —— 其实绝大多数情况是**在 props 里、
+      // 但那一件的 bin 没载进来**（layout 单件失败会留占位）。把失败列表一起打出来，省得查错方向。
+      const failed = (layout.failed || []).map((f) => f.id);
+      console.warn(`[child] ${CONFIG.child.id} 没能用上`
+        + `（props 里${layout.getRec(CONFIG.child.id) ? '有' : '没有'}这件；layout 失败：${failed.join('、') || '无'}）`
+        + '　—— 他身上的【聆 听】也会跟着没有');
     }
   }
   // 桌面反弹光（"真光源"）：位置 = T01 的世界包围盒中心（桌子是世界坐标烘死的，没有 uBasis）。

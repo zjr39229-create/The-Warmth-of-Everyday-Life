@@ -10,7 +10,7 @@
 //   ② S3 起：有第二轮的实体（阿姨 / 黄袄+蓝袄）才能触发第二次，且要求第一次听完 + 隔 gapSec
 //   ③ 第一次**任何时候都能补**（S3 里补第一次 OK）
 //   ④ 黄袄+蓝袄那一组只能在"讨论"（gaze）那一段**触发**
-import { listenStatus, listenTable, LISTEN_REASONS } from '../src/core/listen-rules.js';
+import { listenStatus, listenTable, listenItemId, pendingListenPairs, LISTEN_REASONS } from '../src/core/listen-rules.js';
 import { STORY } from '../src/core/story-data.js';
 
 let fails = 0;
@@ -149,6 +149,39 @@ console.log('\n[7] listenTable：一次跑完整张表');
   // 全部听完之后一个都不剩
   const all = listenTable(slots, ctx({ done: Object.fromEntries(slots.map((s) => [s.id, true])) }));
   ok(all.every((r) => !r.can), '全听完 → 一个都不亮');
+}
+
+console.log('\n[8] 交互项登记：少了要能查出来、能补上（2026-11-21 的事故）');
+{
+  // 事故现场：child_01 的 bin 一次 404 → layout 留了个 pts=null 的占位
+  // → 开机那次登记把它 continue 掉了 → 小孩的【聆 听】永远没有，界面也不提示。
+  // 现在规则层要能把"没有交互项的槽"直接指出来，注册层要能事后补。
+  const allIds = pendingListenPairs(slots, () => true);
+  ok(allIds.length === 0, '全都登记过 → 没有待补的');
+
+  const have = new Set(slots.filter((s) => s.id !== 'child-1').map((s) => listenItemId(s, s.npc, 1)));
+  // 成组的槽 id 带 npc 后缀，单独算一遍
+  for (const s of slots.filter((s) => Array.isArray(s.npc))) {
+    for (const n of s.npc) have.add(listenItemId(s, n, s.npc.length));
+  }
+  const miss = pendingListenPairs(slots, (id) => have.has(id));
+  ok(miss.length === 1 && miss[0].npcId === 'child_01',
+    '少一具 → 正好报出它', JSON.stringify(miss.map((m) => m.itemId)));
+  ok(miss[0].itemId === 'listen:child-1', 'id 和注册时同一套（单具不带后缀）', miss[0].itemId);
+
+  // "晚一点才到"：同一份槽表再扫一次，这次它有了 → 就该被补登记
+  have.add(miss[0].itemId);
+  ok(pendingListenPairs(slots, (id) => have.has(id)).length === 0, '补上之后不再重复登记');
+
+  // 成组的 id 方案：两具各一条，都带 :npcId
+  const pair = slots.find((s) => Array.isArray(s.npc));
+  ok(listenItemId(pair, pair.npc[0], pair.npc.length) === `listen:${pair.id}:${pair.npc[0]}`,
+    '成组 → listen:<槽>:<npc>', listenItemId(pair, pair.npc[0], pair.npc.length));
+
+  // 规则层：没有交互项时必须报 noitem，而不是"可听"（旧读数就是这么骗人的）
+  const st = listenStatus(byId('child-1'), ctx({ noItem: { 'child-1': true } }));
+  ok(!st.can && st.reason === 'noitem', '没有交互项 → noitem（不是 ok）', st.reason);
+  ok(LISTEN_REASONS.noitem, '原因码表里有 noitem 的人话');
 }
 
 console.log(fails ? `\n✗ ${fails} 项没过\n` : '\n✓ 全部通过\n');

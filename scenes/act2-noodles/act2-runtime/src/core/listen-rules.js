@@ -31,7 +31,35 @@ export const LISTEN_REASONS = {
   gap: '刚听完上一轮，还在冷却',
   seg: '他们此刻不在"讨论"那一段',
   busy: '主角正忙（吃面/相机/出场）',
+  noitem: '这一具还没进场景（交互项没登记上）',
 };
+
+/** 交互项 id：单具 = `listen:<槽>`；成组 = `listen:<槽>:<npcId>`。
+ *  抽出来是因为「开机注册」和「后来补注册」必须是**同一个 id** —— 两边各拼一次迟早会拼歪。 */
+export function listenItemId(slot, npcId, npcCount) {
+  const n = Number.isFinite(npcCount) ? npcCount
+    : (Array.isArray(slot.npc) ? slot.npc.length : 1);
+  return `listen:${slot.id}${n > 1 ? ':' + npcId : ''}`;
+}
+
+/** 槽表里还有哪些 (槽, NPC) 组合**没有**交互项（`hasItem(id)` 由调用方给）。
+ *
+ *  为什么需要它：交互项原来只在开机扫一次，而 `layout.load()` 是**允许单件失败**的
+ *  （网络抖一下、或有人正在重烘那个 bin → 404，它会留一条 pts=null 的占位记录继续建别的）。
+ *  那一刻不在场景里的 NPC，它的【聆听】就永远不会被注册 —— 界面上也没有任何提示，
+ *  表现是"有时候某一具的聆听不出现"。所以这层要能**每帧重扫、缺谁补谁**。 */
+export function pendingListenPairs(slots, hasItem) {
+  const out = [];
+  for (const slot of slots || []) {
+    const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
+    for (const npcId of npcs) {
+      if (!npcId) continue;
+      const itemId = listenItemId(slot, npcId, npcs.length);
+      if (!hasItem(itemId)) out.push({ slot, npcId, itemId });
+    }
+  }
+  return out;
+}
 
 /**
  * 某一只聆听槽现在能不能点。
@@ -48,10 +76,13 @@ export const LISTEN_REASONS = {
  *   seg        { [npcId]: 'gaze'|'phone'|… } 每一具此刻在哪一段
  *   listening  是否正在聆听
  *   busy       主角是否正忙（state.busy）
+ *   noItem     { [slotId]: true } 这一槽**根本没有交互项**（那一具还没进场景）
  * @returns {{can:boolean, reason:string, leftSec?:number}}
  */
 export function listenStatus(slot, c) {
   if (!slot) return { can: false, reason: 'stage' };
+  // 没登记上交互项 = 连东西都没有（"可听但点不到"最误导），所以这一条排在最前面
+  if (c.noItem && c.noItem[slot.id]) return { can: false, reason: 'noitem' };
   if (c.listening) return { can: false, reason: 'listening' };
   if (c.done && c.done[slot.id]) return { can: false, reason: 'done' };
   if (c.busy) return { can: false, reason: 'busy' };

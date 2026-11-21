@@ -302,6 +302,7 @@ export class Layout {
     //    （pts=null，和 props.pending 完全一样：不渲染、但 getRec() 仍查得到），
     //    然后继续建下一件。缺哪个文件照样喊到控制台，藏不住。
     //    唯一的例外是 scene（房间本身）—— 没有它就没有场景可言，仍然致命。
+    const retry = [];
     for (const pr of all) {
       if (pr._scene) {
         const rec = await this.add(pr, this._bufs);
@@ -315,11 +316,18 @@ export class Layout {
         const msg = String((e && e.message) || e);
         this.failed.push({ id: pr.id, error: msg });
         this.items.push({ pr, pts: null, failed: true });
-        console.error(`[layout] 物件「${pr.id}」载入失败，已跳过（场景其余部分照常）：${msg}`);
+        console.warn(`[layout] 物件「${pr.id}」没到（先占位，等会儿重试一次）：${msg}`);
+        retry.push(pr);
       }
     }
+    // ②b 失败的重试一次（2026-11-21）：
+    //    "一次网络抖动"和"这个 bin 真的没烘"在当场是分不清的，但它们**后果差得远** ——
+    //    单件失败不只是少画一个人：挂在他身上的交互（比如孩子那条【聆 听】）也一起没了，
+    //    而且没有任何补救路径（交互项只在开机登记一次）。所以这里再取一遍字节：
+    //    成功就把占位换成真物件，仍然失败才真的放弃（那时才打 error）。
+    if (retry.length) await this._retryFailed(retry);
     if (this.failed.length) {
-      console.warn(`[layout] 共 ${this.failed.length} 件物件载入失败：`
+      console.warn(`[layout] 共 ${this.failed.length} 件物件载入失败（已重试）：`
         + this.failed.map((f) => f.id).join('、')
         + '　—— 蒙皮 NPC 缺 bin/rig/skin 时跑 tools/bake_rig.py 重烘一次即可');
     }
@@ -331,6 +339,46 @@ export class Layout {
     const ms = t0 ? Math.round(performance.now() - t0) : 0;
     console.log(`[load] ${url} ${ms} ms · 并发 ${this.concurrency} · ${this._bufs.size} 个 bin · ${formatCacheLine()}`);
     return this;
+  }
+
+  /** 单件失败后的重试：重新取字节 → 重建 → 把占位记录**原地**换掉。
+   *
+   *  为什么值得重试一次：单件失败通常只是**一次网络抖动**（或者有人正好在重烘那个 bin），
+   *  但后果不成比例 —— 那一具不只是少画：挂在他身上的交互也没了。
+   *  典型事故（2026-11-21）：child_01 的 bin 一次 404 → 小孩**和**他的【聆 听】一起消失，
+   *  而且交互项只在开机登记一次，之后再没有补救路径，界面也不提示。
+   *
+   *  ⚠ 记录要**原地**换回占位那条的位置：`items` 的顺序是场景的一部分
+   *  （groundshadow 的遍历、帧动画的帧序都对它敏感），把人挪到队尾会让顺序悄悄变。
+   *  @param {Array} list 失败的 props（按 props.json 顺序）
+   *  @returns {Promise<{ok:string[], bad:string[]}>} */
+  async _retryFailed(list) {
+    const ok = [], bad = [];
+    for (const pr of list) {
+      const at = this.items.findIndex((r) => r.pr === pr && r.pts == null);
+      const before = this.items.length;
+      try {
+        // 重新取一次字节：缓存层会按尺寸台账判毒，坏的条目它自己会丢掉重下
+        const urls = pr.rig ? [pr.bin, pr.skin] : clipSpecs(pr).flatMap((s) => s.bins);
+        const bufs = new Map();
+        await Promise.all(urls.filter(Boolean).map(async (u) => { bufs.set(u, await loadBin(u)); }));
+        await this.add(pr, bufs);
+        const added = this.items.splice(before);        // 这一次新建出来的记录
+        if (at >= 0) this.items.splice(at, 1, ...added); // 占位那条原地换掉
+        else this.items.push(...added);
+        this.failed = this.failed.filter((f) => f.id !== pr.id);
+        ok.push(pr.id);
+        console.log(`[layout] 物件「${pr.id}」重试成功（第一次是偶发失败）`);
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        this.items.splice(before);                     // 丢掉半成品，占位保留
+        this.failed = this.failed.filter((f) => f.id !== pr.id);   // 别让同一件在列表里出现两次
+        this.failed.push({ id: pr.id, error: msg, attempts: 2 });
+        console.error(`[layout] 物件「${pr.id}」重试仍然失败，放弃（试了 2 次）：${msg}`);
+        bad.push(pr.id);
+      }
+    }
+    return { ok, bad };
   }
 
   /** 把"路过某具 NPC 时停一下"（`motion.pause.near`）解析成**沿路距离**。
