@@ -1146,13 +1146,13 @@ function emitFocusPrompt({ delay = 0 } = {}) {
   const text = (lastAct2Focus.label || '').trim();
   if (!text) return;
   const a = interact ? interact.anchor(lastAct2Focus.id) : null;
-  // 贴在物件的屏幕外接框上沿（act2 的 anchors() 会带 screenBox）；
-  // 没有 screenBox（第一幕/第三幕）就退回旧口径"锚点上方 30 px"。
-  // 2026-11-22：第二幕导演报"提示框离物体太远" —— 那一半原因是场景自带的 #prompt 钉在屏幕底部，
-  // 这一条外壳路径本来就在锚点附近，但它不知道物件有多大，物件一高就会压住物件顶部。
+  // 贴在物件的**下方**（act2 的 anchors() 会带 screenBox）；没有 screenBox（第一幕 / 第三幕）
+  // 就退回旧口径"锚点上方 30 px"。
+  // 2026-11-22：第二幕导演要"提示统一放在交互物下方"，场景自带的 #prompt 已经这么做了，
+  // 外壳这条字幕也跟上，两处显示才一致。
   const box = a && a.screenBox;
-  const yUp = box && box.visible ? box.y0 - 12 : (a ? a.y - 30 : null);
-  const screenPos = a ? { x: a.x, y: Math.max(26, yUp) } : null;
+  const yDown = box && box.visible ? box.y1 + 18 : (a ? a.y + 34 : null);
+  const screenPos = a ? { x: a.x, y: Math.min(window.innerHeight - 26, yDown) } : null;
   lastFocusSubId = `act2-focus-${lastAct2Focus.id}`;
   lastFocusPrompt = { id: lastFocusSubId, text, screenPos, lifeMs: 3600 };
   subtitle({

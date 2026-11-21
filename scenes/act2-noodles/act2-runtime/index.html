@@ -18,17 +18,23 @@
     color:#9fb;line-height:1.7;font-size:12px;white-space:pre-line}
   /* B：鼠标白色 1px 圆环由外壳统一提供，本场景不再画准星/光标；
      可交互提示用白 outline（后处理），这里只留一行宋体提示文案。 */
-  #lock{position:fixed;left:50%;bottom:7%;transform:translateX(-50%);pointer-events:none;
+  /* 锁定提示：放到贴着画面下沿的地方（2026-11-22：交互提示改到物件下方之后，
+     两者会在底部撞在一起；提示框优先，这行往下让 4%）。 */
+  #lock{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);pointer-events:none;
     color:#9fb;font-size:12px;letter-spacing:.12em;opacity:.75;text-shadow:0 1px 3px #000}
   body.locked #lock{display:none}
-  /* 可交互提示：位置由 main.js 每帧写在物件屏幕外接框的上沿（不再钉在屏幕底部）。
-     这里的 left/top 只是**没脚本时的默认值**，正好等于旧的"底部 16%"位置。 */
-  #prompt{position:fixed;left:50%;top:84%;transform:translate(-50%,-100%);
-    padding:10px 24px;border:1px solid rgba(255,255,255,.45);border-radius:2px;
-    background:rgba(0,0,0,.28);white-space:nowrap;
+  /* 可交互提示：位置由 main.js 每帧算（贴在物件**下方**，缓慢跟随）。
+     这里的 left/top/transform 只是"没脚本时"的默认值，正好是旧的底部位置。
+     2026-11-22 导演：贴物件可以，但要软、要慢、别太小 —— 所以边框降到 .26、
+     加了外发光把硬边化开，字号 16→18、内边距 10/24→12/28，淡入淡出拉到 .55 s。 */
+  #prompt{position:fixed;left:50%;top:80%;transform:translate(-50%,0);
+    padding:12px 28px;border:1px solid rgba(255,255,255,.26);border-radius:4px;
+    background:rgba(0,0,0,.32);white-space:nowrap;
+    box-shadow:0 0 28px 6px rgba(0,0,0,.32);
     font-family:"Songti SC","SimSun","STSong",serif;
-    color:#fff;letter-spacing:.26em;font-size:16px;opacity:0;transition:opacity .3s;
-    pointer-events:none;text-shadow:0 0 10px rgba(0,0,0,.85),0 1px 2px rgba(0,0,0,.9)}
+    color:#fff;letter-spacing:.26em;font-size:18px;opacity:0;
+    transition:opacity .55s ease;
+    pointer-events:none;text-shadow:0 0 12px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.9)}
   #prompt.on{opacity:1}
   #dlgstack{position:fixed;inset:0;pointer-events:none;z-index:6}
   .dlgline{position:absolute;left:0;top:0;transform:translate(-50%,-100%);

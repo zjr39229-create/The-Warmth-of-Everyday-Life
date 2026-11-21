@@ -501,41 +501,55 @@ function refreshAnchors() {
 
 /** ---------------------------------------------------------------- 可交互提示框的定位
  *
- * 2026-11-22：提示框原来钉死在**屏幕底部 16%**（`#prompt` 的 CSS），而物件在画面中间 ——
- * 导演报"提示框离真实物体有点远，充电宝在左上半屏、【充 电】却在右下角"。
- * 现在每帧把它放到**物件屏幕外接框的上沿之上**：
- *   · 外接框来自 interact.screenBounds()（点云 bbox 的 8 个角投影），不是固定偏移 ——
- *     物件大小差太多（碗 104 px 高、料碟 24 px、充电宝 46 px），固定偏移在料碟上会
- *     "隔着一片空地"、在碗上又压住面；
- *   · 横向夹在视口里（左右各留 8 px），物件靠边也不会被切掉；
- *   · 物件顶到屏幕上方（上沿 < 44 px）时改放物件下方。
- * 提示框本身（宋体 + 1px 边框）没有动，只是不再"飘在屏幕底部"。
+ * 2026-11-22（第二版，按导演口径改）：
+ *   "UI 可以跟随实际物体，但 ① 淡入淡出、缓慢移动 ② 大小和改之前差不多 ③ 统一放在交互物下方"
+ *
+ * 三条规则：
+ *   ① **位置跟物件，但慢慢追**：目标 = 物件屏幕外接框的**下沿** + 14 px（外接框来自
+ *      interact.screenBounds()，投影点云 bbox 的 8 个角），真正画出来的位置每帧朝目标做
+ *      指数插值（时间常数 0.22 s，帧率无关）—— 镜头一转，字是"飘"过去的，不是瞬移。
+ *      第一次出现 / 换了一件东西（目标跳 > 260 px）就直接到位，否则会从上一个物件飞过来。
+ *      隐藏时不做插值，所以下次出现是从正确位置淡进来，不会先闪一下老位置。
+ *   ② 淡入淡出交给 CSS（`#prompt` 的 opacity 过渡 0.55 s），这里只管位置。
+ *   ③ 统一放在物件**下方**（画面上偏下的那一半），横向夹在视口里、纵向不许掉出屏幕。
+ *      不用固定像素偏移：物件大小差太多（碗 104 px 高、料碟 24 px、充电宝 46 px）。
  */
-const PROMPT_GAP = 12;         // 提示框与物件上沿之间的空隙（px）
-const PROMPT_EDGE = 8;         // 离视口左右边缘至少留多少 px
-const PROMPT_TOP_ROOM = 44;    // 上方空间不够就翻到物件下面（px）
-let promptW = 0;               // 最近量到的提示框宽度（只在换文案时重量，别每帧强制布局）
+const PROMPT_GAP = 14;         // 提示框与物件下沿之间的空隙（px）
+const PROMPT_EDGE = 10;        // 离视口左右边缘至少留多少 px
+const PROMPT_BOTTOM_SAFE = 64; // 底部给"点击画面锁定视角"那行留出的高度（px）
+const PROMPT_TAU = 0.22;       // 跟随的时间常数（秒）：越大越黏、越小越跟手
+const PROMPT_SNAP_PX = 260;    // 目标跳这么远（换了一件东西）就不插值，直接到位
+let promptW = 0, promptH = 0;  // 最近量到的框尺寸（只在换文案时量，别每帧强制布局）
 let promptText = '';
+let promptX = 0, promptY = 0;  // 当前**画出来**的位置（每帧朝目标插值）
+let promptShown = false;       // 上一帧可见吗（不可见时不做过渡）
 
-/** 把当前焦点件的提示框摆到它上方。@param {object} item interact 的焦点记录 */
-function placePrompt(item) {
+/** 把当前焦点件的提示框摆到它下方。@param {object} item interact 的焦点记录
+ *  @param {number} [dt] 本帧时长（秒）—— 缓动按它算，掉帧也不会变快 */
+function placePrompt(item, dt = 1 / 60) {
   if (!item || !interact || !view) return;
   const vp = { w: innerWidth, h: innerHeight };
   const box = interact.screenBounds(item, view, vp);          // 物件在屏幕上的外接框
   const a = interact.project(item.anchor, view, vp);          // 兜底 / 横向对中都用锚点
   if (!a.visible) return;
   const ok = !!(box && box.visible);
-  let top = (ok ? box.y0 : a.y) - PROMPT_GAP;
-  let above = true;
-  if (top < PROMPT_TOP_ROOM) {                                 // 顶上放不下 → 放物件下面
-    top = (ok ? box.y1 : a.y) + PROMPT_GAP;
-    above = false;
-  }
+  let top = (ok ? box.y1 : a.y) + PROMPT_GAP;                 // ← 物件**下方**
+  // 快掉出屏幕 / 压到底部那行提示就往上顶（物件很大、贴到画面下沿时会发生）
+  const maxTop = vp.h - promptH - PROMPT_BOTTOM_SAFE;
+  if (top > maxTop) top = Math.max(PROMPT_EDGE, maxTop);
   const half = promptW * 0.5 + PROMPT_EDGE;
   const left = Math.min(Math.max(a.x, half), Math.max(half, vp.w - half));
-  promptEl.style.left = `${left.toFixed(1)}px`;
-  promptEl.style.top = `${top.toFixed(1)}px`;
-  promptEl.style.transform = above ? 'translate(-50%,-100%)' : 'translate(-50%,0)';
+
+  if (!promptShown || Math.hypot(left - promptX, top - promptY) > PROMPT_SNAP_PX) {
+    promptX = left; promptY = top;                            // 第一次 / 换件：直接到位
+  } else {
+    const k = 1 - Math.exp(-Math.max(0, dt) / PROMPT_TAU);     // 帧率无关的指数缓动
+    promptX += (left - promptX) * k;
+    promptY += (top - promptY) * k;
+  }
+  promptEl.style.left = `${promptX.toFixed(1)}px`;
+  promptEl.style.top = `${promptY.toFixed(1)}px`;
+  promptEl.style.transform = 'translate(-50%,0)';
 }
 
 // ---------------------------------------------------------------- 摆位工具（凳子 / 任意静物 / 准星拾取）
@@ -1932,17 +1946,19 @@ function loop(now) {
       // U23：label 为空（NPC）时不显示提示框；NPC 靠 outline 微亮作为"可点"的暗示
       const show = !!(f && f.label);
       if (show) {
-        if (f.label !== promptText) {          // 换文案才量宽度（offsetWidth 会强制布局）
+        if (f.label !== promptText) {          // 换文案才量尺寸（offsetWidth 会强制布局）
           promptText = f.label;
           promptEl.textContent = f.label;
           promptW = promptEl.offsetWidth;
+          promptH = promptEl.offsetHeight;
         }
-        placePrompt(f);                        // 跟着物件走，不再钉在屏幕底部
+        placePrompt(f, dt);                    // 贴在物件下方，缓慢跟随
       } else {
         promptText = '';
         promptEl.textContent = '';
       }
       promptEl.classList.toggle('on', show);
+      promptShown = show;
     }
     state.focus = f ? f.id : null;
     stage.outlineItems = (f || interact.highlights.size) ? interact.outlineItems() : [];

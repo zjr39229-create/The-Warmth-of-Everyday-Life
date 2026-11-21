@@ -1,7 +1,8 @@
 // 提示框贴物件 · 纯逻辑测试（不开浏览器）
 //
-// 锁的是 2026-11-22 改的那条约定：交互提示框要放在**物件屏幕外接框的上沿之上**，
-// 而不是屏幕底部某个固定位置。外接框来自 Interactables.screenBounds()：
+// 锁的是 2026-11-22 定的那条约定：交互提示框跟在**物件的屏幕外接框下方** 14 px，
+// 而不是屏幕底部某个固定位置、也不是外加框上沿（导演第二版：统一放物件下方）。
+// 外接框来自 Interactables.screenBounds()：
 // 点云 bbox 的 8 个角 → 世界（uBasis/uOrigin）→ 屏幕，取上下左右沿。
 //
 // 跑法： node test/prompt-anchor.test.mjs
@@ -92,24 +93,28 @@ console.log('\n[5] anchors() 把外接框一起带出去（外壳/光球要贴�
   const box = list.find((a) => a.id === 'box');
   ok(!!box, '列表里有 box');
   ok(!!box.screenBox && box.screenBox.visible, 'anchor 条目带 screenBox');
-  ok(box.screenBox.y0 < box.screenPos.y, '外接框上沿在锚点之上（提示框就放在 y0 上面）');
+  ok(box.screenBox.y0 < box.screenPos.y, '外接框上沿在锚点之上');
+  ok(box.screenBox.y1 > box.screenPos.y, '外接框下沿在锚点之下（提示框就放在那儿）');
 }
 
-console.log('\n[6] 提示框该放哪：上沿之上 12 px（和 main.placePrompt 同一套口径）');
+console.log('\n[6] 提示框该放哪：外接框下沿之下 14 px（和 main.placePrompt 同一套口径）');
 {
-  const GAP = 12, TOP_ROOM = 44;
+  const GAP = 14, EDGE = 10, BOTTOM_SAFE = 64, BOX_H = 55;   // BOX_H ≈ 实测的提示框高度
   for (const id of ['box', 'b', 's']) {
     const it = I.get(id);
     const b = I.screenBounds(it, view, VP);
-    const top = b.y0 - GAP;
-    ok(top > TOP_ROOM, `${id}：框的上沿 ${top.toFixed(0)} px 在安全区内（> ${TOP_ROOM}）`);
-    ok(b.y0 - top === GAP, `${id}：框与物件上沿正好隔 ${GAP} px`);
+    const top = Math.min(b.y1 + GAP, H - BOX_H - BOTTOM_SAFE);
+    ok(top >= b.y1, `${id}：框在物件下方（框顶 ${top.toFixed(0)} ≥ 物件下沿 ${b.y1.toFixed(0)}）`);
+    ok(top <= H - BOX_H - EDGE, `${id}：框不会掉出屏幕（框底 ${(top + BOX_H).toFixed(0)} ≤ ${H - EDGE}）`);
+    ok(top - b.y1 <= 800, `${id}：离物件不远（${(top - b.y1).toFixed(0)} px）`);
   }
-  // 物件顶到屏幕上方时翻到下面 —— 用一个"上沿在 20 px"的盒子模拟
-  const tall = I.register({ id: 'tall', points: fakePoints({ min: [-0.1, -0.6, 0.5], max: [0.1, 0.6, 0.6] }), anchor: new Vec3(0, 0, 0.55) });
-  const tb = I.screenBounds(tall, view, VP);
-  ok(tb.y0 - GAP < TOP_ROOM, `很高的物件顶到屏幕上方（上沿 ${tb.y0.toFixed(0)} px）→ 提示框要翻到 y1 之下`);
-  ok(tb.y1 + GAP > 0, '下方空间够（框不会跑到屏幕外）');
+  // 物件贴到画面下沿时往上顶，但仍在物件下方（顶到 BOTTOM_SAFE 那条线）
+  const low = I.register({ id: 'low', points: fakePoints({ min: [-0.35, -0.35, 0.55], max: [0.35, 0.35, 0.65] }), anchor: new Vec3(0, 0, 0.6) });
+  const lb = I.screenBounds(low, view, VP);
+  const lowTop = Math.min(lb.y1 + GAP, H - BOX_H - BOTTOM_SAFE);
+  ok(lb.y1 > H - BOX_H - BOTTOM_SAFE, `这个物件下沿贴到画面底部（${lb.y1.toFixed(0)} px）`);
+  ok(lowTop === H - BOX_H - BOTTOM_SAFE, `于是框被顶到底部安全线（${lowTop} = ${H} − ${BOX_H} − ${BOTTOM_SAFE}）`);
+  ok(lowTop + BOX_H < H - 18, '框底仍在"点击画面锁定视角"那行之上（那行 bottom:18px）');
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} prompt-anchor：${pass} 通过 / ${fail} 失败`);
