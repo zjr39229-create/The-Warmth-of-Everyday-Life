@@ -69,14 +69,8 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #echo::before{width:clamp(150px,22vw,285px);height:clamp(56px,8vw,95px);background:radial-gradient(ellipse at center,#fff 2%,#fffff9 9%,#fff9ebdf 18%,#fff2d085 30%,#fff4d732 48%,transparent 72%);filter:blur(1.6px);mix-blend-mode:screen}
 #echo::after{width:clamp(270px,36vw,600px);height:12px;background:radial-gradient(ellipse 50% 13%,white 1%,#fffbeae8 30%,#fff7d259 66%,transparent),radial-gradient(ellipse 40% 45%,#fff 1%,#fff6d899 18%,transparent 78%);filter:drop-shadow(0 0 2px #fff6e6)}
 :root{--song:"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;--roman:"Baskerville","Baskerville Old Face","Georgia",serif;--italic:"Georgia","Baskerville",serif;--hand:"STKaiti","KaiTi","Kaiti SC",var(--song);--handset:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif}
-/* 字形本体：不透明干净白（硬边、无 blur、无玻璃/副本层） */
-/* 单层字的半透明毛玻璃：字形内背景做磨砂（硬边遮罩、平面），白字半透明叠在上面 */
-#coda .frost-type{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;z-index:0;
-  background:rgba(255,253,245,.42);
-  backdrop-filter:blur(22px) saturate(1.05) brightness(1.24);
-  -webkit-backdrop-filter:blur(22px) saturate(1.05) brightness(1.24)}
+/* 字形本体：白字（半透明，磨砂填充由 svg filter 在字内合成）；frost=0 时回到不透明白 */
 #inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.72)}
-body.frost-off #coda .frost-type{display:none}
 body.frost-off #inscription svg text{fill:#fffdf5}
 #inscription,.folio,.colophon,#tapHint,.reply-hint,.pick-inner,#replybar::before{font-family:var(--roman),var(--song);font-weight:normal}
 #screen,#screen .notice,#reply{font-family:var(--handset)}

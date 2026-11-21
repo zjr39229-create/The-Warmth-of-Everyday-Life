@@ -153,7 +153,7 @@ viewer.html              入口（canvas + #ui DOM 层 + #pick 就绪探针）
 styles.css               气泡 / 输入条 / 标题 / 提示 / 载入
 src/main.js              启动、阶段机、主循环、外壳消息、调试接口 window.__act3
 src/core/{params,camera,bus,msg,tween}.js
-src/gfx/{gl,points,sky,post,screen,frost-field}.js  GL 工具 / 点云 / 天空 / 后期 / 手机屏单应 / 标题玻璃场（三层字形覆盖）
+src/gfx/{gl,points,sky,post,screen}.js     GL 工具 / 点云 / 天空 / 后期 / 手机屏单应
 src/scene/{phone,lightshafts}.js           手机点云 / 丁达尔光柱
 src/play/act3.js         文案 + 世界锚点 + 光球轨迹
 src/ui/{bubbles,input,title,hud}.js
@@ -192,7 +192,7 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 - 外壳 v1 没有 `orb:hide`（本幕用 flyTo 兜底）；预载队列 v2 尚未接（`?preload=1` 已支持）。
 - 独立试玩用 `media/photo-placeholder.jpg`；外壳把第二幕照片经 `photo` 消息送入（`setPhoto` 解码后才替换）。
 - 圆拱开口默认按画幅取 1:1.5（16:9 净高 5.34 m，只有最远一道拱顶在画内）；`?archAspect=2` 是字面 1:2 对照，四道拱顶全出画。竖屏按“四拱顶可见”求解（约 1:2.65）。
-- 标题是单层半透明毛玻璃字：硬边（实测 1.64 px）、字形内背景被磨砂（高频 0.0124 vs 街景 0.0514）、亮度中位 227（不透明白字 250），`?frost=0` 回到不透明白字（核心 p10 250）。
+- 标题是单层半透明毛玻璃字：字形内磨砂由 SVG filter 合成（feImage 街景快照 → SourceAlpha 裁切 → 白纱 → feMerge 白字），与书写/渐显共用同一批 text/mask，所以没有额外一层；硬边 1.28 px、字内高频 0.0082 vs 街景 0.0514、亮度中位 195（不透明白字 250），`?frost=0` 回到不透明白字（p10 250）。
 - 白字绝对软边下限约 1.8 px 来自题签的 3D 贴面栅格化。要 ~1 px 需重排纸面尺寸，未做。
 - 线条是硬边半透明白 + 约 1 px 色散边（`avenue.css` 的 drop-shadow，0 模糊），线条边缘实测 1.02 px；要更淡改 `curb.js` 的 alpha 表。
 - `viewer-local.js` 是预构建离线包：改 JS 后必须 `node tools/build-local.mjs`，否则双击打开的离线入口仍是旧代码。

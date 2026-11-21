@@ -67,14 +67,11 @@ export class Title {
     this.print=el.querySelector('#print-photo');
     const face=this.face=this.paper.querySelector('svg');
     this.footer=this.paper.querySelector('footer');
-    // 单层字的半透明毛玻璃：字形内做背景磨砂（硬边、平面），白字半透明叠在上面
+    // 单层字的半透明毛玻璃：不额外加层——直接给 #inscription 的 SVG 挂一个 filter，
+    // 把「模糊后的街景」按字形 alpha 填进字里，再叠加白字本身。书写 mask / 渐显
+    // 都作用在同一批 text 上，所以从出现的第一帧起就只有一层字。
     this.frostOff=new URLSearchParams(location.search).get('frost')==='0';
     if(this.frostOff)document.body.classList.add('frost-off');
-    const frost=document.createElement('div');
-    frost.className='frost-type';
-    frost.style.opacity='0';
-    el.insertBefore(frost,this.paper);
-    this.frostDiv=frost;
     this.strokes=[];
     let order=0;
     const defs=svgNode('defs');
@@ -194,41 +191,126 @@ export class Title {
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
-    this.buildFrostClip();
+    this.ensureFrostFilter();
+    if(this.frostOff)this.face.style.filter='none';
   }
   /**
-   * 毛玻璃裁切：不再用 PNG mask（会和 DOM 字形有字体/度量偏差 → 看起来像第二层）。
-   * 改为在 #inscription 的 SVG 里建 <clipPath>，内容克隆自同一批 <g><text mask=...>，
-   * 因此字体、字形、每字/每笔的书写遮罩动画都与白字完全同源；外层再用
-   * translate(offX,offY) scale(k) 把 viewBox 坐标映射到纸张 CSS px（frost 元素的本地坐标）。
+   * 单层毛玻璃：给 #inscription 的 SVG 挂 filter。
+   *   feImage(街景快照，按纸张/viewBox 对齐) → feComposite(in=SourceAlpha) 填进字形 →
+   *   feBlend 叠上 SourceGraphic（白字）。
+   * 快照每 0.4s refresh 一次（标题期视差很慢，磨砂背景是低频的，够用）。
+   * 关键：SourceAlpha 就是带书写 mask 的字形，所以磨砂从第一笔起随字形一起出现，
+   * 不存在“先有一层满字形磨砂、再出白字”的第二层。
    */
-  buildFrostClip() {
-    const vertical=this.vertical;
-    const W=vertical?218:480, H=vertical?228:160;
-    const padX=vertical?7:12, padY=vertical?4:5;
-    const svgH=vertical?193:109, vbW=vertical?206:428, vbH=vertical?202:100;
-    const contentW=W-2*padX;
-    const k=Math.min(contentW/vbW, svgH/vbH);
-    const offX=padX+(contentW-vbW*k)/2;
-    const offY=padY+(svgH-vbH*k)/2;
-    this.frostDiv.style.width=W+'px';
-    this.frostDiv.style.height=H+'px';
-    let clip=this.frostClip;
-    if(!clip){
-      clip=svgNode('clipPath');
-      clip.id='frost-clip';
-      clip.setAttribute('clipPathUnits','userSpaceOnUse');
-      this.face.append(clip);
-      this.frostClip=clip;
-      this.frostDiv.style.clipPath='url(#frost-clip)';
-      this.frostDiv.style.webkitClipPath='url(#frost-clip)';
+  ensureFrostFilter() {
+    if (this.frostFilter) return;
+    const vertical = this.vertical;
+    const vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
+    const svg = this.face;
+    let defs = svg.querySelector('defs');
+    if (!defs) { defs = svgNode('defs'); svg.prepend(defs); }
+    const filter = svgNode('filter');
+    filter.id = 'frost-text';
+    filter.setAttribute('filterUnits', 'userSpaceOnUse');
+    filter.setAttribute('x', '0'); filter.setAttribute('y', '0');
+    filter.setAttribute('width', String(vbW)); filter.setAttribute('height', String(vbH));
+    filter.setAttribute('color-interpolation-filters', 'sRGB');
+    filter.innerHTML =
+      '<feImage result="bg" x="0" y="0" width="' + vbW + '" height="' + vbH + '" preserveAspectRatio="none"/>' +
+      '<feComposite in="bg" in2="SourceAlpha" operator="in" result="frost"/>' +
+      '<feFlood flood-color="#fffdf5" flood-opacity="0.34" result="milkSrc"/>' +
+      '<feComposite in="milkSrc" in2="SourceAlpha" operator="in" result="milk"/>' +
+      '<feMerge><feMergeNode in="frost"/><feMergeNode in="milk"/><feMergeNode in="SourceGraphic"/></feMerge>';
+    defs.append(filter);
+    this.frostFilter = filter;
+    this.frostFeImage = filter.querySelector('feImage');
+    svg.style.filter = 'url(#frost-text)';
+  }
+  refreshFrost() {
+    if (this.frostOff) return;
+    const gl = document.getElementById('c');
+    if (!gl) return;
+    const vertical = this.vertical;
+    const vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
+    const box = this.vertical
+      ? { w: 218, h: 228, padX: 7, padY: 4, svgH: 193, vbW: 206, vbH: 202 }
+      : { w: 480, h: 160, padX: 12, padY: 5, svgH: 109, vbW: 428, vbH: 100 };
+    const k = Math.min((box.w - 2 * box.padX) / vbW, box.svgH / vbH);
+    const offX = box.padX + (box.w - 2 * box.padX - vbW * k) / 2;
+    const offY = box.padY + (box.svgH - vbH * k) / 2;
+    const paperW = vertical ? 218 : 480, paperH = vertical ? 228 : 160;
+    // 纸面四角 → 屏幕（当前帧）
+    const corners = this.frostCorners;
+    if (!corners) return;
+    // 2D 仿射（paper→screen）
+    const fit = (pts, s) => {
+      let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0;
+      let ux = 0, uy = 0, vx = 0, vy = 0, su = 0, sv = 0;
+      for (let i = 0; i < 4; i++) {
+        const [x, y] = pts[i], [u, v] = s[i];
+        sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y;
+        ux += u * x; uy += u * y; vx += v * x; vy += v * y; su += u; sv += v;
+      }
+      const det = sxx * (syy * 4 - sy * sy) - sxy * (sxy * 4 - sy * sx) + sx * (sxy * sy - syy * sx);
+      if (Math.abs(det) < 1e-6) return null;
+      const inv = [
+        (syy * 4 - sy * sy) / det, (sx * sy - sxy * 4) / det, (sxy * sy - syy * sx) / det,
+        (sy * sx - sxy * 4) / det, (sxx * 4 - sx * sx) / det, (sxy * sx - sxx * sy) / det,
+        (sxy * sy - syy * sx) / det, (sxx * sy - sxy * sx) / det, (sxx * syy - sxy * sxy) / det,
+      ];
+      const a = inv[0] * ux + inv[1] * uy + inv[2] * su;
+      const b = inv[3] * ux + inv[4] * uy + inv[5] * su;
+      const c = inv[6] * ux + inv[7] * uy + inv[8] * su;
+      const d = inv[0] * vx + inv[1] * vy + inv[2] * sv;
+      const e = inv[3] * vx + inv[4] * vy + inv[5] * sv;
+      const f = inv[6] * vx + inv[7] * vy + inv[8] * sv;
+      return [a, b, c, d, e, f];
+    };
+    const A = fit([[0, 0], [paperW, 0], [paperW, paperH], [0, paperH]], corners);
+    if (!A) return;
+    // 抓一帧 WebGL 画面
+    const srcW = gl.width, srcH = gl.height;
+    const raw = this.frostSrc ?? (this.frostSrc = document.createElement('canvas'));
+    if (raw.width !== srcW || raw.height !== srcH) { raw.width = srcW; raw.height = srcH; }
+    const rctx = raw.getContext('2d', { willReadFrequently: true });
+    rctx.setTransform(1, 0, 0, 1, 0, 0);
+    rctx.drawImage(gl, 0, 0);
+    const src = rctx.getImageData(0, 0, srcW, srcH).data;
+    // viewBox 空间快照（1 vb px ≈ 2.2 屏幕 px）
+    const snap = this.frostSnap ?? (this.frostSnap = document.createElement('canvas'));
+    if (snap.width !== vbW || snap.height !== vbH) { snap.width = vbW; snap.height = vbH; }
+    const sctx = snap.getContext('2d');
+    const img = sctx.createImageData(vbW, vbH);
+    const d = img.data;
+    for (let y = 0; y < vbH; y++) {
+      const py = offY + y * k;
+      for (let x = 0; x < vbW; x++) {
+        const px = offX + x * k;
+        const u = A[0] * px + A[1] * py + A[2];
+        const v = A[3] * px + A[4] * py + A[5];
+        const sx = Math.max(0, Math.min(srcW - 1, Math.round(u)));
+        const sy = Math.max(0, Math.min(srcH - 1, Math.round(v)));
+        const si = (sy * srcW + sx) * 4, di = (y * vbW + x) * 4;
+        d[di] = src[si]; d[di + 1] = src[si + 1]; d[di + 2] = src[si + 2]; d[di + 3] = 255;
+      }
     }
-    const g=svgNode('g');
-    g.setAttribute('transform','translate('+offX.toFixed(3)+','+offY.toFixed(3)+') scale('+k.toFixed(5)+')');
-    this.characters.forEach(({character})=>{
-      g.append(character.cloneNode(true));   // 保留 mask=url(#avenue-ink-*) → 书写动画同步
-    });
-    clip.replaceChildren(g);
+    sctx.putImageData(img, 0, 0);
+    // 模糊（viewBox px；feImage 放大约 2.2× → 屏幕约 22px 磨砂）
+    const blurred = this.frostBlur ?? (this.frostBlur = document.createElement('canvas'));
+    if (blurred.width !== vbW || blurred.height !== vbH) { blurred.width = vbW; blurred.height = vbH; }
+    const bctx = blurred.getContext('2d');
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
+    bctx.clearRect(0, 0, vbW, vbH);
+    bctx.filter = 'blur(9px) saturate(1.06) brightness(1.24)';
+    bctx.drawImage(snap, 0, 0);
+    bctx.filter = 'none';
+    // 转成 feImage 可用的 URL（blob 比 dataURL 稳）
+    blurred.toBlob(blob => {
+      if (!blob || !this.frostFeImage) return;
+      if (this.frostUrl) URL.revokeObjectURL(this.frostUrl);
+      this.frostUrl = URL.createObjectURL(blob);
+      this.frostFeImage.setAttribute('href', this.frostUrl);
+    }, 'image/png');
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -237,9 +319,15 @@ export class Title {
     const float=Math.sin(age*.61)*.014;
     const point=(u,y)=>this.curb.point(u,y+float,Math.sin(age*.41)*.012);
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
+    const frostCorners=[point(0,top),point(1,top),point(1,foot),point(0,foot)]
+      .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
+    this.frostCorners=frostCorners;
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
-    if(this.frostDiv&&this.paper.style.transform)this.frostDiv.style.transform=this.paper.style.transform;
+    if(!this.frostOff&&time-(this.frostAt??-1)>0.4){
+      this.frostAt=time;
+      this.refreshFrost();
+    }
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
@@ -263,12 +351,6 @@ export class Title {
         item.style.opacity=f;item.style.transform=`translateY(${(1-f)*6}px)`;
       });
       this.settled=age>5.8;
-    }
-    // 只有一层字：frost 层与白字共用同一批 text/mask，出现动画（逐笔书写/渐显）完全同步，
-    // 整体透明度也跟随 --ink，所以不会出现“先有一层再出现第二层”。
-    if(this.frostDiv){
-      const frostFade=this.frostOff?0:smooth((age-.26)/.82);
-      this.frostDiv.style.opacity=frostFade.toFixed(3);
     }
     const focal=camera.focal(height),basis=camera.basis();
     const eye=camera.pos;

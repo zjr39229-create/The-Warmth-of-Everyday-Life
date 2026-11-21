@@ -58,21 +58,28 @@ try {
   const box = await page.locator('#inscription').boundingBox();
   const grab = async () => (await page.screenshot()).toString('base64');
   const on = await grab();
-  await page.evaluate(() => document.body.classList.add('frost-off'));
+  // frost-off 等价于：关掉 svg 的合成 filter + 白字回到不透明
+  await page.evaluate(() => {
+    document.body.classList.add('frost-off');
+    const svg = document.querySelector('#inscription svg');
+    if (svg) svg.style.filter = 'none';
+  });
   await settle();
   const off = await grab();
-  await page.evaluate(() => document.body.classList.remove('frost-off'));
+  await page.evaluate(() => {
+    document.body.classList.remove('frost-off');
+    const svg = document.querySelector('#inscription svg');
+    if (svg) svg.style.filter = '';
+  });
   await settle();
-  // 裸街景（无字、无磨砂层）：用来对比"字形内是否真的被磨砂"
+  // 裸街景（无字、无磨砂）：用来对比"字形内是否真的被磨砂"
   await page.evaluate(() => {
     document.querySelector('#inscription').style.visibility = 'hidden';
-    document.querySelector('.frost-type').style.visibility = 'hidden';
   });
   await settle();
   const street = await grab();
   await page.evaluate(() => {
     document.querySelector('#inscription').style.visibility = '';
-    document.querySelector('.frost-type').style.visibility = '';
   });
   await settle();
 
