@@ -19,6 +19,7 @@ import { STORY } from '../src/core/story-data.js';
 import { EAT } from '../src/core/eat-config.js';
 import { eatSchedule, eatTakeFor } from '../src/play/eat-timeline.js';
 import { on, emit, resetEventStats, EVENT_CONTRACT } from '../src/core/bus.js';
+import { viewBasis, bearingFrom, angleBetweenDeg } from '../src/gfx/view-math.js';
 
 // ---------------------------------------------------------------- 最小向量
 // 只实现 StoryLayer / Interactables / View 真用到的那几个方法（多一个都不加，
@@ -46,8 +47,8 @@ export class Vec3 {
 
 const DEG = Math.PI / 180;
 
-/** 和 gfx/stage.js 的 View **同一套公式**（那边有 three 依赖，node 里 import 不了）。
- *  改了其中一个记得同步另一个；`test/event-contract.test.mjs` 里有一条公式对照断言。 */
+/** 和 gfx/stage.js 的 View **同一套公式** —— 2026-11-22 起不再手抄：
+ *  数学在 gfx/view-math.js（纯 JS、无 three 依赖），两边都调它，物理上不可能再漂。 */
 export class View {
   constructor(up, eye0, yaw0 = 0) {
     this.up = up.clone().normalize();
@@ -64,24 +65,20 @@ export class View {
   }
 
   basis() {
-    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
-    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-    const fwd = new Vec3(sy * cp, -sp, cy * cp).normalize();
-    const right = fwd.cross(this.up).normalize();
-    const up = right.cross(fwd).normalize();
-    return { fwd, right, up };
+    const b = viewBasis(this.yaw, this.pitch, this.up);
+    return {
+      fwd: new Vec3(b.fwd.x, b.fwd.y, b.fwd.z),
+      right: new Vec3(b.right.x, b.right.y, b.right.z),
+      up: new Vec3(b.up.x, b.up.y, b.up.z),
+    };
   }
 
   bearingTo(p) {
-    const d = p.clone().sub(this.eye);
-    const upc = d.dot(this.up);
-    const horiz = Math.sqrt(Math.max(1e-6, d.lengthSq() - upc * upc));
-    return { yaw: Math.atan2(d.x, d.z), pitch: -Math.atan2(-upc, horiz) };
+    return bearingFrom(p.clone().sub(this.eye), this.yaw, this.pitch);
   }
 
   angleTo(p) {
-    const d = p.clone().sub(this.eye).normalize();
-    return Math.acos(Math.max(-1, Math.min(1, d.dot(this.basis().fwd)))) * 180 / Math.PI;
+    return angleBetweenDeg(this.basis().fwd, p.clone().sub(this.eye));
   }
 
   /** 把视线对准一个世界点（测试脚本代替"玩家转过去看"） */

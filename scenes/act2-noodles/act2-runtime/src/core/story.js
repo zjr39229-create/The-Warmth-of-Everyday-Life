@@ -20,6 +20,7 @@ import { STORY } from './story-data.js';
 import { pulse01, pulseEnv, pulseTiming } from './pulse.js';
 import { listenStatus, listenTable, pendingListenPairs, LISTEN_REASONS } from './listen-rules.js';
 import { EVENTS } from './bus.js';
+import { npcAimDy, NPC_FALLBACK_DY, NPC_AIM_ABOVE_HEAD } from './npc-aim.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -301,7 +302,7 @@ export class StoryLayer {
     for (const { slot, npcId, itemId } of pendingListenPairs(L.slots, has)) {
       const rec = layout.getRec(npcId);
       if (!rec || !rec.pts) { this._warnMissingItem(slot, npcId); continue; }
-      const a = this._npcAnchor(npcId, 1.15) || [0, 0, 0];
+      const a = this._npcAnchor(npcId) || [0, 0, 0];
       const item = interact.register({
         id: itemId,
         points: rec.pts,
@@ -443,10 +444,15 @@ export class StoryLayer {
     }
   }
 
-  /** NPC 头顶上方的锚点（世界坐标）。**拿不到就返回 null**，别返回 [0,0,0]：
+  /** NPC 的瞄准点（世界坐标）。**高度按人算**：读骨架里的头骨，再往上抬 `above`。
+   *  为什么不用常数：这一场的人高矮差太多（阿姨 1.47 m / 孩子 0.71 m），
+   *  常数会让孩子的判定圈飘在他头顶上方 —— 详见 core/npc-aim.js 的文件头。
+   *  **拿不到就返回 null**，别返回 [0,0,0]：
    *  锚点掉到世界原点会让白框/提示跑到街心，比"没有"更误导。
-   *  ⚠ 两种都可能缺：只有 props（实例还没建）/ 载入失败（实例和 at 都没有）。 */
-  _npcAnchor(npcId, dy) {
+   *  ⚠ 两种都可能缺：只有 props（实例还没建）/ 载入失败（实例和 at 都没有）。
+   *  @param {number} [above] 在头骨之上再抬多少（默认 = 瞄准用的 0.07 m；台词用 NPC_LABEL_ABOVE_HEAD）
+   */
+  _npcAnchor(npcId, above = NPC_AIM_ABOVE_HEAD) {
     const { layout, up } = this.ctx;
     const rec = layout && layout.getRec(npcId);
     if (!rec) return null;
@@ -454,6 +460,7 @@ export class StoryLayer {
     const a = o ? [o.x, o.y, o.z]
       : (Array.isArray(rec.pr && rec.pr.at) ? rec.pr.at.slice(0, 3) : null);
     if (!a || !a.every((v) => Number.isFinite(v))) return null;
+    const dy = npcAimDy(rec, NPC_FALLBACK_DY, above);
     return [a[0] + up[0] * dy, a[1] + up[1] * dy, a[2] + up[2] * dy];
   }
 
@@ -882,7 +889,7 @@ export class StoryLayer {
   _followListenAnchors() {
     for (const li of this.listenItems) {
       if (!li.item) continue;
-      const a = this._npcAnchor(li.npcId, 1.15);
+      const a = this._npcAnchor(li.npcId);
       // 这一帧拿不到（实例还没建/位置暂时无效）就保留上一次的锚点，别把 NaN 写进去
       if (!a) continue;
       li.item.anchor.set(a[0], a[1], a[2]);
@@ -989,7 +996,7 @@ export class StoryLayer {
     if (!this.listenStatusOf(slot).can) return;
     const L = this.S.listen;
     const npcs = Array.isArray(slot.npc) ? slot.npc : [slot.npc];
-    const target = this._npcAnchor(npcs[0], 1.15);
+    const target = this._npcAnchor(npcs[0]);
     state.busy = true;
     if (dofOn) dofOn('listen', target, { gain: L.camera.lockGain });
     // 轻微拉近的方向（从眼睛指向那个人）

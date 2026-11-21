@@ -474,17 +474,21 @@ function applyShift(along, across, what = 'both', up = 0) {
   return d;
 }
 
-/** 交互锚点在 register 时是 clone 的一份，拖滑条不会自己跟 —— 这里重新对一次。 */
+/** 交互锚点在 register 时是 clone 的一份，拖滑条不会自己跟 —— 这里重新对一次。
+ *  ⚠ 偏移量**只从 CONFIG.aim 取**（2026-11-22 之前这里又抄了一遍 0.09/0.07/0.03，
+ *    改了注册处忘了这里，锚点就会被拖回旧值 —— 准心偏高的 bug 有一半是这个）。 */
 function refreshAnchors() {
   if (!interact || !interact.get || !interact.get('bowl')) return;
+  const AIM = CONFIG.aim || {};
+  const dy = (k, fb) => (Number.isFinite(AIM[k]) ? AIM[k] : fb);
   const bump = (id, up) => {
     const r = layout.getRec(id);
     const it = interact.get(id);
     if (r && it && Array.isArray(r.pr.at)) it.anchor.copy(V3(r.pr.at)).addScaledVector(UP, up);
   };
-  interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, 0.09);
-  bump('tissue', 0.07);
-  bump('saucer', 0.03);
+  interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, dy('bowl', 0.047));
+  bump('tissue', dy('tissue', 0.043));
+  bump('saucer', dy('saucer', 0.006));
   if (charge) {
     try {
       const c = charge.centers();

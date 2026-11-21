@@ -4,9 +4,12 @@ import * as THREE from 'three';
 import { PostFX } from './post.js';
 import { OutlinePass } from './outline.js';
 import { sampleLitField } from './litfield.js';
+import { viewBasis, bearingFrom, angleBetweenDeg } from './view-math.js';
 
 // 位置驱动的环境光每帧复用这一个数组（每帧、每具 NPC 各算一次，别在帧循环里分配）
 const _litEnv = [0, 0, 0];
+// View.bearingTo / angleTo 的临时方向向量（每帧每件交互物都要算，别分配）
+const _tmpDir = new THREE.Vector3();
 
 /** 三通道统一解析：调试接管（*Override，非 null）优先，否则用时间轴给的值。
  *  为什么单开一层而不是"接管时直接写 channels"：时间轴每帧都在写这三个通道，
@@ -35,20 +38,20 @@ export class View {
     if (fov !== undefined) this.fov = fov;
   }
 
+  /** 三根轴。**数学都在 gfx/view-math.js**（node 里也能跑，无头剧情台共用同一份公式）。 */
   basis() {
-    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
-    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
-    const fwd = new THREE.Vector3(sy * cp, -sp, cy * cp).normalize();
-    const right = new THREE.Vector3().crossVectors(fwd, this.up).normalize();
-    const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
-    return { fwd, right, up };
+    const b = viewBasis(this.yaw, this.pitch, this.up);
+    return {
+      fwd: new THREE.Vector3(b.fwd.x, b.fwd.y, b.fwd.z),
+      right: new THREE.Vector3(b.right.x, b.right.y, b.right.z),
+      up: new THREE.Vector3(b.up.x, b.up.y, b.up.z),
+    };
   }
 
+  /** 世界点 → (yaw, pitch)：basis() 的严格逆运算。
+   *  ⚠ 旧版用 `d·UP` 量仰角，和 basis()（绕世界 Y）差着 7.19° 的参考系，见 view-math.js 文件头。 */
   bearingTo(p) {
-    const d = p.clone().sub(this.eye);
-    const upc = d.dot(this.up);
-    const horiz = Math.sqrt(Math.max(1e-6, d.lengthSq() - upc * upc));
-    return { yaw: Math.atan2(d.x, d.z), pitch: -Math.atan2(-upc, horiz) };
+    return bearingFrom(_tmpDir.copy(p).sub(this.eye), this.yaw, this.pitch);
   }
 
   // 供 director 的 aim 用：k=0 不动，k=1 到位
@@ -60,11 +63,10 @@ export class View {
     this.pitch += (pitch - this.pitch) * k;
   }
 
+  /** 视线方向与"眼→p"的夹角（度）。准心判定 / 调试都读这一个数。 */
   angleTo(p) {
-    const b = this.bearingTo(p);
     const { fwd } = this.basis();
-    const d = p.clone().sub(this.eye).normalize();
-    return Math.acos(Math.max(-1, Math.min(1, d.dot(fwd)))) * 180 / Math.PI;
+    return angleBetweenDeg(fwd, _tmpDir.copy(p).sub(this.eye));
   }
 }
 

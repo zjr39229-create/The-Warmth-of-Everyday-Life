@@ -116,6 +116,8 @@ src/
 ├─ core/assetcache.js 缓存：内容哈希 + assetVersion + 尺寸台账自证（见"缓存自愈"）
 ├─ gfx/materials.js   点云着色器 + 蒸汽着色器 + 代理阴影（胶囊 / 静物 OBB / 接触暗斑）
 ├─ gfx/stage.js       View（相机模型）+ Stage（每帧 uniform）+ PostFX 接入
+├─ gfx/view-math.js   视线数学（basis / bearingTo 互逆；无 three 依赖，node 可测）
+├─ core/npc-aim.js    NPC 瞄准点高度：读骨架 Head 按人算（无 three 依赖，node 可测）
 ├─ gfx/post.js        后期：离屏 RT / bloom / 高光滚降 / 胶片 S 曲线 / 暗角
 ├─ gfx/dof.js         景深：CoC 预过滤 + 6 tap 圆盘 gather
 ├─ gfx/reflection.js  地面湿反射：运行时 envmap 查表（跟着吃面提亮走）
@@ -1243,6 +1245,47 @@ python tools/bake_rig.py --id npc_zhou \
 - **锚点每帧都要重算，且必须在 `interact.update()` 之前。** `interact.register` 会把 anchor clone 一份冻住，
   走路 NPC 走出 10 m 后焦点锥还留在出生点 —— 表现是"看着空地也亮白框、看着人反而不亮"；
 - 调试句柄 `window.__talk`：`__talk.label.say(['一句话'], 锚点)` 手动试台词、`__talk.followers` 看有几具在跟。
+
+#### 准心判定：锚点在哪、圈有多大（2026-11-22 定稿）
+
+判定只有一条式子（`scene/interact.js` 的 `Interactables.update`）：
+
+```
+亮 ⟺ 视线方向(fwd) 与「眼 → 该件的 anchor」的夹角 ≤ 该件的 angle（度）
+```
+
+`fwd` 就是屏幕正中心（外壳的 `#cursor` 是 22 px 的圈、`margin:-11px` 精确居中，和相机轴同一条线）。
+所以命中区在屏幕上是**一个圆**：半径 = `focal · tan(angle)`，1280×720 / fov 50 时 `focal = 772 px`。
+
+| 阈值 | 屏幕半径 | 用在哪 |
+|---|---|---|
+| 8° | **108 px** | 碗 / 纸巾盒 / 料碟 |
+| 10° | 136 px | 充电宝 / 手机 |
+| 12° | **164 px** | NPC（台词 + 聆听） |
+| 7° | 95 px | 灶口蒸汽 |
+
+**这个圈比物件本身大得多**（碗在 720p 只有 104 px 高），所以"圆心在哪"几乎决定了手感：
+
+- **桌面三件**：anchor = 点云包围盒**中心**，偏移量在 `CONFIG.aim`（`bowl 0.047 / tissue 0.043 / saucer 0.006`）。
+  ⚠ 这是**唯一**一处：`scene/interactions.js` 注册时读它，`main.js` 的 `refreshAnchors()`（调参台拖滑条
+  重钉锚点）也读它。2026-11-22 之前这两处各抄了一遍 `0.09/0.07/0.03`，圆心挂在碗沿上 ——
+  表现是"瞄到碗上方一整碗的空气也亮、往下 14 px 就掉出去"（导演原话："准心并没有对准他，反而偏高"）。
+- **NPC**：高度按人算，读骨架里的 Head（瞄准 = 头骨 + 0.07 m，台词 = 头骨 + 0.15 m），代码 `core/npc-aim.js`。
+  写死常数时，坐着的孩子（头骨 0.71 m）判定圈整个飘在他头顶 0.44 m 处 —— 盯着脸看反而不亮。
+- 换资产（重新烘点云）要重量一次 `CONFIG.aim`：圆心偏 1 cm，屏幕上就偏 ~11 px。
+
+#### 相机朝向的两套参考系（`gfx/view-math.js`，2026-11-22 修）
+
+`View.basis()` 的 `fwd = (sin y·cos p, −sin p, cos y·cos p)` —— 俯仰是绕**世界 Y** 转的；
+而本场景的点云是斜的（`UP` 与世界 −Y 差 **7.19°**）。旧的 `bearingTo()` 却用 `d·UP` 量仰角，
+于是 `basis(bearingTo(p))` **并不指向 p**：对准桌面时偏 3.9°，朝向正对倾斜方向时偏满 7.2°。
+
+- 玩家感觉不到：鼠标 → `look` → `view.pitch` → `basis` 是一条闭环，**瞄准和高亮判定都是自洽的**；
+- 偏的是**反推朝向**的那几处：视角限制的圆心（`story._centerFor`）、`director` 的 `aim`/`dolly`、
+  `?phoneClose`、调参台的[圆心=当前朝向]。以前"圆心对准面碗"其实差了半个头，软边界也跟着歪。
+- 现在 `bearingTo` 是 `basis` 的**严格逆运算**，数学都在 `src/gfx/view-math.js`（纯 JS、不 import three），
+  浏览器里的 `View` 和无头剧情台的 `View` 都调它 —— 以前是两份手抄的拷贝，注释写着"改了一个记得同步另一个"。
+  `test/view-math.test.mjs` 用 1152 个方向逐点验证往返误差为 0，并把"旧公式偏多少"钉成断言。
 
 
 ### 奶奶（`npc_grandma`）· 整场坐在孩子旁边（2026-11-21 定稿：走路全部取消）

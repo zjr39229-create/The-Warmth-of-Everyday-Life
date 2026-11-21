@@ -15,11 +15,18 @@
 //     child_01 / npc_auntie 这种命名不一致的也能接上（以前按前缀判断，孩子就一直注册不上）。
 import * as THREE from 'three';
 import { CONFIG, UP, V3 } from '../core/config.js';
+import { npcAimDy, NPC_AIM_ABOVE_HEAD, NPC_LABEL_ABOVE_HEAD } from '../core/npc-aim.js';
 import { PaperBurst } from './tissue.js';
 import { SaucerFx } from './dish.js';
 import { DialogueLabel } from './dialogue.js';
 
 // ---------------------------------------------------------------- 桌面上的四件
+/** 瞄准点沿 UP 的偏移（米）。数据在 core/config.js 的 `aim` 里 ——
+ *  注册（本文件）和调参台的 refreshAnchors（main.js）必须读同一个来源，
+ *  否则拖一下滑条锚点就跳回旧值。缺省值只是兜底，正常走数据。 */
+const AIM = CONFIG.aim || {};
+const aimDy = (k, fallback) => (Number.isFinite(AIM[k]) ? AIM[k] : fallback);
+
 /**
  * 碗 / 蒸汽 / 纸巾盒 / 料碟。
  * 只登记「能聚焦、能触发」的东西；动作通过 onActivate 回调，注册表本身不碰状态机。
@@ -33,7 +40,10 @@ export function registerTableInteractions({
   interact.register({
     id: 'bowl',
     points: layout.get('B01'),                                  // 碗点云 → 画白 outline
-    anchor: BOWL_POS.clone().addScaledVector(UP, 0.09),         // 碗沿中心
+    // 瞄准点 = 碗点云包围盒的**中心**。2026-11-22 之前是碗沿（+0.09），
+    // 圆心挂在碗口上，8° 的判定圈（屏幕半径 108 px）比碗本身（104 px）还大，
+    // 于是"瞄到碗上方一整碗高的空气"碗也是亮的、"往下 14 px"就掉出去 —— 导演报的"准心偏高"。
+    anchor: BOWL_POS.clone().addScaledVector(UP, aimDy('bowl', 0.047)),
     angle: CONFIG.eat.promptAngle,
     label: '吃 面',
     onActivate: () => { if (state.bites < CONFIG.eat.bites && !state.busy) startEat(); },
@@ -63,7 +73,8 @@ export function registerTableInteractions({
     interact.register({
       id: 'tissue',
       points: tisRec.pts,
-      anchor: V3(tisRec.pr.at).addScaledVector(UP, 0.07),
+      // 瞄准点 = 纸巾盒点云中心。旧值 +0.07 在盒顶，圆心偏上 2.7 cm。
+      anchor: V3(tisRec.pr.at).addScaledVector(UP, aimDy('tissue', 0.043)),
       angle: 8,
       label: '抽 纸',
       onActivate: () => {
@@ -98,7 +109,8 @@ export function registerTableInteractions({
     interact.register({
       id: 'saucer',
       points: sauRec.pts,
-      anchor: V3(sauRec.pr.at).addScaledVector(UP, 0.03),
+      // 瞄准点 = 料碟点云中心。旧值 +0.03 悬在盘口上方 1 cm（圆心在物件外面）。
+      anchor: V3(sauRec.pr.at).addScaledVector(UP, aimDy('saucer', 0.006)),
       angle: 8,
       label: '加 料',
       onActivate: () => {
@@ -120,7 +132,10 @@ export function registerTableInteractions({
 
 // ---------------------------------------------------------------- NPC 台词
 /** NPC 台词归一：string / string[] / {lines, gapMs, angle, anchorDy, once} 三种写法都认。
- *  返回 null 表示"这个 NPC 不说话"（不进 interact 注册表）。 */
+ *  返回 null 表示"这个 NPC 不说话"（不进 interact 注册表）。
+ *
+ *  `anchorDy` 的含义（2026-11-22 起）：**没有骨架时的兜底高度**（脚底之上，米）。
+ *  有骨架时高度按人算 —— 头骨 + NPC_AIM_ABOVE_HEAD，见 core/npc-aim.js。 */
 export function normalizeNpcLine(v) {
   if (!v) return null;
   const D = { angle: 12, anchorDy: 1.25, gapMs: 0, once: false };
@@ -145,7 +160,8 @@ export function normalizeNpcLine(v) {
 }
 
 /** NPC 交互锚点：会走的 NPC 用 rig 实例的**当前**原点，否则退回 props 里的 at。
- *  dy 是沿 UP 抬多高（1.25 ≈ 头部）。写进 out 以免每帧 new。
+ *  dy 是沿 UP 抬多高（米）。写进 out 以免每帧 new。
+ *  dy 由 npcAimDy() 算出来（有骨架 = 头骨 + 偏移，没有 = 兜底常数），见 core/npc-aim.js。
  *
  *  ★ 不能用 `V3(rec.pr.at)` 当"这个 NPC 在哪"：走路 NPC 的原点每帧都在动，
  *    出生点会留在原地 —— 表现是"看着空地也亮白框、看着人反而不亮"。 */
@@ -194,8 +210,8 @@ export function makeNpcTalk({ interact, layout }) {
       const spec = normalizeNpcLine(lines[id] || (rec.pr && rec.pr.dialogue));
       if (!spec) continue;
       let spent = false;
-      // 锚点给一份初值就行，之后每帧由 updateAnchors() 重算
-      const anchorBase = npcAnchor(rec, spec.anchorDy);
+      // 锚点给一份初值就行，之后每帧由 updateAnchors() 重算（高度按人算，见 core/npc-aim.js）
+      const anchorBase = npcAnchor(rec, npcAimDy(rec, spec.anchorDy, NPC_AIM_ABOVE_HEAD));
       const it = interact.register({
         id,
         points: rec.pts,
@@ -206,19 +222,23 @@ export function makeNpcTalk({ interact, layout }) {
         onActivate: () => {
           if (spec.once && spent) return;
           spent = true;
-          // 锚点在触发这一刻才算：台词要跟着人，不能飘在出生点
-          const sayAt = npcAnchor(rec, spec.anchorDy - 0.10);
+          // 锚点在触发这一刻才算：台词要跟着人，不能飘在出生点。
+          // 台词比瞄准点再高一点（头顶上方）—— 旧写法是 anchor − 0.10，换成头骨基准后会浮到脸上。
+          const sayAt = npcAnchor(rec, npcAimDy(rec, spec.anchorDy - 0.10, NPC_LABEL_ABOVE_HEAD));
           label.say(spec.lines, sayAt, performance.now(), spec.gapMs);
         },
       });
-      followers.push({ rec, item: it, dy: spec.anchorDy });
+      followers.push({ rec, item: it, fallback: spec.anchorDy });
     }
     return followers.length;
   }
 
   /** 每帧：让锚点跟着人走（必须在 interact.update 之前调用） */
   function updateAnchors() {
-    for (const nf of followers) nf.item.anchor.copy(npcAnchor(nf.rec, nf.dy, tmp));
+    for (const nf of followers) {
+      const dy = npcAimDy(nf.rec, nf.fallback, NPC_AIM_ABOVE_HEAD);
+      nf.item.anchor.copy(npcAnchor(nf.rec, dy, tmp));
+    }
   }
 
   /** 每帧：台词气泡自己的淡入 / 上飘 / 淡出 */
@@ -281,7 +301,7 @@ export function runDialogueTest({ talk, layout, QS, delayMs = 800 }) {
   if (!rec) return false;
   setTimeout(() => {
     talk.label.say(['测试台词一', '测试台词二', '测试台词三'],
-      V3(rec.pr.at).addScaledVector(UP, 1.15), performance.now(), 0);
+      V3(rec.pr.at).addScaledVector(UP, npcAimDy(rec, 1.15, NPC_LABEL_ABOVE_HEAD)), performance.now(), 0);
     console.log('[dlgTest] said 3 lines for', cid);
   }, delayMs);
   return true;
