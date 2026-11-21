@@ -16,6 +16,8 @@
 import { StoryLayer } from '../src/core/story.js';
 import { Interactables } from '../src/scene/interact.js';
 import { STORY } from '../src/core/story-data.js';
+import { EAT } from '../src/core/eat-config.js';
+import { eatSchedule, eatTakeFor } from '../src/play/eat-timeline.js';
 import { on, emit, resetEventStats, EVENT_CONTRACT } from '../src/core/bus.js';
 
 // ---------------------------------------------------------------- 最小向量
@@ -178,7 +180,7 @@ export function makeHarness(opts = {}) {
   let saucerUses = 0;
   let nowMs = 0;
   let eatFreeAt = null;       // 这一口的 eat:free 时刻（ms）—— 替身版的"吃面时间轴"
-  const EAT_SEC = 5.2;        // = CONFIG.eat.hold + CONFIG.eat.out（main 里 eat:free 的落点）
+  const EAT_SEC = eatSchedule(EAT, eatTakeFor(EAT.audio.takes, 1)).freeAt;   // 2026-11-21：4.9 s（不再是写死的 5.2）
 
   const story = new StoryLayer({
     story: STORY,
@@ -196,12 +198,13 @@ export function makeHarness(opts = {}) {
     emit: (name, payload) => emit(name, payload),
   });
 
-  /** main.startEat 的替身：点击那一刻 → story.onBiteStart，5.2 s 后 eat:free → onBiteEnd。
-   *  和 main 一样受 state.busy 与"最多 CONFIG.eat.bites 口"限制。 */
+  /** main.startEat 的替身：点击那一刻 → story.onBiteStart(真实时长)，EAT_SEC 后 eat:free → onBiteEnd。
+   *  和 main 一样受 state.busy 与"最多 CONFIG.eat.bites 口"限制。
+   *  ⚠ EAT_SEC 由 core/eat-config.js + play/eat-timeline.js 现算（音效窗口变了就跟着变）。 */
   function startEat() {
     if (state.busy || state.bites >= (STORY.advance.max || 3)) return false;
     state.busy = true;
-    story.onBiteStart();
+    story.onBiteStart(EAT_SEC);
     eatFreeAt = nowMs + EAT_SEC * 1000;
     return true;
   }
