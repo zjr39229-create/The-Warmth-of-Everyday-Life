@@ -178,9 +178,6 @@ async function checkArcadeGeometry(page) {
 }
 
 export async function checkCurbComposition(page) {
-  // 结构/不透明度断言需要静态线：临时关掉呼吸与流动（测试专用开关）
-  await page.evaluate(()=>{window.__flowOff=true; const t=window.__act3.state.t; window.__act3.advanceTo(t+0.004);});
-  await page.waitForTimeout(60);
   const arcade=await checkArcadeGeometry(page);
   // Compare compositor output with only the right installation switched off.
   // The simulation clock, the street frame and the left strings stay fixed.
@@ -214,5 +211,4 @@ export async function checkCurbComposition(page) {
   console.log('curb composition',page.viewportSize(),{...lines,...arcade});
   assert(lines.strokes>120,'some of the right installation should be on screen');
   assert.equal(lines.overType,0,'right lines crossed the title');
-  await page.evaluate(()=>{window.__flowOff=false;});
 }

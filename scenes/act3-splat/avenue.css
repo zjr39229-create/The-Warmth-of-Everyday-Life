@@ -15,17 +15,17 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #reply::placeholder,.reply-hint{color:white;text-shadow:none}
 #coda{position:absolute;inset:0;color:#fff;pointer-events:none}
 #strings{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
+/* 整体泛光呼吸：一大一小两层柔光（纯渐变，合成层动画，几乎零成本） */
+.glow-veil{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;transform-origin:50% 46%;
+  will-change:opacity,transform;opacity:.1}
+.glow-veil.glow-lg{filter:blur(2px)}
+.glow-veil.glow-sm{filter:blur(.6px)}
 /* 线条：硬边干净白 + 半透毛玻璃。色散不是羽化——用 0 模糊的偏移 drop-shadow
    在轮廓外侧做出 ~0.9px 的冷/暖色折射边（硬边），线体本身仍是锐利的白。 */
 #strings path{fill:#fffaf0;stroke:none;filter:drop-shadow(.9px 0 0 #a9cdffa8) drop-shadow(-.9px 0 0 #ffd2a0a0) drop-shadow(0 0 1.2px #fff6df80)}
 #strings .resonance{fill:#fffdfa;filter:drop-shadow(1.1px 0 0 #b9d8ffb0) drop-shadow(-1.1px 0 0 #ffe0b4b0) drop-shadow(0 0 3px #ffedc1)}
 #strings .curb-mark{filter:drop-shadow(.8px 0 0 #a9cdff9c) drop-shadow(-.8px 0 0 #ffd2a098)}
 #strings .arcade{filter:drop-shadow(.8px 0 0 #a9cdff9c) drop-shadow(-.8px 0 0 #ffd2a098)}
-/* 流动光斑 / 移动斗拱：暖白 + 冷边，和共振线同一套光学语言 */
-#strings .mark-glint{fill:#fffdf6;filter:none}
-#strings .flow-glint{fill:#fff9e6;opacity:.92;filter:none}
-#strings .dougong{fill:#fff6e4;stroke:#423222;stroke-width:1.05;stroke-opacity:.78;paint-order:stroke fill;filter:none}
-
 #inscription{position:absolute;left:0;top:0;transform-origin:0 0;width:480px;height:160px;box-sizing:border-box;padding:5px 12px;color:#fffcf3;opacity:var(--ink);font:11px/1.4 var(--song)}
 #inscription svg{width:100%;height:109px;display:block;overflow:visible}
 #inscription path{fill:none;stroke:white;stroke-linejoin:round;stroke-linecap:square;stroke-dasharray:1 1}
