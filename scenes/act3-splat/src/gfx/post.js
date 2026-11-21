@@ -111,7 +111,7 @@ uniform vec2 uRes;
 uniform float uTime;
 uniform float uFocus, uDofStrength, uMaxCoc, uFar, uDofOn;
 
-uniform sampler2D tFrost;
+uniform sampler2D tFrost, tFrostStreet;
 uniform bool uFrostOn;
 
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -127,10 +127,6 @@ void main(){
     float w = smoothstep(1.2, 3.2, cocPx);
     c = mix(sharp, texture(tDof, vUv).rgb, w);
   }
-  if(uFrostOn){
-    vec4 sum=texture(tFrost,vUv);
-    c=mix(c,sum.rgb/max(sum.a,1./255.),.88*(1.-exp(-8.*sum.a)));
-  }
   c += (texture(tBloom, vUv).rgb + texture(tWide, vUv).rgb * uWide) * uBloom;
 
   // 丁达尔光柱：加色；亮处少加（叶隙/暗部更明显）
@@ -138,6 +134,34 @@ void main(){
     vec3 rc = texture(tRays, vUv).rgb;
     float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c += rc * uRays * (1.0 - clamp(l0 * 0.85, 0.0, 0.55));
+  }
+
+  if(uFrostOn){
+    vec4 field=texture(tFrost,vUv);
+    if(field.a>.001){
+      vec3 mean=clamp(field.rgb/max(field.a,1./255.),0.,1.);
+      float crystal=smoothstep(.025,.59,mean.b);
+      // The offset belongs to each moving crystal. Adjacent facets can
+      // displace the same leaf in different directions without a screen grid.
+      vec2 px=clamp(uRes.y/810.,.55,2.)/uRes;
+      vec2 at=vUv+(mean.rg*2.-1.)*px*(4.+15.*crystal);
+      vec2 blur=px*mix(6.4,3.,crystal);
+      vec2 crossBlur=vec2(blur.x,-blur.y);
+      vec3 soft=.25*(texture(tFrostStreet,at+blur).rgb+texture(tFrostStreet,at-blur).rgb+
+                     texture(tFrostStreet,at+crossBlur).rgb+texture(tFrostStreet,at-crossBlur).rgb);
+      const vec3 luma=vec3(.2126,.7152,.0722);
+      float sun=smoothstep(.30,.91,max(dot(soft,luma),.85*dot(sharp,luma)));
+      // A lone clear cut can shift a branch but should transmit an even sky.
+      // Only the diffuse mass absorbs the bright street behind the letters.
+      float mistMass=max(0.,field.a-field.b);
+      float opacity=.88*(1.-exp(-(5.5+6.*sun)*mistMass));
+      vec3 shifted=texture(tScene,at).rgb;
+      c=max(vec3(0.),c+(mix(shifted,soft,.10)-sharp)*.76*(1.-exp(-8.*field.b)));
+      vec3 through=mix(soft,shifted,mix(.38-.18*sun,.88,crystal));
+      vec3 scatter=mix(through,vec3(.32,.29,.24),.10)*(1.-.36*sun);
+      scatter+=vec3(.026,.024,.019)*crystal;
+      c=mix(c,scatter,opacity);
+    }
   }
 
   c *= uExposure;
@@ -225,7 +249,7 @@ export class Post {
       'tScene', 'tBloom', 'tWide', 'tRays', 'tDof', 'tDepth', 'uBloom', 'uWide', 'uRays',
       'uExposure', 'uLift', 'uContrast', 'uSaturation', 'uCurve', 'uGrain', 'uVignette',
       'uWarmWhite', 'uWarmTint', 'uRes', 'uTime', 'uFocus', 'uDofStrength', 'uMaxCoc', 'uFar', 'uDofOn', 'uShoulder',
-      'uWbOn', 'uWbGain', 'uGreen', 'tFrost', 'uFrostOn',
+      'uWbOn', 'uWbGain', 'uGreen', 'tFrost', 'tFrostStreet', 'uFrostOn',
     ]);
     this.frost = new FrostField(gl);
     this.frame = 0;
@@ -243,6 +267,7 @@ export class Post {
     this.halfB.resize(Math.max(1, w >> 1), Math.max(1, h >> 1));
     this.quarterA.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
     this.quarterB.resize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+    this.frost.resize(w,h);
   }
 
   /** 场景渲染前调用：绑定 scene RT（带深度）；clear 可指定清屏色（抠图调试用洋红） */
@@ -327,6 +352,15 @@ export class Post {
 
     // ---- composite ----
     const frostTex=extra.frost ? this.frost.render(camera,this.rt,extra.frost) : null;
+    if(frostTex){
+      // The wide bloom is already in quarterA. Reuse its scratch buffer to
+      // prefilter street colour for diffusion only during the title.
+      this.quarterB.bind();
+      gl.useProgram(this.pCopy);
+      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,this.rt.tex);
+      gl.uniform1i(this.uCopy.tSrc,0);gl.uniform2f(this.uCopy.uTexel,2/w,2/h);
+      drawFullscreen(gl,this.vao);
+    }
     unbind(gl);
     gl.viewport(0, 0, w, h);
     gl.useProgram(this.pComp);
@@ -379,6 +413,8 @@ export class Post {
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D,frostTex || this.rt.tex);
     gl.uniform1i(this.uComp.tFrost,6);gl.uniform1i(this.uComp.uFrostOn,frostTex ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE7);gl.bindTexture(gl.TEXTURE_2D,frostTex ? this.quarterB.tex : this.rt.tex);
+    gl.uniform1i(this.uComp.tFrostStreet,7);
     drawFullscreen(gl, this.vao);
     this.frame++;
   }

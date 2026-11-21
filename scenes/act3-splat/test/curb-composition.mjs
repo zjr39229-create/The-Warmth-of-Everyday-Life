@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {measureInk} from './frost-readability.mjs';
 
 async function checkArcadeGeometry(page) {
   const result=await page.evaluate(async()=>{
@@ -96,54 +97,61 @@ export async function checkCurbComposition(page) {
     return {strokes,overType};
   },[withLines,withoutLines].map(x=>x.toString('base64')));
 
-  // Suppress only the instanced frost draw. Read the real scattering target
-  // to distinguish open air and translucent particles inside the triangle.
-  const frost=await page.evaluate(()=>{
+  // Compare the complete material on/off at the same simulation time.
+  // Only pixels reached by the bilinearly sampled field may change.
+  const frost=await page.evaluate(async()=>{
+    const {FrostField}=await import('./src/gfx/frost-field.js');
     const gl=document.querySelector('canvas#c').getContext('webgl2');
     const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
     const draw=()=>window.__act3.advanceTo(window.__act3.state.t);
-    const pixels=()=>{
-      const data=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
-      gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,data);
+    const pixels=(width,height)=>{
+      const data=new Uint8Array(width*height*4);
+      gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,data);
       return data;
     };
-    let layer,triangle,instances=0,suppress=false;
-    const original=gl.drawArraysInstanced;
-    gl.drawArraysInstanced=function(...args){
-      const program=gl.getParameter(gl.CURRENT_PROGRAM);
-      const location=gl.getUniformLocation(program,'uThickness');
-      if(!location)return original.apply(this,args);
-      if(suppress)return;
-      original.apply(this,args);
-      layer=pixels();instances=args[3];
-      const uniform=name=>gl.getUniform(program,gl.getUniformLocation(program,name));
-      const origin=uniform('uOrigin');origin[1]+=uniform('uLift');
-      triangle=[[0,0,0],uniform('uHeight'),uniform('uAlong')].map(delta=>{
-        const p=window.__act3.camera.project(origin.map((v,i)=>v+delta[i]),w,h);
-        return [p.x,h-p.y];
-      });
+    let layer,fw,fh,instances,withMist,withoutMist;
+    const original=FrostField.prototype.render;
+    FrostField.prototype.render=function(...args){
+      const texture=original.apply(this,args);
+      fw=this.target.w;fh=this.target.h;instances=this.count;layer=pixels(fw,fh);
+      return texture;
     };
-    let before,after;
-    try{draw();before=pixels();suppress=true;draw();after=pixels();}
-    finally{delete gl.drawArraysInstanced;draw();}
-    if(!layer)throw Error('Expected the frosted particle draw');
-    const side=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
-    const [a,b,c]=triangle,area=side(a,b,...c);
-    let changed=0,interior=0,open=0,opacity=0;
+    try{
+      draw();withMist=pixels(w,h);
+      FrostField.prototype.render=()=>null;draw();withoutMist=pixels(w,h);
+    }finally{FrostField.prototype.render=original;draw();}
+    let changed=0,outside=0,streetEdge=0,wet=0,cuts=0,soft=0;
+    for(let i=0;i<layer.length;i+=4){
+      const tau=layer[i+3];
+      if(tau<=5)continue;
+      wet++;
+      if(layer[i+2]/tau>.25)cuts++;
+      if(layer[i+2]===0)soft++;
+    }
+    const alpha=(x,y)=>layer[(Math.min(fh-1,Math.max(0,y))*fw+Math.min(fw-1,Math.max(0,x)))*4+3];
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const i=(y*w+x)*4;
-      if(Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]))>8)changed++;
-      if(Math.min(side(a,b,x,y)/area,side(b,c,x,y)/area,side(c,a,x,y)/area)<.075)continue;
-      interior++;
-      if(layer[i+3]===0)open++;
-      else opacity+=.88*(1-Math.exp(-8*layer[i+3]/255));
+      const diff=Math.max(Math.abs(withMist[i]-withoutMist[i]),Math.abs(withMist[i+1]-withoutMist[i+1]),
+        Math.abs(withMist[i+2]-withoutMist[i+2]));
+      if(diff<=3)continue;
+      if(diff>8)changed++;
+      // Leave the right-hand avenue in landscape and the near road at the
+      // bottom of the two-column portrait print open to the scan.
+      if(w>h ? x>w*.82 : y<h*.08)streetEdge++;
+      const fx=Math.floor((x+.5)*fw/w-.5),fy=Math.floor((y+.5)*fh/h-.5);
+      if(!(alpha(fx,fy)||alpha(fx+1,fy)||alpha(fx,fy+1)||alpha(fx+1,fy+1)))outside++;
     }
-    return {instances,changedPct:100*changed/(w*h),clearInteriorPct:100*open/interior,meanOpacity:opacity/(interior-open)};
+    return {instances,field:[fw,fh],changedPct:100*changed/(w*h),outside,streetEdge,
+      softPct:100*soft/wet,cutPct:100*cuts/wet};
   });
-  console.log('curb composition',page.viewportSize(),{...lines,...frost,...arcade});
+  const ink=await measureInk(page);
+  console.log('curb composition',page.viewportSize(),{...lines,...frost,...arcade,ink:ink.all});
   assert(lines.strokes>120,'some of the right installation should be on screen');
   assert.equal(lines.overType,0,'right lines crossed the title');
-  assert(frost.instances>1000 && frost.changedPct>.25 && frost.changedPct<27);
-  assert(frost.clearInteriorPct>3 && frost.clearInteriorPct<90,'expect distinct square grains throughout the wedge');
-  assert(frost.meanOpacity>.12 && frost.meanOpacity<.8,'the grains should transmit the background');
+  assert(frost.instances>0 && frost.instances<1600 && Math.max(...frost.field)<=1024);
+  assert(frost.changedPct>1 && frost.changedPct<75 && frost.outside===0,'mist should affect only its part of the avenue');
+  assert.equal(frost.streetEdge,0,'the open street outside the title should retain its colour and detail');
+  assert(frost.softPct>10 && frost.cutPct>1,'both diffuse mist and refracting facets should be present');
+  assert(ink.all.median>2.6 && ink.all.weakPct<15,'sunlit foliage should separate from the white ink');
+  assert(ink.glyphs.every(g=>g.pixels>150 && g.median>2.3));
 }

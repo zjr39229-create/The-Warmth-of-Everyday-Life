@@ -131,8 +131,10 @@ export function composeCurb(w,h) {
     rail({side:'right',offset:span-mix(.20,.97,wide),height:foot,width:.010,alpha:.44,start:1.40}),
     rail({side:'right',offset:span,height:foot,width:.015,alpha:.61,start:1.40,stations}),
   );
-  const bottom=point(-.018,-.74,-.23),top=point(.028,.91,-.23),tip=point(1.025,-.035,-.13);
-  const frost={origin:bottom,up:difference(top,bottom),along:difference(tip,bottom),
-    thickness:across.map(v=>v*.35),scale};
+  // Run the mist past the last glyph so its tip fades in the street. These
+  // are the centreline, vertical radius and depth of the bank, in world space.
+  const origin=point(-.105,.04,-.42),top=point(-.105,1.19,-.42),tip=point(1.39,.02,-.30);
+  const frost={origin,up:difference(top,origin),along:difference(tip,origin),
+    thickness:across.map(v=>v*.51),scale};
   return {point,paths,marks:arcade(stations,span,foot,spring),frost,scale};
 }
