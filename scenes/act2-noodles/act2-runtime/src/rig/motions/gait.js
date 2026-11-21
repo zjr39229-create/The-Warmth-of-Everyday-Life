@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { gaitPack, pickClip } from '../gaitdb.js';
 import { FootLock } from '../footlock.js';
+import { solveArm } from '../ik.js';
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -34,6 +35,9 @@ const DEFAULTS = {
   toeOut: 0,                   // 外八（度）
   groundRef: 1,                // 1 = 逐帧贴地（关掉就完全信片段的竖直曲线）
   groundSmooth: 0.05,          // 贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
+  toeLen: 0,                   // 虚拟趾尖长度（米）。0 = 自动按 0.185·腿长；<0 = 关
+  // 走路时把手插兜（0 = 关）。和 loiter 的同名参数同义，可以直接把那边的一组抄过来。
+  pocketW: 0, pocketFwd: 0.075, pocketUp: -0.255, pocketSide: 0.1, pocketBend: 6,
   groundMaxStep: 0.003,       // 贴地修正每帧最多变多少米（兜底，避免残留台阶）
   blend: 0.3,                  // 起步/淡入时从 rest 混到步态的时长（秒）
   // ---- 脚锁（见 rig/footlock.js）----
@@ -63,6 +67,7 @@ const _qw = new THREE.Quaternion(), _lq = new THREE.Quaternion();
 const _qdA = new THREE.Quaternion(), _qdB = new THREE.Quaternion();   // 两条片段的采样（交叉淡化用）
 const _qdC = new THREE.Quaternion();                                  // 回环接缝修正用
 const _v = new THREE.Vector3(), _vA = new THREE.Vector3(), _vB = new THREE.Vector3();
+const _vt = new THREE.Vector3(), _vp = new THREE.Vector3();   // 虚拟趾尖 / 插兜目标
 const IDENT = new THREE.Quaternion();
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -112,6 +117,26 @@ export class GaitMotion {
       groundRef = mn;
       feetRest = feet.map((i) => sk.pos(i, new THREE.Vector3()).z);
     }
+    // ★ 2026-11-21：20 骨资产（橙袄姑娘那一类）**没有 Toe**，脚掌滚不起来，贴地只能按踝高钉
+    //   —— 离地那一刻脚趾会插进地面（脚长 0.13 m、俯仰 25° 时约 4–6 cm）。
+    //   这里合成一个"虚拟趾尖"：脚踝 + 脚长、压到**鞋底高度**（所以它的参考高度是 0 而不是踝高），
+    //   跟着 Foot 骨的世界朝向一起转。贴地时把它也算进"最深穿透"，等于让脚掌会滚。
+    //   只在真的没有 Toe 骨时才建，22 骨的资产一个字节都不受影响。
+    const toePts = [];
+    const hasToe = ['Toe.L', 'Toe.R'].some((n) => sk.bone(n) >= 0);
+    const toeLenCfg = Number.isFinite(this.p.toeLen) ? this.p.toeLen : 0;   // _prep 里没有 p，只有 this.p
+    const toeLen = toeLenCfg < 0 ? 0 : (toeLenCfg > 0 ? toeLenCfg : 0.185 * legLen);
+    if (!hasToe && toeLen > 1e-4) {
+      for (const side of ['L', 'R']) {
+        const fi = sk.bone('Foot.' + side);
+        if (fi < 0) continue;
+        // rest 世界里"脚踝 → 趾尖、再压到鞋底"的偏移：(0, −toeLen, −ankleZ)
+        // 换到这根骨自己的局部坐标系（运行时用它的世界朝向一转就对了）
+        const rq = sk.worldQuat(fi, new THREE.Quaternion()).invert();
+        const off = new THREE.Vector3(0, -toeLen, -(Number.isFinite(ankleZ) ? ankleZ : 0.1)).applyQuaternion(rq);
+        toePts.push({ bone: fi, local: off, rest: 0 });
+      }
+    }
     // 手臂段用"方向"驱动（见 tools/retarget_cmu_act2.py 里 ARMS 的注释）：
     // 目标骨架的 rest 上臂方向和片段的 rest 差 60° 以上，四元数增量会把手转飞。
     const dirBones = pack.clips && Object.values(pack.clips)[0]
@@ -138,7 +163,7 @@ export class GaitMotion {
     // 直接继承父骨的局部 rest，避免又转飞一次。
     const inherit = new Uint8Array(sk.n);
     for (const n of ['Hand.L', 'Hand.R']) { const i = sk.bone(n); if (i >= 0) inherit[i] = 1; }
-    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, feetRest, arm, restDir, restLocal, inherit, B: names.length };
+    sk.__gait = { pack, map, restW, hips, legLen, groundRef, feet, feetRest, toePts, arm, restDir, restLocal, inherit, B: names.length };
     return sk.__gait;
   }
 
@@ -516,6 +541,15 @@ export class GaitMotion {
         const d = (g.feetRest[k] ?? g.groundRef) - sk.pos(g.feet[k], _v).z;
         if (d > drop) drop = d;
       }
+      // 虚拟趾尖（没有 Toe 骨的资产）：位置 = 踝 + R_foot·local，参考高度是鞋底 0
+      if (g.toePts && g.toePts.length) {
+        for (const tp of g.toePts) {
+          sk.worldQuat(tp.bone, _qa);
+          _vt.copy(tp.local).applyQuaternion(_qa).add(sk.pos(tp.bone, _v));
+          const d = tp.rest - _vt.z;
+          if (d > drop) drop = d;
+        }
+      }
       if (!Number.isFinite(drop)) return;
       const want = -drop;                                  // 负 = 要抬高（和原来的符号约定一致）
       const tau = Math.max(0, p.groundSmooth ?? 0.05);
@@ -531,6 +565,41 @@ export class GaitMotion {
       sk.p[hips].z -= this._gz;
     };
     grounded(dt);
+
+    // ⑤.5 走路时把手插兜：腿/躯干照常走，**手臂用 IK 按到兜口**（不摆臂）。
+    //   和 loiter 用的是同一套目标点算法（Chest + FWD/SIDE/UP 偏移），所以站着和走着时
+    //   手落在同一个位置，切换时不会跳。pocketW 是权重（1 = 完全插兜），<1 时和走路的摆臂做 slerp。
+    if (p.pocketW > 0.001) {
+      const chestI = sk.bone('Chest');
+      const ua = [sk.bone('UpperArm.L'), sk.bone('UpperArm.R')];
+      const la = [sk.bone('LowerArm.L'), sk.bone('LowerArm.R')];
+      const hd = [sk.bone('Hand.L'), sk.bone('Hand.R')];
+      if (chestI >= 0 && ua[0] >= 0 && ua[1] >= 0) {
+        sk.update();
+        const c = sk.pos(chestI, _v);
+        // 先存住"摆臂"的姿势：pocketW<1 时要和它混
+        const save = [];
+        for (const side of [0, 1]) {
+          if (ua[side] < 0) continue;
+          save.push([ua[side], sk.q[ua[side]].clone()]);
+          if (la[side] >= 0) save.push([la[side], sk.q[la[side]].clone()]);
+          if (hd[side] >= 0) save.push([hd[side], sk.q[hd[side]].clone()]);
+        }
+        for (const side of ['L', 'R']) {
+          const sgn = side === 'L' ? 1 : -1;
+          _vp.copy(c)
+            .addScaledVector(new THREE.Vector3(0, -1, 0), p.pocketFwd ?? 0.075)
+            .addScaledVector(new THREE.Vector3(1, 0, 0), sgn * (p.pocketSide ?? 0.1))
+            .addScaledVector(new THREE.Vector3(0, 0, 1), p.pocketUp ?? -0.255);
+          solveArm(sk, side, _vp, p.pocketBend ?? 6);
+        }
+        const w = Math.min(1, Math.max(0, p.pocketW));
+        if (w < 0.999) {
+          for (const [bi, q0] of save) sk.q[bi].copy(q0).slerp(sk.q[bi], w);
+        }
+        sk.update();
+      }
+    }
 
     // ⑥ 脚锁：支撑脚的水平位置钉在世界里（见 rig/footlock.js）。
     //   不是解腿 IK，而是**用行程吸收残差**：支撑脚在世界里 = −(模型空间 y) + travel，

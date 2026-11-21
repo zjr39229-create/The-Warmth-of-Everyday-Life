@@ -991,8 +991,44 @@
       "skin": "./data/rig/npc_orange_coat_lit.skin.bin",
       "lit": "runtime",
       "motion": {
-        "name": "loiter",
+        "name": "gait",
         "params": {
+          "clip": "cmu_walk_07_01",
+          "speed": 0,
+          "rate": 1,
+          "strideBias": 1.0,
+          "lean": 0,
+          "armSwingAmp": 0,
+          "groundRef": 1,
+          "blend": 0.3,
+          "stopBlend": 0.25,
+          "pocketW": 1,
+          "pocketFwd": 0.075,
+          "pocketUp": -0.255,
+          "pocketSide": 0.1,
+          "pocketBend": 6
+        },
+        "path": {
+          "length": 7.5,
+          "fadeOut": 1.2,
+          "pause": 3,
+          "fadeIn": 1.2,
+          "stop": 0,
+          "cycle": 36,
+          "win": [
+            0,
+            14
+          ]
+        },
+        "pause": {
+          "near": "npc_noodle_cook",
+          "offset": 1.0,
+          "chance": 1,
+          "dwell": 2.0,
+          "decel": 0,
+          "accel": 0.8
+        },
+        "_parkedLoiter": {
           "pocketFwd": 0.075,
           "pocketUp": -0.255,
           "pocketSide": 0.1,

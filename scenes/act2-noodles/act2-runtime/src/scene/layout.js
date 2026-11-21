@@ -355,7 +355,8 @@ export class Layout {
         const along = d.dot(r.instance.fwd);
         const perp = d.clone().addScaledVector(r.instance.fwd, -along);
         perp.addScaledVector(up, -perp.dot(up));
-        pc.at = +along.toFixed(3);
+        // offset：停在目标**之前**多少米（默认 0 = 正好停在它旁边）
+        pc.at = +(along - (Number(pc.offset) || 0)).toFixed(3);
         pc.lateral = +perp.length().toFixed(3);
         console.log(`[layout] ${r.pr.id} 路过停顿点 ${pc.at} m（距 ${pc.near} 侧向 ${pc.lateral} m）`);
       }
