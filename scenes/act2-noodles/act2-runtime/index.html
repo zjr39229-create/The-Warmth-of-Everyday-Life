@@ -21,9 +21,11 @@
   #lock{position:fixed;left:50%;bottom:7%;transform:translateX(-50%);pointer-events:none;
     color:#9fb;font-size:12px;letter-spacing:.12em;opacity:.75;text-shadow:0 1px 3px #000}
   body.locked #lock{display:none}
-  #prompt{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);
+  /* 可交互提示：位置由 main.js 每帧写在物件屏幕外接框的上沿（不再钉在屏幕底部）。
+     这里的 left/top 只是**没脚本时的默认值**，正好等于旧的"底部 16%"位置。 */
+  #prompt{position:fixed;left:50%;top:84%;transform:translate(-50%,-100%);
     padding:10px 24px;border:1px solid rgba(255,255,255,.45);border-radius:2px;
-    background:rgba(0,0,0,.28);
+    background:rgba(0,0,0,.28);white-space:nowrap;
     font-family:"Songti SC","SimSun","STSong",serif;
     color:#fff;letter-spacing:.26em;font-size:16px;opacity:0;transition:opacity .3s;
     pointer-events:none;text-shadow:0 0 10px rgba(0,0,0,.85),0 1px 2px rgba(0,0,0,.9)}

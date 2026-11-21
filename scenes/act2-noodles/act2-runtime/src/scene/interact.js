@@ -271,9 +271,59 @@ export class Interactables {
   }
 
   /**
+   * 物件在屏幕上的**外接矩形**（CSS px，y 向下）—— 提示框"贴在物件上方"就靠它。
+   *
+   * 为什么不给锚点加一个固定像素偏移：物件大小差太多（碗 104 px 高、料碟 24 px、充电宝 46 px），
+   * 一律往上挪 30 px 会在料碟上变成"隔着一片空地"、在碗上又压住面。这里把点云 bbox 的
+   * 8 个角投到屏幕取真实的上下沿，主程序再把提示框放在 `y0` 之上。
+   *
+   * 全部是纯算术（不 new 任何 three 对象）—— interact.js 要保持"node 里能跑"。
+   * local-space 的道具先按 uBasis/uOrigin 变换到世界（和点云着色器同一套约定）。
+   *
+   * @returns {{x0:number,x1:number,y0:number,y1:number,visible:boolean}|null}
+   *          拿不到几何（例如蒸汽只有特效、没有点云）返回 null，调用方自己兜底
+   */
+  screenBounds(item, view = this.view, viewport = this.viewport) {
+    const pts = Array.isArray(item.points) ? item.points[0] : item.points;
+    const geo = pts && pts.geometry;
+    if (!geo) return null;
+    if (!geo.boundingBox && typeof geo.computeBoundingBox === 'function') geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    if (!bb || !bb.min || !bb.max) return null;
+    if (!view) return null;
+    const u = (pts.material && pts.material.uniforms) || {};
+    const m = u.uBasis && u.uBasis.value && u.uBasis.value.elements;
+    const o = (u.uOrigin && u.uOrigin.value) || { x: 0, y: 0, z: 0 };
+    const B = view.basis();
+    const w = viewport.w, h = viewport.h;
+    const focal = (h * 0.5) / Math.tan(view.fov * Math.PI / 360);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, seen = 0;
+    for (let i = 0; i < 8; i++) {
+      const lx = i & 1 ? bb.max.x : bb.min.x;
+      const ly = i & 2 ? bb.max.y : bb.min.y;
+      const lz = i & 4 ? bb.max.z : bb.min.z;
+      // 列主序 3×3：world = uBasis · local + uOrigin
+      const wx = m ? m[0] * lx + m[3] * ly + m[6] * lz + o.x : lx;
+      const wy = m ? m[1] * lx + m[4] * ly + m[7] * lz + o.y : ly;
+      const wz = m ? m[2] * lx + m[5] * ly + m[8] * lz + o.z : lz;
+      const dx = wx - view.eye.x, dy = wy - view.eye.y, dz = wz - view.eye.z;
+      const zc = dx * B.fwd.x + dy * B.fwd.y + dz * B.fwd.z;
+      if (!(zc > 0.05)) continue;                     // 这个角在眼睛后面：跳过
+      const sx = w * 0.5 + focal * (dx * B.right.x + dy * B.right.y + dz * B.right.z) / zc;
+      const sy = h * 0.5 - focal * (dx * B.up.x + dy * B.up.y + dz * B.up.z) / zc;
+      x0 = Math.min(x0, sx); x1 = Math.max(x1, sx);
+      y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+      seen++;
+    }
+    if (!seen) return { x0: 0, x1: 0, y0: 0, y1: 0, visible: false };
+    return { x0, x1, y0, y1, visible: true };
+  }
+
+  /**
    * 光球飞行落点列表：{ id, worldPos, screenPos, label, enabled, locked }
    * 外壳拿到 screenPos 后自己决定悬浮/吸附动画。
    * locked = 这一件正在冷却（还在表里，但点了不会有反应）—— 外壳想变灰就靠它。
+   * screenBox 是物件的屏幕外接框（提示框/光球想"贴着物件"时用得到，没有就 null）。
    */
   anchors(view = this.view, viewport = this.viewport) {
     return this.items
@@ -285,6 +335,7 @@ export class Interactables {
         lockLeftMs: Math.round(this.lockLeftMs(it.id)),
         worldPos: it.anchor.toArray(),
         screenPos: this.project(it.anchor, view, viewport),
+        screenBox: this.screenBounds(it, view, viewport),
       }));
   }
 

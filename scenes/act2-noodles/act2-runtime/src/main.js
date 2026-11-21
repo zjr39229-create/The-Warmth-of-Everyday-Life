@@ -499,6 +499,45 @@ function refreshAnchors() {
   }
 }
 
+/** ---------------------------------------------------------------- 可交互提示框的定位
+ *
+ * 2026-11-22：提示框原来钉死在**屏幕底部 16%**（`#prompt` 的 CSS），而物件在画面中间 ——
+ * 导演报"提示框离真实物体有点远，充电宝在左上半屏、【充 电】却在右下角"。
+ * 现在每帧把它放到**物件屏幕外接框的上沿之上**：
+ *   · 外接框来自 interact.screenBounds()（点云 bbox 的 8 个角投影），不是固定偏移 ——
+ *     物件大小差太多（碗 104 px 高、料碟 24 px、充电宝 46 px），固定偏移在料碟上会
+ *     "隔着一片空地"、在碗上又压住面；
+ *   · 横向夹在视口里（左右各留 8 px），物件靠边也不会被切掉；
+ *   · 物件顶到屏幕上方（上沿 < 44 px）时改放物件下方。
+ * 提示框本身（宋体 + 1px 边框）没有动，只是不再"飘在屏幕底部"。
+ */
+const PROMPT_GAP = 12;         // 提示框与物件上沿之间的空隙（px）
+const PROMPT_EDGE = 8;         // 离视口左右边缘至少留多少 px
+const PROMPT_TOP_ROOM = 44;    // 上方空间不够就翻到物件下面（px）
+let promptW = 0;               // 最近量到的提示框宽度（只在换文案时重量，别每帧强制布局）
+let promptText = '';
+
+/** 把当前焦点件的提示框摆到它上方。@param {object} item interact 的焦点记录 */
+function placePrompt(item) {
+  if (!item || !interact || !view) return;
+  const vp = { w: innerWidth, h: innerHeight };
+  const box = interact.screenBounds(item, view, vp);          // 物件在屏幕上的外接框
+  const a = interact.project(item.anchor, view, vp);          // 兜底 / 横向对中都用锚点
+  if (!a.visible) return;
+  const ok = !!(box && box.visible);
+  let top = (ok ? box.y0 : a.y) - PROMPT_GAP;
+  let above = true;
+  if (top < PROMPT_TOP_ROOM) {                                 // 顶上放不下 → 放物件下面
+    top = (ok ? box.y1 : a.y) + PROMPT_GAP;
+    above = false;
+  }
+  const half = promptW * 0.5 + PROMPT_EDGE;
+  const left = Math.min(Math.max(a.x, half), Math.max(half, vp.w - half));
+  promptEl.style.left = `${left.toFixed(1)}px`;
+  promptEl.style.top = `${top.toFixed(1)}px`;
+  promptEl.style.transform = above ? 'translate(-50%,-100%)' : 'translate(-50%,0)';
+}
+
 // ---------------------------------------------------------------- 摆位工具（凳子 / 任意静物 / 准星拾取）
 // 数学、以及"为什么这么写"的坑，全在 scene/placement.js；这里只做注入。
 //   ・axes 是 getter：桌面两条轴由下面 applyShift 那段按桌子的朝算出来，现在还是零向量；
@@ -1892,8 +1931,18 @@ function loop(now) {
     if (!HIDE_PROMPT) {
       // U23：label 为空（NPC）时不显示提示框；NPC 靠 outline 微亮作为"可点"的暗示
       const show = !!(f && f.label);
+      if (show) {
+        if (f.label !== promptText) {          // 换文案才量宽度（offsetWidth 会强制布局）
+          promptText = f.label;
+          promptEl.textContent = f.label;
+          promptW = promptEl.offsetWidth;
+        }
+        placePrompt(f);                        // 跟着物件走，不再钉在屏幕底部
+      } else {
+        promptText = '';
+        promptEl.textContent = '';
+      }
       promptEl.classList.toggle('on', show);
-      promptEl.textContent = show ? f.label : '';
     }
     state.focus = f ? f.id : null;
     stage.outlineItems = (f || interact.highlights.size) ? interact.outlineItems() : [];
