@@ -55,6 +55,19 @@ const DEFAULTS = {
   //   但先读那段注释 —— 正确做法是速度级（把根速度平滑地拉到支撑脚速度），不是位置级。
   footLock: 0,
   lockEase: 0.08,              // 进出接触相的权重过渡时长（秒）
+  // ---- 逐相位根速（2026-11-21，脚"软绵绵"的解）----
+  // 原理：支撑脚在世界里不动的条件是 **根速 = 这只脚在模型空间里的后退速度**。
+  //   那个速度在一圈里**不是常数**（脚跟落地→全掌→蹬地，每一段的瞬时值都不同），
+  //   而现在用的 autoSp 是整圈的平均值 ⇒ 每一段都在滑。实测橙袄（cmu_walk_07_01 / 0.83 m/s）：
+  //     "最安静的 0.15 s 里脚还滑 34 mm（最差 44）" —— 就是"没踩实"的毫米数。
+  //   所以建表时把"支撑脚每相位走多少"也记下来（和贴地相位表同一趟 FK，零额外开销），
+  //   运行时把**行程**乘上 r(φ)（r 的整圈均值归一化成 1，相位速率不动 ⇒ 步频不变）。
+  //   只动位移、不动姿势：脚被钉住，身体该有的前后顿挫也回来了（真人走路本来就有一点点）。
+  // 0 = 关（老行为，量产的三具都没开）；1 = 开。
+  footRate: 0,
+  footRateSmooth: 0.006,       // r 曲线的平滑宽度（一整圈的几分之一）
+  footRateMin: 0.45,           // r 的夹紧范围：防止换脚那一下把行程抽飞
+  footRateMax: 2.2,
   // ---- 三态（idle ↔ move ↔ stop，2026-11-21）----
   // 库里现成有两条停步片段（cmu_stop_16_34 0.86 m/s、cmu_stop_16_08 1.09 m/s，一次性、不循环），
   // 它们就是"走路 → 站定"的完整过渡。停步阶段把姿态源从步态片段**交叉淡化**到停步片段，
@@ -77,6 +90,7 @@ const _qdC = new THREE.Quaternion();                                  // 回环�
 const _qi = new THREE.Quaternion(), _qj = new THREE.Quaternion();     // 脚掌俯仰用
 const _vv = new THREE.Vector3();
 const _v = new THREE.Vector3(), _vA = new THREE.Vector3(), _vB = new THREE.Vector3();
+const _vL = new THREE.Vector3(), _vR = new THREE.Vector3();   // 建表时量两只脚用（别和 _vA/_vB 抢）
 const _vt = new THREE.Vector3(), _vp = new THREE.Vector3();   // 虚拟趾尖 / 插兜目标
 const IDENT = new THREE.Quaternion();
 
@@ -372,7 +386,8 @@ export class GaitMotion {
   _liftSigOf(g, clip) {
     const p = this.p;
     return [clip.name, g.legLen.toFixed(4), g.toePts ? g.toePts.length : 0,
-      p.toeLen, p.heelLen, p.groundRef, p.lean, p.sway, p.toeOut, p.headDown, p.armSwingAmp].join(',');
+      p.toeLen, p.heelLen, p.groundRef, p.lean, p.sway, p.toeOut, p.headDown, p.armSwingAmp,
+      p.footRate, p.footRateSmooth, p.footRateMin, p.footRateMax].join(',');
   }
 
   /** 建表：整圈把速度摆一遍，量出 `drop(φ)`，然后磨平 + 回压。
@@ -396,12 +411,21 @@ export class GaitMotion {
     inst._justReset = false;
     inst._snapPhase = false;
     const raw = new Float64Array(N);
+    // 逐相位的"支撑脚在模型空间走到哪儿"（只喂 footRate，见 DEFAULTS 的注释）
+    const wishRate = this.p.footRate > 0;
+    const fyL = new Float64Array(N), fyR = new Float64Array(N);
+    const fzL = new Float64Array(N), fzR = new Float64Array(N);
+    const bL = sk.bone('Foot.L'), bR = sk.bone('Foot.R');
     for (let i = 0; i < N; i++) {
       inst.phase = i / N;
       this._w = 1;
       sk.reset();
       this.apply(sk, inst, 0);          // _building ⇒ 只摆姿势、只记 drop（见 apply 里的分支）
       raw[i] = Number.isFinite(this._buildDrop) ? this._buildDrop : 0;
+      if (wishRate) {
+        if (bL >= 0) { sk.pos(bL, _vL); fyL[i] = _vL.y; fzL[i] = _vL.z; } else { fyL[i] = NaN; fzL[i] = NaN; }
+        if (bR >= 0) { sk.pos(bR, _vR); fyR[i] = _vR.y; fzR[i] = _vR.z; } else { fyR[i] = NaN; fzR[i] = NaN; }
+      }
     }
     this._building = false;
     inst.phase = save.phase; inst.travel = save.travel; inst.state = save.state;
@@ -430,6 +454,68 @@ export class GaitMotion {
     this._liftStat = { pen: pen * 1000, hover: hover * 1000 };
     console.log(`[gait] 贴地相位表建好：${clip.name} / 腿长 ${g.legLen.toFixed(3)}`
       + ` 穿地 ${(pen * 1000).toFixed(2)} mm 最大悬空 ${(hover * 1000).toFixed(1)} mm（${N} 点）`);
+
+    // ---- 逐相位根速比 r(φ)：支撑脚这一相位在自己的模型空间里走多快（相对整圈平均）----
+    // 只有 footRate 开着才建。做法：
+    //   ① 每只脚按相位求"每整圈走多少米"（中心差分，环绕）；
+    //   ② 取**踩得低的那只**（z 更小）；两只都在地上（差 < 6 mm）就取平均 —— 双支撑期的折中；
+    //   ③ 高斯磨平（换脚那一下 r 会跳，磨掉它）+ 夹紧 + 归一化成均值 1。
+    // 运行时 travel × r(φ)：脚在支撑相里世界里不动，相位速率完全不动（步频不变）。
+    this._rateTab = null;
+    if (wishRate) {
+      const dYL = new Float64Array(N), dYR = new Float64Array(N);
+      for (let i = 0; i < N; i++) {
+        const a = (i - 1 + N) % N, b = (i + 1) % N;
+        dYL[i] = (fyL[b] - fyL[a]) * (N / 2);
+        dYR[i] = (fyR[b] - fyR[a]) * (N / 2);
+      }
+      const both = (x, y) => Number.isFinite(x) && Number.isFinite(y);
+      const rawR = new Float64Array(N);
+      let sum = 0, cnt = 0;
+      for (let i = 0; i < N; i++) {
+        const dz = fzL[i] - fzR[i];
+        let v;
+        if (!both(fyL[i], fyR[i])) v = Number.isFinite(dYL[i]) ? dYL[i] : dYR[i];
+        else if (Math.abs(dz) < 0.006) v = (dYL[i] + dYR[i]) / 2;
+        else v = dz < 0 ? dYL[i] : dYR[i];
+        rawR[i] = Number.isFinite(v) ? v : 0;
+        sum += rawR[i]; cnt++;
+      }
+      const mean = cnt ? sum / cnt : 1;
+      const denom = Math.abs(mean) > 1e-6 ? mean : 1;
+      for (let i = 0; i < N; i++) rawR[i] /= denom;
+      const sigR2 = Math.max(0.5, (this.p.footRateSmooth ?? 0.006) * N);
+      const sm = this._gaussCyc(rawR, sigR2);
+      const lo = this.p.footRateMin ?? 0.45, hi = this.p.footRateMax ?? 2.2;
+      let s2 = 0;
+      for (let i = 0; i < N; i++) {
+        sm[i] = Math.max(lo, Math.min(hi, sm[i]));
+        s2 += sm[i];
+      }
+      const k2 = Math.abs(s2) > 1e-6 ? N / s2 : 1;      // 再归一：磨平/夹紧之后均值仍是 1
+      let rmin = Infinity, rmax = -Infinity;
+      for (let i = 0; i < N; i++) {
+        sm[i] *= k2;
+        rmin = Math.min(rmin, sm[i]); rmax = Math.max(rmax, sm[i]);
+      }
+      this._rateTab = sm;
+      console.log(`[gait] 逐相位根速表：${clip.name} r ∈ [${rmin.toFixed(2)}, ${rmax.toFixed(2)}]`
+        + `（1 = 整圈平均；脚在支撑相里就该钉住）`);
+    }
+  }
+
+  /** 查 r(φ)（Catmull-Rom，同 _liftAt）。没表就是 1。 */
+  _rateAt(ph) {
+    const tab = this._rateTab;
+    if (!tab) return 1;
+    const M = tab.length;
+    const x = (((ph % 1) + 1) % 1) * M;
+    const i = Math.floor(x), f = x - i;
+    const p0 = tab[(i - 1 + M * 2) % M], p1 = tab[i % M];
+    const p2 = tab[(i + 1) % M], p3 = tab[(i + 2) % M];
+    const f2 = f * f, f3 = f2 * f;
+    return 0.5 * ((2 * p1) + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2
+                + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
   }
 
   /** 查表（Catmull-Rom，处处 C1）。 */
@@ -636,7 +722,12 @@ export class GaitMotion {
     const xStop = prog * (stopClip ? stopClip.nFrames - 1 : 0);
     const spEff = sp * spScale;
     inst.speed = spEff;
-    inst.travel += spEff * dt * this._w;
+    // 逐相位根速（footRate=1 时）：位移乘 r(φ)，让支撑脚在世界里钉住。
+    //   · 只乘位移，不乘相位速率 ⇒ 步频一个字都不变，变的是"身体这一帧往前挪多少"；
+    //   · 停步/驻足期间 spScale→0，r 没有意义，直接跳过（避免停下那几帧被抽一下）；
+    //   · inst.speed 保持整圈平均（面板/路径计时/停机判定都用它，别让它们跟着 r 抖）。
+    const rRate = (p.footRate > 0 && !stopClip && this._w > 0.001) ? this._rateAt(inst.phase) : 1;
+    inst.travel += spEff * dt * this._w * rRate;
 
     // ② 采样：帧间 slerp（相位 = 归一化时间；我们没有跨片段同步，所以不需要相位表）
     const x = inst.phase * (nF - 1);
