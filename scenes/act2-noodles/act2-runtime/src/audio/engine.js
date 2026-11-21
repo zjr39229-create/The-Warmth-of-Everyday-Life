@@ -123,13 +123,13 @@ export class AudioEngine {
    * 解码结果按 src 缓存：同一段反复听不会重复下载/解码。
    * @returns {Promise<handle|null>} null = 没后端 / 文件缺失 / 解码失败 → 调用方走静默占位
    */
-  async playWindow({ src, from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, exempt = false, onEnded = null } = {}) {
+  async playWindow({ src, from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, fadeShape = 'linear', tame = null, exempt = false, onEnded = null } = {}) {
     if (!src) return null;
     const buf = await this._winBuffer(src);
     if (!buf) return null;
     try { await this.backend.unlock?.(); } catch (e) { /* 没解锁就静默播不出来，不阻塞流程 */ }
     try {
-      return this.backend.playWindow(buf, { from, dur, gain, fadeIn, fadeOut, exempt, onEnded }) || null;
+      return this.backend.playWindow(buf, { from, dur, gain, fadeIn, fadeOut, fadeShape, tame, exempt, onEnded }) || null;
     } catch (e) {
       this.log('[audio] playWindow 失败', e.message);
       return null;

@@ -1,4 +1,6 @@
 // WebAudio 后端。只实现引擎要的 5 个方法，其余都在 engine 里。
+import { buildWindowCurve, windowMono } from './envelope.js';
+
 export class WebAudioBackend {
   constructor() {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -87,12 +89,16 @@ export class WebAudioBackend {
    * 用来避免"在波形非零处硬切"的咔哒声（本片段的切点本身在安静段，属于双保险）。
    *
    * @param {AudioBuffer} buf
-   * @param {{from?:number, dur?:number|null, gain?:number, fadeIn?:number, fadeOut?:number, onEnded?:Function}} o
+   * @param {{from?:number, dur?:number|null, gain?:number, fadeIn?:number, fadeOut?:number,
+   *          fadeShape?:'linear'|'cos', tame?:{thresholdDb:number, ratio:number}, onEnded?:Function}} o
    *        fadeIn / fadeOut：进/出各淡多少秒（**给 0 = 不淡出**）。
-   *        只作用于播放增益，不改文件 —— "切口听着像硬切"时全靠这两个数。
+   *        fadeShape：'linear'（旧行为）或 'cos'（余弦，起收没有折角，听感更柔）。
+   *        tame：**只看播放的软压缩**（阈值以上按 ratio 压，安静段落不动）——
+   *              用来把"太炸"的素材按平，音频字节一个都不改。
+   *        有 fadeShape:'cos' 或 tame 时走**一条曲线**（setValueCurveAtTime），否则走原来的两条线性斜坡。
    * @returns {{src:AudioBufferSourceNode, g:GainNode}|null}
    */
-  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, exempt = false, onEnded = null } = {}) {
+  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, fadeShape = 'linear', tame = null, exempt = false, onEnded = null } = {}) {
     if (!this.ctx || !buf) return null;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -102,17 +108,25 @@ export class WebAudioBackend {
     const offset = Math.max(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
     const left = Math.max(0, buf.duration - offset);
     const end = dur == null ? left : Math.max(0, Math.min(dur, left));
-    // 进出各一条线性斜坡；两者加起来不许超过窗口长度
+    // 进出各一条斜坡；两者加起来不许超过窗口长度
     const t0 = this.ctx.currentTime;
     const fin = Math.min(Math.max(0, fadeIn), end * 0.5);
     const fout = Math.min(Math.max(0, fadeOut), Math.max(0, end - fin));
-    if (fin > 0) {
+    const useCurve = fadeShape === 'cos' || tame != null;
+    if (useCurve && end > 0) {
+      // 曲线里已经乘过 gain / 淡入淡出 / 峰值压制，所以这里不再设 g.gain.value
+      const mono = windowMono(buf, offset, end);
+      const curve = buildWindowCurve({
+        mono, sr: buf.sampleRate, dur: end, gain, fadeIn: fin, fadeOut: fout, fadeShape, tame,
+      });
+      try { g.gain.setValueCurveAtTime(curve, t0, end); } catch (e) { g.gain.setValueAtTime(gain, t0); }
+    } else if (fin > 0) {
       g.gain.setValueAtTime(0.0001, t0);
       g.gain.linearRampToValueAtTime(gain, t0 + fin);
     } else {
       g.gain.setValueAtTime(gain, t0);
     }
-    if (fout > 0) {
+    if (!useCurve && fout > 0) {
       g.gain.setValueAtTime(gain, t0 + Math.max(fin, end - fout));
       g.gain.linearRampToValueAtTime(0.0001, t0 + end);
     }

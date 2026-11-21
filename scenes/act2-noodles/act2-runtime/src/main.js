@@ -604,7 +604,10 @@ on('eat:arrive', () => {
   if (take && audio) {
     audio.playWindow({
       src: take.src, from: take.from, dur: take.dur, gain: take.gain,
-      fadeIn: take.fadeIn, fadeOut: take.fadeOut, exempt: true,
+      fadeIn: take.fadeIn, fadeOut: take.fadeOut,
+      fadeShape: take.fadeShape || 'linear',   // 'cos' = 起收没有折角（消"硬切"）
+      tame: take.tame || null,                 // 只看播放的软压缩（压"太炸"的那几下，文件不动）
+      exempt: true,                            // 和聆听对白同一条通道：直连 master，不被声音锁压
     }).then((h) => { state.eatAudio = h; }).catch(() => {});
   }
   // 料消失的总时长 = 嗦面那一段（CONFIG.eat.particleSec，三口统一 3 s）
