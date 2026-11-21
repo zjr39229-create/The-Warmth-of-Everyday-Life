@@ -160,7 +160,7 @@ try {
   assert(hot.lines.some((o, i) => o > calm.lines[i] + 0.2), 'swept lines must light up to (near) full brightness: ' + JSON.stringify({ calm, hot }));
   assert(Math.max(...hot.lines) > 0.45, 'hovered line should be bright, not just a little: ' + Math.max(...hot.lines));
   assert(Math.max(...hot.glints) > 40, 'pointer ripple must still draw');
-  assert(Math.max(...hot.marks) < 0.2, 'structural marks stay faint (spots reveal them)');
+  assert(calm.marks.length === 0 || Math.max(...calm.marks) < 0.2, 'untouched marks stay faint (spots reveal them): ' + JSON.stringify(calm.marks));
 
   // 斗拱也要能被指针波纹点亮
   const markMid = await page.evaluate(() => {
@@ -200,21 +200,24 @@ try {
     await page.waitForTimeout(16);
   }
   await page.waitForTimeout(40);
-  const band = await page.evaluate(() => {
-    let best = null;
+  const postState = await page.evaluate(() => {
+    let glint = null, opacity = 0;
     for (const g of document.querySelectorAll('#strings path.resonance')) {
       const sib = g.previousElementSibling;
       if (!sib || !sib.classList || !sib.classList.contains('curb-mark')) continue;
       const d = g.getAttribute('d') || '';
-      if (!d) continue;
-      const bb = g.getBoundingClientRect();
-      if (!best || d.length > best.len) best = { len: d.length, h: Math.round(bb.height), w: Math.round(bb.width), y: Math.round(bb.y) };
+      if (d && (!glint || d.length > glint.len)) {
+        const bb = g.getBoundingClientRect();
+        glint = { len: d.length, h: Math.round(bb.height), w: Math.round(bb.width) };
+      }
+      opacity = Math.max(opacity, +(+sib.style.opacity || 0).toFixed(3));
     }
-    return best;
+    return { glint, opacity };
   });
-  console.log('POST-BAND', JSON.stringify(band));
-  assert(band && band.len > 20, 'vertical post must show a ripple band: ' + JSON.stringify(band));
-  assert(band.h < 320, 'the band must stay local on the post, not light the whole post: ' + JSON.stringify(band));
+  console.log('POST-STATE', JSON.stringify(postState));
+  assert(postState.glint && postState.glint.len > 20, 'vertical post must show a ripple band: ' + JSON.stringify(postState));
+  // 与水平引导线同一套逻辑：拨到时整条回到原本亮度
+  assert(postState.opacity > 0.4, 'portal must light up like a guide line when plucked: ' + JSON.stringify(postState));
 
   assert.deepEqual(errors, []);
   await writeFile(path.join(out, 'report.json'), JSON.stringify({ snapshots, px }, null, 1));

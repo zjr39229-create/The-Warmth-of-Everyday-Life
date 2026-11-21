@@ -42,29 +42,31 @@ function drawMark(mark,project,focal,age,time=0) {
     break;
   }
   const left=[],right=[];
-  let flashD='',flashUp=[],flashLow=[];
+  let flashD='',flashUp=[],flashLow=[],hitPeak=0;
   const flush=()=>{if(flashUp.length>1)flashD+='M'+flashUp.concat(flashLow.reverse()).join('L')+'Z';flashUp=[];flashLow=[];};
   for(let i=0;i<points.length;i++){
     const p=points[i],prev=points[Math.max(0,i-1)],next=points[Math.min(i+1,points.length-1)];
     const a=Math.hypot(p.x-prev.x,p.y-prev.y)||1,b=Math.hypot(next.x-p.x,next.y-p.y)||1;
     const ax=(prev.y-p.y)/a,ay=(p.x-prev.x)/a,bx=(p.y-next.y)/b,by=(next.x-p.x)/b;
-    // 指针波纹：沿法向位移 + 局部闪光（与线条同一套公式，位移按屏幕像素）
+    // 与线条同一套：世界偏移 → 屏幕像素（focal/z），包络/相位公式完全一致
     let offset=0,shine=0;
     for(const hit of mark.hits){
       const dt=time-hit.time, phase=Math.abs(p.s-hit.s)-dt*3.8;
-      // 斗拱上的波纹带更窄：沿柱身向上下扩散，而不是整根同时发亮
-      const envelope=Math.exp(-1.65*dt-(phase*phase)/.055);
-      offset+=6.0*hit.power*.12*envelope*Math.cos(phase*6);
+      const envelope=Math.exp(-1.65*dt-phase*phase/.48);
+      offset+=.010*hit.power*envelope*Math.cos(phase*6);
       shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
+      hitPeak=Math.max(hitPeak,envelope*hit.power*.22);
     }
-    const px=p.x+ax*offset, py=p.y+ay*offset;
+    const shift=offset*focal/Math.max(.5,p.z);
+    const px=p.x+ax*shift, py=p.y+ay*shift;
     // Miter a square capital even when a long straight meets a short arc.
     const r=focal*mark.width/(2*p.z*Math.max(.5,1+ax*bx+ay*by));
     const dx=(ax+bx)*r,dy=(ay+by)*r;
     left.push((px+dx).toFixed(2)+' '+(py+dy).toFixed(2));
     right.push((px-dx).toFixed(2)+' '+(py-dy).toFixed(2));
+    // 闪光带：和线条一样，取半宽的 1.6×shine，作为一条独立的亮带
     if(shine>.045){
-      const k=1+shine;
+      const k=1.6*shine;
       flashUp.push((px+dx*k).toFixed(2)+' '+(py+dy*k).toFixed(2));
       flashLow.push((px-dx*k).toFixed(2)+' '+(py-dy*k).toFixed(2));
     }else if(flashUp.length)flush();
@@ -72,6 +74,9 @@ function drawMark(mark,project,focal,age,time=0) {
   flush();
   mark.path.setAttribute('d','M'+left.concat(right.reverse()).join('L')+'Z');
   if(mark.glint)mark.glint.setAttribute('d',flashD);
+  // 与线条同样的悬停点亮：平时很淡，拨到时回到原本的完整亮度
+  const hover=Math.min(1,hitPeak*6.0);
+  mark.path.style.opacity=(mark.alpha*(TUNED.mark.base+(1-TUNED.mark.base)*hover)).toFixed(3);
 }
 
 function insideQuad(x,y,quad) {
