@@ -37,7 +37,7 @@ void main(){
   vec3 q=p-uEye;
   vDepth=dot(q,uFwd);
   if(vDepth<=.05){gl_Position=vec4(2.,2.,0.,1.);return;}
-  float metre=(.022+.034*aMaterial.x*aMaterial.x+.013*step(.91,seed))*sqrt(uScale);
+  float metre=.022+.034*aMaterial.x*aMaterial.x+.013*step(.91,seed);
   vWidth=max(.7,uFocal*metre/vDepth);
   vLocal=aCorner*(vWidth+1.)*.5;
   vec2 pixel=uFocal*vec2(dot(q,uRight),dot(q,uUp))/vDepth+vLocal;

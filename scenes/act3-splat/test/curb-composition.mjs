@@ -1,6 +1,71 @@
 import assert from 'node:assert/strict';
 
+async function checkArcadeGeometry(page) {
+  const result=await page.evaluate(async()=>{
+    const {composeCurb}=await import('./src/ui/curb.js');
+    const w=innerWidth,h=innerHeight,camera=window.__act3.camera;
+    const {paths,marks}=composeCurb(w,h);
+    const dist=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]));
+    const span=[],pitch=[],crowns=[];
+    const legs=marks.filter(m=>m.part==='left-rib');
+    let jointError=0;
+    for(const leg of legs){
+      const part=name=>marks.find(m=>m.bay===leg.bay && m.part===name).samples.map(s=>s.p);
+      const left=part('left-rib'),right=part('right-rib'),ring=part('oculus'),cap=part('capital');
+      span.push(dist(left[0],right[0]));
+      if(leg.bay)pitch.push(dist(left[0],legs[leg.bay-1].samples[0].p));
+      for(const foot of [left[0],right[0]]){
+        const pins=paths.flatMap(p=>p.samples.filter(s=>s.mobility===0));
+        jointError=Math.max(jointError,Math.min(...pins.map(s=>dist(s.p,foot))));
+      }
+      const toSegment=(p,a,b)=>{
+        const v=b.map((x,k)=>x-a[k]);
+        const t=Math.max(0,Math.min(1,v.reduce((s,x,k)=>s+x*(p[k]-a[k]),0)/dist(a,b)**2));
+        return dist(p,a.map((x,k)=>x+t*v[k]));
+      };
+      jointError=Math.max(jointError,dist(left.at(-1),right.at(-1)),
+        Math.min(...ring.map(p=>toSegment(p,cap[0],cap[1]))),
+        Math.min(...ring.map(p=>toSegment(p,cap[1],cap[2]))),
+        Math.min(...ring.map(p=>Math.min(...right.map(q=>dist(p,q))))));
+      crowns.push(camera.project(left.at(-1),w,h));
+    }
+    // Recover the centre of each *drawn* SVG ribbon from its two edges. The
+    // analytical vanishing point catches straight but differently aimed rails.
+    let straightError=0;
+    const vp=camera.project([camera.pos[0]+.2,camera.pos[1],camera.pos[2]-1],w,h);
+    for(const path of document.querySelectorAll('.curb-right')){
+      const n=path.getAttribute('d').match(/-?[\d.]+/g).map(Number),centres=[];
+      for(let k=0;k<n.length/2;k+=2)centres.push([(n[k]+n[n.length-2-k])/2,(n[k+1]+n[n.length-1-k])/2]);
+      const [ax,ay]=centres[0],dx=vp.x-ax,dy=vp.y-ay;
+      for(const [x,y] of centres)straightError=Math.max(straightError,Math.abs(dx*(y-ay)-dy*(x-ax))/Math.hypot(dx,dy));
+    }
+    const clearance=legs[0].samples.at(-1).p[1]-legs[0].samples[0].p[1];
+    const visibleCrowns=crowns.filter(({x,y,behind})=>!behind && x>=0 && x<=w && y>=0 && y<=h).length;
+    const label=document.querySelector('.folio div').getBoundingClientRect();
+    const shoulder=document.querySelector('.oculus').getBoundingClientRect();
+    const labelGap=Math.hypot(Math.max(0,shoulder.left-label.right,label.left-shoulder.right),
+      Math.max(0,shoulder.top-label.bottom,label.top-shoulder.bottom));
+    return {bays:span.length,jointError,straightError,clearance,visibleCrowns,labelGap,
+      spacingError:Math.max(Math.max(...pitch)-Math.min(...pitch),Math.max(...span)-Math.min(...span)),
+      firstCrownY:crowns[0].y/h,lastCrownY:crowns.at(-1).y/h};
+  });
+  assert.equal(result.bays,4);assert(result.jointError<1e-7 && result.spacingError<1e-7);
+  assert(result.straightError<.15,'projected straight rails should meet the road vanishing point');
+  assert(result.firstCrownY<result.lastCrownY);
+  const {width,height}=page.viewportSize();
+  const aspect=width/height;
+  if(aspect>=1.7 && aspect<=1.9){
+    assert(result.clearance>=2.65 && result.firstCrownY<0 && result.visibleCrowns===3,
+      'the near crown should pass overhead while the three farther crowns stay in view');
+    assert(result.labelGap>3,'the nearest shoulder ring should clear the folio lettering');
+  }else if(aspect>=.43 && aspect<=.50){
+    assert(result.clearance>=2.8 && result.visibleCrowns===4,'portrait should contain all four crowns');
+  }
+  return result;
+}
+
 export async function checkCurbComposition(page) {
+  const arcade=await checkArcadeGeometry(page);
   // Compare compositor output with only the right installation switched off.
   // The simulation clock, splat frame, typography and left strings stay fixed.
   const group=page.locator('#strings g[mask="url(#right-curb-clearance)"]');
@@ -75,7 +140,7 @@ export async function checkCurbComposition(page) {
     }
     return {instances,changedPct:100*changed/(w*h),clearInteriorPct:100*open/interior,meanOpacity:opacity/(interior-open)};
   });
-  console.log('curb composition',page.viewportSize(),{...lines,...frost});
+  console.log('curb composition',page.viewportSize(),{...lines,...frost,...arcade});
   assert(lines.strokes>120,'some of the right installation should be on screen');
   assert.equal(lines.overType,0,'right lines crossed the title');
   assert(frost.instances>1000 && frost.changedPct>.25 && frost.changedPct<27);

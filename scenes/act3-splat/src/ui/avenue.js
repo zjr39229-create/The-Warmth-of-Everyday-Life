@@ -170,6 +170,7 @@ export class Title {
     ribMask.append(background.cloneNode(false),this.ribVeil,creditUse);
     const defs=svgNode('defs'),right=svgNode('g'),ribs=svgNode('g');
     defs.append(feather,mask,ribMask);this.strings.append(defs,ribs);
+    ribs.classList.add('arcade');
     ribs.setAttribute('mask','url(#arcade-clearance)');
     right.setAttribute('mask','url(#right-curb-clearance)');this.creditBounds=null;
     this.lines=this.curb.paths.map(spec=>{

@@ -27,7 +27,7 @@ function rail({side,offset,height,width,alpha,start,stations=[],approach=[]}) {
   const samples=samplesFrom(approach.concat(tail.map(d=>road(d,height,offset))));
   for(let i=0;i<samples.length;i++){
     const d=tail[i-approach.length];
-    const t=d===undefined ? 1 : clamp(Math.min(...stations.map(s=>Math.abs(s-d)))/.38);
+    const t=d===undefined || !stations.length ? 1 : clamp(Math.min(...stations.map(s=>Math.abs(s-d)))/.38);
     samples[i].mobility=t*t*(3-2*t);
   }
   return {side,width,alpha,samples};
@@ -36,7 +36,7 @@ function rail({side,offset,height,width,alpha,start,stations=[],approach=[]}) {
 // Four transverse ribs of equal span, on two parallel tracks. The crown and
 // the right capitals are joined along the road, only as far as their posts.
 function arcade(stations,span,foot,spring) {
-  const radius=span/2, capRise=.64*radius;
+  const radius=span/2, capRise=.40*radius;
   // A circle tangent to the jamb, the short horizontal cap and the outside
   // of the arch has (R-r)^2+(H-r)^2=(R+r)^2 in this cross-section.
   const ringRadius=radius*(Math.sqrt(1+capRise/radius)-1)**2;
@@ -103,7 +103,7 @@ export function composeCurb(w,h) {
   const span=mix(1.12,3.56,wide),pitch=mix(1.30,3.65,wide);
   const first=mix(near*1.02,5.55,wide);
   const stations=Array.from({length:4},(_,i)=>first+i*pitch/norm);
-  const foot=-.71*scale,spring=mix(.83,-.24,wide);
+  const foot=-.71*scale,spring=mix(1.24,.29,wide);
   const specs=[
     {y:.83, entry:.055,width:.014,alpha:.61},
     {y:.31, entry:-.44,width:.009,alpha:.33},

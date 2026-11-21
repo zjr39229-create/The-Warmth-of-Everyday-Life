@@ -17,6 +17,8 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #strings{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
 #strings path{fill:#fffaf0;stroke:none;filter:drop-shadow(0 0 1.4px #fff6df80)}
 #strings .resonance{fill:#fffdfa;filter:drop-shadow(0 0 3px #ffedc1)}
+#strings .curb-mark{filter:none}
+#strings .arcade{filter:drop-shadow(0 0 1.3px #fff6df70)}
 #inscription{position:absolute;left:0;top:0;transform-origin:0 0;width:480px;height:160px;box-sizing:border-box;padding:5px 12px;color:#fffcf3;opacity:var(--ink);font:11px/1.4 var(--song)}
 #inscription svg{width:100%;height:109px;display:block;overflow:visible}
 #inscription path{fill:none;stroke:white;stroke-linejoin:round;stroke-linecap:square;stroke-dasharray:1 1}
@@ -35,6 +37,13 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 .folio div{display:grid;justify-items:center;padding-left:.64em;border-left:1px solid #fffbeb85}
 .folio i{font:italic clamp(20px,2.2vw,34px)/.96 var(--italic);letter-spacing:-.12em;padding-right:.12em}
 .folio span{font:11px/1 var(--song);letter-spacing:.23em;margin-top:.7em}
+@media(min-aspect-ratio:4/3){
+  .folio{top:max(2.7vh,env(safe-area-inset-top));flex-direction:column;align-items:flex-end;gap:1px}
+  .leaf-print{width:clamp(44px,4.4vw,72px)}
+  .folio div{display:flex;align-items:baseline;gap:6px;padding:3px 0 0;border-left:0;border-top:1px solid #fffbeb85}
+  .folio i{font-size:clamp(16px,1.45vw,22px)}
+  .folio span{margin:0}
+}
 .colophon{bottom:max(6.5vh,env(safe-area-inset-bottom));display:grid;justify-items:end;row-gap:10px;text-align:right}
 .colophon>*{opacity:0}
 .keepsake{display:flex;align-items:center;justify-content:flex-end;gap:13px}
