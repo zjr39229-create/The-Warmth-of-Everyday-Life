@@ -3,6 +3,10 @@
 import * as THREE from 'three';
 import { PostFX } from './post.js';
 import { OutlinePass } from './outline.js';
+import { sampleLitField } from './litfield.js';
+
+// 位置驱动的环境光每帧复用这一个数组（每帧、每具 NPC 各算一次，别在帧循环里分配）
+const _litEnv = [0, 0, 0];
 
 /** 三通道统一解析：调试接管（*Override，非 null）优先，否则用时间轴给的值。
  *  为什么单开一层而不是"接管时直接写 channels"：时间轴每帧都在写这三个通道，
@@ -225,9 +229,55 @@ export class Stage {
           u.uLBncF.value = B.falloff || 1.5;
         }
       }
+      // ---- 会走的蒙皮 NPC：环境项按**这一帧的位置**实时算（props 写 litLive 才开）----
+      // 和上面那块的分工：上面是"静物按全局倍率刷自己烘死的底数"，这块是"人走到哪、亮到哪"。
+      // 参数对象在 layout 建实例时准备好（逐件覆盖用 Object.create 挂在 CONFIG.litLive 上，
+      // 所以调参台拖全局默认值时，这一具也会立刻跟着变 —— 不用重建、不用重启）。
+      // 注意这里**不碰** shadowReceive 的物件：静物已经有烘焙 AO 和 litProp 那套倍率，
+      // 两套同时写 uLEnv 会互相打架（谁后写谁赢，表现为"调什么都没反应"）。
+      if (u.uLEnv && pts.userData.litCfg && pts.userData.litAnchor && !pts.userData.shadowReceive) {
+        const C = pts.userData.litCfg;
+        if (C.on === false) {
+          // 关掉 = 退回静态 uLEnv（A/B 用）。⚠ 半球三项必须一起回退：
+          //   着色器里 uLHem=1 时读的是 up/down 那两个混合色，**根本不读 uLEnv** ——
+          //   只把 uLEnv 清零、留着上一帧的 up/down，画面会"看起来没关掉"（实测踩过）。
+          const e0 = pts.userData.litEnv0;
+          if (e0) {
+            u.uLEnv.value.copy(e0);
+            if (u.uLEnvUp) {
+              u.uLEnvUp.value.copy(e0).multiplyScalar(1.15);
+              u.uLEnvDown.value.copy(e0).multiplyScalar(0.55);
+              u.uLHem.value = 0;
+            }
+          }
+          if (u.uLGndK) u.uLGndK.value = 1;
+          if (u.uLSpecK) { u.uLSpecK.value = 0; }
+          if (u.uLDir) u.uLDir.value = 1;
+          if (u.uLitGain) u.uLitGain.value = 1;
+          if (u.uLWrap) u.uLWrap.value = 0;
+        } else {
+          sampleLitField(pts.userData.litAnchor, C, _litEnv);
+          u.uLEnv.value.set(_litEnv[0], _litEnv[1], _litEnv[2]);
+          if (u.uLEnvUp) {
+            const upK = C.up ?? 1.2, dnK = C.down ?? 0.45;
+            u.uLEnvUp.value.copy(u.uLEnv.value).multiplyScalar(upK);
+            u.uLEnvDown.value.copy(u.uLEnv.value).multiplyScalar(dnK);
+            u.uLHem.value = C.hemi ?? 1;
+          }
+          if (u.uLEnvAzK) u.uLEnvAzK.value = C.azK ?? 0;
+          // 接触暗部（逐点在着色器里按离地高度算，这里只给强度和高度）
+          if (u.uLGndK) { u.uLGndK.value = C.gndK ?? 1; u.uLGndR.value = C.gndR ?? 0.6; }
+          if (u.uLWrap) u.uLWrap.value = C.wrap ?? 0;
+          if (u.uLDir) u.uLDir.value = C.dir ?? 1;
+          if (u.uLitGain) u.uLitGain.value = C.gain ?? 1;
+          if (u.uLSheen) u.uLSheen.value = C.sheen ?? 0;
+          if (u.uLSpecK) { u.uLSpecK.value = C.specK ?? 0; u.uLSpecP.value = C.specP ?? 28; }
+          // 分解视图跟着 ?tune=lit / ?litdbg=N 走：1 环境 2 直射 3 AO…（调这台时看分量）
+          if (u.uLitDbg) u.uLitDbg.value = channels.litProp ? (channels.litProp.dbg || 0) : 0;
+        }
+      }
       // 地面湿反射：只有 scene 接（贴地判定在着色器里，按离地高度）
-      if (u.uReflOn) u.uReflOn.value = (pts.material.userData && pts.material.userData.isScene) ? 1 : 0;
-      // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
+      if (u.uReflOn) u.uReflOn.value = (pts.material.userData && pts.material.userData.isScene) ? 1 : 0;      // L2 地面光池：只有 scene 材质（layout 里打了 isScene 标记）刷新
       if (u.uPoolPos && this.pool && pts.material.userData && pts.material.userData.isScene) {
         const pool = this.pool;
         u.uPoolPos.value.set(pool.pos[0], pool.pos[1], pool.pos[2]);

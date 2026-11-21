@@ -206,7 +206,7 @@ export const CONFIG = {
   litLive: {
     on: true,
     gain: 1.0,
-    lamp: 1.50,          // 炉台暖弹：强度（× RIG.practical.intensity）
+    lamp: 2.20,          // 炉台暖弹：强度（× RIG.practical.intensity）
     lampRange: 5.5,      // 暖弹半径（米）—— 比直射的 4 m 铺得开，否则出灯圈就断崖
     sign: 0.10,          // 招牌天光：冷白，近场才给（给多了人会发灰）
     signRange: 9.0,

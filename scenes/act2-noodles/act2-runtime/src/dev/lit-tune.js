@@ -79,6 +79,45 @@ export const LIT_SCHEMA = {
       ],
     },
     {
+      name: '会走的 NPC（按位置实时算的环境光）',
+      items: [
+        { type: 'note',
+          text: '蒙皮 NPC 的环境项以前是**建材质时写死的一个常量**（props 的 litAmb，11 具都没写 → 等于 0），\n' +
+                '所以一个要走 5 米的人，在暗巷和灶台灯下一样亮 —— 看着像贴上去的。\n' +
+                '这一组改成**每帧按她的世界位置算**（gfx/litfield.js）：炉台暖弹 + 招牌天光，各自按 1/(1+(d/R)²) 衰减。\n' +
+                '要打开：props.json 那一具写 "litLive": true（吃这里）或 "litLive": {…}（逐件覆盖）。\n' +
+                '⚠ 只对写了 litLive 的物件生效；静物（桌/凳）仍然走上面那套 litProp。' },
+        { path: 'litLive.on', label: '启用', type: 'check',
+          hint: '关掉 = 退回静态 uLEnv（用来 A/B：是不是这一项在起作用）' },
+        { path: 'litLive.gain', label: '总倍率', min: 0, max: 3, step: 0.02, fmt: 2 },
+        { path: 'litLive.lamp', label: '炉台暖弹', min: 0, max: 2, step: 0.01, fmt: 3,
+          hint: '近灶台那一片的暖色反弹光。调大 = 她走到灯下更暖更亮' },
+        { path: 'litLive.lampRange', label: '暖弹半径', min: 1, max: 12, step: 0.1, fmt: 1, unit: 'm',
+          hint: '衰减半径。太小 → 一出灯圈就断崖式变暗（人像被"关灯"）；静物直射的 falloff 是 4 m，这项一般给 5–6' },
+        { path: 'litLive.sign', label: '招牌天光', min: 0, max: 1, step: 0.01, fmt: 3,
+          hint: '冷白的顶光补充。太大会把人洗成灰蓝，0.15–0.25 就够' },
+        { path: 'litLive.signRange', label: '天光半径', min: 2, max: 20, step: 0.5, fmt: 1, unit: 'm' },
+        { path: 'litLive.hemi', label: '半球混合', min: 0, max: 1, step: 0.02, fmt: 2,
+          hint: '0 = 常量环境（旧行为）；1 = 朝上/朝下两色按法线插值' },
+        { path: 'litLive.up', label: '朝上倍率', min: 0.4, max: 2.2, step: 0.02, fmt: 2 },
+        { path: 'litLive.down', label: '朝下倍率', min: 0.05, max: 1.2, step: 0.02, fmt: 2 },
+        { path: 'litLive.azK', label: '水平方向性', min: 0, max: 0.8, step: 0.01, fmt: 2,
+          hint: '朝店面那侧比朝暗街那侧亮多少。竖直面（袖子/裤腿）的深浅全靠它' },
+        { path: 'litLive.gndK', label: '接触暗部', min: 0, max: 1, step: 0.01, fmt: 2,
+          hint: '贴地那一段把环境压到这么多倍（1 = 关）。**这一项管"她是不是站在地上"**' },
+        { path: 'litLive.gndR', label: '接触高度', min: 0.1, max: 1.5, step: 0.02, fmt: 2, unit: 'm',
+          hint: '多高以内算"贴地"。0.5–0.7 之间：脚和小腿明显压暗，膝以上不受影响' },
+        { path: 'litLive.wrap', label: '明暗交界软化', min: 0, max: 0.6, step: 0.01, fmt: 2,
+          hint: 'NPC 原来这一项是 0（硬切），点云硬方块会显成剪纸' },
+        { path: 'litLive.dir', label: '方向项倍率', min: 0, max: 2, step: 0.02, fmt: 2 },
+        { path: 'litLive.sheen', label: '环境镜面', min: 0, max: 1, step: 0.01, fmt: 2,
+          hint: 'NPC 默认 0。加了会有"衣料反光"，但点云法线有噪声，0.05 以上容易闪' },
+        { path: 'litLive.specK', label: '主光高光', min: 0, max: 0.5, step: 0.005, fmt: 3,
+          hint: '0 = 关。额头/肩上那一点反光，布料 0.04–0.08 就够' },
+        { path: 'litLive.specP', label: '高光锐度', min: 6, max: 90, step: 1, fmt: 0 },
+      ],
+    },
+    {
       name: '分解视图 / 阴影图',
       items: [
         { type: 'note',
@@ -97,20 +136,27 @@ export const LIT_SCHEMA = {
 /** 每帧状态：现在有几件静物在跑运行时受光、倍率是多少 */
 export function makeLitStatus(layout) {
   return () => {
-    let n = 0, ao = 0;
+    let n = 0, ao = 0, live = 0, liveOn = 0;
     for (const r of (layout && layout.items) || []) {
       if (r.pts && r.pts.userData && r.pts.userData.litEnv0) {
         n++;
         if (r.pr && r.pr.ao) ao++;
       }
+      if (r.pts && r.pts.userData && r.pts.userData.litCfg) {
+        live++;
+        if (r.pts.userData.litCfg.on !== false) liveOn++;
+      }
     }
     const L = CONFIG.litProp || {};
     const H = L.hemi || {};
+    const V = CONFIG.litLive || {};
     return [
       `受光静物 <b>${n}</b> 件（其中 ${ao} 件带 AO）`,
       `gain ${(L.gain ?? 1).toFixed(2)}　env ${(L.env ?? 1).toFixed(2)}　dir ${(L.dir ?? 1).toFixed(2)}　sheen ${(L.sheen ?? 1).toFixed(2)}`,
       `hemi ${H.on === false ? '关' : '开'} ${(H.mix ?? 0).toFixed(2)}　up ${(H.up ?? 1).toFixed(2)} / down ${(H.down ?? 1).toFixed(2)}　AO ${(L.ao ?? 1).toFixed(2)}`,
       `反弹 ${(L.bounce && L.bounce.on === false) ? '关' : '开'}　gain ${((L.bounce && L.bounce.gain) ?? 0).toFixed(2)}`,
+      `按位置实时的 NPC <b>${liveOn}/${live}</b> 具（litLive）　炉台 ${(V.lamp ?? 0).toFixed(2)} / ${(V.lampRange ?? 0).toFixed(1)} m` +
+        `　天光 ${(V.sign ?? 0).toFixed(2)}　接触暗部 ${(V.gndK ?? 1).toFixed(2)}`,
     ].join('\n');
   };
 }

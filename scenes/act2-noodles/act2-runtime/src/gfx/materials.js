@@ -63,6 +63,15 @@ uniform float uLHem, uLAO;
 uniform vec3 uLEnvAz;
 uniform float uLEnvAzK;
 uniform vec3 uLUp;            // 世界 up（不能用顶点里的 uUp：那是相机 up，会跟着俯仰歪）
+// ---- 接触暗部（2026-11-21，随"位置驱动环境光"一起来）----
+// 地面平面 = dot(p, uLGndN) + uLGndD（= 0 在地面上，>0 在地面之上），由 stage 从 rig 写进来
+// （lightrig 的 ground.n / ground.d）。离地 uLGndR 米之内把**环境项**压到 uLGndK 倍：
+//   · 只压环境（和 AO 同一条路），不动 key/sign 直射 —— 否则脚下会变成一块死黑；
+//   · 为什么必须逐点算而不是按物件算：人站在地上时"脚是 0.1 m、头是 1.6 m"，
+//     整体乘一个系数等于把整个人一起压暗，看着像曝光变了；
+//   · uLGndK = 1 时完全关（默认），所以静物/老资产一个像素都不变。
+uniform vec3 uLGndN;
+uniform float uLGndD, uLGndK, uLGndR;
 // ---- 桌面反弹：真的当点光源算，每一帧由 stage 按桌面亮度和 mood 写进来 ----
 // 桌面是场景里最亮的一块平面，物件坐在上面、底面吃到的是桌面打回来的光。
 // 少了这一项，物件底部一律死平，看上去像"贴"在桌上而不是"放"在桌上。
@@ -91,7 +100,10 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
   // 半球环境：hemi = 0 朝下、1 朝天
   float hemi = clamp(0.5 + 0.5 * dot(nW, uLUp), 0.0, 1.0);
-  float aoK = mix(1.0, ao, uLAO);
+  // 接触暗部：贴地那一段把环境压掉（uLGndK = 1 → 恒等于 1，完全关）
+  float hgt = dot(p, uLGndN) + uLGndD;                       // 离地高度（米）
+  float gndAO = mix(uLGndK, 1.0, smoothstep(0.0, max(uLGndR, 1e-3), hgt));
+  float aoK = mix(1.0, ao, uLAO) * gndAO;
   vec3 envC = mix(uLEnv, mix(uLEnvDown, uLEnvUp, hemi), uLHem) * aoK;
   // 水平方向性：朝"环境亮侧"的面更亮、背过去的更暗 —— 竖直面的暗部靠这一项才有深浅
   envC *= 1.0 + uLEnvAzK * clamp(dot(nW, uLEnvAz), -1.0, 1.0);
@@ -941,7 +953,8 @@ export function makeTrailMaterial(ringTex, bones, liveMat = null) {
     if ('LIT_AO' in liveMat.defines) m.defines.LIT_AO = '';
     for (const k of ['uLAmb', 'uLKeyC', 'uLKeyD', 'uLKeyI', 'uLSgnC', 'uLSgnD', 'uLSgnI',
                      'uLPracP', 'uLPracC', 'uLPracI', 'uLPracF', 'uLitGain', 'uLEnv', 'uLDir',
-                     'uLEnvUp', 'uLEnvDown', 'uLHem', 'uLAO', 'uLUp',
+                     'uLEnvUp', 'uLEnvDown', 'uLHem', 'uLAO', 'uLUp', 'uLEnvAz', 'uLEnvAzK',
+                     'uLGndN', 'uLGndD', 'uLGndK', 'uLGndR', 'uLWrap', 'uLSpecK', 'uLSpecP',
                      'uLBncP', 'uLBncC', 'uLBncI', 'uLBncF']) {
       if (liveMat.uniforms[k]) m.uniforms[k] = liveMat.uniforms[k];
     }
@@ -1016,6 +1029,14 @@ export function makeLitPointMaterial(opts = {}) {
   m.uniforms.uLEnvAzK = { value: 0 };
   m.uniforms.uLAO = { value: 1 };
   m.uniforms.uLUp = { value: new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]) };
+  // 接触暗部（逐点、按离地高度）。默认 uLGndK = 1 = 完全关，静物与老资产逐像素不变；
+  // 由 stage.applyUniforms 对"位置驱动环境光"的物件（props 写 litLive）逐帧打开。
+  m.uniforms.uLGndN = {
+    value: new THREE.Vector3().fromArray(RIG.ground ? RIG.ground.n : [0, 1, 0]),
+  };
+  m.uniforms.uLGndD = { value: RIG.ground ? RIG.ground.d : 0 };
+  m.uniforms.uLGndK = { value: 1 };
+  m.uniforms.uLGndR = { value: 0.6 };
   m.uniforms.uLBncP = { value: new THREE.Vector3() };
   m.uniforms.uLBncC = { value: new THREE.Vector3(1.0, 0.98, 0.92) };
   m.uniforms.uLBncI = { value: 0 };

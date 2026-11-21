@@ -487,6 +487,19 @@ export class Layout {
       scatter: 0,
       role: pr.role || 'npc',
       shadowReceive: false,          // NPC 不吃投影（自阴影是另一件事，先不做）
+      // ---- 位置驱动的实时环境光（2026-11-21，见 gfx/litfield.js）----
+      // litCfg：参数对象。props 写 true = 直接引用 CONFIG.litLive（**同一个对象**，
+      //         所以调参台拖默认值这一具立刻跟着变）；写对象 = 用 Object.create 挂在它上面，
+      //         逐件覆盖的键是 own property，没写的键仍然读得到全局默认（也是实时）。
+      //         不写 = null = 完全不开，材质保持建好时那份静态 uLEnv（老 NPC 零变化）。
+      // litAnchor：**同一个 Vector3**（= inst.origin）。instance 每帧更新它，stage 直接读，
+      //         不用回调、不用拷贝 —— 位置和光照永远同一帧。
+      // litEnv0：建材质时的静态值，litCfg.on=false 时回退用（A/B 对照）。
+      litCfg: (!pr.litLive) ? null
+        : (pr.litLive === true) ? CONFIG.litLive
+          : Object.assign(Object.create(CONFIG.litLive), pr.litLive),
+      litAnchor: null,               // 建出 instance 之后填成 inst.origin（见下面）
+      litEnv0: (pr.litLive && lit) ? mat.uniforms.uLEnv.value.clone() : null,
     };
     this.stage.add(pts, pts.userData.role);
 
@@ -505,6 +518,12 @@ export class Layout {
     }
 
     const inst = new RigInstance(skel, pr, f);   // f = 世界前向（basisFromYaw，已投到 UP 平面）
+    // 位置驱动环境光的锚点：**同一个 Vector3**，instance 每帧改它，stage 直接读。
+    // 补点层是上面那份 userData 的浅拷贝，所以这几层要单独补一次（引用同一个 origin）。
+    if (pts.userData.litCfg) {
+      pts.userData.litAnchor = inst.origin;
+      for (const fp of fills) fp.userData.litAnchor = inst.origin;
+    }
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
     // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。

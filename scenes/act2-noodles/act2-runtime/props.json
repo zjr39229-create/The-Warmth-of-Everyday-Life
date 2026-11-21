@@ -1295,6 +1295,7 @@
       "bin": "./data/rig/npc_grandma_lit.bin",
       "skin": "./data/rig/npc_grandma_lit.skin.bin",
       "lit": "runtime",
+      "litLive": true,
       "motion": {
         "name": "grandma",
         "params": {
