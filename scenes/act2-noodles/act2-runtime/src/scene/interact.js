@@ -36,6 +36,35 @@ import { emit, EVENTS } from '../core/bus.js';
  */
 const DEFAULT_LOCK = { lockSec: 0.9, perItemSec: 1.6 };
 
+/** screenBounds 用的采样点数：够密（碗 8007 点 → 1024 个等距采样，边缘误差 < 1%）。 */
+const AIM_SAMPLES = 1024;
+
+/**
+ * 点云的等距采样（每具几何只扫一遍，缓存在 `geometry.userData` 上）。
+ * 为什么要缓存：每帧都要算屏幕外接框，不能每帧遍历 8k~35k 个点；
+ * 也不能用 `geometry.boundingBox`（扁的物件会把空气算进去，见 screenBounds 的注释）。
+ * @returns {{pos: Float32Array, count: number}|null} 展平的 xyz；拿不到几何返回 null
+ */
+function aimPointCache(geo) {
+  if (geo.userData && geo.userData.__aimPts !== undefined) return geo.userData.__aimPts;
+  const attr = geo.attributes && geo.attributes.position;
+  let cache = null;
+  if (attr && attr.count > 0) {
+    const n = Math.min(AIM_SAMPLES, attr.count);
+    const pos = new Float32Array(n * 3);
+    const stride = attr.count / n;
+    for (let k = 0; k < n; k++) {
+      const i = Math.min(attr.count - 1, Math.floor(k * stride));
+      pos[k * 3] = attr.getX(i);
+      pos[k * 3 + 1] = attr.getY(i);
+      pos[k * 3 + 2] = attr.getZ(i);
+    }
+    cache = { pos, count: n };
+  }
+  if (geo.userData) geo.userData.__aimPts = cache;
+  return cache;
+}
+
 export class Interactables {
   constructor(opts = {}) {
     this.items = [];
@@ -271,48 +300,46 @@ export class Interactables {
   }
 
   /**
-   * 物件在屏幕上的**外接矩形**（CSS px，y 向下）—— 提示框"贴在物件上方"就靠它。
+   * 物件在屏幕上的**外接矩形**（CSS px，y 向下）—— 提示框"贴在物件下方"就靠它。
    *
-   * 为什么不给锚点加一个固定像素偏移：物件大小差太多（碗 104 px 高、料碟 24 px、充电宝 46 px），
-   * 一律往上挪 30 px 会在料碟上变成"隔着一片空地"、在碗上又压住面。这里把点云 bbox 的
-   * 8 个角投到屏幕取真实的上下沿，主程序再把提示框放在 `y0` 之上。
-   *
-   * 全部是纯算术（不 new 任何 three 对象）—— interact.js 要保持"node 里能跑"。
-   * local-space 的道具先按 uBasis/uOrigin 变换到世界（和点云着色器同一套约定）。
+   * ⚠ 2026-11-22 修：原来投的是**包围盒的 8 个角**。对扁的东西这是错的 ——
+   *   碗是一个 0.20×0.10×0.20 的盘，盒子那 8 个角里有 6 个落在**空的空气**里
+   *   （min-y 配 max-z 这种组合根本不存在），投出来比碗本身大一倍。
+   *   实测（默认机位 1280×720）：碗的真实点在屏幕上占 252 px 高，包围盒 8 角投出 461 px ——
+   *   于是提示框挂在碗下方 100 多 px 的空桌上（导演："没有跟着面碗边沿"）。
+   *   现在改成投**点云自己**：每具几何第一次用到时扫一遍、等距缓存最多 1024 个点，
+   *   之后每帧只做投影（1024 次点乘，可以忽略）。local-space 道具照样先过 uBasis/uOrigin。
    *
    * @returns {{x0:number,x1:number,y0:number,y1:number,visible:boolean}|null}
-   *          拿不到几何（例如蒸汽只有特效、没有点云）返回 null，调用方自己兜底
+   *          拿不到点云（蒸汽只有特效）返回 null，调用方自己兜底
    */
   screenBounds(item, view = this.view, viewport = this.viewport) {
     const pts = Array.isArray(item.points) ? item.points[0] : item.points;
     const geo = pts && pts.geometry;
-    if (!geo) return null;
-    if (!geo.boundingBox && typeof geo.computeBoundingBox === 'function') geo.computeBoundingBox();
-    const bb = geo.boundingBox;
-    if (!bb || !bb.min || !bb.max) return null;
-    if (!view) return null;
+    if (!geo || !view) return null;
+    const cloud = aimPointCache(geo);
+    if (!cloud) return null;
     const u = (pts.material && pts.material.uniforms) || {};
     const m = u.uBasis && u.uBasis.value && u.uBasis.value.elements;
     const o = (u.uOrigin && u.uOrigin.value) || { x: 0, y: 0, z: 0 };
     const B = view.basis();
     const w = viewport.w, h = viewport.h;
     const focal = (h * 0.5) / Math.tan(view.fov * Math.PI / 360);
+    const P = cloud.pos;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, seen = 0;
-    for (let i = 0; i < 8; i++) {
-      const lx = i & 1 ? bb.max.x : bb.min.x;
-      const ly = i & 2 ? bb.max.y : bb.min.y;
-      const lz = i & 4 ? bb.max.z : bb.min.z;
+    for (let k = 0, n = cloud.count; k < n; k++) {
+      const lx = P[k * 3], ly = P[k * 3 + 1], lz = P[k * 3 + 2];
       // 列主序 3×3：world = uBasis · local + uOrigin
       const wx = m ? m[0] * lx + m[3] * ly + m[6] * lz + o.x : lx;
       const wy = m ? m[1] * lx + m[4] * ly + m[7] * lz + o.y : ly;
       const wz = m ? m[2] * lx + m[5] * ly + m[8] * lz + o.z : lz;
       const dx = wx - view.eye.x, dy = wy - view.eye.y, dz = wz - view.eye.z;
       const zc = dx * B.fwd.x + dy * B.fwd.y + dz * B.fwd.z;
-      if (!(zc > 0.05)) continue;                     // 这个角在眼睛后面：跳过
+      if (!(zc > 0.05)) continue;                     // 这个点在眼睛后面：跳过
       const sx = w * 0.5 + focal * (dx * B.right.x + dy * B.right.y + dz * B.right.z) / zc;
       const sy = h * 0.5 - focal * (dx * B.up.x + dy * B.up.y + dz * B.up.z) / zc;
-      x0 = Math.min(x0, sx); x1 = Math.max(x1, sx);
-      y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+      if (sx < x0) x0 = sx; if (sx > x1) x1 = sx;
+      if (sy < y0) y0 = sy; if (sy > y1) y1 = sy;
       seen++;
     }
     if (!seen) return { x0: 0, x1: 0, y0: 0, y1: 0, visible: false };

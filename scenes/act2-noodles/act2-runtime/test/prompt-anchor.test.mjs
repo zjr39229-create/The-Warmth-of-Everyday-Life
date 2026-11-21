@@ -20,16 +20,34 @@ const UP = new Vec3(0.0063, -0.9921, -0.1250).normalize();
 const W = 1280, H = 720;
 const VP = { w: W, h: H };
 
-/** 造一个"点云物件"替身：只需要 geometry.boundingBox + material.uniforms */
-function fakePoints({ min, max, basis = null, origin = null } = {}) {
+/** 造一个"点云物件"替身：只需要 geometry.attributes.position + material.uniforms。
+ *  `boxScale` 故意给一个**比点云大一圈**的 boundingBox —— 用来证明 screenBounds 不再看它
+ *  （2026-11-22 的 bug：投包围盒的 8 个角，扁的物件会把空气算进去，提示框掉到空桌上）。 */
+function fakePoints({ min, max, basis = null, origin = null, boxScale = 1 } = {}) {
   const uniforms = { uBasis: { value: { elements: basis || [1, 0, 0, 0, 1, 0, 0, 0, 1] } } };
   if (origin) uniforms.uOrigin = { value: { x: origin[0], y: origin[1], z: origin[2] } };
+  const pts = [];
+  for (let i = 0; i < 8; i++) {
+    pts.push(i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]);
+  }
+  const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2, cz = (min[2] + max[2]) / 2;
+  const hx = (max[0] - min[0]) / 2 * boxScale, hy = (max[1] - min[1]) / 2 * boxScale, hz = (max[2] - min[2]) / 2 * boxScale;
   return {
     isPoints: true,
     geometry: {
+      userData: {},
+      attributes: {
+        position: {
+          count: 8,
+          getX: (i) => pts[i * 3],
+          getY: (i) => pts[i * 3 + 1],
+          getZ: (i) => pts[i * 3 + 2],
+        },
+      },
+      // 陷阱：这个盒子和点云对不上。screenBounds 要是还在用它，下面的断言就会红。
       boundingBox: {
-        min: { x: min[0], y: min[1], z: min[2] },
-        max: { x: max[0], y: max[1], z: max[2] },
+        min: { x: cx - hx, y: cy - hy, z: cz - hz },
+        max: { x: cx + hx, y: cy + hy, z: cz + hz },
       },
     },
     material: { uniforms },
@@ -43,21 +61,23 @@ const I = new Interactables();
 console.log('\n[1] 拿不到几何就返回 null（调方自己兜底）');
 {
   ok(I.screenBounds({ points: [] }, view, VP) === null, '蒸汽那种只有特效、没有点云 → null');
-  ok(I.screenBounds({ points: [{ geometry: {} }] }, view, VP) === null, '有 Points 但算不出 bbox → null');
+  ok(I.screenBounds({ points: [{ geometry: {} }] }, view, VP) === null, '有 Points 但没有 position 属性 → null');
   ok(I.screenBounds({ points: [] }, null, VP) === null, '没有 view → null');
 }
 
 console.log('\n[2] 正前方的盒子：外接框以锚点为中心，上下左右对称');
 {
-  const pts = fakePoints({ min: [-0.1, -0.1, 0.9], max: [0.1, 0.1, 1.1] });
+  const pts = fakePoints({ min: [-0.1, -0.1, 0.9], max: [0.1, 0.1, 1.1], boxScale: 3 });
   const it = I.register({ id: 'box', points: pts, anchor: new Vec3(0, 0, 1), angle: 8, label: '测' });
   const b = I.screenBounds(it, view, VP);
   ok(!!b && b.visible, '看得见');
   ok(near((b.x0 + b.x1) / 2, W / 2, 6), `横向居中（${((b.x0 + b.x1) / 2).toFixed(1)} vs ${W / 2}）`);
   ok(near((b.y0 + b.y1) / 2, H / 2, 6), `竖向居中（${((b.y0 + b.y1) / 2).toFixed(1)} vs ${H / 2}）`);
-  // 半径 = focal·(0.1/1)，focal = 360/tan(25°) ≈ 772 → 约 77 px
+  // 半径 = focal·(0.1/1)；focal = 360/tan(25°) ≈ 772 → 约 77 px
   const halfHpx = (b.y1 - b.y0) / 2;
   ok(near(halfHpx, 772 * 0.1, 12), `竖向半高 ≈ focal·0.1 = ${(772 * 0.1).toFixed(0)} px（实测 ${halfHpx.toFixed(1)}）`);
+  // 关键回归：boundingBox 故意放大 3 倍。若还在投包围盒，这里会是 ~230 px 而不是 ~77。
+  ok(halfHpx < 772 * 0.1 * 2, `没有把 boundingBox 的大盒子算进来（否则半高会是 ${(772 * 0.3).toFixed(0)} px）`);
   ok(b.y0 < b.y1 && b.x0 < b.x1, '上下左右顺序对（y 向下）');
 }
 

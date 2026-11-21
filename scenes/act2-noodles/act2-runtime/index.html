@@ -25,16 +25,16 @@
   body.locked #lock{display:none}
   /* 可交互提示：位置由 main.js 每帧算（贴在物件**下方**，缓慢跟随）。
      这里的 left/top/transform 只是"没脚本时"的默认值，正好是旧的底部位置。
-     2026-11-22 导演：贴物件可以，但要软、要慢、别太小 —— 所以边框降到 .26、
-     加了外发光把硬边化开，字号 16→18、内边距 10/24→12/28，淡入淡出拉到 .55 s。 */
+     2026-11-22：导演要"再大一点、要软" —— 字号 16→22（和外壳宋体字幕同档）、
+     内边距 10/24→14/34、边框降到 .26、圆角 4、加外发光把硬边化开。 */
   #prompt{position:fixed;left:50%;top:80%;transform:translate(-50%,0);
-    padding:12px 28px;border:1px solid rgba(255,255,255,.26);border-radius:4px;
+    padding:14px 34px;border:1px solid rgba(255,255,255,.26);border-radius:4px;
     background:rgba(0,0,0,.32);white-space:nowrap;
-    box-shadow:0 0 28px 6px rgba(0,0,0,.32);
+    box-shadow:0 0 30px 8px rgba(0,0,0,.32);
     font-family:"Songti SC","SimSun","STSong",serif;
-    color:#fff;letter-spacing:.26em;font-size:18px;opacity:0;
+    color:#fff;letter-spacing:.24em;font-size:22px;opacity:0;
     transition:opacity .55s ease;
-    pointer-events:none;text-shadow:0 0 12px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.9)}
+    pointer-events:none;text-shadow:0 0 14px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.9)}
   #prompt.on{opacity:1}
   #dlgstack{position:fixed;inset:0;pointer-events:none;z-index:6}
   .dlgline{position:absolute;left:0;top:0;transform:translate(-50%,-100%);
