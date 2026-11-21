@@ -195,21 +195,31 @@ export class Title {
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
-    this.buildFrostMask();
+    this.frostMaskBuilt = false;
   }
   /**
-   * 磨砂遮罩：序列化同一批字形（同字体/同 transform）→ 光栅成 480×160 纸张像素的 PNG，
-   * 作为 frost 层的 mask-image（1:1，不设 mask-size，避免被放大成第二层）。
+   * 磨砂遮罩：按 SVG 元素在题签里的真实布局位置（<small> 在 svg 上方，top 不是 padY）
+   * 把字形光栅进纸张像素画布 → 作为 frost 层的 mask-image（1:1，不设 mask-size）。
    */
   buildFrostMask() {
     if (this.frostOff) return;
     const vertical = this.vertical;
     const W = vertical ? 218 : 480, H = vertical ? 228 : 160;
-    const padX = vertical ? 7 : 12, padY = vertical ? 4 : 5;
-    const svgH = vertical ? 193 : 109, vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
-    const contentW = W - 2 * padX;
-    this.frostDiv.style.width = W + 'px';
-    this.frostDiv.style.height = H + 'px';
+    const vbW = vertical ? 206 : 428, vbH = vertical ? 202 : 100;
+    const pcs = getComputedStyle(this.paper);
+    const padX = parseFloat(pcs.paddingLeft) || 0;
+    const padY = parseFloat(pcs.paddingTop) || 0;
+    // svg 在 <small> 之下：真实 top = padding + small 占位（含 margin）
+    const small = this.paper.querySelector('small');
+    let smallH = 0;
+    if (small) {
+      const scs = getComputedStyle(small);
+      smallH = small.offsetHeight + (parseFloat(scs.marginTop) || 0) + (parseFloat(scs.marginBottom) || 0);
+    }
+    const sw = this.paper.clientWidth - padX - (parseFloat(pcs.paddingRight) || 0);
+    const sh = parseFloat(getComputedStyle(this.face).height) || (vertical ? 193 : 109);
+    if (!sw || !sh) return;
+    const sx = padX, sy = padY + smallH;
     const cs = getComputedStyle(this.face.querySelector('text'));
     const chars = this.characters.map(({ character }) => {
       const t = character.querySelector('text');
@@ -217,7 +227,7 @@ export class Title {
         + '<text x="' + t.getAttribute('x') + '" y="' + t.getAttribute('y') + '" text-anchor="middle" fill="#fff">'
         + t.textContent + '</text></g>';
     }).join('');
-    const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + contentW + '" height="' + svgH + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">'
+    const markup = '<svg xmlns="http://www.w3.org/2000/svg" width="' + sw + '" height="' + sh + '" viewBox="0 0 ' + vbW + ' ' + vbH + '">'
       + '<style>text{font:600 92px ' + cs.fontFamily.replace(/"/g, "'") + ';}</style>' + chars + '</svg>';
     const img = new Image();
     img.onload = () => {
@@ -225,10 +235,17 @@ export class Title {
       cv.width = W; cv.height = H;
       const ctx = cv.getContext('2d');
       ctx.clearRect(0, 0, W, H);
-      ctx.drawImage(img, padX, padY, contentW, svgH);
+      ctx.drawImage(img, sx, sy, sw, sh);
+      let nonEmpty = 0;
+      try {
+        const dd = ctx.getImageData(0, 0, W, H).data;
+        for (let i = 3; i < dd.length; i += 4) if (dd[i] > 8) nonEmpty++;
+      } catch (e) { nonEmpty = -1; }
+      if (nonEmpty < 1000) { this.frostMaskBuilt = false; return; } // 字体未就绪等：下一帧重试
       const url = cv.toDataURL('image/png');
       this.frostDiv.style.maskImage = 'url(' + url + ')';
       this.frostDiv.style.webkitMaskImage = 'url(' + url + ')';
+      this.frostMaskBuilt = true;
     };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
   }
@@ -241,8 +258,11 @@ export class Title {
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
     this.frostCorners=[point(0,top),point(1,top),point(1,foot),point(0,foot)]
       .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
+    this.frostCorners=[point(0,top),point(1,top),point(1,foot),point(0,foot)]
+      .map(p=>{const q=camera.project(p,width,height);return [q.x,q.y];});
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
+    if(!this.frostOff&&!this.frostMaskBuilt)this.buildFrostMask();
     if(this.frostDiv&&this.paper.style.transform)this.frostDiv.style.transform=this.paper.style.transform;
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
