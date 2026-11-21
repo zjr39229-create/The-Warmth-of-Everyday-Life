@@ -252,7 +252,7 @@ export class Title {
       quad: this.frostCorners,
       rebuild: needRebuild,
       opacity: 1.0 * fade,
-      milk: 0.26,
+      milk: 0.14,
       draw: (ctx) => {
         if (!maskImg.complete || !maskImg.naturalWidth) return;
         ctx.drawImage(maskImg, sx, sy, contentW, svgH);

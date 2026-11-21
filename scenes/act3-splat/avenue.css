@@ -71,9 +71,8 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 :root{--song:"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;--roman:"Baskerville","Baskerville Old Face","Georgia",serif;--italic:"Georgia","Baskerville",serif;--hand:"STKaiti","KaiTi","Kaiti SC",var(--song);--handset:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif}
 /* 字形本体：不透明干净白（硬边、无 blur、无玻璃/副本层） */
 /* 单层字的半透明毛玻璃：字形内背景做磨砂（硬边遮罩、平面），白字半透明叠在上面 */
-#inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.72)}
-#inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.40)}
-body.frost-off body.frost-off #inscription svg text{fill:#fffdf5}
+#inscription svg text{font:600 92px var(--song);fill:rgba(255,252,240,.84)}
+body.frost-off #inscription svg text{fill:#fffdf5}
 #inscription,.folio,.colophon,#tapHint,.reply-hint,.pick-inner,#replybar::before{font-family:var(--roman),var(--song);font-weight:normal}
 #screen,#screen .notice,#reply{font-family:var(--handset)}
 #localPick:not([hidden]){display:inline-flex;align-items:center;position:relative;overflow:hidden;border:1px solid #c6af93;border-radius:2em;padding:.4em 1em;cursor:pointer}

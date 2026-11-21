@@ -170,6 +170,25 @@ try {
       }
       return n ? { n, x0, y0, x1, y1, cx: cx / n, cy: cy / n } : null;
     };
+    // C. 回归：毛玻璃开关时，遮罩区域外不应有整屏变化（旧 bug：blur 复用 bloom 纹理 → 全屏泛光）
+    const onUrl = window.__act3.snapshot();
+    window.__postDebug.frost.clear();
+    const offUrl2 = window.__act3.snapshot();
+    const loadC = async (b64) => {
+      const im = new Image(); im.src = b64; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+      return { w: im.width, h: im.height, d: x.getImageData(0, 0, im.width, im.height).data };
+    };
+    const ON = await loadC(onUrl), OFF = await loadC(offUrl2);
+    let outside = 0, outsideN = 0, inside = 0, insideN = 0;
+    for (let y = 0; y < ON.h; y += 2) for (let x = 0; x < ON.w; x += 2) {
+      const i = (y * ON.w + x) * 4;
+      const d = Math.abs(ON.d[i] - OFF.d[i]) + Math.abs(ON.d[i + 1] - OFF.d[i + 1]) + Math.abs(ON.d[i + 2] - OFF.d[i + 2]);
+      const isMask = R.d[i] > 150 && R.d[i + 1] < 90;
+      if (isMask) { inside += d; insideN++; } else { outside += d; outsideN++; }
+    }
+    const pop = { outsideMean: outside / Math.max(1, outsideN), insideMean: inside / Math.max(1, insideN) };
     const perGlyph = glyphRanges.map(g => {
       const m = stats(redPts, g.x0, g.x1);
       const k = stats(inkPts, g.x0, g.x1);
@@ -181,7 +200,7 @@ try {
         dw: (m.x1 - m.x0) - (k.x1 - k.x0), dh: (m.y1 - m.y0) - (k.y1 - k.y0),
       };
     });
-    return { uvSamples, perGlyph, counts: { red: redPts.length, ink: inkPts.length } };
+    return { uvSamples, perGlyph, pop, counts: { red: redPts.length, ink: inkPts.length } };
   }, [redUrl.split(',')[1], inkBuf.toString('base64')]);
 
   for (const s of data.uvSamples) {
@@ -189,6 +208,9 @@ try {
     assert(du <= 0.006, 'shader uv must match page homography: ' + JSON.stringify(s));
   }
   console.log('UV OK: 5 points within 0.006 uv');
+  console.log('POP', JSON.stringify(data.pop));
+  assert(data.pop.outsideMean <= 8, 'frost must not pop a full-screen filter when enabled: ' + JSON.stringify(data.pop));
+  assert(data.pop.insideMean > data.pop.outsideMean * 3, 'frost must actually change the glyph area: ' + JSON.stringify(data.pop));
   for (const g of data.perGlyph) {
     console.log('GLYPH', g.ch, JSON.stringify(g.missing ? 'missing' : {
       dx: +g.dx.toFixed(2), dy: +g.dy.toFixed(2), dw: +g.dw.toFixed(2), dh: +g.dh.toFixed(2),
