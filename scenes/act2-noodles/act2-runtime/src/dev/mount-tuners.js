@@ -477,6 +477,16 @@ export async function mountTuners(ctx) {
       console.error('[gait=check] 指标探针挂载失败（场景照常运行）：', e);
     }
   }
+  // ?gait=legs：腿部探针（见 dev/leg-probe.js）—— 量"鞋底到底有没有踩在地上"。
+  // 和 ?gait=check 的区别写在那个文件头：check 量的是横向蹭/身体窜，这个量的是**离地高度**。
+  if (QS.get('gait') === 'legs') {
+    try {
+      const LP = await importFresh('./leg-probe.js');
+      window.__legProbe = LP.mountLegProbe({ layout, QS });
+    } catch (e) {
+      console.error('[gait=legs] 腿部探针挂载失败（场景照常运行）：', e);
+    }
+  }
   // ?tune=walk[&npc=<props id>]：街上走路 NPC 的调参台（2026-11-21 重写，见 dev/walk-tune.js）。
   //
   // 面板是**自给自足**的一整块：选人 / 时间周期 / 起终点 / 步态 / 导出，全在 walk-tune.js 里，

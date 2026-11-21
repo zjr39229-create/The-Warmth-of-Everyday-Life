@@ -34,8 +34,16 @@ const DEFAULTS = {
   headDown: 0,                 // 低头（度）
   toeOut: 0,                   // 外八（度）
   groundRef: 1,                // 1 = 逐帧贴地（关掉就完全信片段的竖直曲线）
-  groundSmooth: 0.05,          // 贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
-  toeLen: 0,                   // 虚拟趾尖长度（米）。0 = 自动按 0.185·腿长；<0 = 关
+  // ---- 贴地（2026-11-21 第二版：整圈相位表，见 apply 里 ⑤ 的注释）----
+  groundTab: 1,                // 1 = 用相位表（零延迟、不穿地）；0 = 回退到一阶低通
+  liftSmooth: 0.004,           // 基础低通的宽度（一整圈的几分之一）
+  liftDip: 0.018,              // 回压核的宽度（更宽 ⇒ 身体被提前托起来，不是被尖角弹起来）
+  liftClear: 0.0005,           // 表上额外留白（米）：保证插值后也不穿地
+  liftSlack: 0,                // 0 = 完全信表（推荐）；>0 时当帧值超出表这么多才改用当帧值
+  plantPitch: 12,              // 判"全掌放平"的俯仰角（度）：只有放平的帧才算真正的支撑速度
+  groundSmooth: 0.05,          // 【旧路径】贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
+  toeLen: 0,                   // 虚拟鞋底支撑点：趾尖长度（米）。0 = 自动按 0.197·腿长；<0 = 关
+  heelLen: 0,                  // 同上，脚跟（0 = 自动按 0.080·腿长）。脚跟不追踪的话脚跟着地会沉进地面
   // 走路时把手插兜（0 = 关）。和 loiter 的同名参数同义，可以直接把那边的一组抄过来。
   pocketW: 0, pocketFwd: 0.075, pocketUp: -0.255, pocketSide: 0.1, pocketBend: 6,
   groundMaxStep: 0.003,       // 贴地修正每帧最多变多少米（兜底，避免残留台阶）
@@ -66,9 +74,14 @@ const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 const _qw = new THREE.Quaternion(), _lq = new THREE.Quaternion();
 const _qdA = new THREE.Quaternion(), _qdB = new THREE.Quaternion();   // 两条片段的采样（交叉淡化用）
 const _qdC = new THREE.Quaternion();                                  // 回环接缝修正用
+const _qi = new THREE.Quaternion(), _qj = new THREE.Quaternion();     // 脚掌俯仰用
+const _vv = new THREE.Vector3();
 const _v = new THREE.Vector3(), _vA = new THREE.Vector3(), _vB = new THREE.Vector3();
 const _vt = new THREE.Vector3(), _vp = new THREE.Vector3();   // 虚拟趾尖 / 插兜目标
 const IDENT = new THREE.Quaternion();
+
+/** 贴地相位表的采样数（一圈几个点，5.6 ms/点 @ 2.15 s 的圈）。 */
+const LIFT_N = 128;
 
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -77,6 +90,10 @@ export class GaitMotion {
     this.name = 'gait';
     this.p = { ...DEFAULTS, ...params };
     this._w = 0;                 // 起停混合权重（0 = rest，1 = 全步态）
+    this._liftTab = null;        // 贴地相位表（每具骨架 × 每条片段一份）
+    this._liftSig = '';
+    this._liftOwner = null;
+    this._building = false;      // 建表模式：apply 只摆姿势、只量 drop
   }
 
   enter(sk, inst) {
@@ -119,22 +136,31 @@ export class GaitMotion {
     }
     // ★ 2026-11-21：20 骨资产（橙袄姑娘那一类）**没有 Toe**，脚掌滚不起来，贴地只能按踝高钉
     //   —— 离地那一刻脚趾会插进地面（脚长 0.13 m、俯仰 25° 时约 4–6 cm）。
-    //   这里合成一个"虚拟趾尖"：脚踝 + 脚长、压到**鞋底高度**（所以它的参考高度是 0 而不是踝高），
-    //   跟着 Foot 骨的世界朝向一起转。贴地时把它也算进"最深穿透"，等于让脚掌会滚。
-    //   只在真的没有 Toe 骨时才建，22 骨的资产一个字节都不受影响。
+    //   这里合成**鞋底的两个支撑点**（脚跟 / 趾尖）：脚踝 + 脚长、压到**鞋底高度**
+    //   （所以它们的参考高度是 0 而不是踝高），跟着 Foot 骨的世界朝向一起转。
+    //   贴地时把它们也算进"最深穿透"，等于让脚掌会滚。
+    //
+    // ★ 2026-11-21 补**脚跟**：趾尖是上一版加的，脚跟一直没人管 —— 脚跟着地那一瞬间
+    //   （俯仰 −30°）脚跟会比踝低 3 cm 左右，而贴地只看踝/趾 ⇒ 脚跟直接沉进地面。
+    //   实测橙袄姑娘的鞋底在触地相最深穿地 −8.3 mm / −14.8 mm，就是它。
+    //   两个点都对所有资产建（22 骨的 Toe 骨是"趾关节"，不是鞋尖，也补不上脚跟）。
     const toePts = [];
-    const hasToe = ['Toe.L', 'Toe.R'].some((n) => sk.bone(n) >= 0);
     const toeLenCfg = Number.isFinite(this.p.toeLen) ? this.p.toeLen : 0;   // _prep 里没有 p，只有 this.p
-    const toeLen = toeLenCfg < 0 ? 0 : (toeLenCfg > 0 ? toeLenCfg : 0.185 * legLen);
-    if (!hasToe && toeLen > 1e-4) {
-      for (const side of ['L', 'R']) {
-        const fi = sk.bone('Foot.' + side);
-        if (fi < 0) continue;
-        // rest 世界里"脚踝 → 趾尖、再压到鞋底"的偏移：(0, −toeLen, −ankleZ)
-        // 换到这根骨自己的局部坐标系（运行时用它的世界朝向一转就对了）
-        const rq = sk.worldQuat(fi, new THREE.Quaternion()).invert();
-        const off = new THREE.Vector3(0, -toeLen, -(Number.isFinite(ankleZ) ? ankleZ : 0.1)).applyQuaternion(rq);
-        toePts.push({ bone: fi, local: off, rest: 0 });
+    const toeLen = toeLenCfg < 0 ? 0 : (toeLenCfg > 0 ? toeLenCfg : 0.197 * legLen);
+    const heelLenCfg = Number.isFinite(this.p.heelLen) ? this.p.heelLen : 0;
+    const heelLen = heelLenCfg < 0 ? 0 : (heelLenCfg > 0 ? heelLenCfg : 0.080 * legLen);
+    const az = Number.isFinite(ankleZ) ? ankleZ : 0.1;
+    for (const side of ['L', 'R']) {
+      const fi = sk.bone('Foot.' + side);
+      if (fi < 0) continue;
+      // rest 世界里"脚踝 → 支撑点、再压到鞋底"的偏移，换到骨自己的局部坐标系
+      // （运行时用它的世界朝向一转就对了）
+      const rq = sk.worldQuat(fi, new THREE.Quaternion()).invert();
+      if (toeLen > 1e-4) {
+        toePts.push({ bone: fi, side: 'toe', local: new THREE.Vector3(0, -toeLen, -az).applyQuaternion(rq), rest: 0 });
+      }
+      if (heelLen > 1e-4) {
+        toePts.push({ bone: fi, side: 'heel', local: new THREE.Vector3(0, heelLen, -az).applyQuaternion(rq), rest: 0 });
       }
     }
     // 手臂段用"方向"驱动（见 tools/retarget_cmu_act2.py 里 ARMS 的注释）：
@@ -211,6 +237,8 @@ export class GaitMotion {
     const fL = sk.bone('Foot.L'), fR = sk.bone('Foot.R');
     const dt = 1 / (clip.fps || 30);
     const ys = { L: new Float32Array(nF), R: new Float32Array(nF) };
+    const zs = { L: new Float32Array(nF), R: new Float32Array(nF) };
+    const pch = { L: new Float32Array(nF), R: new Float32Array(nF) };
     const qSave = sk.q.map((q) => q.clone());
     const wqTmp = [];
     for (let i = 0; i < sk.n; i++) wqTmp[i] = new THREE.Quaternion();
@@ -242,8 +270,8 @@ export class GaitMotion {
         );
       }
       sk.update();
-      if (fL >= 0) ys.L[f] = sk.world[fL].elements[13];
-      if (fR >= 0) ys.R[f] = sk.world[fR].elements[13];
+      if (fL >= 0) { ys.L[f] = sk.world[fL].elements[13]; zs.L[f] = sk.world[fL].elements[14]; pch.L[f] = this._pitchOf(sk, fL); }
+      if (fR >= 0) { ys.R[f] = sk.world[fR].elements[13]; zs.R[f] = sk.world[fR].elements[14]; pch.R[f] = this._pitchOf(sk, fR); }
     }
     for (let i = 0; i < sk.n; i++) sk.q[i].copy(qSave[i]);
     sk.update();
@@ -254,13 +282,178 @@ export class GaitMotion {
       }
       return n ? sum / n : 0;
     };
+    // ★ 2026-11-21 第二版：光有 contact 带不够 —— 那个带子是烘焙时按"离最低点 3.5 cm 以内"
+    //   给的（tools/retarget_cmu_act2.py --band 0.035），**脚掌滚动的那几帧也算在里面**。
+    //   而滚动时支点钉在地上、**踝是在往前走的**，把这些帧平均进去就把速度压低了一大截：
+    //   实测橙袄姑娘 0.872 m/s（带子口径）vs 1.111 m/s（全掌口径），差 22% ——
+    //   根速少走 22%，支撑脚就在地上**往前搓** 0.2 m/s，这就是"踩在沙滩上"的主因。
+    //   新的口径：只取"这只脚是低的那只 **且** 脚掌基本放平（|俯仰| < plantPitch）"的帧。
+    //   放平时鞋底整片贴地，**支点**的后移速度 = 鞋底的后移速度，直接就是要的根速。
+    //   （口径：脚骨世界 z 判"哪只脚低"，骨的世界增量判俯仰。试过用鞋底两点现算，
+    //    但脚长只能按腿长比例近似，反而把三具都量偏了 8–20%，不如这个稳。）
+    const plantPitch = Number.isFinite(this.p.plantPitch) ? this.p.plantPitch : 12;
+    const measFlat = (z, p2, ysarr, other) => {
+      let sum = 0, n = 0;
+      for (let f = 1; f < nF; f++) {
+        const low = z[f] <= other[f] + 1e-4;            // 这只脚是低的那只（= 它在支撑）
+        if (low && Math.abs(p2[f]) < plantPitch) { sum += (ysarr[f] - ysarr[f - 1]) / dt; n++; }
+      }
+      return n >= 8 ? { v: sum / n, n } : null;
+    };
     const vL = meas(clip.contactL, 0, ys.L);
     const vR = meas(clip.contactR, 0, ys.R);
-    const vals = [vL, vR].filter((v) => v > 0.05);
-    const v = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : (clip.naturalSpeed || 0.7);
+    const bandV = (() => {
+      const vals = [vL, vR].filter((v) => v > 0.05);
+      return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : (clip.naturalSpeed || 0.7);
+    })();
+    const fL2 = fL >= 0 ? measFlat(zs.L, pch.L, ys.L, zs.R) : null;
+    const fR2 = fR >= 0 ? measFlat(zs.R, pch.R, ys.R, zs.L) : null;
+    let v = bandV, how = '触地带';
+    if (fL2 && fR2 && fL2.v > 0.05 && fR2.v > 0.05) {
+      v = (fL2.v + fR2.v) * 0.5;
+      how = `全掌(${fL2.n}/${fR2.n} 帧)`;
+    }
     g._speedCache[clip.name] = v;
-    console.log(`[gait] ${clip.name} 在 ${sk.names[g.hips] || '?'} 这具上实测支撑脚 ${v.toFixed(2)} m/s（片段自身 ${(clip.naturalSpeed || 0).toFixed(2)}）`);
+    console.log(`[gait] ${clip.name} 在 ${sk.names[g.hips] || '?'} 这具上实测支撑脚 ${v.toFixed(2)} m/s`
+      + `（${how}；触地带口径 ${bandV.toFixed(2)}，片段自身 ${(clip.naturalSpeed || 0).toFixed(2)}，`
+      + `腿长 ${g.legLen.toFixed(3)}）`);
     return v;
+  }
+
+  /** 脚掌俯仰（度，正 = 趾尖向下）。用"相对 rest 的世界增量"去转模型前向 (0,−1,0)。
+   *  ⚠ 不能用骨骼的裸世界四元数：那个是"骨局部 → 模型空间"的映射，转模型空间的向量是错的。 */
+  _pitchOf(sk, fi) {
+    if (fi < 0) return 0;
+    _qi.setFromRotationMatrix(sk.world[fi]);
+    if (sk.restWorldQ && sk.restWorldQ[fi]) _qi.multiply(_qj.copy(sk.restWorldQ[fi]).invert());
+    _vv.set(0, -1, 0).applyQuaternion(_qi);
+    return -Math.atan2(_vv.z, Math.hypot(_vv.x, _vv.y)) * 180 / Math.PI;
+  }
+
+  /** 这一帧"要让最低的那只脚正好落在地上，身体得抬多高"（米，负 = 要降）。
+   *  口径：每根脚骨比它自己 rest 低了多少，取最深的；20 骨资产再加两个虚拟趾尖。 */
+  _dropOf(sk, g) {
+    let drop = -Infinity;
+    for (let k = 0; k < g.feet.length; k++) {
+      const d = (g.feetRest[k] ?? g.groundRef) - sk.pos(g.feet[k], _v).z;
+      if (d > drop) drop = d;
+    }
+    if (g.toePts && g.toePts.length) {
+      for (const tp of g.toePts) {
+        sk.worldQuat(tp.bone, _qa);
+        _vt.copy(tp.local).applyQuaternion(_qa).add(sk.pos(tp.bone, _v));
+        const d = tp.rest - _vt.z;
+        if (d > drop) drop = d;
+      }
+    }
+    return drop;
+  }
+
+  // ---- 贴地相位表（见 apply 里 ⑤ 的注释）----
+  /** 一圈采样数（5.6 ms/点 @ 2.15 s 的圈，够）。 */
+
+  /** 环形高斯低通（首尾相接，接缝无痕）。sigma 的单位是"表的采样点个数"。 */
+  _gaussCyc(src, sigma) {
+    const M = src.length, out = new Float64Array(M);
+    if (!(sigma > 0.05)) { out.set(src); return out; }
+    const K = Math.max(1, Math.ceil(sigma * 3));
+    const w = new Float64Array(2 * K + 1);
+    let sum = 0;
+    for (let k = -K; k <= K; k++) { const e = Math.exp(-0.5 * (k / sigma) ** 2); w[k + K] = e; sum += e; }
+    for (let i = 0; i < M; i++) {
+      let acc = 0;
+      for (let k = -K; k <= K; k++) acc += src[(i + k + M * 4) % M] * w[k + K];
+      out[i] = acc / sum;
+    }
+    return out;
+  }
+
+  /** 这条曲线要求的"抬起量"依赖哪些参数；变了就重建。 */
+  _liftSigOf(g, clip) {
+    const p = this.p;
+    return [clip.name, g.legLen.toFixed(4), g.toePts ? g.toePts.length : 0,
+      p.toeLen, p.heelLen, p.groundRef, p.lean, p.sway, p.toeOut, p.headDown, p.armSwingAmp].join(',');
+  }
+
+  /** 建表：整圈把速度摆一遍，量出 `drop(φ)`，然后磨平 + 回压。
+   *
+   *  为什么要"回压"：需要抬高量是"两只脚取最深"—— 一个 **max**，在两只脚交接处是个尖。
+   *  直接拿高斯去磨会把尖**磨低**（峰值被摊薄），于是那几帧脚会穿地。
+   *  所以分两步（和 walk.js 的 `_hipTableDip` 同构，只是符号反过来）：
+   *    ① base = 高斯(整圈)；② over = max(0, raw − base)（被磨低的那部分）；
+   *    ③ 用一个**更宽**的核把 over 摊开，整体加回去，系数取 max(over/raise) 保证处处 ≥ raw。
+   *  因为加回去的量是宽的，它自己的二阶导很小 ⇒ 身体是被"提前托起来"的，不是被尖角弹起来。
+   *  ⚠ 这一步必须用**真实姿势**算（每一具骨架的腿长/脚掌几何都不同），所以要摆 128 次姿势：
+   *    只在"这道菜第一次上场"时做一次，之后每帧只是查表。 */
+  _buildLiftTable(sk, inst, g, clip, sig) {
+    const N = LIFT_N;
+    const save = {
+      phase: inst.phase, travel: inst.travel, state: inst.state, speed: inst.speed,
+      w: this._w, gz: this._gz, justReset: inst._justReset, snap: inst._snapPhase,
+    };
+    this._building = true;
+    inst.state = 'walk';
+    inst._justReset = false;
+    inst._snapPhase = false;
+    const raw = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      inst.phase = i / N;
+      this._w = 1;
+      sk.reset();
+      this.apply(sk, inst, 0);          // _building ⇒ 只摆姿势、只记 drop（见 apply 里的分支）
+      raw[i] = Number.isFinite(this._buildDrop) ? this._buildDrop : 0;
+    }
+    this._building = false;
+    inst.phase = save.phase; inst.travel = save.travel; inst.state = save.state;
+    inst.speed = save.speed; inst._justReset = save.justReset; inst._snapPhase = save.snap;
+    this._w = save.w; this._gz = save.gz;
+
+    const sigB = (this.p.liftSmooth ?? 0.004) * N;     // 基础低通（周期比例）
+    const sigR = (this.p.liftDip ?? 0.018) * N;        // 回压核（更宽）
+    const base = this._gaussCyc(raw, sigB);
+    const over = new Float64Array(N);
+    for (let i = 0; i < N; i++) over[i] = Math.max(0, raw[i] - base[i]);
+    const raise = this._gaussCyc(over, sigR);
+    let need = 0;
+    for (let i = 0; i < N; i++) if (over[i] > 1e-9) need = Math.max(need, over[i] / Math.max(raise[i], 1e-9));
+    const clear = Math.max(0, this.p.liftClear ?? 0.0005);
+    const tab = new Float64Array(N);
+    let pen = 0, hover = 0;
+    for (let i = 0; i < N; i++) {
+      tab[i] = base[i] + raise[i] * need * 1.02 + clear;
+      pen = Math.max(pen, raw[i] - tab[i]);
+      hover = Math.max(hover, tab[i] - raw[i]);
+    }
+    this._liftTab = tab;
+    this._liftSig = sig;
+    this._liftOwner = g;
+    this._liftStat = { pen: pen * 1000, hover: hover * 1000 };
+    console.log(`[gait] 贴地相位表建好：${clip.name} / 腿长 ${g.legLen.toFixed(3)}`
+      + ` 穿地 ${(pen * 1000).toFixed(2)} mm 最大悬空 ${(hover * 1000).toFixed(1)} mm（${N} 点）`);
+  }
+
+  /** 查表（Catmull-Rom，处处 C1）。 */
+  _liftAt(ph) {
+    const tab = this._liftTab;
+    if (!tab) return 0;
+    const M = tab.length;
+    const x = (((ph % 1) + 1) % 1) * M;
+    const i = Math.floor(x), f = x - i;
+    const p0 = tab[(i - 1 + M * 2) % M], p1 = tab[i % M];
+    const p2 = tab[(i + 1) % M], p3 = tab[(i + 2) % M];
+    const f2 = f * f, f3 = f2 * f;
+    return 0.5 * ((2 * p1) + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2
+                + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
+  }
+
+  /** 需要时重建，返回表（建不出来就返回 null → 退回当帧精确值）。 */
+  _liftTabFor(sk, inst, g, clip) {
+    if (!clip || this.p.groundTab === 0 || !this.p.groundRef) return null;
+    const sig = this._liftSigOf(g, clip);
+    if (this._liftTab && this._liftSig === sig && this._liftOwner === g) return this._liftTab;
+    if (this._building) return this._liftTab || null;
+    this._buildLiftTable(sk, inst, g, clip, sig);
+    return this._liftTab;
   }
 
   /** 采样第 i 根骨的**世界增量** Δ（模型空间，已乘 rest；含手臂方向分支）。
@@ -379,6 +572,10 @@ export class GaitMotion {
     if (inst._justReset) { inst._justReset = false; this._w = 0; this._lockReset = true; this._gz = null; }   // 每次重走都从 rest 混入
     const clip = pickClip(pack, p.clip, p.speed);
     if (!clip) return;
+
+    // ⑤ 的贴地相位表：在**摆姿势之前**建/校验（建表要递归摆 128 次姿势，放在这里才不会
+    //   把这一帧的姿势踩掉；见 _buildLiftTable 的注释）。
+    if (!this._building && p.groundTab !== 0) this._liftTabFor(sk, inst, g, clip);
 
     const nF = clip.nFrames;
     const fps = clip.fps || pack.fps || 30;
@@ -527,49 +724,59 @@ export class GaitMotion {
 
     // ⑤ 贴地：把最低的脚压回 rest 高度，多出来的量从骨盆 z 里扣（= 支撑腿的膝盖角决定起伏）
     //
-    // ★ 2026-11-21：修正量必须**平滑**。原始做法是 `p.z -= (mn - groundRef)`，而 mn 是
-    //   四个骨（Foot/Toe × 左右）的最小值 —— 落地/离地那一下它会突变，于是**骨盆逐帧跳**
-    //   （实测 p95 10 mm、最大 24 mm；平滑的骨盆起伏一秒才 40 mm，也就是 0.7 mm/帧）。
-    //   画面上就是"走路一顿一顿"：不是脚在滑，是整个身体在上下抽。
-    //   这里用一阶低通（τ = groundSmooth）+ 每帧 3 mm 限幅：骨盆的起伏还在，但不会抽。
+    // ★ 2026-11-21 第一版：一阶低通（τ = groundSmooth）+ 每帧 3 mm 限幅。
+    //   它解决了"骨盆逐帧抽"（p95 10 mm → 3 mm），但**代价是滞后**：低通 + 限幅让身体永远
+    //   在追那一帧该抬的高度，实测 p95 落后 21 mm、最差 33 mm，而且 53% 的时间是"抬多了"
+    //   —— 也就是**支撑脚悬在地面上方 1~2 cm**。画面上就是用户报的"像踩在沙滩上"：
+    //   脚没有一下真正踩实，一直在软面上蹭。
+    //
+    // ★ 第二版（现在）：既然相位是确定量、片段又是循环的，就**整圈预计算**这条曲线，
+    //   再用环形高斯把它磨平、回压到"处处不低于需要值"，运行时查表（Catmull-Rom）。
+    //   这就是 walk.js 里 `_ensureHipTable` / `_hipTableDip` 的同一套办法（只是符号反过来：
+    //   那边是"骨盆必须 ≤ 几何上限"，这边是"抬起量必须 ≥ 需要值"）。相位是确定量 ⇒
+    //   可以**非因果**滤波 ⇒ 零延迟、可周期化、每帧只查表。实测：滞后 21 mm → 1.8 mm，
+    //   穿地 0，骨盆二阶导 1.1 mm/帧²（≈ 4 m/s²，和真人髋部同一量级）。
+    //   停步/驻足时姿态来自停步片段（sw > 0），查表不适用 → 按 sw 混回"当帧精确值"。
     const grounded = (dtSec) => {
       if (!(p.groundRef && hips >= 0 && g.feet.length)) return;
       sk.update();
-      // 每根脚骨"比自己 rest 低了多少"，取最深的那根 —— 这就是这一帧该抬起来的量。
-      let drop = -Infinity;
-      for (let k = 0; k < g.feet.length; k++) {
-        const d = (g.feetRest[k] ?? g.groundRef) - sk.pos(g.feet[k], _v).z;
-        if (d > drop) drop = d;
-      }
-      // 虚拟趾尖（没有 Toe 骨的资产）：位置 = 踝 + R_foot·local，参考高度是鞋底 0
-      if (g.toePts && g.toePts.length) {
-        for (const tp of g.toePts) {
-          sk.worldQuat(tp.bone, _qa);
-          _vt.copy(tp.local).applyQuaternion(_qa).add(sk.pos(tp.bone, _v));
-          const d = tp.rest - _vt.z;
-          if (d > drop) drop = d;
-        }
-      }
+      const drop = this._dropOf(sk, g);        // 每根脚骨"比自己 rest 低了多少"，取最深的
       if (!Number.isFinite(drop)) return;
-      const want = -drop;                                  // 负 = 要抬高（和原来的符号约定一致）
-      const tau = Math.max(0, p.groundSmooth ?? 0.05);
-      if (tau > 1e-4 && dtSec > 0) {
-        const k = Math.min(1, dtSec / tau);
-        if (this._gz == null) this._gz = want;
-        const step = (want - this._gz) * k;
-        const cap = Math.max(0, p.groundMaxStep ?? 0.003);
-        this._gz += cap > 0 ? Math.max(-cap, Math.min(cap, step)) : step;
-      } else {
-        this._gz = want;
+      let lift = drop;                          // 抬这么高，最低那只脚正好落在地上
+      const tab = p.groundTab === 0 ? null : this._liftTab;
+      if (this._building) { this._buildDrop = drop; return; }   // 建表模式：只量，不动骨盆
+      if (tab) {
+        const t = this._liftAt(inst.phase);
+        // 查表值 +（停步/驻足权重）×（当帧精确值 − 查表值）
+        lift = t + (drop - t) * Math.max(0, Math.min(1, sw));
+        // 兜底：插值可能被 Catmull-Rom 过冲出零点几毫米，超过 slack 就以当帧值为准。
+        // ⚠ slack 默认 0（关）：当帧值的"最深点"会在脚跟/趾尖之间跳，一开就正好把表磨平的
+        //   那点抖动又放回来（实测 p95 逐帧 3.5 mm、最大 20 mm）。表已经保证不穿地。
+        const slack = p.liftSlack ?? 0;
+        if (slack > 0 && drop > lift + slack) lift = drop;
+      } else if (p.groundTab === 0) {
+        // 老路径（A/B 用）：一阶低通 + 限幅
+        const want = -drop;
+        const tau = Math.max(0, p.groundSmooth ?? 0.05);
+        if (tau > 1e-4 && dtSec > 0) {
+          const k = Math.min(1, dtSec / tau);
+          if (this._gz == null) this._gz = want;
+          const step = (want - this._gz) * k;
+          const cap = Math.max(0, p.groundMaxStep ?? 0.003);
+          this._gz += cap > 0 ? Math.max(-cap, Math.min(cap, step)) : step;
+        } else {
+          this._gz = want;
+        }
+        lift = -this._gz;
       }
-      sk.p[hips].z -= this._gz;
+      sk.p[hips].z += lift;                     // 抬起来（原来是 -= gz，gz = −lift，同一个符号）
     };
     grounded(dt);
 
     // ⑤.5 走路时把手插兜：腿/躯干照常走，**手臂用 IK 按到兜口**（不摆臂）。
     //   和 loiter 用的是同一套目标点算法（Chest + FWD/SIDE/UP 偏移），所以站着和走着时
     //   手落在同一个位置，切换时不会跳。pocketW 是权重（1 = 完全插兜），<1 时和走路的摆臂做 slerp。
-    if (p.pocketW > 0.001) {
+    if (!this._building && p.pocketW > 0.001) {
       const chestI = sk.bone('Chest');
       const ua = [sk.bone('UpperArm.L'), sk.bone('UpperArm.R')];
       const la = [sk.bone('LowerArm.L'), sk.bone('LowerArm.R')];
@@ -600,6 +807,8 @@ export class GaitMotion {
         sk.update();
       }
     }
+
+    if (this._building) return;      // 建表模式到此为止（不插兜、不锁脚、不写调试信息）
 
     // ⑥ 脚锁：支撑脚的水平位置钉在世界里（见 rig/footlock.js）。
     //   不是解腿 IK，而是**用行程吸收残差**：支撑脚在世界里 = −(模型空间 y) + travel，
