@@ -58,16 +58,22 @@ export const CARDS = {
   releaseDelay: 0.8,  // 离开后等待多久开始回落（s）
   release: 0.5,       // 回落时间（s）
   attack: 0.34,       // 浮起/转向的进入时间（s）
-  maxTilt: 24,        // 最大转向角（度）
-  float: 0.085,       // 沿卡片法线浮起（世界 m，正 = 朝观众）
-  rise: 0.022,        // 额外向上抬（世界 m，竖直方向）
+  maxTilt: 10,        // 最大转向角（度）——点到为止
+  follow: 0.42,       // 目标方向阻尼时间常数（s）：鼠标动得再快也不会甩
+  tiltTau: 0.30,      // 转角阻尼时间常数（s）：松手/停下都是缓慢停住
+  float: 0.062,       // 沿卡片法线浮起（世界 m，正 = 朝观众）
+  rise: 0.016,        // 额外向上抬（世界 m，竖直方向）
   pad: 8,             // 面板比字卡四周大多少（纸面 px）
   depth: 0.062,       // 面板在字卡背后的距离（世界 m）
-  panelMilk: 0.10,
-  panelOpacity: 0.68,
+  panelMilk: 0.06,    // 亚克力：几乎是纯模糊，只有一点奶白
+  panelGain: 0.32,    // 亚克力板被光打亮的程度（0 = 纯模糊）
+  panelOpacity: 0.70,
+  panelRadius: 0.16,  // 圆角半径 = 边长 × 该值（圆角正方形）
+  panelRim: 1.8,      // 亮边宽度（纸面 px）
   flickerHz: 15,      // 面板闪烁频率
-  flickerLow: 0.10,   // 闪烁“暗”时的剩余亮度
-  flip: 1.0,          // 面板翻转入场时长（s）
+  flickerDepth: 0.35, // 闪烁“暗”相位只掉这么多亮度（装饰，不是频闪）
+  flip: 0.95,         // 面板翻转入场时长（s）
+  flipAngle: 45,      // 入场翻转角度（度）——不是 180° 从背后翻过来
   flipAxis: 'y',      // 'y' = 绕卡片竖轴翻入（'x' = 绕横轴）
   scale: 2,           // 面板遮罩光栅倍率
 };
@@ -159,7 +165,7 @@ export class GlyphCards {
       Math.max(-400, Math.min(this.paperH + 400, aimPaper.y)),
     ) : null;
     const maxAngle = CARDS.maxTilt * Math.PI / 180;
-    const flick = t => (Math.floor(t * CARDS.flickerHz) % 2 === 0 ? 1 : CARDS.flickerLow);
+    const flick = t => (Math.floor(t * CARDS.flickerHz) % 2 === 0 ? 1 : 0);
 
     for (const card of this.cards) {
       const P0r = camera.project(map(card.cx, card.cy), W, H);
@@ -184,19 +190,28 @@ export class GlyphCards {
 
       const X0 = unit(Ax);
       const Y0 = unit(cross(N, X0));
-      // 目标法线：朝鼠标点转，角度上限 maxTilt × 权重
+      // 目标法线：朝鼠标点转（角度上限 maxTilt），方向与角度都做指数阻尼 ——
+      // 鼠标停住、移开、权重回落，三者都会“慢慢停”，没有硬停。
       let Zt = N;
-      if (w > 0.001 && aimWorld) {
+      let target = 0;
+      if (aimWorld) {
         const aim = sub(aimWorld, P0);
         const len = Math.hypot(aim[0], aim[1], aim[2]);
         if (len > 1e-6) {
-          const dir = mul(aim, 1 / len);
-          const angle = Math.min(maxAngle, Math.acos(Math.max(-1, Math.min(1, dot(N, dir)))));
-          const axis0 = cross(N, dir);
-          if (Math.hypot(axis0[0], axis0[1], axis0[2]) > 1e-6 && angle > 1e-4) {
-            Zt = rot(N, unit(axis0), angle * w);
-          }
+          const dirRaw = mul(aim, 1 / len);
+          const kf = 1 - Math.exp(-dt / Math.max(1e-3, CARDS.follow));
+          card.aimDir = card.aimDir
+            ? unit(add(card.aimDir, mul(sub(dirRaw, card.aimDir), kf)))
+            : dirRaw;
+          const full = Math.acos(Math.max(-1, Math.min(1, dot(N, card.aimDir))));
+          target = Math.min(maxAngle, full) * w;
         }
+      }
+      const kt = 1 - Math.exp(-dt / Math.max(1e-3, CARDS.tiltTau));
+      card.tiltNow = card.tiltNow == null ? target : card.tiltNow + (target - card.tiltNow) * kt;
+      if (card.tiltNow > 1e-4 && card.aimDir) {
+        const axis0 = cross(N, card.aimDir);
+        if (Math.hypot(axis0[0], axis0[1], axis0[2]) > 1e-6) Zt = rot(N, unit(axis0), card.tiltNow);
       }
       card.tilt = Math.acos(Math.max(-1, Math.min(1, dot(N, Zt)))) * 180 / Math.PI;
       const Xt = unit(sub(X0, mul(Zt, dot(X0, Zt))));
@@ -226,8 +241,11 @@ export class GlyphCards {
       if (!layer) continue;
       if (w <= 0.002) { layer.remove(id); card.panelAlpha = 0; continue; }
       const entry = Math.min(1, card.age / Math.max(0.01, CARDS.flip));
-      const flipAngle = (1 - smooth(entry)) * (Math.PI / 2);
-      const hw2 = hw + CARDS.pad, hh2 = hh + CARDS.pad;
+      const easeOut = 1 - Math.pow(1 - entry, 3);
+      const flipAngle = (1 - easeOut) * (CARDS.flipAngle * Math.PI / 180);
+      // 圆角正方形：边长取卡片两向的较大者
+      const side = Math.max(card.win.w, card.win.h) + 2 * CARDS.pad;
+      const hw2 = side / 2, hh2 = side / 2;
       const P0b = sub(P0, mul(Zt, CARDS.depth));
       const axisFlip = CARDS.flipAxis === 'x' ? Xt : Yt;
       const pquad = [];
@@ -241,27 +259,42 @@ export class GlyphCards {
       const env = 0.55 + 0.45 * smooth(entry);
       const entering = card.age < CARDS.flip + 0.12;
       const leaving = !near && card.w < 0.999;
-      card.panelAlpha = w * env * (entering || leaving ? flick(time) : 1);
+      // 闪烁只是“装饰”：最暗也只掉 flickerDepth，主体是淡入
+      const flickV = 1 - CARDS.flickerDepth * (1 - Math.min(1, flick(time)));
+      card.panelAlpha = w * env * (entering || leaving ? flickV : 1);
       layer.set(id, {
         size: [2 * hw2, 2 * hh2],
         quad: pquad,
         opacity: CARDS.panelOpacity * card.panelAlpha,
         milk: CARDS.panelMilk,
+        gain: CARDS.panelGain,
         scale: CARDS.scale,
         rebuild: !card.maskBuilt || card.maskW !== Math.round(2 * hw2) || card.maskH !== Math.round(2 * hh2),
         draw: (ctx, w2, h2, sc) => {
-          const r = 16 * sc, pad = 1 * sc;
-          ctx.beginPath();
-          ctx.moveTo(pad + r, pad);
-          ctx.arcTo(w2 - pad, pad, w2 - pad, h2 - pad, r);
-          ctx.arcTo(w2 - pad, h2 - pad, pad, h2 - pad, r);
-          ctx.arcTo(pad, h2 - pad, pad, pad, r);
-          ctx.arcTo(pad, pad, w2 - pad, pad, r);
-          ctx.closePath();
-          ctx.filter = 'blur(' + (2.5 * sc) + 'px)';
-          ctx.fillStyle = '#fff';
-          ctx.fill();
+          // 亚克力板：低 alpha 的“体” + 斜向反光带 + 亮切割边（边=更强的玻璃）
+          const R = CARDS.panelRadius * Math.min(w2, h2);
+          const pad = 1.5 * sc;
+          const plate = () => {
+            ctx.beginPath();
+            ctx.moveTo(pad + R, pad);
+            ctx.arcTo(w2 - pad, pad, w2 - pad, h2 - pad, R);
+            ctx.arcTo(w2 - pad, h2 - pad, pad, h2 - pad, R);
+            ctx.arcTo(pad, h2 - pad, pad, pad, R);
+            ctx.arcTo(pad, pad, w2 - pad, pad, R);
+            ctx.closePath();
+          };
+          ctx.filter = 'blur(' + (1.5 * sc) + 'px)';
+          plate(); ctx.fillStyle = 'rgba(255,255,255,0.40)'; ctx.fill();
+          const g = ctx.createLinearGradient(pad, pad, w2 - pad, h2 - pad);
+          g.addColorStop(0, 'rgba(255,255,255,0.26)');
+          g.addColorStop(0.42, 'rgba(255,255,255,0.04)');
+          g.addColorStop(1, 'rgba(255,255,255,0.30)');
+          plate(); ctx.fillStyle = g; ctx.fill();
           ctx.filter = 'none';
+          plate();
+          ctx.lineWidth = CARDS.panelRim * sc;
+          ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+          ctx.stroke();
         },
       });
       card.maskBuilt = true;

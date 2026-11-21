@@ -168,7 +168,8 @@ void main(){
       vec4 a = uFrostAtlas[i];
       float m = texture(tFrostMask, a.xy + uv * a.zw).a;
       vec4 p = uFrostParams[i];
-      vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y);
+      // p.z = gain：亚克力板“被光打亮”的程度（0 = 纯模糊，0.3 ≈ 一层清亮的板）
+      vec3 glass = mix(blur, vec3(1.0, 0.985, 0.955), p.y) * (1.0 + p.z);
       if (uFrostDebug > 0.5 && uFrostDebug < 1.5) { o = vec4(m, 0.0, 0.0, 1.0); return; }
       else c = mix(c, glass, m * p.x);
     }
@@ -505,6 +506,7 @@ export class Post {
       atlas[i * 4 + 3] = (sl.h - 2) / this.frost.atlasSize;
       params[i * 4] = it.spec.opacity ?? 1;
       params[i * 4 + 1] = it.spec.milk ?? 0.22;
+      params[i * 4 + 2] = it.spec.gain ?? 0;
     }
     gl.uniform1i(this.uComp.uFrostN, frostN);
     gl.uniform1f(this.uComp.uFrostScale, dpr);
