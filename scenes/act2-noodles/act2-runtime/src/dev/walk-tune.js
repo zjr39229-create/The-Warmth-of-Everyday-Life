@@ -333,13 +333,31 @@ export function mountWalkTune(ctx) {
          + '只是步频被拉快拉慢。',
   }));
   syncers.push(slider(body, {
+    label: '贴地平滑', min: 0, max: 6, step: 0.1,
+    get: () => (P('liftSmooth', 0.004) * 100),
+    set: (v, c) => setParam('liftSmooth', +(v / 100).toFixed(4), c),
+    fmt: (v) => v.toFixed(1) + '% 圈',
+    title: '贴地相位表的基础低通宽度（一圈的百分之几）。这是「落地那一瞬间震一下」唯一的旋钮：\n'
+         + '· 窄（0.4%）= 脚踩得实，但骨盆谷底还带着 V 形尖，峰加速度 4 m/s²（= 真人数值）\n'
+         + '· 宽（1.5%）= 峰加速度降到 1.1 m/s²，但支撑脚会**悬空 14 mm**\n'
+         + '见 motions/walk.js 头注释 ③ 与 README「贴地修正必须平滑」：这条曲线在触地处是尖的，'
+         + '磨平就得接受脚比地面高一点。',
+  }));
+  syncers.push(slider(body, {
+    label: '回压宽度', min: 1, max: 8, step: 0.1,
+    get: () => (P('liftDip', 0.018) * 100),
+    set: (v, c) => setParam('liftDip', +(v / 100).toFixed(4), c),
+    fmt: (v) => v.toFixed(1) + '% 圈',
+    title: '把「被磨低的那部分」加回去用的核宽度。加宽 = 身体被**提前**托起来（柔），'
+         + '收窄 = 更贴几何（硬）。改完立刻看得见，不用重烘。',
+  }));
+  syncers.push(slider(body, {
     label: '播放倍率', min: 0.4, max: 1.6, step: 0.01,
     get: () => P('rate', 1), set: (v, c) => setParam('rate', v, c),
     fmt: (v) => '×' + v.toFixed(2),
     title: '乘在速度上的第二个倍率（sp = 速度 × rate）。日常调速度请用上面那一条，这条留着做对比。',
   }));
   {
-    // 「路程 ÷ 时间」：把速度配成"正好在这个窗口里走完"。
     // 注意方向：**不是**运行期拿 speed 去反推，而是这一刻算出目标速度写进 speed —— 
     // 之后仍由 gait 的 sp/effRate 保证脚不打滑。所以它只是"替你算一下，省得手调"。
     const row = document.createElement('div'); body.appendChild(row);

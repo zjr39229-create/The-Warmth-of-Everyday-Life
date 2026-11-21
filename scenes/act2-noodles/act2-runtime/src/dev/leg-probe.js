@@ -376,6 +376,31 @@ export function mountLegProbe({ layout, QS }) {
     };
     const plan = { s2: tabPlan(2, 6), s1: tabPlan(1, 4) };
 
+    // ---- 平滑宽度扫描：「落地那一瞬间震一下」= 需要值曲线在触地处是个 V 形谷底 ----
+    // walk.js 头注释把这条写死了：几何上限在双支撑处是**尖**，贴着它走 ⇒ 骨盆谷底是 V 形，
+    // 二阶导 30+ m/s²，每秒被砸两下 =「跺脚」；真人这里接近正弦（≈4 m/s²）。
+    // 这里按"一圈的几分之一"扫 base 宽度，看 加速度 / 悬空 怎么换。
+    const planSweep = (() => {
+      const out = [];
+      for (const cyc of [0.004, 0.008, 0.015, 0.025, 0.035, 0.055]) {
+        const r = tabPlan(cyc * N, Math.max(0.02, cyc * 3) * N);
+        // 峰加速度出在哪个相位（应该贴近触地）
+        let amax = 0, at = 0;
+        for (let i = 0; i < N; i++) {
+          const a = (i - 1 + N) % N, b = (i + 1) % N;
+          const v = Math.abs(r.tab[b] - 2 * r.tab[i] + r.tab[a]);
+          if (v > amax) { amax = v; at = i / N; }
+        }
+        out.push({
+          cyc, accel: r.accel, perFrame: r.perFrameMm, pen: r.penMm,
+          hovP50: r.hoverP50, hovP95: r.hoverP95, hovMax: r.hoverMax, at: +at.toFixed(3),
+          // 加速度换成 m/s²（60 fps 下）：mm/帧² × 3600 / 1000
+          ms2: r.accel * 3.6,
+        });
+      }
+      return out;
+    })();
+
     // ---- 模拟真实低通（和 gait.js 的 grounded() 同一条式子）----
     let sim = null;
     if (o.sim !== false) {
@@ -446,6 +471,9 @@ export function mountLegProbe({ layout, QS }) {
         + `  逐帧 ${fmt(plan.s2.perFrameMm)} mm/帧  二阶 ${fmt(plan.s2.accel)} mm/帧²`,
       `方案·相位表（σ基础=1/回压=4）： 穿地 ${fmt(plan.s1.penMm)} mm  悬空 p50 ${fmt(plan.s1.hoverP50)} p95 ${fmt(plan.s1.hoverP95)} max ${fmt(plan.s1.hoverMax)} mm`
         + `  逐帧 ${fmt(plan.s1.perFrameMm)} mm/帧  二阶 ${fmt(plan.s1.accel)} mm/帧²`,
+      `平滑宽度扫描（base 的宽度；峰加速度对照真人 ≈4 m/s²）：`,
+      ...planSweep.map((r) => `　σ=${(r.cyc * 100).toFixed(1)}% 圈： 峰 ${fmt(r.ms2)} m/s²（相位 ${fmt(r.at, 3)}）`
+        + ` · 悬空 p95 ${fmt(r.hovP95)} max ${fmt(r.hovMax)} mm · 穿地 ${fmt(r.pen)} mm`),
     ].filter(Boolean);
 
     const out = {
