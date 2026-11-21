@@ -714,6 +714,12 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc
 WebAudio 拿到的是整段解码后的 PCM，偏移/时长都在本地算，跟服务器无关；解码结果按 src 缓存。
 窗口只影响播放，音频字节不处理；`?mute=1` 走 NullBackend，节拍照走（静默听完 dur 秒）。
 第一节真素材：阿姨第 2 段 = `audio/listen_auntie_2_a.wav`（源 16 s，播 1.0–11.0 s）。
+
+**车辆经过的音效（2026-11-21）**：校车驶过身后时播 `audio/bus_pass_a.wav` 的 1.0–7.0 s（源正好 7.00 s）。
+走同一个 `playWindow`，不走外壳那条 `bus:'street'`（shell 总线表里没有，一直被丢）。
+对齐由 `scene/vehicle-audio.js` 现算：让音频最响的 100 ms 窗（文件 4.70 s）落在"车正好在用户正后方"
+那一刻（默认路径 = 开动后 4.6 s）；音量每 3 趟循环 20% / 95% / 60%。`?vehicleNow=1` 立刻开一趟，
+`?vehAudio=0` 关掉，`__vehicleAudio` 看当次读数。
 - 影子：`npc_phone_01` 走了、他进来，场上投 NPC 影子的仍是 **8 具**（正好 `MAX_SH_NPC`），没有溢出。
 
 调参台（他的旋钮全在「动作：坐·发呆 / 玩手机 / 张望」那一组，共 51 行，含三段时长与四根躯干时间轴）：

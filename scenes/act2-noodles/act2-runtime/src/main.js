@@ -1121,6 +1121,13 @@ async function boot() {
       to: path0.to,
       dur: path0.dur,
       forceNow: QS.has('vehicleNow'),
+      // 车声：走本幕自己的引擎（和聆听同一个 playWindow），不走外壳那条被丢弃的 postMessage。
+      // 眼位用 getter —— 吃面/聆听时 view.eye 会动，"正后方"要按当下的眼位算。
+      audio,
+      audioCfg: QS.get('vehAudio') === '0'
+        ? { ...CONFIG.vehicleAudio, enabled: false }
+        : CONFIG.vehicleAudio,
+      getEye: () => view.eye,
     });
     stage.add(vehicle.pts, 'prop');
     stage.add(vehicle.shadow, 'prop');
@@ -1541,6 +1548,12 @@ async function boot() {
   // 到这里：几何体齐了、shader 编译过了、消息监听也挂好了 —— 才揭开加载遮罩。
   // 遮罩后面是"预热后清成黑场"的画布，所以揭开时看到的就是黑的（不会被全亮帧闪一下）。
   document.getElementById('load').style.display = 'none';
+  // 车声提前解码：6 MB 的 wav 首次要走 fetch+decode ≈1.2 s —— 不预热的话，
+  // 第一趟会比"车在用户正后方"晚 1.2 s 才响（第二趟走缓存只差 0.02 s，实测）。
+  // 放在遮罩揭开之后：不拖慢首屏，而入场还有 5.6 s，够它解码完。
+  if (CONFIG.vehicleAudio && CONFIG.vehicleAudio.enabled && QS.get('vehAudio') !== '0' && !QS.has('mute')) {
+    audio.preloadWindow(CONFIG.vehicleAudio.src);
+  }
   emit(EVENTS.READY);
   // 蒙皮调参台：只在 ?rig=debug 时懒加载（正常播放零开销）
   if (QS.get('rig') === 'debug') {

@@ -1,15 +1,27 @@
 // 背街车辆（A 方案）：沿背街车道行驶 + 接触暗部 + 车流声起止
 import * as THREE from 'three';
 import { RIG } from '../gfx/lightrig.js';
+import { clipStartSec, gainForPass } from './vehicle-audio.js';
 
 // 世界上方（Y 向下，所以 UP 是"上"）。朝向计算要用**世界 up**，
 // 不能用相机的 up —— 相机一低头，"水平"就歪了（代理阴影那会儿踩过同一个坑）。
 const UP = new THREE.Vector3().fromArray(RIG.up || [0, -1, 0]).normalize();
 
 export class Vehicle {
-  constructor(rec, { from, to, dur = 6.0, forceNow = false }) {
+  constructor(rec, { from, to, dur = 6.0, forceNow = false, audio = null, audioCfg = null, getEye = null, getForward = null }) {
     this.rec = rec;
     this.pts = rec.pts;
+    // 车声（2026-11-21）：走 act2 自己的音频引擎（和聆听同一个 playWindow），
+    // **不走外壳**——那条 postMessage 用的 bus 'street' 在 shell 的总线表里不存在，一直被丢。
+    this.audio = audio;
+    this.audioCfg = audioCfg;
+    this.getEye = getEye;          // () => view.eye（吃面时眼位会动，不能用构造时的快照）
+    this.getForward = getForward;  // () => 正面（世界向量）
+    this.passIndex = 0;            // 第几趟经过（音量循环用）
+    this._audioAt = null;          // 这一趟车声该在什么时刻响（performance.now 基准）
+    this._audioGain = 1;
+    this._audioFired = false;
+    this._audioHandle = null;
     // 车身平面尺寸从点云 bbox 自适应：换车（大运 → 校车）不用改这里。
     // 局部 +X = 车长、+Y = 车宽、Z 向上（与 props.json 的 space:local 约定一致）。
     {
@@ -141,6 +153,64 @@ export class Vehicle {
     } catch (e) { /* 静音降级 */ }
   }
 
+  /**
+   * 排这一趟的车声：算出"该在第几秒响"，并按 3 趟循环取这一趟的音量。
+   *
+   * 对齐口径（导演 2026-11-21）：音频**最响的那一刻** = 车**正好在用户正后方**那一刻。
+   * 所以起点 = t(正后方) − (音频最响处相对窗口起点的偏移)，全部按当前几何现算
+   * （路径被 `?tune=veh` 改过、吃面时眼位动过都算得对）。
+   */
+  _scheduleAudio(t) {
+    this._audioFired = false;
+    this._audioAt = null;
+    const cfg = this.audioCfg;
+    const on = !!(cfg && cfg.enabled !== false && this.audio && cfg.src);
+    if (!on) return;
+    // 音量循环：每 3 趟一个周期（20% / 95% / 60%），见 config.js 的 vehicleAudio.gains
+    this._audioGain = gainForPass(this.passIndex, cfg.gains) * (cfg.gain ?? 1);
+    this.passIndex++;
+    const eye = this.getEye ? this.getEye() : null;
+    if (!eye) return;
+    const fwd = this.getForward ? this.getForward() : RIG.forward;
+    const al = clipStartSec({
+      from: [this.from.x, this.from.y, this.from.z],
+      to: [this.to.x, this.to.y, this.to.z],
+      dur: this.dur,
+      eye,
+      forward: fwd,
+      peakSec: cfg.peakSec ?? 0,
+      windowFrom: cfg.from ?? 0,
+    });
+    if (!al) return;
+    this._audioAt = t + al.startSec * 1000;
+    this._behindSec = al.behindSec;
+    this._gapDeg = al.gapDeg;
+    // 调试读数：?vehicleNow=1 时在控制台看 __vehicleAudio
+    window.__vehicleAudio = {
+      pass: this.passIndex, gain: +this._audioGain.toFixed(2),
+      startSec: +al.startSec.toFixed(2), behindSec: +al.behindSec.toFixed(2),
+      gapDeg: +al.gapDeg.toFixed(2), distAtBehind: +al.distAtBehind.toFixed(2),
+    };
+  }
+
+  /** 到点就响一次（每趟只响一次；decode 是异步的，首趟可能晚 100 ms 左右，之后走缓存） */
+  _tickAudio(now) {
+    if (this._audioFired || this._audioAt == null) return;
+    if (now < this._audioAt) return;
+    // 页面被切走/卡顿导致错过整趟：别再补一声
+    if (this.t0 != null && now > this.t0 + this.dur * 1000 + 2000) { this._audioFired = true; return; }
+    this._audioFired = true;
+    const cfg = this.audioCfg;
+    try {
+      const p = this.audio.playWindow({
+        src: cfg.src, from: cfg.from ?? 0, dur: cfg.dur ?? null,
+        gain: this._audioGain,
+        fadeOut: cfg.fadeOut ?? 0,     // 原声自带收尾，默认不淡出
+      });
+      if (p && p.then) p.then((h) => { if (h) this._audioHandle = h; }).catch(() => {});
+    } catch (e) { /* 静音降级：没引擎/没文件都不影响车跑 */ }
+  }
+
   /** 换路径（调参台实时改起点用）。跑着改也安全：下一帧按新的 from/to/dur 重新插值。 */
   setPath({ from, to, dur }) {
     if (from) this.from.copy(from);
@@ -176,6 +246,7 @@ export class Vehicle {
     this.reflection.material.uniforms.uOrigin.value.copy(this.from);
     this._applyFade(0);            // 从全透明开始，靠后面的淡入补上
     this._audio('play');
+    this._scheduleAudio(t);        // 车声：排到"正好在用户正后方"那一刻
   }
 
   update(now) {
@@ -183,6 +254,7 @@ export class Vehicle {
       if (now >= this.next) this._kick(now);
       return;
     }
+    this._tickAudio(now);
     const k = Math.min(Math.max((now - this.t0) / 1000 / this.dur, 0), 1);
     // 淡入 / 淡出：两端各留一段，盖住"凭空出现 / 凭空消失"。
     // 用 uFade 的逐点溶解（NPC 换装同一套），点径不变，所以过程中不会漏孔。

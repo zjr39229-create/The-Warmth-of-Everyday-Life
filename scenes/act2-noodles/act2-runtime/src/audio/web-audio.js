@@ -64,10 +64,11 @@ export class WebAudioBackend {
    * 用来避免"在波形非零处硬切"的咔哒声（本片段的切点本身在安静段，属于双保险）。
    *
    * @param {AudioBuffer} buf
-   * @param {{from?:number, dur?:number|null, gain?:number, onEnded?:Function}} o
+   * @param {{from?:number, dur?:number|null, gain?:number, fadeOut?:number, onEnded?:Function}} o
+   *        fadeOut：末尾淡出的秒数（默认 0.04；**给 0 = 不淡出**，原声自带收尾时用这个）
    * @returns {{src:AudioBufferSourceNode, g:GainNode}|null}
    */
-  playWindow(buf, { from = 0, dur = null, gain = 1, onEnded = null } = {}) {
+  playWindow(buf, { from = 0, dur = null, gain = 1, fadeOut = 0.04, onEnded = null } = {}) {
     if (!this.ctx || !buf) return null;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -77,7 +78,7 @@ export class WebAudioBackend {
     const offset = Math.max(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
     const left = Math.max(0, buf.duration - offset);
     const end = dur == null ? left : Math.max(0, Math.min(dur, left));
-    const fade = Math.min(0.04, end * 0.125);
+    const fade = Math.min(Math.max(0, fadeOut), end * 0.125);
     if (fade > 0) {
       const t0 = this.ctx.currentTime;
       g.gain.setValueAtTime(gain, t0 + Math.max(0, end - fade));

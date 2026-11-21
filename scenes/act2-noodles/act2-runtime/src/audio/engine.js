@@ -122,17 +122,27 @@ export class AudioEngine {
    * 解码结果按 src 缓存：同一段反复听不会重复下载/解码。
    * @returns {Promise<handle|null>} null = 没后端 / 文件缺失 / 解码失败 → 调用方走静默占位
    */
-  async playWindow({ src, from = 0, dur = null, gain = 1, onEnded = null } = {}) {
+  async playWindow({ src, from = 0, dur = null, gain = 1, fadeOut = 0.04, onEnded = null } = {}) {
     if (!src) return null;
     const buf = await this._winBuffer(src);
     if (!buf) return null;
     try { await this.backend.unlock?.(); } catch (e) { /* 没解锁就静默播不出来，不阻塞流程 */ }
     try {
-      return this.backend.playWindow(buf, { from, dur, gain, onEnded }) || null;
+      return this.backend.playWindow(buf, { from, dur, gain, fadeOut, onEnded }) || null;
     } catch (e) {
       this.log('[audio] playWindow 失败', e.message);
       return null;
     }
+  }
+
+  /**
+   * 提前把一段音频解码进缓存 —— 车辆音效"第一趟不能晚"。
+   * 实测：6 MB 的 wav 首次 fetch+decode 约 1.2 s，不预热的话第一趟车声会比
+   * "车在正后方"晚 1.24 s 才响（第二趟走缓存只差 0.02 s）。失败静默。
+   */
+  async preloadWindow(src) {
+    if (!src) return null;
+    try { return await this._winBuffer(src); } catch (e) { return null; }
   }
 
   /** 窗口播放的解码缓存：值可能是 Promise（并发触发时只解码一次），也可能是 AudioBuffer */
