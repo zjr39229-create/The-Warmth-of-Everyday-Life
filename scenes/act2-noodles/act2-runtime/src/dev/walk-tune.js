@@ -448,6 +448,20 @@ export function mountWalkTune(ctx) {
     const row = document.createElement('div'); body.appendChild(row);
     button('重建贴地相位表', () => { dropLiftTab(); sync(); }, row);
   }
+  syncers.push(slider(body, {
+    label: '膝盖吸收', min: 0, max: 1, step: 0.01,
+    get: () => P('kneeSoak', 0),
+    set: (v, commit) => { setParam('kneeSoak', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 100).toFixed(0) + '%',
+    title: '骨盆的起伏交给膝盖多少。0 = 全靠骨盆（身体跟着脚上下窜）；1 = 骨盆尽量平、膝盖只做伸。',
+  }));
+  syncers.push(slider(body, {
+    label: '吸收宽度', min: 0.005, max: 0.08, step: 0.005,
+    get: () => P('kneeSoakBand', 0.02),
+    set: (v, commit) => { setParam('kneeSoakBand', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 100).toFixed(1) + '% 圈',
+    title: '那条"平曲线"的宽度。越大，落地那一下的凹陷被抬得越平（膝盖伸得越多）。',
+  }));
   {
     const row = document.createElement('div'); body.appendChild(row);
     const b = button('逐帧贴地：开', () => {

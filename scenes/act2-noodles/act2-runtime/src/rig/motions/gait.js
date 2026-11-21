@@ -517,10 +517,28 @@ export class GaitMotion {
         hover = Math.max(hover, tab[i] - raw[i]);
       }
     }
-    // ---- 膝盖吸收用的"平曲线"：整圈大高斯，完全不管穿地/悬空 ----
-    // 它只回答一个问题：如果骨盆基本平着走，那一圈里它大致该在哪个高度。
-    // 剩下的差额由支撑腿 IK 吸收（见 apply 里 ⑤.6 / DEFAULTS.kneeSoak 的注释）。
-    this._softTab = this._gaussCyc(raw, Math.max(2, (this.p.kneeSoakBand ?? 0.02) * 8 * N));
+    // ---- 膝盖吸收用的"平曲线"：**上包络**（smooth 与 raw 取高那个）----
+    // 关键：只能让骨盆"比需要的更高"，绝不低于 raw。
+    //   · 高了 ⇒ 脚悬空 ⇒ 支撑腿**伸**膝把脚按下去（腿只会更直，不会更弯）；
+    //   · 低了 ⇒ 脚陷地 ⇒ 要**屈**膝 —— 那才是"腿一直是弯的"的来源（第一版就是这么坏的）。
+    // 所以取上包络：凹陷处（落地那一下）被抬平，凸起处保持原样 ⇒ 一圈起伏去掉大半，
+    // 而膝盖永远只做"伸"，姿态不会比片段本身更蹲。
+    const soft = this._gaussCyc(raw, Math.max(2, (this.p.kneeSoakBand ?? 0.02) * 8 * N));
+    for (let i = 0; i < N; i++) if (raw[i] > soft[i]) soft[i] = raw[i];
+    // 上包络会有"平台 + 折角"（哪里切开就在哪里拐）。再磨几遍、每次都夹回**不低于 raw**，
+    // 收敛到"处处 ≥ raw 且尽量平"的那条 —— 折角没了，膝盖的伸量也跟着连续。
+    const sigE = Math.max(1, N * 0.012);
+    for (let it = 0; it < 6; it++) {
+      const g = this._gaussCyc(soft, sigE);
+      let moved = 0;
+      for (let i = 0; i < N; i++) {
+        const v = Math.max(raw[i], g[i]);
+        moved += Math.abs(v - soft[i]);
+        soft[i] = v;
+      }
+      if (moved / N < 1e-6) break;
+    }
+    this._softTab = soft;
     this._liftTab = tab;
     this._liftSig = sig;
     this._liftOwner = g;
