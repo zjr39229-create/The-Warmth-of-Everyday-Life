@@ -15,8 +15,8 @@ body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-inde
 #reply::placeholder,.reply-hint{color:white;text-shadow:none}
 #coda{position:absolute;inset:0;color:#fff;pointer-events:none}
 #strings{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
-/* 线上的噪声流动发光段：填充暖白、屏幕叠加，形状严格贴在线带内 */
-#strings .line-glow{fill:#fff6e2;mix-blend-mode:screen;filter:none;stroke:none;opacity:.6}
+/* 纺锤光斑叠加层：Canvas，屏幕混合，只做加光 */
+.light-sheet{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:screen}
 /* 线条：硬边干净白 + 半透毛玻璃。色散不是羽化——用 0 模糊的偏移 drop-shadow
    在轮廓外侧做出 ~0.9px 的冷/暖色折射边（硬边），线体本身仍是锐利的白。 */
 #strings path{fill:#fffaf0;stroke:none;filter:drop-shadow(.9px 0 0 #a9cdffa8) drop-shadow(-.9px 0 0 #ffd2a0a0) drop-shadow(0 0 1.2px #fff6df80)}

@@ -2,7 +2,8 @@ import { solveHomography } from '../gfx/screen.js';
 import { emit, AUDIO } from '../core/bus.js';
 import { composeCurb } from './curb.js';
 import { drawLeaf } from './leaf-print.js';
-import { LineNoise } from './line-noise.js';
+import { SpotField, cumulative, pointOnPolyline } from './line-noise.js';
+import { LightSheet } from './light-sheet.js';
 
 const ns = 'http://www.w3.org/2000/svg';
 const glyphs = [
@@ -184,14 +185,18 @@ export class Title {
     ribs.setAttribute('mask','url(#arcade-clearance)');
     right.setAttribute('mask','url(#right-curb-clearance)');this.creditBounds=null;
     this.lines=this.curb.paths.map((spec,index)=>{
-      const path=svgNode('path'),glint=svgNode('path'),glow=svgNode('path');
+      const path=svgNode('path'),glint=svgNode('path');
       glint.classList.add('resonance');
-      glow.classList.add('line-glow');
       path.classList.add('curb-'+spec.side);
-      (spec.side==='right' ? right : live).append(glow,path,glint);
-      return {...spec,path,glint,glow,screen:[],hits:[],count:0,depthPrev:.5};
+      (spec.side==='right' ? right : live).append(path,glint);
+      return {...spec,path,glint,screen:[],hits:[],count:0,depthPrev:.5};
     });
-    this.noise=this.noise||new LineNoise();
+    // 光斑场（纺锤亮点）+ Canvas 叠加层：线条的“可见性”由光斑决定，
+    // SVG 线只是很淡的结构底稿，不再承担呼吸/流动
+    this.spots=this.spots||new SpotField(0x5eed);
+    this.light=this.light||new LightSheet(this.el,this.paper);
+    this.lightDpr=Math.min(2,window.devicePixelRatio||1);
+    this.light.resize(width,height,this.lightDpr);
     live.append(right);
     this.marks=this.curb.marks.map(spec=>{
       const path=svgNode('path');ribs.append(path);path.classList.add('curb-mark',spec.part);
@@ -310,21 +315,40 @@ export class Title {
       const depth=dot(basis.fwd);
       return {x:width*.5+focal*dot(basis.right)/depth,y:height*.5-focal*dot(basis.up)/depth,z:depth,s};
     };
+    const dt=Math.max(0,Math.min(.5,time-(this.lastTime??time)));
+    this.lastTime=time;
+    if(this.light)this.light.begin();
     this.lines.forEach((line,index)=>{
       line.hits=line.hits.filter(hit=>time-hit.time<2.3);
       line.screen=line.samples.map(project);
       line.count=1+Math.floor(smooth((age-index*.075)/1.58)*(line.screen.length-1));
-      // 采样“线上噪声”：s 是线自己的弧长参数，噪声随 s 与 t 变化（不是屏幕叠加）
-      const field=this.noise.sample(index,line.samples,time,line.depthPrev);
-      if(window.__lineDebug&&index===0)window.__lineField={t:time,lines:[],spawns:this.noise.spawnCount};
-      if(window.__lineDebug)window.__lineField.lines[index]=Array.from(field);
+      // 每个光斑沿这条线自己的参数 u 游走；同一条线上同时有多个、各自随机生灭
+      const spots=this.spots.update('line'+index,{
+        count:index<5?9:6,speed:.85,size:.030,life:11,wander:.24,spawn:2.8,
+      },time,dt);
+      const pts=line.screen.map(p=>({x:p.x,y:p.y}));
+      const cum=cumulative(pts);
+      const total=cum[cum.length-1]||1;
+      // 可见子段（屏幕内）——光斑只在看得见的部分游走
+      let first=-1,last=-1;
+      for(let k=0;k<pts.length;k++){
+        const q=pts[k];
+        if(q.x>-40&&q.x<width+40&&q.y>-40&&q.y<height+40){if(first<0)first=k;last=k;}
+      }
+      const vis0=first<0?0:cum[first]/total,vis1=last<0?1:cum[last]/total;
+      const mid=line.screen[line.screen.length>>1];
+      const baseWidth=focal*line.width/(2*Math.max(.5,mid?mid.z:8));
+      if(this.light)this.light.drawSpots(pts,spots,baseWidth,{
+        total,locate:u=>pointOnPolyline(pts,cum,vis0+(vis1-vis0)*u),gain:1.1,
+      });
+      if(window.__lineDebug){
+        this._dbg=this._dbg||{lines:[],marks:[]};
+        this._dbg.lines[index]=spots.map(s2=>({u:+s2.u.toFixed(3),a:+s2.alpha.toFixed(3),size:+s2.size.toFixed(3)}));
+        this._dbg.t=time;this._dbg.spawns=this.spots.spawnCount;this._dbg.groups=this.spots.groups.size;
+        window.__lineSpots=this._dbg;
+      }
       const upper=[],lower=[],lights=[];
       let flashUpper=[],flashLower=[];
-      let glowD='',glowUp=[],glowLow=[];
-      const flushGlow=()=>{
-        if(glowUp.length>1)glowD+='M'+glowUp.concat(glowLow.reverse()).join('L')+'Z';
-        glowUp=[];glowLow=[];
-      };
       const finishFlash=()=>{
         if(flashUpper.length>1)lights.push('M'+flashUpper.concat(flashLower.reverse()).join('L')+'Z');
         flashUpper=[];flashLower=[];
@@ -352,30 +376,40 @@ export class Title {
           const y=p.y-lift*(focal*basis.up[1]+(p.y-height*.5)*basis.fwd[1])/depth+ny*dy;
           return x.toFixed(1)+' '+y.toFixed(1);
         };
-        const band=field[step];
-        const half=line.width*.5*(.70+.65*band);
+        const half=line.width*.5;
         upper.push(edge(half));lower.push(edge(-half));
-        // 亮段也是线带本身（同一条边线），只是更宽更亮；暗段断开 → 随机流动的光斑感
-        if(band>.52){
-          glowUp.push(edge(half*1.55));glowLow.push(edge(-half*1.55));
-        }else if(glowUp.length)flushGlow();
         if(shine>.045){
           flashUpper.push(edge(half*shine*1.6));flashLower.push(edge(-half*shine*1.6));
         }else if(flashUpper.length)finishFlash();
       }
-      finishFlash();flushGlow();
+      finishFlash();
       line.glint.setAttribute('d',lights.join(''));
-      line.glow.setAttribute('d',glowD);
-      line.glow.style.opacity=(.30+.45*line.depthPrev).toFixed(3);
       line.path.setAttribute('d','M'+upper.concat(lower.reverse()).join('L')+'Z');
-      // 记录本帧深度，供下一帧噪声的“整体倾斜”用
-      {
-        const mid=line.screen[Math.floor(line.screen.length/2)];
-        if(mid)line.depthPrev=Math.min(1,Math.max(0,(mid.z-3)/24));
-      }
       line.path.style.opacity=line.alpha+.014*Math.sin(time*(2+index)+Math.sin(time*4.2+index));
+      const midNow=line.screen[Math.floor(line.screen.length/2)];
+      if(midNow)line.depthPrev=Math.min(1,Math.max(0,(midNow.z-3)/24));
     });
-    for(const mark of this.marks)drawMark(mark,project,focal,age);
+    this.marks.forEach((mark,mi)=>{
+      mark.screen=mark.samples.map(project);
+      drawMark(mark,project,focal,age);
+      if(!this.light)return;
+      const long=mark.length>1.0;
+      const spots=this.spots.update('mark'+mi,{
+        count: long ? 4 : 3,speed:.7,size: long ? 0.05 : 0.10,life:10,wander:.22,spawn:1.8,
+      },time,dt);
+      const pts=mark.screen.map(p=>({x:p.x,y:p.y}));
+      const cum=cumulative(pts);
+      const total=cum[cum.length-1]||1;
+      const mid=mark.screen[mark.screen.length>>1];
+      const baseWidth=focal*mark.width/(2*Math.max(.5,mid?mid.z:8));
+      this.light.drawSpots(pts,spots,baseWidth,{
+        total,locate:u=>pointOnPolyline(pts,cum,u),gain:1.2,thickness:1.15,
+      });
+      if(window.__lineDebug&&this._dbg)this._dbg.marks[mi]=spots.length;
+    });
+    if(this.light)this.light.end();
+    // SVG 结构底稿只在呼吸里轻轻起伏：可见性主要由光斑决定
+    if(this.live)this.live.style.opacity=(.12+.03*(.5+.5*Math.sin(time*.31))).toFixed(3);
 
   }
 }

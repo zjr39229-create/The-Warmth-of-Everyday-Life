@@ -1,18 +1,15 @@
-// 线上的噪声流动门禁：
-// 1) 每条线沿 s 有明暗带（方差）；
-// 2) 带在动（相邻时刻互相关的最佳位移非零）；
-// 3) 随机触发（脉冲计数随时间增长，且非周期：相隔 10s 的场不相似）；
-// 4) 发光段严格在线带内（bbox 与主线 bbox 差 ≤ 4px），且没有屏幕级覆盖层。
+// 光斑门禁（v4）：透明度驱动、多纺锤光斑、慢游走、随机生灭、所有线/斗拱同一套逻辑、带光晕。
+// 检查真正的渲染结果（Canvas 光斑层），不检查中间亮度场。
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { stat, readFile, mkdir } from 'node:fs/promises';
+import { stat, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const out = path.resolve(root, '../../.tmp/act3-print/line-noise');
+const out = path.resolve(root, '../../.tmp/act3-print/spot-gate');
 await mkdir(out, { recursive: true });
 const { chromium } = createRequire(new URL('../../act1-phone/act1-scene/package.json', import.meta.url))('playwright-core');
 
@@ -20,7 +17,7 @@ const server = createServer(async (req, res) => {
   const file = path.resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);
   try {
     const info = await stat(file);
-    res.writeHead(200, { 'Content-Length': info.size, 'Content-Type': ({ '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' })[path.extname(file)] || 'application/octet-stream' });
+    res.writeHead(200, { 'Content-Length': info.size, 'Content-Type': ({ '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png' })[path.extname(file)] || 'application/octet-stream' });
     createReadStream(file).pipe(res);
   } catch { res.writeHead(404).end(); }
 });
@@ -50,89 +47,78 @@ try {
   await page.mouse.click(30, 200);
   await page.evaluate(() => { window.__act3.params.TIME.speed = 1; window.__lineDebug = true; });
 
-  const frames = [];
-  for (const t of [20, 20.5, 21, 21.5, 22, 22.5, 30, 30.5]) {
+  const snapshots = [];
+  for (const t of [20, 20.6, 21.2, 21.8, 22.4]) {
     await seek(t);
     await page.evaluate(() => { window.__act3.params.TIME.speed = 0; });
-    await page.waitForTimeout(90);
-    const f = await page.evaluate(() => ({ t: window.__lineField.t, lines: window.__lineField.lines.map(a => Array.from(a)), spawns: window.__lineField.spawns }));
-    frames.push(f);
+    await page.waitForTimeout(120);
+    snapshots.push(await page.evaluate(() => JSON.parse(JSON.stringify(window.__lineSpots || {}))));
     await page.evaluate(() => { window.__act3.params.TIME.speed = 1; });
   }
 
-  const lines = frames[0].lines.length;
-  assert.equal(lines, 7, 'seven lines participate');
-  const stats = frames[0].lines.map(a => {
-    const mean = a.reduce((s, v) => s + v, 0) / a.length;
-    const sd = Math.sqrt(a.reduce((s, v) => s + (v - mean) ** 2, 0) / a.length);
-    return { mean: +mean.toFixed(3), sd: +sd.toFixed(3), min: +Math.min(...a).toFixed(3), max: +Math.max(...a).toFixed(3) };
-  });
-  console.log('BANDS', JSON.stringify(stats));
-  stats.forEach((s, i) => {
-    assert(s.sd > 0.05, 'line ' + i + ' must have light/dark bands along s: ' + JSON.stringify(s));
-    assert(s.mean > 0.2 && s.mean < 0.8, 'line ' + i + ' band mean out of range: ' + JSON.stringify(s));
-  });
+  const first = snapshots[0];
+  const lineCount = (first.lines || []).length;
+  console.log('SPOTS', JSON.stringify({ groups: first.groups, lines: lineCount, marks: (first.marks || []).length, spawns: first.spawns }));
+  assert.equal(lineCount, 7, 'seven guide lines share the spot logic');
+  assert.equal((first.marks || []).length, 30, 'all dougong/arc marks share the same spot logic');
+  assert.equal(first.groups, 37, 'one spot group per element (7 lines + 30 marks)');
+  assert(first.spawns > 0, 'spots must be spawning over time');
 
-  // 相邻帧互相关最佳位移（>0 表示带在沿线移动）
-  const bestShift = (a, bArr) => {
-    let best = 0, bestScore = -Infinity;
-    for (let sh = -8; sh <= 8; sh++) {
-      let s = 0, n = 0;
-      for (let k = 0; k < a.length; k++) {
-        const j = k + sh;
-        if (j < 0 || j >= a.length) continue;
-        s += (a[k] - 0.5) * (bArr[j] - 0.5); n++;
-      }
-      const score = s / Math.max(1, n);
-      if (score > bestScore) { bestScore = score; best = sh; }
-    }
-    return { shift: best, score: bestScore };
-  };
+  const counts = first.lines.map(l => l.length);
+  console.log('PER-LINE', JSON.stringify(counts));
+  assert(Math.min(...counts) >= 3, 'several spots per line at any time: ' + JSON.stringify(counts));
+
   let moved = 0;
-  const shifts = [];
-  for (let i = 0; i < lines; i++) {
-    const r = bestShift(frames[0].lines[i], frames[1].lines[i]);
-    shifts.push(r.shift);
-    if (Math.abs(r.shift) >= 1) moved++;
+  const moves = [];
+  for (let i = 0; i < lineCount; i++) {
+    const a = snapshots[0].lines[i].map(s => s.u).sort((x, y) => x - y);
+    const b2 = snapshots.at(-1).lines[i].map(s => s.u).sort((x, y) => x - y);
+    const n = Math.min(a.length, b2.length);
+    let dsum = 0;
+    for (let k = 0; k < n; k++) dsum += Math.abs(a[k] - b2[k]);
+    const d = dsum / Math.max(1, n);
+    moves.push(+d.toFixed(3));
+    if (d > 0.01 && d < 0.45) moved++;
   }
-  console.log('MOVEMENT', JSON.stringify(shifts));
-  assert(moved >= 4, 'bands should travel along the lines: ' + JSON.stringify(shifts));
+  console.log('MOVE', JSON.stringify(moves));
+  assert(moved >= 5, 'spots must wander slowly (not jump/loop): ' + JSON.stringify(moves));
 
-  // 随机触发：脉冲计数增长；相隔 10s 的场不相似（非周期）
-  assert(frames.at(-1).spawns > frames[0].spawns, 'random pulses must accumulate over time');
-  const corr = (a, bArr) => {
-    const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = bArr.reduce((s, v) => s + v, 0) / bArr.length;
-    let num = 0, da = 0, db = 0;
-    for (let k = 0; k < a.length; k++) { const x = a[k] - ma, y = bArr[k] - mb; num += x * y; da += x * x; db += y * y; }
-    return num / Math.sqrt(Math.max(1e-9, da * db));
-  };
-  const far = corr(frames[0].lines[0], frames[6].lines[0]);
-  console.log('APERIODIC corr(t,t+10)=', far.toFixed(3), 'spawns', frames[0].spawns, '->', frames.at(-1).spawns);
-  assert(far < 0.85, 'pattern must not loop on a 10s cycle: ' + far.toFixed(3));
+  const alphas = first.lines.flat().map(s => s.a);
+  console.log('ALPHA', JSON.stringify({ min: Math.min(...alphas), max: Math.max(...alphas) }));
+  assert(Math.min(...alphas) < 0.25, 'some spots must be nearly invisible (transparency driven)');
+  assert(Math.max(...alphas) > 0.6, 'some spots must be lit');
 
-  // 发光段贴在线内 + 没有屏幕级覆盖层
-  const geom = await page.evaluate(() => {
-    const lines = [...document.querySelectorAll('#strings path.curb-left, #strings path.curb-right')];
-    const glows = [...document.querySelectorAll('#strings path.line-glow')];
-    const bad = [], boxes = [];
-    for (let i = 0; i < Math.min(lines.length, glows.length); i++) {
-      const a = lines[i].getBBox(), g = glows[i].getBBox();
-      if (!glows[i].getAttribute('d')) continue;
-      // 只惩罚“发光段超出主线 bbox”的方向（线 bbox 自身很大是正常的：左线从镜头外进入）
-      const dx = Math.max(0, a.x - g.x, (g.x + g.width) - (a.x + a.width));
-      const dy = Math.max(0, a.y - g.y, (g.y + g.height) - (a.y + a.height));
-      boxes.push({ i, line: [+a.x.toFixed(1), +a.y.toFixed(1), +a.width.toFixed(1), +a.height.toFixed(1)], glow: [+g.x.toFixed(1), +g.y.toFixed(1), +g.width.toFixed(1), +g.height.toFixed(1)], hasD: !!glows[i].getAttribute('d') });
-      // 发光段本来就是主线加宽 1.55x，允许 26px 的贴边余量；再大就说明几何跑飞了
-      if (dx > 26 || dy > 26) bad.push({ i, dx: +dx.toFixed(1), dy: +dy.toFixed(1) });
+  const px = await page.evaluate(() => {
+    const c = document.querySelector('.light-sheet');
+    if (!c) return null;
+    const x = c.getContext('2d');
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    let bright = 0, mid = 0, total = 0;
+    const levels = new Set();
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a > 8) total++;
+      if (a > 150) bright++;
+      if (a > 24 && a <= 150) mid++;
+      if (a > 8) levels.add(a >> 4);
     }
-    return { glowCount: glows.length, bad, boxes, veils: document.querySelectorAll('.glow-veil').length };
+    return { w: c.width, h: c.height, bright, mid, total, levels: levels.size };
   });
-  console.log('GEOM', JSON.stringify(geom));
-  assert.equal(geom.glowCount, 7, 'one glow layer per line');
-  assert.equal(geom.veils, 0, 'no screen-space glow overlay is allowed');
-  assert.deepEqual(geom.bad, [], 'glow must stay inside the line band: ' + JSON.stringify(geom.bad));
+  console.log('CANVAS', JSON.stringify(px));
+  assert(px, 'light-sheet canvas must exist');
+  assert(px.bright > 200, 'bright spot pixels expected: ' + JSON.stringify(px));
+  assert(px.mid > px.bright * 1.5, 'halo must be soft (many mid-level pixels): ' + JSON.stringify(px));
+  assert(px.levels >= 6, 'alpha must vary (soft spindle, not a hard rectangle): ' + px.levels);
+
+  const domInfo = await page.evaluate(() => ({
+    veils: document.querySelectorAll('.glow-veil').length,
+    lightSheet: document.querySelectorAll('.light-sheet').length,
+  }));
+  assert.equal(domInfo.veils, 0, 'no screen-space glow overlay');
+  assert.equal(domInfo.lightSheet, 1, 'one shared light sheet');
   assert.deepEqual(errors, []);
-  console.log('PASS line-noise: bands present, moving, random (non-periodic), confined to lines');
+  await writeFile(path.join(out, 'report.json'), JSON.stringify({ snapshots, px }, null, 1));
+  console.log('PASS spot-gate: transparency-driven spindles, slow random wander, halo, unified for lines+marks');
 } finally {
   await browser?.close();
   server.closeAllConnections?.();
