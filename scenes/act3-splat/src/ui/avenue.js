@@ -52,7 +52,8 @@ function drawMark(mark,project,focal,age,time=0) {
     let offset=0,shine=0;
     for(const hit of mark.hits){
       const dt=time-hit.time, phase=Math.abs(p.s-hit.s)-dt*3.8;
-      const envelope=Math.exp(-1.65*dt-phase*phase/.48);
+      // 斗拱上的波纹带更窄：沿柱身向上下扩散，而不是整根同时发亮
+      const envelope=Math.exp(-1.65*dt-(phase*phase)/.055);
       offset+=6.0*hit.power*.12*envelope*Math.cos(phase*6);
       shine=Math.max(shine,envelope*Math.min(1,hit.power*.22));
     }
@@ -166,7 +167,8 @@ export class Title {
         if(along<0 || along>1) continue;
         const s=start.s+along*(end.s-start.s);
         (mark.hits=mark.hits||[]).push({s,time:this.clock,power:Math.min(9,1+speed*3)});
-        mark.last=this.clock; break;
+        mark.last=this.clock;
+        break;
       }
     }
   }
@@ -238,7 +240,7 @@ export class Title {
     this.spots=this.spots||new SpotField(0x5eed);
     this.light=this.light||new LightSheet(this.el,this.paper);
     this.lightDpr=Math.min(2,window.devicePixelRatio||1);
-    this.light.resize(width,height,this.lightDpr);
+    if(this.lightW!==width||this.lightH!==height||this.lightD!==this.lightDpr){this.lightW=width;this.lightH=height;this.lightD=this.lightDpr;this.light.resize(width,height,this.lightDpr);}
     live.append(right);
     this.marks=this.curb.marks.map(spec=>{
       const path=svgNode('path'),glint=svgNode('path');
@@ -466,8 +468,14 @@ export class Title {
       if(window.__lineDebug&&this._dbg){
         this._dbg.marks[mi]=spots.length;
         this._dbg.marksMid=this._dbg.marksMid||[];
+        this._dbg.posts=this._dbg.posts||[];
         const ms=mark.screen[mark.screen.length>>1];
         if(ms)this._dbg.marksMid[mi]={x:Math.round(ms.x),y:Math.round(ms.y)};
+        // 倒 U 的两根柱：取折线首尾附近的采样点，供“竖向波纹”门禁用
+        if(mark.part==='portal'){
+          const a=mark.screen[2], b=mark.screen[mark.screen.length-3];
+          if(a&&b)this._dbg.posts.push({x:Math.round(a.x),y:Math.round(a.y),x2:Math.round(b.x),y2:Math.round(b.y),h:Math.round(mark.screen[mark.screen.length>>1].y)});
+        }
       }
     });
     if(this.light)this.light.end();

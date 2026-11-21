@@ -20,19 +20,20 @@ async function checkArcadeGeometry(page) {
     const poly=arr=>arr.map(s=>s.p);
     const at=(part,bay)=>marks.find(m=>m.part===part && m.bay===bay);
     const onPoly=(p,line)=>Math.min(...line.slice(1).map((q,k)=>toSegment(p,line[k],q)));
-    const bays=marks.filter(m=>m.part==='arch-left').length;
+    const bays=marks.filter(m=>m.part==='portal').length;
     const pins=paths.flatMap(path=>path.samples.filter(s=>s.mobility===0).map(s=>s.p));
     const spans=[],pitches=[],crowns=[],feet=[],springs=[];
-    let feetGap=0,springGap=0,jointError=0,ringTangency=0,ringOnPost=0,ringRound=0,
+    let feetGap=0,springGap=0,jointError=0,
       plinthGap=0,corniceGap=0,ridgeGap=0,archSpring=0,springTangent=0,
-      verticalPost=0,semiCircle=0,springLevel=0,ringLevel=0;
+      verticalPost=0,semiCircle=0,springLevel=0,portalLenError=0;
     // Every horizontal straight member must run along the road; only the
     // cornice and the ridge do, so nothing crosses the spandrel level.
     const roadAxis=[.2/Math.hypot(1,.2),0,-1/Math.hypot(1,.2)];
     for(let bay=0;bay<bays;bay++){
-      const left=poly(at('arch-left',bay).samples),right=poly(at('arch-right',bay).samples);
-      const postL=poly(at('post-left',bay).samples),postR=poly(at('post-right',bay).samples);
-      const ring=poly(at('oculus',bay).samples);
+      const portal=at('portal',bay);
+      const piece=part=>portal.pieces.find(x=>x.part===part);
+      const left=poly(piece('arch-left').samples),right=poly(piece('arch-right').samples);
+      const postL=poly(piece('post-left').samples),postR=poly(piece('post-right').samples);
       const plinth=marks.filter(m=>m.part==='foot' && m.bay===bay).flatMap(m=>poly(m.samples));
       // The crown is a half circle of radius span/2 about a centre on the
       // springing line, and both quarters stop at the springing points.
@@ -43,7 +44,7 @@ async function checkArcadeGeometry(page) {
         springLevel=Math.max(springLevel,spring-point[1]);
       }
       spans.push(dist(left[0],right[0]));
-      if(bay)pitches.push(dist(left[0],poly(at('arch-left',bay-1).samples)[0]));
+      if(bay)pitches.push(dist(left[0],poly(at('portal',bay-1).pieces.find(x=>x.part==='arch-left').samples)[0]));
       jointError=Math.max(jointError,dist(left.at(-1),right.at(-1)),
         dist(left.at(-1),centre.map((v,k)=>v+(k===1?radius:0))));
       crowns.push(camera.project(left.at(-1),w,h));
@@ -55,24 +56,21 @@ async function checkArcadeGeometry(page) {
       archSpring=Math.max(archSpring,dist(left[0],postL[1]),onPoly(right[0],postR));
       const slope=k=>(left[k][0]-left[0][0])/(left[k][1]-left[0][1]);
       springTangent=Math.max(springTangent,Math.abs(2*slope(1)-slope(2)));
-      // The oculus is a true circle, tangent to the post and to the arch.
-      ringOnPost=Math.max(ringOnPost,Math.min(...ring.map(p=>onPoly(p,postL))));
-      ringTangency=Math.max(ringTangency,Math.min(...ring.map(p=>onPoly(p,left))));
-      const circle=at('oculus',bay).circle;
-      ringRound=Math.max(ringRound,Math.max(...ring.map(p=>Math.abs(dist(p,circle.centre)-circle.radius))));
-      ringLevel=Math.max(ringLevel,Math.abs(circle.centre[1]+circle.radius-circle.level));
       feet.push(postL[0],postR[0]);springs.push(left[0]);
       // The plinth stone runs through the foot, the cornice through the top of
       // the right post and the ridge through the crown.
       plinthGap=Math.max(plinthGap,onPoly(postL[0],plinth),onPoly(postR[0],plinth));
       ridgeGap=Math.max(ridgeGap,Math.min(...poly(at('ridge',0).samples).map(p=>dist(p,left.at(-1)))));
-      corniceGap=Math.max(corniceGap,onPoly(postR.at(-1),poly(at('cornice',0).samples)));
+      // The cornice runs through the capitals, which are no longer drawn: use the
+      // stored capital points instead of the (now spring-terminated) post tops.
+      corniceGap=Math.max(corniceGap,onPoly(portal.capital.right,poly(at('cornice',0).samples)));
     }
     for(const point of feet)feetGap=Math.max(feetGap,Math.min(...pins.map(p=>dist(p,point))));
     for(const point of springs)springGap=Math.max(springGap,Math.min(...pins.map(p=>dist(p,point))));
     let crossBar=0;
     for(const mark of marks){
-      if(mark.part==='oculus'||mark.part.startsWith('arch-'))continue;
+      if(mark.part==='portal')continue;
+      if(mark.part==='ridge'||mark.part==='cornice'||mark.part==='foot'){/* checked below */}
       for(let k=1;k<mark.samples.length;k++){
         const a=mark.samples[k-1].p,b=mark.samples[k].p;
         const d=b.map((v,i)=>v-a[i]),len=Math.hypot(...d)||1;
@@ -95,44 +93,47 @@ async function checkArcadeGeometry(page) {
         straightError=Math.max(straightError,Math.abs(dx*(y-ay)-dy*(x-ax))/Math.hypot(dx,dy));
     }
     // The three line weights. Tier 1 is the arch, tier 2 the posts and their
-    // ties, tier 3 the cornice, the ridge, the oculus and the cables.
-    const widths=[],alphas=[];
-    for(const m of marks)widths.push([m.part,m.width]),alphas.push([m.part,m.alpha]);
-    for(const p of paths)widths.push(['string',p.width]),alphas.push(['string',p.alpha]);
-    const tier=(list,names)=>list.filter(([part])=>names.includes(part)).map(([,v])=>v);
+    // ties, tier 3 the cornice, the ridge and the cables.
+    const pieces=marks.flatMap(m=>m.pieces||[]);
+    const pick=(part,key)=>pieces.filter(p=>p.part===part).map(p=>p[key]);
     const tiers={
-      one:tier(widths,['arch-left','arch-right']),
-      two:tier(widths,['post-left','post-right','foot']).concat(paths.filter(p=>p.pinned).map(p=>p.width)),
-      three:tier(widths,['oculus','ridge','cornice']).concat(paths.filter(p=>!p.pinned).map(p=>p.width)),
+      one:[...pick('arch-left','width'),...pick('arch-right','width')],
+      two:[...pick('post-left','width'),...pick('post-right','width'),
+        ...marks.filter(m=>m.part==='foot').map(m=>m.width),
+        ...paths.filter(p=>p.pinned).map(p=>p.width)],
+      three:marks.filter(m=>['ridge','cornice'].includes(m.part)).map(m=>m.width)
+        .concat(paths.filter(p=>!p.pinned).map(p=>p.width)),
     };
     const tierAlpha={
-      one:tier(alphas,['arch-left','arch-right']),
-      two:tier(alphas,['post-left','post-right','foot']).concat(paths.filter(p=>p.pinned).map(p=>p.alpha)),
-      three:tier(alphas,['oculus','ridge','cornice']).concat(paths.filter(p=>!p.pinned).map(p=>p.alpha)),
+      one:[...pick('arch-left','alpha'),...pick('arch-right','alpha')],
+      two:[...pick('post-left','alpha'),...pick('post-right','alpha'),
+        ...marks.filter(m=>m.part==='foot').map(m=>m.alpha),
+        ...paths.filter(p=>p.pinned).map(p=>p.alpha)],
+      three:marks.filter(m=>['ridge','cornice'].includes(m.part)).map(m=>m.alpha)
+        .concat(paths.filter(p=>!p.pinned).map(p=>p.alpha)),
     };
+    // A portal is one continuous polyline now: its length is exactly the two
+    // posts plus the semicircle, with no double-counted springing joint.
+    for(const m of marks){
+      if(m.part!=='portal')continue;
+      const len=part=>m.pieces.find(x=>x.part===part).samples.at(-1).s;
+      const expected=len('post-left')+len('arch-left')+len('arch-right')+len('post-right');
+      portalLenError=Math.max(portalLenError,Math.abs(m.length-expected));
+    }
     const net=(spring+radius)-foot;
     const visibleCrowns=crowns.filter(({x,y,behind})=>!behind && x>=0 && x<=w && y>=0 && y<=h).length;
-    const label=document.querySelector('.folio div').getBoundingClientRect();
-    const rings=marks.filter(m=>m.part==='oculus').map(m=>{
-      const pts=m.samples.map(s=>camera.project(s.p,w,h));
-      return {left:Math.min(...pts.map(p=>p.x)),right:Math.max(...pts.map(p=>p.x)),
-        top:Math.min(...pts.map(p=>p.y)),bottom:Math.max(...pts.map(p=>p.y))};
-    });
-    const labelGap=Math.min(...rings.map(r=>Math.hypot(
-      Math.max(0,r.left-label.right,label.left-r.right),
-      Math.max(0,r.top-label.bottom,label.top-r.bottom))));
     const hasCapital=marks.some(m=>m.part==='capital');
     return {hasCapital,bays,jointError,archSpring,springTangent,verticalPost,semiCircle,
-      springLevel,ringTangency,ringOnPost,ringRound,ringLevel,plinthGap,corniceGap,ridgeGap,
+      springLevel,portalLenError,plinthGap,corniceGap,ridgeGap,
       feetGap,springGap,crossBar,straightError,clearance:net,openingRatio:net/span,
-      visibleCrowns,labelGap,folds:tiers,tierAlpha,
+      visibleCrowns,folds:tiers,tierAlpha,
       crownY:crowns.map(c=>+c.y.toFixed(1)),
       firstCrownY:crowns[0].y/h,lastCrownY:crowns.at(-1).y/h,
       spacingError:Math.max(Math.max(...pitches)-Math.min(...pitches),Math.max(...spans)-Math.min(...spans)),
       marks:marks.length,strings:paths.length};
   });
   assert.equal(result.bays,4,'four transverse portals');
-  assert.equal(result.marks,30,'two arch halves, two posts, two feet and one oculus per portal, plus two ties');
+  assert.equal(result.marks,14,'one inverted-U portal and two feet per bay, plus the ridge and the cornice');
   assert.equal(result.strings,7,'five left strings and two right rails');
   assert(result.verticalPost<1e-12,'the posts are dead vertical');
   assert(result.springTangent<1e-4,'the arch leaves the post strictly vertical, not merely steep');
@@ -140,10 +141,7 @@ async function checkArcadeGeometry(page) {
   assert(result.springLevel<1e-9,'the arch is the upper half of that circle only');
   assert(result.jointError<1e-9,'both quarters meet at the crown and end on the springing line');
   assert(result.archSpring<1e-9,'the arch springs from the springing point of its post');
-  assert(result.ringTangency<1e-9,'the oculus is tangent to the arch');
-  assert(result.ringOnPost<1e-9,'the oculus is tangent to the post');
-  assert(result.ringRound<1e-9,'the oculus stays a circle');
-  assert(result.ringLevel<1e-12,'the oculus hangs from the cornice level');
+  assert(result.portalLenError<1e-6,'the inverted-U portal is one polyline: two posts + one semicircle, no junction gap: '+result.portalLenError);
   assert(result.plinthGap<1e-9,'the plinth runs through both feet');
   assert(result.corniceGap<1e-9,'the cornice runs through the capitals');
   assert(result.ridgeGap<1e-9,'the ridge runs through the crowns');
@@ -171,9 +169,6 @@ async function checkArcadeGeometry(page) {
     assert(result.visibleCrowns===4,'portrait should contain all four crowns');
     assert(result.clearance>2.8,'portrait keeps a tall opening');
   }
-  // The rings sit a whole post height under the folio; the parallax extremes
-  // in avenue-stills only move them a few tens of pixels, so keep real margin.
-  assert(result.labelGap>8,'no shoulder ring should come near the folio lettering');
   return result;
 }
 

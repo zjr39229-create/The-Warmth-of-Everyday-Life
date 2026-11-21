@@ -66,30 +66,10 @@ function rail({side,offset,height,width,alpha,start,stations=[],approach=[]}) {
 function arcade(stations,{span,foot,spring}) {
   const radius=span/2, gauge=gaugeFor(span);
   const capRise=CAP_RISE*radius, capTop=spring+capRise;
-  // The oculus is a true circle in the left spandrel, tangent to the post, to
-  // the cornice level and to the arch, whose centre is the arch centre. A
-  // circle of radius r at (R-r, H-r) from that centre satisfies
-  // (R-r)^2+(H-r)^2=(R+r)^2, which has the closed form below. It sits on the
-  // left shoulder because the right one now carries the capital and the
-  // cornice, and the folio occupies that corner of the 16:9 frame: the ring
-  // there would slide under the lettering as the pointer parallaxes.
-  const ringRadius=radius*(Math.sqrt(1+capRise/radius)-1)**2;
-  const contact=Math.atan2(capRise-ringRadius,radius-ringRadius);
-  const ringCentre=[ringRadius,spring+capRise-ringRadius];
-  // Keep the exact contact station on both curves so the section is tangent
-  // to machine precision, not to within a sampling step.
-  const unique=list=>{
-    const out=[];
-    for(const value of list.sort((a,b)=>a-b))
-      if(!out.length || value-out[out.length-1]>1e-9)out.push(value);
-    return out;
-  };
-  const angles=[contact],circleAngles=[0,contact,Math.PI/2,Math.PI,3*Math.PI/2];
+  // Arch quarters: 0 → π/2 (spring → crown) and its mirror, sampled evenly.
+  const angles=[];
   for(let i=0;i<=36;i++)angles.push(i*Math.PI/72);
-  for(let i=0;i<=48;i++)circleAngles.push(i*Math.PI/24);
-  // The touch station is on the far side of the ring centre from the arch.
-  circleAngles.push(2*Math.PI-contact);
-  const archAngles=unique(angles), ringAngles=unique(circleAngles);
+  const archAngles=angles;
   const marks=[];
   const width=name=>ink[name][0]*gauge, alpha=name=>ink[name][1];
   function mark(bay,part,points,name,delay,duration) {
@@ -100,25 +80,28 @@ function arcade(stations,{span,foot,spring}) {
   stations.forEach((depth,bay)=>{
     const at=(x,y)=>road(depth,y,x);
     const start=1.17+bay*.29;
-    for(const sign of [-1,1]){
-      const leg=sign<0?0:span;
-      const curve=archAngles.map(t=>at(radius+sign*radius*Math.cos(t),spring+radius*Math.sin(t)));
-      mark(bay,sign<0?'arch-left':'arch-right',curve,'arch',start,.90);
-      // Both posts are dead vertical and both carry the capital up to the
-      // cornice level: the arch springs from the springing point on the shaft,
-      // and no bar crosses the top of either bracket, so the spandrels stay
-      // open. The oculus then has a post to touch on the left shoulder.
-      const post=[at(leg,foot),at(leg,spring),at(leg,capTop)];
-      mark(bay,sign<0?'post-left':'post-right',post,sign<0?'post':'respond',start-.12,.26);
-    }
+    // A portal is one continuous inverted U: foot → post → arch → post → foot.
+    // The two posts and the two arch quarters are no longer separate marks, so a
+    // pluck runs straight through the springing joint instead of stopping there.
+    const leftPost=[at(0,foot),at(0,spring)];
+    const rightPost=[at(span,foot),at(span,spring)];
+    const leftArch=archAngles.map(t=>at(radius-radius*Math.cos(t),spring+radius*Math.sin(t)));
+    const rightArch=archAngles.map(t=>at(radius+radius*Math.cos(t),spring+radius*Math.sin(t)));
+    const portal=[at(0,foot),...leftArch,...rightArch.slice().reverse().slice(1),at(span,foot)];
+    mark(bay,'portal',portal,'arch',start,.90);
+    const built=marks[marks.length-1];
+    // Keep the named pieces for geometry checks / tier weights, but draw one path.
+    built.pieces=[
+      {part:'post-left',samples:samplesFrom(leftPost),width:width('post'),alpha:alpha('post')},
+      {part:'arch-left',samples:samplesFrom(leftArch),width:width('arch'),alpha:alpha('arch')},
+      {part:'arch-right',samples:samplesFrom(rightArch),width:width('arch'),alpha:alpha('arch')},
+      {part:'post-right',samples:samplesFrom(rightPost),width:width('respond'),alpha:alpha('respond')},
+    ];
+    // The cornice runs through the capitals (kept as data, no longer drawn).
+    built.capital={left:at(0,capTop),right:at(span,capTop)};
     for(const side of [0,span]){
       mark(bay,'foot',[road(depth-.095,foot,side),road(depth+.095,foot,side)],'plinth',start-.12,.24);
     }
-    const ring=ringAngles.map(t=>at(ringCentre[0]+ringRadius*Math.cos(t),
-      ringCentre[1]+ringRadius*Math.sin(t)));
-    mark(bay,'oculus',ring,'ring',start+1.13,.55);
-    // Keep the centre so the section can be checked as a true circle.
-    marks[marks.length-1].circle={centre:at(ringCentre[0],ringCentre[1]),radius:ringRadius,level:capTop};
   });
   mark(0,'ridge',stations.map(d=>road(d,spring+radius,radius)),'ridge',2.06,.86);
   mark(0,'cornice',stations.map(d=>road(d,capTop,span)),'cornice',2.10,.90);

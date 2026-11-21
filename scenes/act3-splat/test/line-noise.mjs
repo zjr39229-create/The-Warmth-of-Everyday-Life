@@ -86,8 +86,8 @@ try {
   const lineCount = (first.lines || []).length;
   console.log('SPOTS', JSON.stringify({ groups: first.groups, lines: lineCount, marks: (first.marks || []).length, spawns: first.spawns }));
   assert.equal(lineCount, 7, 'seven guide lines share the spot logic');
-  assert.equal((first.marks || []).length, 30, 'all dougong/arc marks share the same spot logic');
-  assert.equal(first.groups, 37, 'one spot group per element (7 lines + 30 marks)');
+  assert.equal((first.marks || []).length, 14, 'all portal/rib marks share the same spot logic');
+  assert.equal(first.groups, 21, 'one spot group per element (7 lines + 14 marks)');
   assert(first.spawns > 0, 'spots must be spawning over time');
 
   const counts = first.lines.map(l => l.length);
@@ -185,6 +185,36 @@ try {
   });
   console.log('MARK-RIPPLE', markGlint);
   assert(markGlint > 40, 'pointer ripple must also show on dougong / arches: ' + markGlint);
+
+  // 竖向柱上的波纹：应当是一小段沿柱身扩散，而不是整根柱子同时亮
+  const post = await page.evaluate(() => {
+    const posts = (window.__lineSpots || {}).posts || [];
+    for (const p of posts) {
+      if (p.x > 200 && p.x < innerWidth - 200 && p.y > 120 && p.y < innerHeight - 120) return p;
+    }
+    return null;
+  });
+  assert(post, 'a visible portal post should be available: ' + JSON.stringify(post));
+  for (let k = 0; k <= 8; k++) {
+    await page.mouse.move(post.x - 40 + k * 10, (post.y + post.y2) / 2);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(40);
+  const band = await page.evaluate(() => {
+    let best = null;
+    for (const g of document.querySelectorAll('#strings path.resonance')) {
+      const sib = g.previousElementSibling;
+      if (!sib || !sib.classList || !sib.classList.contains('curb-mark')) continue;
+      const d = g.getAttribute('d') || '';
+      if (!d) continue;
+      const bb = g.getBoundingClientRect();
+      if (!best || d.length > best.len) best = { len: d.length, h: Math.round(bb.height), w: Math.round(bb.width), y: Math.round(bb.y) };
+    }
+    return best;
+  });
+  console.log('POST-BAND', JSON.stringify(band));
+  assert(band && band.len > 20, 'vertical post must show a ripple band: ' + JSON.stringify(band));
+  assert(band.h < 320, 'the band must stay local on the post, not light the whole post: ' + JSON.stringify(band));
 
   assert.deepEqual(errors, []);
   await writeFile(path.join(out, 'report.json'), JSON.stringify({ snapshots, px }, null, 1));
