@@ -67,6 +67,13 @@ export class Title {
     this.print=el.querySelector('#print-photo');
     const face=this.face=this.paper.querySelector('svg');
     this.footer=this.paper.querySelector('footer');
+    // 单层字的半透明毛玻璃：字形内做背景磨砂（硬边、平面），白字半透明叠在上面
+    this.frostOff=new URLSearchParams(location.search).get('frost')==='0';
+    if(this.frostOff)document.body.classList.add('frost-off');
+    const frost=document.createElement('div');
+    frost.className='frost-type';
+    el.insertBefore(frost,this.paper);
+    this.frostDiv=frost;
     this.strokes=[];
     let order=0;
     const defs=svgNode('defs');
@@ -186,6 +193,41 @@ export class Title {
       path.style.opacity=spec.alpha;
       return {...spec,path};
     });
+    this.buildFrostMask();
+  }
+  /** 毛玻璃遮罩：用 DOM 同一套字形（同字体/同 transform）光栅成 alpha 图，再给 frost 层做 mask */
+  buildFrostMask() {
+    if(this.frostOff)return;
+    const vertical=this.vertical;
+    const W=vertical?218:480, H=vertical?228:160;
+    const padX=vertical?7:12, padY=vertical?4:5;
+    const svgH=vertical?193:109, vbW=vertical?206:428, vbH=vertical?202:100;
+    this.frostDiv.style.width=W+'px';
+    this.frostDiv.style.height=H+'px';
+    const contentW=W-2*padX;
+    const SONG='"STZhongsong","Songti SC","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif';
+    const songCss=SONG.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+    const parts=this.characters.map(({character})=>{
+      const t=character.querySelector('text');
+      return '<g transform="'+character.getAttribute('transform')+'">'+
+        '<text x="'+t.getAttribute('x')+'" y="'+t.getAttribute('y')+'" text-anchor="middle" fill="#ffffff">'+
+        t.textContent+'</text></g>';
+    });
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+contentW+'" height="'+svgH+'" viewBox="0 0 '+vbW+' '+vbH+'">'+
+      '<style>text{font:600 92px '+songCss+';}</style>'+parts.join('')+'</svg>';
+    const img=new Image();
+    const scale=2;
+    img.onload=()=>{
+      const cv=this.frostMaskCanvas??(this.frostMaskCanvas=document.createElement('canvas'));
+      cv.width=W*scale;cv.height=H*scale;
+      const ctx=cv.getContext('2d');
+      ctx.clearRect(0,0,cv.width,cv.height);
+      ctx.drawImage(img,padX*scale,padY*scale,contentW*scale,svgH*scale);
+      const url='url('+cv.toDataURL('image/png')+')';
+      this.frostDiv.style.maskImage=url;
+      this.frostDiv.style.webkitMaskImage=url;
+    };
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
   }
   update(camera,width,height,time) {
     this.clock=time;
@@ -196,6 +238,7 @@ export class Title {
     const top=this.vertical?1.11:1.21, foot=this.vertical?-.96:-.91;
     pin(this.paper,camera,width,height,[point(0,top),point(1,top),point(1,foot),point(0,foot)],
       this.vertical?218:480,this.vertical?228:160);
+    if(this.frostDiv&&this.paper.style.transform)this.frostDiv.style.transform=this.paper.style.transform;
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
       .map(p=>camera.project(p,width,height));
     const outline=this.titleBounds.map(({x,y})=>x.toFixed(2)+','+y.toFixed(2)).join(' ');
