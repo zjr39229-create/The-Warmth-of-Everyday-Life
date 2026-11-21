@@ -396,8 +396,12 @@ export const STORY = {
         // （50.0 s / 48 kHz / 32f 立体声）。窗口是**播放参数**，音频字节一个都没处理。
         // 切口判断（实测）：0.5 s 落在整段最响的那一秒里（0–1 s RMS −29.9 dB）→ 进 0.2 s 淡入；
         //                   9.0 s 落在很安静处（8–9 s RMS −44.5 dB）→ 出 0.3 s 收尾即可。
-        // 电平：这一段整体比别的轻（RMS −39 dB）→ gain 2.2（≈ +7 dB，播放侧，随时可调）。
-        audio: { src: './audio/listen_auntie_1_a.wav', from: 0.5, dur: 8.5, gain: 2.2, fadeIn: 0.2, fadeOut: 0.3 },
+        // 电平（复测 0.5–9.0 s 这一段，不是整段）：RMS −40.95 dB、K-RMS −43.71、ST95 −37.0 dB，
+        //   和第 2 段（−41.27 / −44.58 / −36.4）几乎一模一样 —— 两段原始电平本来就配好了。
+        //   所以 gain 只做"第 1 段要比第 2 段轻一点"的取向，不再补电平：
+        //   等响点约 0.90，取 0.75（≈ −1.6 dB，听得出来但不抢戏）。
+        //   旧值 2.2 是当初误按整段 RMS（−38.7）算的补电平，等于把第 1 段抬高了 +6.8 dB → 太响。
+        audio: { src: './audio/listen_auntie_1_a.wav', from: 0.5, dur: 8.5, gain: 0.75, fadeIn: 0.2, fadeOut: 0.3 },
         note: '煮面阿姨 第 1 段（S2 起；原声 0.5–9.0 s）' },
       { id: 'auntie-2', entity: 'auntie', round: 2, npc: 'npc_noodle_cook',
         minState: 's3', gapSec: 10,

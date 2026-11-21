@@ -714,7 +714,9 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc
 WebAudio 拿到的是整段解码后的 PCM，偏移/时长都在本地算，跟服务器无关；解码结果按 src 缓存。
 窗口只影响播放，音频字节不处理；`?mute=1` 走 NullBackend，节拍照走（静默听完 dur 秒）。
 前两段真素材：阿姨第 1 段 = `audio/listen_auntie_1_a.wav`（源 `煮面_拼接_50秒.wav` 50 s，播 0.5–9.0 s，
-`gain 2.2`、进 0.2 / 出 0.3 s）；阿姨第 2 段 = `audio/listen_auntie_2_a.wav`（源 16 s，播 1.0–11.0 s）。
+`gain 0.75`、进 0.2 / 出 0.3 s）；阿姨第 2 段 = `audio/listen_auntie_2_a.wav`（源 16 s，播 1.0–11.0 s，`gain 1.0`）。
+两段窗口的原始电平实测几乎相同（RMS −40.95 / −41.27 dB，ST95 −37.0 / −36.4 dB），所以 `gain` 只表达
+**"第 1 段比第 2 段轻一点"**（等响点 ≈0.90，取 0.75 ≈ −1.6 dB），不再用来补电平。
 槽的 `audio` 支持 `{ src, from, dur, gain, fadeIn, fadeOut }` —— 淡入淡出也是数据，按切口位置决定。
 
 **车辆经过的音效（2026-11-21）**：校车驶过身后时播 `audio/bus_pass_a.wav` 的 1.0–7.0 s（源正好 7.00 s）。
