@@ -456,6 +456,20 @@ export function mountWalkTune(ctx) {
     title: '骨盆的起伏交给膝盖多少。0 = 全靠骨盆（身体跟着脚上下窜）；1 = 骨盆尽量平、膝盖只做伸。',
   }));
   syncers.push(slider(body, {
+    label: '站直（支撑腿）', min: 0, max: 0.03, step: 0.001,
+    get: () => P('kneeStraight', 0),
+    set: (v, commit) => { setParam('kneeStraight', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 1000).toFixed(0) + ' mm',
+    title: '支撑腿额外站直多少：骨盆多抬这么多，膝盖随之伸直（IK 到腿长上限就不再抬）。0 = 不干预。',
+  }));
+  syncers.push(slider(body, {
+    label: '腿长上限', min: 0.9, max: 1.0, step: 0.005,
+    get: () => P('kneeSoakReach', 0.985),
+    set: (v, commit) => { setParam('kneeSoakReach', v, commit); if (commit) dropLiftTab(); },
+    fmt: (v) => (v * 100).toFixed(1) + '%',
+    title: '两骨 IK 允许的腿长比例。1.0 = 允许完全伸直（可能"锁死"）；0.985 = 留 1.5% 余量。',
+  }));
+  syncers.push(slider(body, {
     label: '吸收宽度', min: 0.005, max: 0.08, step: 0.005,
     get: () => P('kneeSoakBand', 0.02),
     set: (v, commit) => { setParam('kneeSoakBand', v, commit); if (commit) dropLiftTab(); },

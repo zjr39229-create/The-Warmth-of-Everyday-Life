@@ -54,6 +54,7 @@ const DEFAULTS = {
   kneeSoak: 0,
   kneeSoakBand: 0.02,          // 那条"平"曲线的悬空预算（米）：越大骨盆越平、膝盖越忙
   kneeSoakReach: 0.985,        // 两骨 IK 允许的腿长比例（留 1.5% 余量，别把腿锁死成直杆）
+  kneeStraight: 0,             // 支撑腿额外"站直"多少（米）：骨盆多抬这么多，腿自然伸直；0 = 不干预
   stopGroundEase: 0.12,        // 停步/驻足期间贴地量的低通时间（秒）：0 = 不平滑（会跟着摆动脚弹）
   plantPitch: 12,              // 判"全掌放平"的俯仰角（度）：只有放平的帧才算真正的支撑速度
   groundSmooth: 0.05,          // 【旧路径】贴地修正的平滑时间（秒）。0 = 不平滑（会有逐帧跳变）
@@ -420,7 +421,7 @@ export class GaitMotion {
     return [clip.name, g.legLen.toFixed(4), g.toePts ? g.toePts.length : 0,
       p.toeLen, p.heelLen, p.groundRef, p.lean, p.sway, p.toeOut, p.headDown, p.armSwingAmp,
       p.liftSmooth2, p.liftHover, p.liftSink, p.liftClear, p.liftSmooth, p.liftDip,
-      p.kneeSoak, p.kneeSoakBand, p.kneeSoakReach,
+      p.kneeSoak, p.kneeSoakBand, p.kneeSoakReach, p.kneeStraight,
       p.footRate, p.footRateSmooth, p.footRateMin, p.footRateMax].join(',');
   }
 
@@ -1010,6 +1011,11 @@ export class GaitMotion {
       // 权重怎么给：**只有 state === 'walk' 且全速**才全额；一进停步/驻足立刻往 0 收。
       // 收的过程用 0.15 s 的一阶平滑（不然骨盆会在一帧里跳 2 cm）。
       // 这样"停下来"那 2.2 s 里膝盖完全交给停步片段自己，IK 不去跟交叉淡化打架。
+      // 站直一点：把骨盆再抬 `kneeStraight`（毫米级），支撑腿随之**伸膝**。
+      // 为什么需要它：膝盖是否"直"由「髋到脚的距离 / 腿长」唯一决定 —— 骨盆在原位时，
+      // 片段的膝角是多少就是多少；想更直只能把骨盆抬起来、让腿自己伸直。
+      // 抬多少由 IK 的余量兜着：伸到头（kneeSoakReach）就不再抬，脚不会被吊起来。
+      const straight = Math.max(0, p.kneeStraight ?? 0);
       const soak0 = Math.max(0, Math.min(1, p.kneeSoak ?? 0));
       const wantSoak = (st8 === 'walk' && spScale > 0.995) ? soak0 : 0;
       const kSoak = dt > 0 ? Math.min(1, dt / 0.15) : 1;
@@ -1017,7 +1023,7 @@ export class GaitMotion {
       const soak = Math.max(0, Math.min(1, this._soakW));
       if (soak > 0.001 && this._softTab) {
         const soft = this._softAt(inst.phase, lift);
-        const extra = (soft - lift) * soak;
+        const extra = (soft - lift) * soak + straight * soak;
         if (Math.abs(extra) > 2e-5) {
           sk.p[hips].z += extra;
           this._dbgSoak = extra;
