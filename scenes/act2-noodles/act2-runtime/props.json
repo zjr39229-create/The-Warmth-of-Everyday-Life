@@ -1380,9 +1380,9 @@
           "ankleZ": 0.1166,
           "strokeHand": "L",
           "strokeTarget": [
-            4.79,
+            4.75,
             0.762,
-            -1.4
+            -1.44
           ],
           "strokeDown": [
             0,
@@ -1390,7 +1390,7 @@
             0
           ],
           "lean": 12,
-          "leanPat": 40,
+          "leanPat": 45,
           "headTurn": 42,
           "dazeSec": 9.0,
           "gazeKeys": [
@@ -1409,8 +1409,8 @@
           ],
           "chestTurn": 8,
           "strokeLen": 0.08,
-          "tgtUp": 0.0,
-          "armWrap": 90,
+          "tgtUp": 0,
+          "armWrap": 0,
           "elbowDrop": -0.05,
           "arcOut": 0.1,
           "arcBack": 0.16,

@@ -176,6 +176,29 @@ export function openTuner(root, schema, opts = {}) {
         body.appendChild(p);
         continue;
       }
+      // 按钮：只跑一个回调，不绑任何值（"演一遍这段动作"/"清一下计数"这类）。
+      // 为什么要有：动作的参数能拖，但"触发一次"没有值的形状 —— 以前只能去控制台敲。
+      if (it.type === 'button') {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = it.label || '执行';
+        if (it.hint) btn.title = it.hint;
+        btn.addEventListener('click', () => {
+          try { if (typeof it.onClick === 'function') it.onClick(); } catch (e) { console.warn('[tuner] button', e); }
+          fire(it.path || `btn:${it.label || ''}`);
+        });
+        row.appendChild(btn);
+        body.appendChild(row);
+        if (it.hint) {
+          const p = document.createElement('div');
+          p.className = 'note';
+          p.textContent = it.hint;
+          body.appendChild(p);
+        }
+        continue;
+      }
       const r = resolve(rootOf(it), it.path);
       const row = document.createElement('div');
       row.className = 'row';

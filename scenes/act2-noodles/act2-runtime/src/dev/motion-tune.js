@@ -315,10 +315,15 @@ export const MOTION_TUNE = {
     title: '动作：坐着发呆 / 环顾 / 摸两下',
     note: '**她整场都坐着不动**（走路已取消）。两个变体轮播：① 双手搭腿发呆 dazeSec 秒；' +
           '② 扭头环顾（关键帧 gazeKeys，串行转过去 + 停，自动算时长）。\n' +
-          '听完 child-1 之后演一次：扭头 → 左手绕到背后摸 strokeCount 次 → 收手、头回正。\n' +
-          '抚摸目标是**世界坐标**（props 的 strokeTarget / strokeDown），位置不是标量，不进滑条；' +
-          '状态行会报「够不够得着」（overshoot = 还差多少米，0 = 够得着）。\n' +
-          '下面这些滑条都是逐帧读的，改完立刻生效（不用重建对象）。',
+          '听完 child-1 之后演一次：扭头 → 左手**从身后偏下绕过去**、贴到后背上摸 strokeCount 次 → ' +
+          '**沿原路**收手、头回正。\n' +
+          '⚠ `strokeTarget` 是**手腕**的目标：手掌还往前伸出 0.21 m，所以"想摸哪"要往下让一个手掌，' +
+          '否则手掌会顶到他的脸（2026-11-21 用户看到的就是这个）。\n' +
+          '`strokeTarget` / `strokeDown` 是数组（世界坐标）不进滑条，用 `tgtUp` / `strokeLen` 两个活旋钮代替；' +
+          '状态行会报「够不够得着」（overshoot）与「实测环绕角 / 肘高」。\n' +
+          '下面这些滑条都是逐帧读的，改完立刻生效（不用重建对象）。\n' +
+          '想让它立刻演一遍：动作组里加一行按钮 → ' +
+          '{ type: "button", label: "演一遍抚摸", run: (m) => m.triggerPat() }（tuner 已支持 type:"button"）。',
     items: [
       { path: 'lean', label: '上身·前倾', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°',
         hint: '两个变体共用的"略微前倾"' },
@@ -337,14 +342,30 @@ export const MOTION_TUNE = {
       { path: 'leanPat', label: '抚摸·前倾到', min: 0, max: 70, step: 1, fmt: 0, unit: '°',
         hint: '够不着就加这个（肩会往前压）；overshoot 还是 > 0 就要挪凳子' },
       { path: 'twistPat', label: '抚摸·腰扭转', min: 0, max: 30, step: 1, fmt: 0, unit: '°' },
+      // ---- 目标与"绕后"（用户 2026-11-21 要求的那两个旋钮在这一组的最上面两条）----
+      { path: 'tgtUp', label: '抚摸·目标抬高', min: -0.35, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
+        hint: '手腕目标再往上抬多少（负 = 压低）。**手掌还往前伸出 0.21 m**，' +
+          '所以目标压到「想摸的位置 − 一个手掌」才不会顶到他的下巴/脸' },
+      { path: 'strokeLen', label: '抚摸·一下的长度', min: 0, max: 0.30, step: 0.005, fmt: 3, unit: 'm',
+        hint: '0 = 用 props 的 strokeDown 原长度；>0 = 按这个长度沿同一方向滑' },
+      { path: 'armWrap', label: '绕后·大臂与肩膀水平夹角', min: 0, max: 130, step: 1, fmt: 0, unit: '°',
+        hint: '绕"肩→腕"轴把肘往**身后**甩多少：0 = 原来的"肘朝下外"（肘横在胸前，手从上面下来 ⇒ 像摸脸）；' +
+          '60–90 才像从背后绕过去。状态行会报实测角度' },
+      { path: 'elbowDrop', label: '绕下·肘的相对高度', min: -0.20, max: 0.20, step: 0.005, fmt: 3, unit: 'm',
+        hint: '肘比"肩→腕 连线"高/低多少：负 = 压低（从下面钻过去），正 = 抬肘（手会从上面压下来）' },
+      { path: 'arcOut', label: '绕行·往她左侧', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm' },
+      { path: 'arcBack', label: '绕行·往身后', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm',
+        hint: '手腕路径经过的中间点往身后退多少（手从背后过去，不从前面穿）' },
+      { path: 'arcDown', label: '绕行·往下', min: 0, max: 0.45, step: 0.01, fmt: 2, unit: 'm',
+        hint: '中间点比目标低多少 —— "从下面绕"就是这条' },
+      { path: 'handRollPat', label: '抚摸·手掌再翻', min: 0, max: 120, step: 1, fmt: 0, unit: '°',
+        hint: '手掌绕小臂自转（在小臂轴上的 roll），让掌心朝他的背' },
       { path: 'strokeCount', label: '抚摸·次数', min: 1, max: 5, step: 1, fmt: 0 },
       { path: 'strokeDownT', label: '抚摸·往下时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
       { path: 'strokeUpT', label: '抚摸·回位时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
       { path: 'turnT', label: '抚摸·扭头时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
       { path: 'reachT', label: '抚摸·伸手时长', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
       { path: 'backT', label: '抚摸·收手回正', min: 0.15, max: 2, step: 0.05, fmt: 2, unit: 's' },
-      { path: 'arcOut', label: '抚摸·绕行外弧', min: 0, max: 0.40, step: 0.01, fmt: 2, unit: 'm',
-        hint: '手"绕过去"的鼓包；0 = 直线插值（会从自己大腿里穿过去）' },
       { path: 'seatH', label: '坐·髋高', min: 0.24, max: 0.55, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'hipBack', label: '坐·屁股后退', min: 0.15, max: 0.50, step: 0.005, fmt: 3, unit: 'm' },
       { path: 'ankleY', label: '腿·脚往前伸', min: -0.05, max: 0.35, step: 0.005, fmt: 3, unit: 'm' },
@@ -376,7 +397,11 @@ export function makeMotionGroups(motion) {
     name: spec.title,
     items: [
       ...(spec.note ? [{ type: 'note', text: spec.note }] : []),
-      ...spec.items.map((it) => ({ ...it, root: motion.p })),
+      // 按钮类条目的 `run(motion)` 在这里绑上这一具实例 —— 注册表是静态的，拿不到实例。
+      // 写法：{ type: 'button', label: '演一遍抚摸', run: (m) => m.triggerPat() }
+      ...spec.items.map((it) => (it.type === 'button'
+        ? { ...it, root: null, onClick: () => { if (typeof it.run === 'function') it.run(motion); } }
+        : { ...it, root: motion.p })),
     ],
   }];
   // 序列时长：**按这一具自己的 p.sequence** 出滑块 —— 不同人可以有不同段数、不同段名，

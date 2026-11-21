@@ -98,8 +98,15 @@ export function solveLeg(sk, side, ankleTarget, footPitch = 0, maxReach = 0.985,
   return over;
 }
 
-/** 手臂：把 Hand 钉到目标点（够不到就伸直）。 */
-export function solveArm(sk, side, handTarget, bend = 0.0) {
+/** 手臂：把 Hand 钉到目标点（够不到就伸直）。
+ *
+ *  @param {object} [opts] 肘的方位（不给 = 原来的"肘朝下外"）
+ *    opts.pole  模型空间的一个方向：肘会落在「肩→手 轴 + 这个方向 × 肘半径」那一侧。
+ *               用来做"手从身后绕过去"这种动作 —— 默认那套（往下往外）会让肘横在胸前，
+ *               看着像在摸对方的脸而不是绕到背后。见 motions/grandma.js 的 _patPole()。
+ *               传进来的向量会先投到 ⊥ 肩→手 轴的平面上（不要求它已经垂直于轴）。
+ */
+export function solveArm(sk, side, handTarget, bend = 0.0, opts = null) {
   const ua = `UpperArm.${side}`, la = `LowerArm.${side}`, hd = `Hand.${side}`;
   const ui = sk.bone(ua), li = sk.bone(la), hi = sk.bone(hd);
   if (ui < 0 || li < 0 || hi < 0) return 0;
@@ -113,10 +120,17 @@ export function solveArm(sk, side, handTarget, bend = 0.0) {
   const a = (L1 * L1 - L2 * L2 + dd * dd) / (2 * dd);
   const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
   _dir.copy(T).sub(S).normalize();
-  // 肘朝下外：模型空间 −z 是下
-  _pole.set(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)
-    .addScaledVector(_dir, -_dir.dot(new THREE.Vector3(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)));
-  if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, -1);
+  const poleIn = opts && opts.pole;
+  if (poleIn && poleIn.lengthSq() > 1e-12) {
+    // 调用方给的方向：只保留"垂直于轴"的那一部分
+    _pole.copy(poleIn).addScaledVector(_dir, -poleIn.dot(_dir));
+    if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, -1);
+  } else {
+    // 默认：肘朝下外（模型空间 −z 是下）
+    _pole.set(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)
+      .addScaledVector(_dir, -_dir.dot(new THREE.Vector3(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)));
+    if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, -1);
+  }
   _pole.normalize();
   const K = S.clone().addScaledVector(_dir, a).addScaledVector(_pole, h);
   aimAt(sk, ua, la, K);
