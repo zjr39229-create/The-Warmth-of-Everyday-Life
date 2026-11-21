@@ -192,7 +192,7 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 - 外壳 v1 没有 `orb:hide`（本幕用 flyTo 兜底）；预载队列 v2 尚未接（`?preload=1` 已支持）。
 - 独立试玩用 `media/photo-placeholder.jpg`；外壳把第二幕照片经 `photo` 消息送入（`setPhoto` 解码后才替换）。
 - 圆拱开口默认按画幅取 1:1.5（16:9 净高 5.34 m，只有最远一道拱顶在画内）；`?archAspect=2` 是字面 1:2 对照，四道拱顶全出画。竖屏按“四拱顶可见”求解（约 1:2.65）。
-- 标题是单层半透明毛玻璃字：磨砂层与题签共用 matrix3d，用 1:1 纸张像素字形 PNG 遮罩（不设 mask-size，避免偏移第二层）+ backdrop-filter blur 22px/亮 1.18；透明度跟随 --ink；字内高频 0.0150 vs 街景 0.0514、硬边 1.59 px、亮度 208；`?frost=0` 回到不透明白字。
+- 标题是单层半透明毛玻璃字：磨砂层与题签共用 matrix3d，用 1:1 纸张像素字形 PNG 遮罩（不设 mask-size，避免偏移第二层）+ backdrop-filter blur 34px/亮 1.22/白纱 .14；白字 alpha .40；透明度跟随 --ink；字内梯度 4.4 vs 街景 11.0（严格去白字/白纱实测）、硬边 1.6 px；`?frost=0` 回到不透明白字。
 - 白字绝对软边下限约 1.8 px 来自题签的 3D 贴面栅格化。要 ~1 px 需重排纸面尺寸，未做。
 - 线条是硬边半透明白 + 约 1 px 色散边（`avenue.css` 的 drop-shadow，0 模糊），线条边缘实测 1.02 px；要更淡改 `curb.js` 的 alpha 表。
 - `viewer-local.js` 是预构建离线包：改 JS 后必须 `node tools/build-local.mjs`，否则双击打开的离线入口仍是旧代码。
