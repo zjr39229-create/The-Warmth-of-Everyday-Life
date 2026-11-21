@@ -420,8 +420,17 @@ export const STORY = {
         note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s；原声 1–11 s）' },
       { id: 'pair-1', entity: 'pair', round: 1, minState: 's2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze',
-        audio: './audio/listen_pair_1.ogg',
-        note: '黄袄姑娘 + 蓝袄小伙 = 一个整体，第 1 段；**只能在"讨论"(gaze)那一段触发**' },
+        // 整段播（0–7.0 s，7.00 s 原文件正好这么长）。源：素材/音频素材/2-YQ/原声_按图时间点/聆听1_期刊会议.wav
+        // （7.0000 s / 48 kHz / 32f 立体声，带 fact 块）。窗口是**播放参数**，音频字节一个都没处理；
+        // 仓库里的副本只是重命名成 ASCII（listen_pair_1_a.wav，SHA256 与源一致）。
+        // 电平（实测）：RMS −38.21 dB（L −37.38 / R −34.34，右声道高 3 dB），峰值 L −20.57 / R −15.32，
+        //   无削波、无 DC。比阿姨那两段响约 3 dB，所以 gain 要往下走 —— 目标不是某个固定 gain，
+        //   是"出声落在第 1 段（−43.45 dB）和第 2 段（−41.27 dB）中间"：中点 −42.36 dB → gain 0.62。
+        // 切口（实测，20 ms 分辨率）：起手就是内容（首 20 ms RMS −35.6 dB，首样本 −0.0079），
+        //   硬起有 −42 dBFS 的阶跃 → 0.2 s 淡入；结尾被截在话中间（末样本 +0.048 = −26.3 dBFS，
+        //   6.96–7.00 s 还有一次 −30.7 dB 的爆发）→ 0.35 s 淡出（0.25 s 会让最后 40 ms 掉得太陡）。
+        audio: { src: './audio/listen_pair_1_a.wav', from: 0, dur: 7.0, gain: 0.62, fadeIn: 0.2, fadeOut: 0.35 },
+        note: '黄袄姑娘 + 蓝袄小伙 = 一个整体，第 1 段；**只能在"讨论"(gaze)那一段触发**（原声 0–7.0 s）' },
       { id: 'pair-2', entity: 'pair', round: 2, npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze', minState: 's3', gapSec: 10,
         audio: './audio/listen_pair_2.ogg',
