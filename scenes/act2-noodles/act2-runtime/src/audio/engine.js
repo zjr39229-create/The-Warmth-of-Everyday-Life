@@ -112,6 +112,48 @@ export class AudioEngine {
     return true;
   }
 
+  /**
+   * 一次性播放**一段窗口**（聆听用）：从原文件的 `from` 秒起播 `dur` 秒；`dur=null` = 播到结尾。
+   *
+   * 这是"只播原音频的一段、但一个字节都不处理"的唯一干净做法 —— 窗口是播放参数，
+   * 不是把文件裁开；而且走 WebAudio 的 `start(offset, duration)`，**不依赖服务器发 Range**
+   * （`dev_serve.py` / `python -m http.server` 都不发 206，`<audio>` + `currentTime` 会被忽略）。
+   *
+   * 解码结果按 src 缓存：同一段反复听不会重复下载/解码。
+   * @returns {Promise<handle|null>} null = 没后端 / 文件缺失 / 解码失败 → 调用方走静默占位
+   */
+  async playWindow({ src, from = 0, dur = null, gain = 1, onEnded = null } = {}) {
+    if (!src) return null;
+    const buf = await this._winBuffer(src);
+    if (!buf) return null;
+    try { await this.backend.unlock?.(); } catch (e) { /* 没解锁就静默播不出来，不阻塞流程 */ }
+    try {
+      return this.backend.playWindow(buf, { from, dur, gain, onEnded }) || null;
+    } catch (e) {
+      this.log('[audio] playWindow 失败', e.message);
+      return null;
+    }
+  }
+
+  /** 窗口播放的解码缓存：值可能是 Promise（并发触发时只解码一次），也可能是 AudioBuffer */
+  async _winBuffer(src) {
+    if (!this._winBufs) this._winBufs = new Map();
+    const cached = this._winBufs.get(src);
+    const buf = cached instanceof Promise ? await cached : cached;
+    if (buf != null) return buf;
+    const p = this._loadBuffer(src);
+    this._winBufs.set(src, p);
+    const got = await p;
+    this._winBufs.set(src, got);      // 失败也记住 null：不会每次都重试下载
+    return got;
+  }
+
+  /** 停掉一段窗口播放（幂等；handle 由 playWindow 返回） */
+  stopWindow(h) {
+    if (!h) return;
+    try { this.backend.stop(h); } catch (e) { /* 已停过 */ }
+  }
+
   setMaster(v) {
     this.master = v;
     this.backend.setMaster?.(v);

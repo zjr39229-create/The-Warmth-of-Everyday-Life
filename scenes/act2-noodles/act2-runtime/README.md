@@ -705,6 +705,15 @@ https://…/act2-noodles/act2-runtime/index.html?noIntro=1&tune=npcplace&npc=npc
 - 撤掉 `npc_phone_01` 时顺手改了两处引用：`data/npc_dialogue.json` 的台词键、`story-data.js` 的
   `listen.slots` 里的 `guest-2`，都指向 `npc_blue_hoodie` —— 台词和音频槽位没变，只是换了人。
   音频文件 `listen_guest_2.ogg` 还是原来那条，要不要换声音由音频那边定。
+
+**聆听的"窗口播放"（2026-11-21）**：槽的 `audio` 可以写成 `{ src, from, dur, gain }`，
+表示"只播原文件的 [from, from+dur) 这一段"。实现走 `audio/web-audio.js` 的
+`playWindow`（`AudioBufferSourceNode.start(when, offset, duration)`），**不是** `<audio>` + `currentTime` ——
+后者要服务器发 HTTP Range(206)：`dev_serve.py` 和 `python -m http.server` 都不发，
+实测 `seekable` 恒为 `[0,0]`，`currentTime = 1` 会被静默夹回 0（"从第 1 秒播"变"从 0 播"）。
+WebAudio 拿到的是整段解码后的 PCM，偏移/时长都在本地算，跟服务器无关；解码结果按 src 缓存。
+窗口只影响播放，音频字节不处理；`?mute=1` 走 NullBackend，节拍照走（静默听完 dur 秒）。
+第一节真素材：阿姨第 2 段 = `audio/listen_auntie_2_a.wav`（源 16 s，播 1.0–11.0 s）。
 - 影子：`npc_phone_01` 走了、他进来，场上投 NPC 影子的仍是 **8 具**（正好 `MAX_SH_NPC`），没有溢出。
 
 调参台（他的旋钮全在「动作：坐·发呆 / 玩手机 / 张望」那一组，共 51 行，含三段时长与四根躯干时间轴）：

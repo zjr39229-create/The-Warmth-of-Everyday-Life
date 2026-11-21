@@ -249,10 +249,19 @@ console.log('\n[6] 聆听');
   for (const s of L.slots) {
     const npcs = Array.isArray(s.npc) ? s.npc : [s.npc];
     ok(npcs.length > 0, `槽 ${s.id} 至少指向一具 NPC`);
-    ok(/\.ogg$/.test(s.audio || ''), `槽 ${s.id} 指到 .ogg`);
+    // audio 两种写法：字符串 = 整段播；{ src, from, dur } = 只播原文件的一段（播放侧窗口）
+    const src = typeof s.audio === 'string' ? s.audio : (s.audio && s.audio.src) || '';
+    ok(/\.(ogg|wav)$/.test(src), `槽 ${s.id} 指到音频文件（${src || '缺'}）`);
+    if (s.audio && typeof s.audio === 'object') {
+      ok(Number.isFinite(s.audio.from) && s.audio.from >= 0, `槽 ${s.id} 窗口起点合法（from ${s.audio.from}s）`);
+      ok(s.audio.dur > 0, `槽 ${s.id} 窗口长度合法（dur ${s.audio.dur}s）`);
+    }
     if (s.pending) { ok(true, `槽 ${s.id} 标了 pending（资产未到，跳过存在性检查）`); continue; }
     for (const id of npcs) ok(rigIds.has(id), `槽 ${s.id} 的 npc「${id}」存在且是蒙皮 NPC`);
   }
+  // 「只接原音频、不处理文件」这条口径的抓手：至少有一个槽是靠窗口参数截取的
+  const windowed = L.slots.filter((s) => s.audio && typeof s.audio === 'object' && s.audio.dur > 0);
+  ok(windowed.length >= 1, `至少一个槽用播放窗口（${windowed.map((s) => `${s.id} ${s.audio.from}–${s.audio.from + s.audio.dur}s`).join('、')}）`);
   // 段数分配：煮面阿姨 2、蓝袄+黄袄（一个整体）2、小孩 1
   const byNpc = (id) => L.slots.filter((s) => (Array.isArray(s.npc) ? s.npc : [s.npc]).includes(id)).length;
   ok(byNpc('npc_noodle_cook') === 2, `煮面阿姨 2 段（实际 ${byNpc('npc_noodle_cook')}）`);

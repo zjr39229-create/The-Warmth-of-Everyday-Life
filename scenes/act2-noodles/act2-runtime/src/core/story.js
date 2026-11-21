@@ -865,23 +865,36 @@ export class StoryLayer {
     const e = this.ctx.view.eye;
     const d = [target[0] - e.x, target[1] - e.y, target[2] - e.z];
     const len = Math.hypot(d[0], d[1], d[2]) || 1;
+    // 音频：旧写法是字符串（整段播），新写法是 { src, from, dur }（只播原文件的一段）。
+    const win = normalizeListenAudio(slot.audio, L.fallbackSec);
     this.listen = {
-      slot, t0: this.clock, dur: L.fallbackSec ?? 3,
+      slot, t0: this.clock,
+      // 时长以**窗口**为准（没有窗口就退回 fallbackSec 的静默占位）。
+      // 这个 dur 同时决定电量怎么铺开（见 _tickListen），所以 10 s 的段这里就写 10。
+      dur: win.dur || (L.fallbackSec ?? 3),
       eyeDir: [d[0] / len, d[1] / len, d[2] / len],
       eyeK: 0, phase: 'in', target, paid: 0, realAudio: false,
+      handle: null, audio: null,
     };
-    // 真音频：有文件就等 ended（时长以音频为准）；没有就按 fallbackSec 静默占位
-    this.listen.audio = null;
-    try {
-      const a = new Audio(slot.audio);
-      a.volume = 0.9;
-      a.addEventListener('playing', () => { if (this.listen) this.listen.realAudio = true; });
-      a.addEventListener('ended', () => this._endListen());
-      a.addEventListener('error', () => { /* 文件没到：走静默占位，按 fallbackSec 结束 */ });
-      const p = a.play();
-      if (p && p.catch) p.catch(() => { /* 自动播放被拒：静默占位 */ });
-      this.listen.audio = a;
-    } catch (e) { /* 无 Audio 环境：静默占位 */ }
+    // 真音频优先走引擎的**窗口播放**（WebAudio start(offset, dur)）：
+    //   · "只播原文件的 1.0–11.0 s" 是播放参数 —— 音频字节一个都不处理；
+    //   · 不依赖服务器发 HTTP Range（`<audio>` + currentTime 在 dev_serve.py 上会被静默忽略）；
+    //   · 顺带受 master / ?mute=1 控制（以前 new Audio() 绕过了整条音频总线）。
+    // 没引擎 / 文件没到 / 解码失败 → 静默占位，按 dur 结束，流程不阻塞。
+    const au = this.ctx.audio;
+    if (win.src && au && typeof au.playWindow === 'function') {
+      const mine = this.listen;
+      au.playWindow({
+        src: win.src, from: win.from, dur: win.dur, gain: win.gain,
+        onEnded: () => this._endListen(),
+      }).then((h) => {
+        if (!h) return;
+        // 解码比这一段还慢 / 这一段已经结束了 / 已经换成别的槽：这张不该再响
+        if (this.listen !== mine || mine.phase === 'out') { au.stopWindow(h); return; }
+        mine.handle = h;
+        mine.realAudio = true;
+      }).catch(() => { /* 静默占位 */ });
+    }
     this._emit('listen:start', { slot: slot.id, npc: npcs });
   }
 
@@ -921,6 +934,9 @@ export class StoryLayer {
     const l = this.listen;
     const { state, dofOff } = this.ctx;
     if (!l || l.phase === 'out') return;
+    // ⚠ 先落状态再停音频：停止会触发 onended → 回到这个函数，靠上面这行挡重入。
+    l.phase = 'out';
+    l.outAt = this.clock;
     // 收尾：把这一槽的份额补齐（音频实际时长可能与估算不同）
     const per = this._listenShare();
     this.battery += Math.max(0, per - (l.paid || 0));
@@ -930,11 +946,20 @@ export class StoryLayer {
     this.listenEndAt[l.slot.id] = this.clock;
     state.busy = false;
     if (dofOff) dofOff('listen');
-    try { if (l.audio) { l.audio.pause(); l.audio = null; } } catch (e) { /* ignore */ }
+    this._stopListenAudio(l);
     this._emit('listen:end', { slot: l.slot.id });
     if (this._allListened()) this._emit('listen:all', {});
-    l.phase = 'out';
-    l.outAt = this.clock;
+  }
+
+  /** 停掉这一槽正在播的音频（窗口播放 / 旧版 <audio> 两条都管；幂等） */
+  _stopListenAudio(l) {
+    const h = l.handle;
+    l.handle = null;
+    if (h) {
+      const au = this.ctx.audio;
+      try { if (au && au.stopWindow) au.stopWindow(h); } catch (e) { /* 已停 */ }
+    }
+    try { if (l.audio) { l.audio.pause(); l.audio = null; } } catch (e) { /* ignore */ }
   }
 
   _listenShare() {
@@ -1072,6 +1097,27 @@ export class StoryLayer {
     const g = this.S.gates.find((x) => x.id === 'transition');
     return g ? g.when.every((c) => this._cond(c)) : false;
   }
+}
+
+/**
+ * 聆听槽的 `audio` 字段兼容两种写法：
+ *   `'./audio/x.ogg'`                        → 整段播（旧写法，时长交给音频自己）
+ *   `{ src, from, dur, gain }`               → 只播原文件的 [from, from+dur) 这一段
+ *
+ * 第二种是"只接原音频、不处理文件"的做法：窗口是**播放参数**，交给
+ * WebAudio 的 `start(when, offset, duration)`（见 audio/web-audio.js）。
+ * `dur` 省略 = 播到结尾；`from` 省略 = 从头播。
+ */
+function normalizeListenAudio(a, fallbackSec) {
+  if (!a) return { src: null, from: 0, dur: null, gain: 1 };
+  if (typeof a === 'string') return { src: a, from: 0, dur: null, gain: 1 };
+  const num = (v, d) => (Number.isFinite(+v) ? +v : d);
+  return {
+    src: a.src || null,
+    from: Math.max(0, num(a.from, 0)),
+    dur: a.dur == null ? null : Math.max(0.1, num(a.dur, fallbackSec || 3)),
+    gain: Math.max(0, num(a.gain, 1)),
+  };
 }
 
 /** 两组参数按 p 线性插值（只插值数字字段，其他原样抄 to） */

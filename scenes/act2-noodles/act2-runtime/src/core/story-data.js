@@ -382,8 +382,12 @@ export const STORY = {
         audio: './audio/listen_auntie_1.ogg', note: '煮面阿姨 第 1 段（S2 起）' },
       { id: 'auntie-2', entity: 'auntie', round: 2, npc: 'npc_noodle_cook',
         minState: 's3', gapSec: 10,
-        audio: './audio/listen_auntie_2.ogg',
-        note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s）' },
+        // 只播原文件的 1.0–11.0 s（10 s）。源：素材/音频素材/2-YQ/原声_按图时间点/8_451507_完整点餐.wav
+        // （16.0 s / 48 kHz / 32f 立体声）。窗口是**播放参数**（WebAudio start(offset, dur)），
+        // 音频字节一个都没处理；仓库里的副本只是重命名成 ASCII（listen_auntie_2_a.wav）。
+        // gain 是播放侧增益：这段现场收音峰值只有 −17.5 dBFS，被街景床压住就抬这个数（不动文件）。
+        audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 1.0 },
+        note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s；原声 1–11 s）' },
       { id: 'pair-1', entity: 'pair', round: 1, minState: 's2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze',
         audio: './audio/listen_pair_1.ogg',

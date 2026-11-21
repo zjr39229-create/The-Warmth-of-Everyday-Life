@@ -52,6 +52,46 @@ export class WebAudioBackend {
     return { src, g };
   }
 
+  /**
+   * 播放一个 AudioBuffer 的**窗口**：`start(0, from, dur)`。
+   *
+   * 为什么不用 `<audio>` + `currentTime`：那是**流**语义，要等服务器发 HTTP Range(206) 才允许跳。
+   * `dev_serve.py`（SimpleHTTPRequestHandler）和 `python -m http.server` 都不发 206，
+   * 实测 `seekable` 恒为 `[0,0]`，`currentTime = 1` 会被静默夹回 0 —— 于是"从第 1 秒播"变回"从 0 播"。
+   * WebAudio 拿到的是**整段解码后的 PCM**，偏移与时长都是本地计算，跟服务器无关。
+   *
+   * 只作用于**播放**：不改文件、不重新编码。末尾 40 ms 的淡出也只是增益包络，
+   * 用来避免"在波形非零处硬切"的咔哒声（本片段的切点本身在安静段，属于双保险）。
+   *
+   * @param {AudioBuffer} buf
+   * @param {{from?:number, dur?:number|null, gain?:number, onEnded?:Function}} o
+   * @returns {{src:AudioBufferSourceNode, g:GainNode}|null}
+   */
+  playWindow(buf, { from = 0, dur = null, gain = 1, onEnded = null } = {}) {
+    if (!this.ctx || !buf) return null;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this.master);
+    const offset = Math.max(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
+    const left = Math.max(0, buf.duration - offset);
+    const end = dur == null ? left : Math.max(0, Math.min(dur, left));
+    const fade = Math.min(0.04, end * 0.125);
+    if (fade > 0) {
+      const t0 = this.ctx.currentTime;
+      g.gain.setValueAtTime(gain, t0 + Math.max(0, end - fade));
+      g.gain.linearRampToValueAtTime(0.0001, t0 + end);
+    }
+    // onended 只触发一次（自然播完 / stop() 都算），调用方要自己做重入保护
+    src.onended = () => {
+      try { src.disconnect(); g.disconnect(); } catch {}
+      if (onEnded) { try { onEnded(); } catch (e) { /* 回调异常不影响音频线程 */ } }
+    };
+    try { src.start(0, offset, end); } catch (e) { return null; }
+    return { src, g };
+  }
+
   setMaster(v) { if (this.master) this.master.gain.value = v; }
 
   dispose() { try { this.ctx?.close(); } catch {} }
@@ -66,6 +106,7 @@ export class NullBackend {
   setGain() {}
   stop() {}
   playOnce() {}
+  playWindow() { return null; }   // 静音时"窗口播放"也静默（时长由调用方按数据表兜底）
   setMaster() {}
   dispose() {}
 }
