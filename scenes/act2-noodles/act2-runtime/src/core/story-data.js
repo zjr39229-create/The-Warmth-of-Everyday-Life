@@ -218,8 +218,10 @@ export const STORY = {
       },
       vig: { strength: { from: 0.50, to: 0.50 }, spanBattery: 5, inner: 0.85, pulse: { amp: 0 } },   // 吃完最亮最暖，边缘几乎不压
       audio: { clarity: 1.0, filter: 'clear' },          // + music
-      // 面已经吃完：面条不再进列表；转场交互（凝视）由 gates + actTransition 控制
-      interactions: ['saucer', 'tissue', 'listen', 'steam'],
+      // 面已经吃完：面条不再进列表；转场交互（现在是【拿起手机】）由 gates + actTransition 控制
+      // 注：story.js 不读这个字段，读它的是 test/story-states.test.mjs
+      //     （"每道闸门的 item 至少出现在一个状态的 interactions 里"），别让它和 gates 打架。
+      interactions: ['saucer', 'tissue', 'listen', 'phone'],
     },
   ],
 
@@ -314,9 +316,11 @@ export const STORY = {
     { id: 'saucer', item: 'saucer', when: [{ stateAtLeast: 's1' }] },
     { id: 'tissue', item: 'tissue', when: [{ stateAtLeast: 's1' }] },
     { id: 'listen', item: 'listen', when: [{ stateAtLeast: 's2' }] },
-    // 转场交互（占位：凝视）：电量 60% 且蒸汽满。60% 只解锁，不等于转场。
-    { id: 'transition', item: 'steam', when: [{ batteryAtLeast: 60 }, { steamAtLeast: 0.98 }],
-      note: '两项都要：电量到 60%（心力够）且蒸汽满（画面准备好了）' },
+    // 转场交互（2→3 幕的出口）：电量 60% 且蒸汽满。60% 只解锁，不等于转场。
+    // 2026-11-21 导演定：出口从【凝视】（推镜 + 泛白）换成【拿起手机】→ 相机页 → 快门 → 白场。
+    // 蒸汽效果本身**保留**（每口一档 + 第三口后 9 s 满），这里的 steamAtLeast 是"画面准备好了"的双保险。
+    { id: 'transition', item: 'phone', when: [{ batteryAtLeast: 60 }, { steamAtLeast: 0.98 }],
+      note: '两项都要：电量到 60%（心力够）且蒸汽满（画面准备好了）。到 60% 时蒸汽早就满了，真正的门槛是电量' },
   ],
   gateSchema: {
     // 条件 DSL —— 落地时由 evaluateGate(when, ctx) 解释，加新条件只要加一个分支
@@ -327,15 +331,20 @@ export const STORY = {
     steamAtLeast: '蒸汽通道 >= v（0..1）',
   },
 
-  // ---------------------------------------------------------------- 4. 转场交互（占位）
-  // 60% 解锁的那个交互。现在用【凝视】实现，队内转场负责人接手后只换 impl。
+  // ---------------------------------------------------------------- 4. 转场交互（2→3 幕出口）
+  // 60% 解锁的那个交互。**已经在用相机页**（2026-11-21 导演定，替换掉占位的【凝视】）：
+  //   点【拿起手机】→ 拿手机 / 翻转 → 取景页（真实取景 RT）→ 快门 → 鸟群 → 压黑 → 泛白
+  //   → act2-whiteout（外壳强制预载第三幕）→ act2-camera-exit（外壳白场硬切）
+  // 照片由外壳中转给第三幕，所以第三幕标题下那张冲印照是真的。
+  // 想换回凝视（或换别的实现）只改下面四个字段 + gates 里 transition 那道闸门的 item，
+  // 代码不用动 —— 但记得凝视那一下现在只在旧版（?tune=nointeraction）里有。
   actTransition: {
-    interactId: 'steam',        // 复用现有的 steam 交互项（outline/提示已通）
-    label: '凝 视',
-    impl: 'gaze',               // 'gaze' = 现有的推镜+泛白+ending:done；将来可换成别的
-    owner: '队内转场负责人（本幕不实现 2→3 幕的转场本身）',
-    onTrigger: 'ending',        // 触发后交给谁：ending（现有效果）
-    note: '电量 60% 只解锁这个交互；玩家点了才走。替换实现 = 改 impl + onTrigger 两个字段。',
+    interactId: 'phone',        // 复用手机交互项（label / anchor / 拿起点位都已通）
+    label: '拿 起 手 机',
+    impl: 'camera',             // 'camera' = 相机页（现行）；'gaze' = 旧的推镜+泛白（仅调试/旧版）
+    owner: '本幕（相机页链路已全通，见 CAMERA_TRANSITION.md）',
+    onTrigger: 'camera-page',   // 触发后交给谁：相机页 → 外壳白场 → 第三幕
+    note: '电量 60% 只解锁这个交互；玩家点了才走。替换实现 = 改 interactId/impl/onTrigger + 闸门的 item。',
   },
 
   // ---------------------------------------------------------------- 5. 聆听（NPC 多轮）

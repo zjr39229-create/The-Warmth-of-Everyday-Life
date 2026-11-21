@@ -151,7 +151,9 @@ export function makeHarness(opts = {}) {
   // ---- 交互表：**真的** Interactables（焦点 / 时间锁 / outline 都按真逻辑走）
   const interact = new Interactables({ lockSec: 0.9, perItemSec: 1.6 });
   const activated = [];       // 触发记录（谁被点了）
-  ['bowl', 'saucer', 'tissue', 'steam'].forEach((id, i) => {
+  // phone / powerbank 也要登记：它们现在都在 STORY.gates 里（powerbank 是 s0 唯一能点的，
+  // phone 是 60% 的转场出口），闸门只会给"登记过"的对象赋值。
+  ['bowl', 'saucer', 'tissue', 'steam', 'phone', 'powerbank'].forEach((id, i) => {
     interact.register({
       id,
       anchor: new Vec3(0.2 + i * 0.3, 0.9, -0.4),

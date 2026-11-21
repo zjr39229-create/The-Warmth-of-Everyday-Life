@@ -133,7 +133,10 @@ console.log('\n[3] 闸门');
   ok(tr && tr.item === S.actTransition.interactId, '闸门 item 与 actTransition.interactId 一致');
   ok(tr && tr.when.some((c) => c.batteryAtLeast === 60), '转场交互要电量 >= 60%');
   ok(tr && tr.when.some((c) => c.steamAtLeast >= 0.9), '转场交互要蒸汽满');
-  ok(S.actTransition.impl === 'gaze', '转场交互目前用凝视占位');
+  // 2026-11-21 导演定：出口从【凝视】换成【拿起手机】→ 相机页 → 白场（照片要真的跨到第三幕）
+  ok(S.actTransition.impl === 'camera', '转场交互用相机页（照片跨幕靠它）');
+  ok(S.actTransition.interactId === 'phone', '转场交互挂在手机上');
+  ok(!S.gates.some((g) => g.item === 'steam'), '情节层里没有【凝视】那道闸门了（旧版才走它）');
   ok(typeof S.actTransition.owner === 'string' && S.actTransition.owner.length > 0, '转场交互标了接手人');
 
   // 状态表里写的 interactions 必须被某一态真的允许

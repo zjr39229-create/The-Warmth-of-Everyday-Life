@@ -306,17 +306,19 @@ try {
   }
   const si = (await snap()).interact || { ready: false, ids: [], anchors: [] };
   check(intReady, 'act2 __interact 已就绪（轮询）');
-  check(si.ids.includes('bowl'), `anchors 含 bowl（ids=${JSON.stringify(si.ids)}）`);
-  // NPC 重做后新增了 npc_* 锚点（部分在画面外是正常的）；只要求可交互道具 bowl/powerbank 在 viewport 内
-  const keyAnchors = (si.anchors || []).filter((a) => a.id === 'bowl' || a.id === 'powerbank');
-  const anchorsInView = keyAnchors.length >= 2 && keyAnchors.every((a) => a.x > 0 && a.x < VIEW[0] && a.y > 0 && a.y < VIEW[1]);
+  // 2026-11-21：第二幕情节层转正后，s0 里**唯一**可点的是【充电】（碗要电量 ≥3% 才亮），
+  // 所以这里用 powerbank 当"锚点在屏内 + 光球吸附 + highlight 成对"的样本。
+  check(si.ids.includes('powerbank'), `anchors 含 powerbank（s0 只亮充电宝；ids=${JSON.stringify(si.ids)}）`);
+  // NPC 重做后新增了 npc_* 锚点（部分在画面外是正常的）；只要求可交互道具在 viewport 内
+  const keyAnchors = (si.anchors || []).filter((a) => a.id === 'powerbank');
+  const anchorsInView = keyAnchors.length >= 1 && keyAnchors.every((a) => a.x > 0 && a.x < VIEW[0] && a.y > 0 && a.y < VIEW[1]);
   check(anchorsInView, `关键 anchors 在 viewport 内（${JSON.stringify(keyAnchors.map((a) => ({ id: a.id, x: a.x, y: a.y })))}；场景 props/npc 锚点 ${si.anchors.length} 个，NPC 可在屏外）`);
-  await page.evaluate(() => Shell.attachOrb('bowl', { duration: 300 }));
-  await waitFor('orb 吸附 bowl + highlight', () => {
+  await page.evaluate(() => Shell.attachOrb('powerbank', { duration: 300 }));
+  await waitFor('orb 吸附 powerbank + highlight', () => {
     const s = Shell.snapshot();
-    return s.orb.attached === 'bowl' && s.interact && s.interact.highlighted.includes('bowl');
+    return s.orb.attached === 'powerbank' && s.interact && s.interact.highlighted.includes('powerbank');
   }, 15000);
-  check(true, '光球吸附 bowl + act2 highlight(true)');
+  check(true, '光球吸附 powerbank + act2 highlight(true)');
   await page.evaluate(() => Shell.detachOrb());
   await waitFor('解除吸附后 highlight 清除', () => {
     const s = Shell.snapshot();

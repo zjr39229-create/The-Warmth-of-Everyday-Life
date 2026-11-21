@@ -254,7 +254,7 @@ function secListen() {
 
 // ---------------------------------------------------------------- 4. 凝视 / 转场解锁
 function secTransition() {
-  const t = bag('凝视与转场解锁（60% + 蒸汽满 → transition:unlock）', 'transition');
+  const t = bag('转场解锁（电量 60% + 蒸汽满 → 【拿起手机】）', 'transition');
   const H = makeHarness();
   try {
     const T = STORY.actTransition;
@@ -286,7 +286,9 @@ function secTransition() {
     t.ok(ev.label === T.label, `载荷里的提示文案来自数据表（${ev.label}）`);
     t.ok(ev.onTrigger === T.onTrigger, `载荷里的触发去处来自数据表（${ev.onTrigger}）`);
     // 解锁后那件东西必须真的能点（解锁 ≠ 能点 是两件事，这里一起验）
-    t.ok(H.interact.get('steam').enabled, '【凝视】这一项此刻是可点的');
+    t.ok(H.interact.get('phone').enabled, '【拿起手机】这一项此刻是可点的');
+    // 旧版的【凝视】在情节层里必须一直是灭的（否则玩家会看到两个出口）
+    t.ok(!H.interact.get('steam').enabled, '【凝视】在情节层里始终不可点（它是旧版专属）');
     // 不会再发第二次
     const n = H.count('transition:unlock');
     H.run(5);

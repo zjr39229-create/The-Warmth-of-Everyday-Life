@@ -624,8 +624,11 @@ export async function mountTuners(ctx) {
   // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
   const TUNE_NAMED = ['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh', 'walk',
     'npcplace', 'auntie', 'cook', 'charge',
-    // 下面两个不是"调参台"意义上的 tune：interaction = 情节层开关，stage = 情节层 + 分阶段视角台。
-    'interaction', 'stage'];
+    // 下面三个不是"调参台"意义上的 tune，是**情节层开关**（见 main.js 的 STORY_MODE）：
+    //   interaction    = 强制开（历史写法；现在不写也是开的）
+    //   stage          = 开 + 挂分阶段视角台
+    //   nointeraction  = 关 = 旧版第二幕。摆位 / 出图要"没有闸门"的干净场景时用这个（或任一 ?tune=<子系统>）
+    'interaction', 'stage', 'nointeraction'];
   if (QS.has('tune') && !TUNE_NAMED.includes(QS.get('tune'))) {
     const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
       importFresh('./tuner.js'), importFresh('./look-tune.js'),

@@ -55,14 +55,19 @@ applyOverrides();
 
 const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
-// 情节交互层的总开关：`?tune=interaction` = 启用情节层；
-// `?tune=stage` = 情节层 + 分阶段视角调参台（调四个状态的视角参数必须让层跑起来才看得见）。
-// `?story=1` = 只要情节层、不要面板（自动验收/出图用：少一块 DOM，也少一次面板模块加载）。
-// `?story=0` = 就算 tune=interaction/stage 也强制关掉（A/B 对照"有情节层 / 没有"）。
+// 情节交互层 = **默认行为**（2026-11-21 转正）。
+//   · 不带参数              → 情节层开。这是正片，也是外壳走的那条路
+//                             （外壳只透传白名单参数、从不带 ?story，所以只有把"无参数"改默认才生效）
+//   · `?tune=nointeraction` → 情节层关 = 旧版第二幕（吃三口 + 凝视）。看静物 / NPC 的干净起点
+//   · `?story=1` / `?story=0` → 显式开 / 显式关，优先级最高（自动验收、A/B 用）
+//   · `?tune=interaction` / `?tune=stage` → 仍然开（历史写法，保留；stage 还要挂视角台）
+//   · 其它 `?tune=<子系统>`（place / pink / npcplace / charge / dof…）→ 情节层关：
+//       摆位台和出图要的是"没有闸门、没有 s0 暗角"的干净场景。
+//       要两者同时开，用 `?story=1&tune=npcplace`（story 那条分支优先）。
 // 不创建时本文件的所有新分支都是死代码，NPC / 光照 / 调参台继续按原样工作。
-// 将来 NPC 改完，把这里改成默认 true（或把它写进 CONFIG）即可，别处不用动。
+const TUNE_PARAM = QS.get('tune');
 const STORY_MODE = QS.has('story') ? QS.get('story') !== '0'
-  : (QS.get('tune') === 'interaction' || QS.get('tune') === 'stage');
+  : (!QS.has('tune') || TUNE_PARAM === 'interaction' || TUNE_PARAM === 'stage');
 // 情节层依赖充电（"心力"只有充电宝这一个入口，且第一口面要求电量 ≥3%）。
 // 但 NPC 施工期间 CONFIG.charge.enabled 被关掉了 —— 这里只对情节模式强制打开，
 // 默认模式仍然完全听 CONFIG 的（关着就是关着）。
@@ -577,7 +582,12 @@ on('eat:done', () => {
 on('eat:free', () => {
   state.busy = false;
   if (story) story.onBiteEnd();          // 情节层：推进状态 / 起蒸汽台阶 / 记口末时刻
-  if (advancePhase('eat:free') === 'steam' && interact) interact.setEnabled('steam', true);
+  // 阶段推进要**无条件**执行（mood / 蒸汽 / 旧版凝视都看它），副作用先拿到手。
+  const phaseNow = advancePhase('eat:free');
+  // 【凝视】只属于旧版（无情节层）：一开，灶口就出白框，一点就推镜转场。
+  // 情节层里 2→3 幕换成了【拿起手机】（STORY.gates 的 transition 闸门在 60% 时点亮），
+  // 所以这里必须让位，否则闸门不管它（gates 里已经没有 steam 这一项）会一直亮着。
+  if (!story && phaseNow === 'steam' && interact) interact.setEnabled('steam', true);
 });
 on(EVENTS.ENDING_BEGIN, () => { advancePhase('ending:begin'); });
 
@@ -1153,7 +1163,10 @@ async function boot() {
       // 编排配方：CONFIG.chargeChoreo 的**引用**（调参台拖滑条下一帧生效，不用重建）
       choreo: CONFIG.chargeChoreo,
       onReady: () => {
-        interact.setEnabled('phone', true);
+        // 旧版（无情节层）：充完电就能拿手机 —— 相机页是"第三批功能"，随便玩。
+        // 情节层：手机是**2→3 幕的出口**，只在电量 60% 时由闸门点亮。
+        // 这里不能抢：闸门每帧都会把 enabled 重算一遍，抢了只会闪一帧。
+        if (!story) interact.setEnabled('phone', true);
         // 出图调试：到点后按 ?highlight=<id> 强制点亮（boot 时 phone 还没 enable，会被 no-op）
         if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);
         // 到点：两者亮起白色粒子高光（sparkle 已在时间线里 visible=true）

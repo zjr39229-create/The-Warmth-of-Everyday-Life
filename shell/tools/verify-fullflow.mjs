@@ -524,6 +524,18 @@ try {
     report.notes.push('act3 预载 iframe 未在 act2 交互阶段出现（未能断言预载冻结）');
   }
 
+  // 2026-11-21：第二幕的 2→3 出口从【凝视】换成【拿起手机】，闸门是"电量 ≥60% 且蒸汽满"。
+  // 本脚本走的是"插充电宝 → 直接点手机"（不吃饭、不听 NPC），所以这里把电量与蒸汽顶到阈值，
+  // 等价于玩家把该做的交互都做了。**只是测试编排**：运行时/闸门本身一个字没改。
+  await f2.evaluate(() => {
+    const st = window.__act2.story;
+    if (st) { st.battery = 60; st.steamNow = 1; }
+  });
+  const phoneOpen = await f2.waitForFunction(
+    () => !!(window.__act2.interact.get('phone') || {}).enabled, null, { timeout: 10000 },
+  ).then(() => true).catch(() => false);
+  check(phoneOpen, '电量 60% + 蒸汽满 → 【拿起手机】解锁（闸门按数据表生效）');
+
   const phn = await aimActivate('phone');
   check(phn.ok, `对准并触发手机（focus=${phn.focus}）→ act2 自己 camera.enter`);
   const camUi = await waitSnap('外壳取景 UI（真实 act2-camera-enter）', (s) => s.camera && s.camera.active && s.camera.ui && s.camera.ui.visible, 30000);
