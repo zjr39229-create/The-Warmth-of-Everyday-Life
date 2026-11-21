@@ -64,24 +64,32 @@ export class WebAudioBackend {
    * 用来避免"在波形非零处硬切"的咔哒声（本片段的切点本身在安静段，属于双保险）。
    *
    * @param {AudioBuffer} buf
-   * @param {{from?:number, dur?:number|null, gain?:number, fadeOut?:number, onEnded?:Function}} o
-   *        fadeOut：末尾淡出的秒数（默认 0.04；**给 0 = 不淡出**，原声自带收尾时用这个）
+   * @param {{from?:number, dur?:number|null, gain?:number, fadeIn?:number, fadeOut?:number, onEnded?:Function}} o
+   *        fadeIn / fadeOut：进/出各淡多少秒（**给 0 = 不淡出**）。
+   *        只作用于播放增益，不改文件 —— "切口听着像硬切"时全靠这两个数。
    * @returns {{src:AudioBufferSourceNode, g:GainNode}|null}
    */
-  playWindow(buf, { from = 0, dur = null, gain = 1, fadeOut = 0.04, onEnded = null } = {}) {
+  playWindow(buf, { from = 0, dur = null, gain = 1, fadeIn = 0, fadeOut = 0.04, onEnded = null } = {}) {
     if (!this.ctx || !buf) return null;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.value = gain;
     src.connect(g).connect(this.master);
     const offset = Math.max(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
     const left = Math.max(0, buf.duration - offset);
     const end = dur == null ? left : Math.max(0, Math.min(dur, left));
-    const fade = Math.min(Math.max(0, fadeOut), end * 0.125);
-    if (fade > 0) {
-      const t0 = this.ctx.currentTime;
-      g.gain.setValueAtTime(gain, t0 + Math.max(0, end - fade));
+    // 进出各一条线性斜坡；两者加起来不许超过窗口长度
+    const t0 = this.ctx.currentTime;
+    const fin = Math.min(Math.max(0, fadeIn), end * 0.5);
+    const fout = Math.min(Math.max(0, fadeOut), Math.max(0, end - fin));
+    if (fin > 0) {
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(gain, t0 + fin);
+    } else {
+      g.gain.setValueAtTime(gain, t0);
+    }
+    if (fout > 0) {
+      g.gain.setValueAtTime(gain, t0 + Math.max(fin, end - fout));
       g.gain.linearRampToValueAtTime(0.0001, t0 + end);
     }
     // onended 只触发一次（自然播完 / stop() 都算），调用方要自己做重入保护

@@ -205,7 +205,8 @@ export class Vehicle {
       const p = this.audio.playWindow({
         src: cfg.src, from: cfg.from ?? 0, dur: cfg.dur ?? null,
         gain: this._audioGain,
-        fadeOut: cfg.fadeOut ?? 0,     // 原声自带收尾，默认不淡出
+        fadeIn: cfg.fadeIn ?? 0,       // 起音不是零 → 不给斜坡会"咔"一下
+        fadeOut: cfg.fadeOut ?? 0,     // 尾巴也不完全归零 → 同理
       });
       if (p && p.then) p.then((h) => { if (h) this._audioHandle = h; }).catch(() => {});
     } catch (e) { /* 静音降级：没引擎/没文件都不影响车跑 */ }
