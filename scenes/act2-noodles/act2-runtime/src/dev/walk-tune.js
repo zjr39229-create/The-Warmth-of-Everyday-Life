@@ -333,7 +333,7 @@ export function mountWalkTune(ctx) {
          + '只是步频被拉快拉慢。',
   }));
   syncers.push(slider(body, {
-    label: '贴地平滑', min: 0, max: 6, step: 0.1,
+    label: '旧·低通宽度', min: 0, max: 6, step: 0.1,
     get: () => (P('liftSmooth', 0.004) * 100),
     set: (v, c) => setParam('liftSmooth', +(v / 100).toFixed(4), c),
     fmt: (v) => v.toFixed(1) + '% 圈',
@@ -344,7 +344,7 @@ export function mountWalkTune(ctx) {
          + '磨平就得接受脚比地面高一点。',
   }));
   syncers.push(slider(body, {
-    label: '回压宽度', min: 1, max: 8, step: 0.1,
+    label: '旧·回压宽度', min: 1, max: 8, step: 0.1,
     get: () => (P('liftDip', 0.018) * 100),
     set: (v, c) => setParam('liftDip', +(v / 100).toFixed(4), c),
     fmt: (v) => v.toFixed(1) + '% 圈',
@@ -420,6 +420,11 @@ export function mountWalkTune(ctx) {
     fmt: (v) => v.toFixed(2) + ' s',
     title: '从 rest 混进步态用多久。混合期间不推位移（否则"姿势没动、人已滑出半米"）。',
   }));
+  {
+    const n = document.createElement('div'); n.className = 'note';
+    n.textContent = '── 贴地 / 膝盖（现在的这一套）──';
+    body.appendChild(n);
+  }
   // 贴地的两个预算（第三版）：身体多平滑 vs 脚多贴地，这一对旋钮就是那条权衡曲线。
   // 拖完要重建相位表 —— 参数进了 _liftSigOf，下一次 apply 会自动重建，但重建要摆 128 次姿势，
   // 放在拖动过程中会卡，所以这里只在松手（change）时把表作废。
@@ -453,7 +458,8 @@ export function mountWalkTune(ctx) {
     get: () => P('kneeSoak', 0),
     set: (v, commit) => { setParam('kneeSoak', v, commit); if (commit) dropLiftTab(); },
     fmt: (v) => (v * 100).toFixed(0) + '%',
-    title: '骨盆的起伏交给膝盖多少。0 = 全靠骨盆（身体跟着脚上下窜）；1 = 骨盆尽量平、膝盖只做伸。',
+    title: '骨盆的起伏交给膝盖多少。0 = 全靠骨盆（身体跟着脚上下窜）；1 = 骨盆尽量平、膝盖只做伸。\n'
+         + '下面那条站直（支撑腿）就是让骨盆再抬一点、把着地腿伸直的偏置：想要落地腿更直就拖它。',
   }));
   syncers.push(slider(body, {
     label: '站直（支撑腿）', min: 0, max: 0.03, step: 0.001,
