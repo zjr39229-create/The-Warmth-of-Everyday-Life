@@ -59,6 +59,9 @@ export class GrandmaMotion {
     this.p = {
       // ---- 坐姿几何（和 seat.js / 蓝袄小伙同一套；0.38 = 凳面 0.30 + 髋半径 0.08）----
       seatH: 0.38, hipBack: 0.35,
+      // 调参台的「暂停」：时间停住（相位 / 抚摸进度 / 呼吸都不走），但**姿势仍然每帧按当前
+      // 参数重算** —— 所以能停在抚摸的某一帧上慢慢拖手位/肘角。只在面板里用，不写进导出。
+      paused: false,
       ankleX: 0.14, ankleY: 0.20, ankleZ: 0.1166,   // ankleY：脚在髋前面 0.15 m（模型 y 正 = 后）
       kneeOut: 0.30, footOut: 0.20, reach: 0.985,
       // ---- 上身（两个变体共用）----
@@ -448,6 +451,10 @@ export class GrandmaMotion {
 
   apply(sk, inst, dt) {
     const p = this.p;
+    // 「暂停」：dt 归零 ⇒ 相位 / 抚摸进度 / 呼吸全停，但下面照常摆姿势。
+    // 不这么写的话，暂停时骨架没被重新摆（instance 每帧 sk.reset()），人会瞬间弹回 A-pose。
+    const frozen = p.paused === true;
+    if (frozen) dt = 0;
     this.tPh += dt;
     this._t += dt;
     if (this._hips < 0) this._hips = sk.bone('Hips');
@@ -455,16 +462,17 @@ export class GrandmaMotion {
     // 触发：听完孩子那段 → 做一次抚摸（gmPatAt 优先，控制台调试用）。
     // 用"时刻变没变"做一次性判定：同一刻只演一遍，换一个时刻（重播/手动）才会再演。
     const at = inst.gmPatAt != null ? inst.gmPatAt : inst.walkInAt;
-    if (this.ph === 'seated' && at != null && at !== this._lastAt && inst.time >= at) {
+    if (this.ph === 'seated' && !frozen && at != null && at !== this._lastAt && inst.time >= at) {
       this._lastAt = at;
       this._to('patTurn');
       this._strokeT = 0;
       this._patDown = 0;
     }
-    // 调参台按钮（或控制台）直接起演：不依赖 gmPatAt 的时刻
+    // 调参台按钮（或控制台）直接起演：不依赖 gmPatAt 的时刻。
+    // 暂停中按了无效（否则会卡在 patTurn 第 0 帧，看不出东西），标记直接丢掉。
     if (this._force) {
       this._force = false;
-      if (this.ph === 'seated') {
+      if (!frozen && this.ph === 'seated') {
         this._to('patTurn');
         this._strokeT = 0;
         this._patDown = 0;
@@ -669,6 +677,7 @@ export class GrandmaMotion {
       // 抚摸那一段的**绝对位置**（米）：手腕离地 / 肘离地 —— "手贴在他背上哪个高度"就看这两个
       wristUp: +this.lastWristUp.toFixed(3),
       elbowUp: +this.lastElbowUp.toFixed(3),
+      paused: this.p.paused === true,
       patW: +this._patHandW.toFixed(2),
     };
   }

@@ -333,8 +333,15 @@ export const MOTION_TUNE = {
       // 调参时想看一眼绕后/收手就得等剧情，等于没法调。
       { type: 'button', label: '▶ 演一遍抚摸',
         hint: '立刻从头演那一套：扭头看他 → 左手从身后偏下绕过去、摸 strokeCount 次 → 原路收手、头回正。' +
-          '演出中再点无效（状态行会印「正在演 抚摸后背」），演完自动回发呆；不碰剧情触发。',
+          '演出中再点无效（状态行会印「正在演 抚摸后背」），演完自动回发呆；不碰剧情触发。' +
+          '**暂停中点不了**（先松开下面的暂停）。',
         run: (m) => m.triggerPat() },
+      // 暂停：时间停住、姿势照常重算 —— 想停在抚摸的某一帧上慢慢调手/肘就靠它。
+      // noExport：它只是调参时的开关，不能跟着导出的 JSON 回到 props（否则一启动她就僵住）。
+      { path: 'paused', type: 'check', label: '⏸ 暂停（时间停住，姿势照常）', noExport: true,
+        hint: '勾上：相位 / 抚摸进度 / 呼吸全部停住，但每一帧仍按**当前参数**重摆姿势 —— ' +
+          '所以可以停在抚摸的某一帧上，再拖手位、肘角、手掌朝向，看得见变化。松开继续。' +
+          '（只用于调参，不会写进导出的 JSON。）' },
       { path: 'lean', label: '上身·前倾', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°',
         hint: '两个变体共用的"略微前倾"' },
       { path: 'headDown', label: '上身·低头', min: 0, max: 40, step: 0.5, fmt: 1, unit: '°' },
@@ -518,6 +525,9 @@ export function motionSnapshot(motion) {
   if (!spec) return out;
   for (const it of spec.items) {
     if (it.root || !it.path) continue;
+    // noExport：纯调参用的开关（比如「暂停」）不能跟着导出回到 props，
+    // 否则"暂停着导出 → 贴回 props → 一启动她就僵住"，而且很难看出来是为什么。
+    if (it.noExport) continue;
     const v = motion.p[it.path];
     if (typeof v === 'number') out[it.path] = +v.toFixed(4);
     else if (typeof v === 'boolean') out[it.path] = v;

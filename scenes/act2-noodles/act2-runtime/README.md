@@ -1345,6 +1345,20 @@ GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光
 
 **收手是原路返回**：`patBack` 用同一条曲线（腿 → 身后偏下 → 后背）倒着走，不从身上穿回来。
 
+**「⏸ 暂停」（调参台，2026-11-21 用户要求）**：面板「动作」组最上面、紧挨着「▶ 演一遍抚摸」的那一个勾。
+
+它做的不是"把动画停掉"，而是 **`dt` 归零、姿势照常每帧重算**：
+
+- 相位 / 抚摸进度 / 呼吸 / 重心全都不走了（`t`、`tPh`、`_strokeT` 冻结）；
+- 但每一项姿态仍然是"当前参数算出来的"，所以**暂停之后拖旋钮照样看得见变化** ——
+  想停在抚摸的某一帧上慢慢调手位、肘角、手掌朝向，就靠这个；
+- 暂停中点「演一遍抚摸」无效（否则会卡在 patTurn 第 0 帧，看着像坏了）；
+- ⚠ 它**不会写进导出**：注册表里那条带 `noExport: true`，`motionSnapshot()` 会跳过它 ——
+  否则"暂停着导出 → 贴回 props → 一启动她就僵住"，而且看不出来为什么。
+
+为什么必须这么实现：`RigInstance.update()` 每帧先 `sk.reset()` 再 `motion.apply()`，
+所以"不摆姿势"等于每帧都被打回 A-pose。暂停只能靠"dt = 0 但照摆"。
+
 **调参台的按钮（`type: 'button'`）**：`dev/tuner.js` 支持按钮条目，动作组里加一行就能起演
 （`motion.triggerPat()` 是这次加的公开方法，演出中调用无效、演完自动回发呆）：
 
@@ -1450,6 +1464,22 @@ GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光
 名字缺了整组都找不到，而人照常演、状态行也照常印（名字是另从 `props.json` 读的）——
 所以看起来像"改了半天没反应"。**任何新动作的第一行都写 `this.name = 'xxx';`**
 （`grandma.js` 2026-11-21 改写时漏了这一行，用户当场看到的就是这块提示）。
+
+⚠ **整页起不来（`window.__act2` 是 undefined、控制台一条日志都没有）= 先查语法，别先怀疑缓存。**
+2026-11-21 21:19 真事：`rig/instance.js` 里写了 `L && L.in ?? 0.5` ——
+**`??` 不能和 `&&` / `||` 直接混写**（V8 报 `Unexpected token '??'`，就算左边加了括号也不行，
+必须把 `&&` 那半边也括起来：`(L && L.in) ?? 0.5`，或者干脆 `(L?.in ?? 0.5)`）。
+后果是**所有 import 这个文件的模块一起解析失败**（`layout.js`、`npc-place.js`、`child-rig.js`…），
+页面白屏、`window.__act2` 不存在、连 `[boot]` 日志都没有。
+怎么一眼定位（`node --check` 对 ESM **不可靠**，它会按 CJS 解析、报不出来）：
+
+```powershell
+# 遍历 src 下所有 .js，用真正的 ESM 解析器找语法错误（会打印文件名）
+node --experimental-vm-modules -e "const fs=require('fs'),vm=require('vm'),path=require('path');
+const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);
+if(e.isDirectory())walk(p);else if(e.name.endsWith('.js')){try{new vm.SourceTextModule(fs.readFileSync(p,'utf8'),{identifier:p})}
+catch(err){console.log(p,err.message)}}}};walk('src');"
+```
 
 ⚠ **改完调参台的模块，普通刷新可能不生效。** 面板是一堆**动态 import** 的模块
 （`./npc-place-tune.js`、`./motion-tune.js` …），浏览器有时会继续用旧的 —— 于是出现"面板换了一半"：
