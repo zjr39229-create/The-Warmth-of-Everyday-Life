@@ -100,11 +100,13 @@ if (CONFIG.litProp) {
 // —— 点击跳过：两次点击内触发（第一次不跳，第二次直接跳），并接管提示条 ——
 const skipHint = new SkipHint({ registry: skip, label: '再点一次跳过' });
 let _skipClickAt = 0;
+let _skipCooldownUntil = 0;
 let _skipListenH = null, _skipEatH = null, _skipEntryH = null, _skipCamH = null;
 addEventListener('click', (e) => {
   if (!skip.hasSkippable()) return;
   const tnow = performance.now();
-  if (tnow - _skipClickAt < 1100) { _skipClickAt = 0; skip.trigger(); }
+  if (tnow < _skipCooldownUntil) return;
+  if (tnow - _skipClickAt < 1100) { _skipClickAt = 0; skip.trigger(); _skipCooldownUntil = tnow + 700; }
   else { _skipClickAt = tnow; }
   // 注意：**不能** preventDefault/stopPropagation（2026-11-22 用户复现）：
   // 吞掉点击会让浏览器不把这次当作"用户手势"，第二幕的 pointer lock 拿不回来，
@@ -1965,14 +1967,23 @@ function loop(now) {
       fastForward: () => (story && story.skipListen ? story.skipListen() : false),
     });
   } else if (_skipListenH) { skip.unregister('listen'); _skipListenH = null; }
-  if (state.busy && !(camera && camera.active) && !(story && story.listen)) {
+  if (state.busy && !state.ending && !(camera && camera.active) && !(story && story.listen)) {
     if (!_skipEatH) _skipEatH = skip.register('eat', {
       skipMs: 4900, canSkip: () => state.busy,
       // 关键：不能依赖 director.running（跳过瞬间它可能已是 false → 序列没跑完、eat:free 不发），
       // 直接推进到 state.busy 被 eat:free 处理器释放为止，并立刻注销，避免重复注册/卡住。
       fastForward: () => {
+        // 1) 先把这一口的时间轴真跑完（事件按序补发：eat:arrive → eat:free）
         for (let i = 0; i < 900 && state.busy && director; i++) director.update(1 / 30);
-        if (state.busy) state.busy = false;   // 兜底：任何情况下不让跳过把剧情锁死
+        // 2) 若事件没发出来（跳过瞬间的边界），手动补一次 eat:free 的收尾，与自然结束同源
+        if (state.busy) {
+          state.busy = false;
+          if (story) story.onBiteEnd();
+          advancePhase('eat:free');
+        }
+        // 3) 焦点/交互表重置：保证下一口能重新瞄准碗
+        state.focus = null;
+        if (interact) { interact.clearFocus(); if (state.bites < CONFIG.eat.bites) interact.setEnabled('bowl', true); }
         skip.unregister('eat'); _skipEatH = null;
         return true;
       },
