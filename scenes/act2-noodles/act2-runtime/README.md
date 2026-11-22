@@ -1,7 +1,7 @@
 # 第二幕运行时 · 人间烟火
 
 > **新人先读 [`../第二幕交接.md`](../第二幕交接.md)** —— 全局地图、进度、待办、踩坑清单都在那儿。
-> 本文件是**按时间追加的工程日志**（1400+ 行），适合查"某个东西为什么是现在这样"，不适合当入门。
+> 本文件是**按时间追加的工程日志**（2000+ 行），适合查"某个东西为什么是现在这样"，不适合当入门。
 
 点云互动场景第二幕：小吃街夜摊。玩家坐在座位上、不移动，只能转头；
 插充电宝"回心力"，吃三碗面（每口推进一态、世界亮一点），聆听摊上的人，把电量攒到 60%；
@@ -66,18 +66,18 @@ python tools/dev_serve.py --port 8137 --bind 127.0.0.1
 | `?gazeEnd=1` | 定格在推镜终点（单帧看落点） |
 | `?speed=N` | 时间缩放 |
 | `?sens=N` | 鼠标灵敏度（弧度/像素） |
-| `?dot=N` `?size=N` | 强制所有物件点径上限 / 全局点径倍率 |
+| `?dot=N` `?size=N` | 强制所有物件点径上限 / 全局点径倍率。⚠ 2026-11-22 起 `?size=` 已被 `LOOK.particles` **每帧覆盖**（`stage.js` 每帧按角色写 `uSizeMul`），实际上不再生效；点径请用 `?dot=`（走 `userData.dotPx`）或新的 `?sizeScene/?sizeProp/?sizeNpc` |
 | `?mute=1` | 关音频 |
 | `?bedFx=0` | 背景音旁路"闷 / 噪点 / 抖动"质感链（听原声，A/B 用） |
 | `?bedXfade=0` | 背景音循环接缝不做交叉淡化（整段硬循环，A/B 用） |
 | `?post=0` | 关后期与 bloom，严格直出（A/B 对比用） |
 | `?bloom=0` | 走离屏合成但不加 bloom |
-| `?bloomStrength=N` | bloom 强度，默认 0.25（0.15 克制 / 0.25 默认 / 0.40 偏强） |
+| `?bloomStrength=N` | bloom 强度。**正片默认 0.30**（`main.js` 构造/configure 时传入：`bloomOff ? 0 : 0.30`）。`gfx/post.js` 的 `params.strength = 0.25` 只是构造默认值，正片里每帧都被 main 的值覆盖 —— 查"默认多少"请看 main，不要看 post.js 那个数。0.15 克制 / 0.30 正片 / 0.40 偏强 |
 | `?bloomThr / ?bloomKnee / ?bloomRadius / ?bloomWide` | bloom 细节：亮部阈值 0.88 / 膝宽 0.16 / 模糊半径 1.2 / 宽晕权重 0.25 |
 | `?freeze=1` | 冻结时间（drift/呼吸不动），保证同机位对比图逐像素可比 |
-| `?hud=0` | 隐藏左上 HUD |
+| `?hud=1` | **显示**左上 HUD（fps / 电量 / 状态 / Bloom / 曲线 / 点数）。2026-11-22 起**默认隐藏**（正式演出不挂 debug 读数）；`?hud=0` 仍兼容（本来就是隐藏，老出图脚本不用改）。外壳运行时还会额外注入 `#hud{display:none!important}`（`shell/shell.js`），两条路都藏 |
 | `?world=mid\|p99\|open\|old` | 亮度档：open = 默认（曝光 1.05）；mid/p99 = 降曝光档；old = 改前暗世界（只给 A/B） |
-| `?curve=0..1` | 胶片 S 曲线强度：0 关 / 0.25 弱 / **0.45 默认** / 0.65 强（只压暗中间调与暗部，1.0 不动） |
+| `?curve=0..1` | 胶片 S 曲线强度：0 关 / 0.25 弱 / **0.30 正片默认** / 0.65 强（只压暗中间调与暗部）。默认值在 `gfx/post.js` 的 `params.curve = 0.30`；⚠ 同一文件里 `uCurve` uniform 的初值写的是 0.45，那是**每帧被 `configure()` 覆盖掉的死值**，别拿它当默认（历史：0.45 → 0.18 → 0.30） |
 | `?rolloff=0` `?rolloffKnee=0.9` | 关高光柔滚降 / 调滚降膝点（>1.0 不再硬切白） |
 | `?table=old` | 回退到上一版手搓绿桌 `T01_table_lit.bin`（同几何同点位，只差反照率）。**默认是扫描绿桌**（2026-11-19 起） |
 | `?table=green` | 同 `?table=old` 的旧别名（保留兼容） |
@@ -100,10 +100,126 @@ python tools/dev_serve.py --port 8137 --bind 127.0.0.1
 | `?tune=lit` / `?tune=refl` / `?tune=dof` / `?tune=vig` / `?tune=veh` | 静物受光 / 地面湿反射 / 景深 / 暗角 / 校车起点 的调参台 |
 | `?pshadow=0` / `?pshadow=2` | 关掉代理阴影（干净 A/B）/ 诊断视图（遮挡率画成品红） |
 | `?veh=lit\|old` | 校车用运行时受光的孪生版 / 退回大运 |
-| `?dof=0` / `?vig=0` | 关景深 / 关暗角（干净 A/B） |
+| `?dof=0` / `?vig=0` | 关景深 / 关暗角。⚠ **正片里 `?vig=0` 无效**（情节层每帧下发 `on:true`，见下节）；`?dof=0` 有效（`CONFIG.dof.enabled=false`，情节层只决定"这一段想不想开"、不覆盖 URL 的一票否决）。干净 A/B 请用 `?tune=dof` / `?tune=vig`（情节层关）或 `?tune=nointeraction` |
 
 > 世界亮度恒定（设计 §5.4）。**曝光保持 1.05 不动，画面"调暗"走合成阶段的胶片 S 曲线**
 > （`gfx/post.js` 的 `uCurve`）：亮部（招牌/灯箱）保持原亮度，只压地面与暗部。
+
+### 景深 / 暗角：正片里哪些 URL 参数真的有效（2026-11-22 核实）
+
+**两条通路**：全局默认在 `src/core/config.js`（`dof` / `vig` 段）；**情节层的段表在
+`src/core/story-data.js` 的 `states[].dof` / `states[].vig`（S0 / S1 / S2 / S3 各一套）**，
+`StoryLayer.apply()` **每帧**把段值写回 `CONFIG.dof` / `CONFIG.vig` 再下发。
+所以"URL 改 CONFIG"这件事，只要字段也在段表里，就会被每帧覆盖回去。
+
+| 参数 | 正片（不带参数） | 原因 |
+|---|---|---|
+| `?dof=0` | ✅ 有效 | 关的是 `CONFIG.dof.enabled`；`on` 故意**不在** `story.js` 的 `DOF_FIELDS` 里（段表的 `on` 只表示"这一段想不想开"） |
+| `?dof=2` | ✅ 有效 | 极限档只把 `rad` 传给 `PostFX`，段表不下发 `rad` |
+| `?dofDbg=1` | ✅ 有效 | 段表 `setDofParams()` 不传 `dbg` |
+| `?dofMode=auto\|bowl\|fixed` | ✅ 有效 | `mode` 不在 `DOF_FIELDS`（焦点策略由 `gfx/stage.js` 每帧读） |
+| `?dofMax=N` | ❌ 被每帧覆盖 | 四段都写了 `maxCoc`（9 / 8 / 7 / 7） |
+| `?dofSmooth=N` | ❌ 被每帧覆盖 | 四段都写了 `smooth`（0.40 / 0.26 / 0.20 / 0.20） |
+| `?dofFar=N` | ❌ 被每帧覆盖 | 四段都写了 `farDist`（4.0 / 10 / 10 / 10） |
+| `?dofBloom=1` | ❌ 被每帧覆盖 | 段表下发 `bloom: !!CONFIG.dof.bloom`，而 `?dofBloom` 只传给 `PostFX`、不写回 CONFIG |
+| `?pin=0..1` | ❌ 被每帧覆盖 | `pin` / `pinDist` 在 `DOF_FIELDS` 里；只有 `?story=0`（情节层关）才有效 |
+| `?vig=0` | ❌ 被每帧覆盖（**≠关暗角**） | `story.js` 每帧 `setVignette({ on: true, strength })`，`on:true` 直接盖掉 URL 的关 |
+| `?vigStr=N` / `?vigIn=N` | ❌ 被每帧覆盖 | 强度来自段表 `strength.from/to`，`inner` 四段都写了（0.60 / 0.85 / 0.85 / 0.85） |
+| `?vigOut=N` | ✅ 有效 | 段表透传 `outer: config.vig.outer` |
+| `?vigDbg=1` | ✅ 有效 | 段表不传 `dbg` |
+| `?vig=css` | ⚠ 会压两层 | 它只把 DOM 那层渐变打开（`#vig` 的 opacity），**shader 暗角仍由段表开着** → 两层叠加。当"旧观感基准"看可以，**别当成"关 shader 暗角"** |
+| `?curve=` / `?bloomStrength=` | ✅ 有效 | 走 `post.configure()` 一次性写入，段表不碰这两个 |
+
+**结论 / 调参口径**：
+
+- 想现场看这些值怎么变 → `?tune=dof` / `?tune=vig`：这两个 `?tune=<子系统>` 会**把情节层关掉**
+  （见 `main.js` 的 `STORY_MODE`），所以面板上每个旋钮都真生效、`pushDof()` 也不会被覆盖；
+- 想在**正片**里调（要剧情在跑）→ `?tune=stage`：它编辑的是 `states[i].dof / .vig` **数据表本身**
+  （S2 改动会同步到 S3），拖一下下一帧就生效，改完 [复制 JSON] 贴回 `story-data.js`；
+- 只改全局底数 → 改 `config.js` 的 `dof` / `vig`，注意**段表里写了的字段**会盖住它，改之前先看
+  `story-data.js` 那四段有没有同名键。
+
+### 观感系统集中层（`core/look-tuning.js`）· 2026-11-22 新增（在飞）
+
+把"要反复和导演对齐的观感量"收到一处：`LOOK.dof / LOOK.particles / LOOK.post` 三组默认值 +
+`applyLookTuning(CONFIG, QS)` 在 boot 最前面（QS 解析后、子系统构造前）灌进 `CONFIG`。
+所以下面这些参数**只改 URL 就能现场覆盖，不用改代码**；不带参数时用 `LOOK` 里的默认值。
+
+**景深（物理光圈）**：`LOOK.dof`
+
+| 参数 | 默认 | 作用 | 正片里有效？ |
+|---|---:|---|---|
+| `?physical=0/1` | 1 | `1` = 薄透镜算 CoC 上限（`c = f²/(N(s−f))` 再按传感器高换算成像素）；`0` = 只用手调 `maxCoc` | ✅（不在段表里） |
+| `?fstop=N` | 1.8 | 光圈值，越小越虚 | ✅ |
+| `?focal=N` | 42 | 等效焦距 mm | ✅ |
+| `?sensorH=N` | 24 | 传感器高 mm（全画幅 24） | ✅ |
+| `?bokeh=0/1` | 1 | `1` = 16 tap 黄金角圆盘（有 bokeh 形状）；`0` = 4 邻域软模糊（省一点、无形） | ✅ |
+| `?dofMax=N` | 26 | 艺术上限（900p 归一化像素），物理 CoC 再大也被这里夹住 | ❌ 正片被段表覆盖（见上一节） |
+| `?dofNearK / ?dofFarK / ?dofBase` | 0.55 / 1.8 / 0.04 | 近/远侧曲线倍率、对焦点残留虚化 | ❌ 正片被段表覆盖 |
+| `?dofRad=N` | 1.0 | 半径总倍率 | ⚠ **未接线**：写进 `CONFIG.dof.rad`，但 `main.js` 给 `PostFX` 传的是 `?dof=2 ? 1.8 : 1`，没人读 `CONFIG.dof.rad` |
+
+> 口径提醒：物理 CoC 在 f/1.8、焦点 0.62 m 下算出来约 60+ px，远大于段表的艺术上限（7–9），
+> 所以**正片观感几乎不变** —— 物理光圈真起作用是在 `?tune=dof`（情节层关、没有段表夹子）或
+> 用 `?fstop=4` 这类小光圈往下压的时候。想看"物理到底改了什么"，配 `?dofDbg=1` 读 CoC 图。
+
+**粒子尺度 / 运动**：`LOOK.particles`（由 `stage.js` 每帧按角色写 uniform）
+
+| 参数 | 默认 | 作用 |
+|---|---:|---|
+| `?sizeBase=N` | 1.1 | 点径全局倍率（原 `uSizeMul` 的底数） |
+| `?sizeScene=N` / `?sizeProp=N` / `?sizeNpc=N` | 1.0 / 1.35 / 1.0 | 场景 / 静物 / NPC 的点径倍率（静物调大一点，读得出是什么） |
+| `?dotScene=N` / `?dotProp=N` / `?dotNpc=N` | 1.0 / 1.15 / 1.0 | 逐件 `dotPx` 上限再乘的角色倍率 |
+| `?sceneDrift=N` / `?propDrift=N` / `?npcDrift=N` | 1.0 / 0.55 / 0.22 | 漂移强度按角色取倍率（"所有东西都参与粒子流动"，但强度分级） |
+| `?driftAmp=N` / `?driftBreath=N` / `?driftNear=N` | 0.012 / 0.006 / 0.18 | 基础幅度（米）/ 慢呼吸附加幅度 / 近景保留比例 |
+
+**后期（完整栈）**：`LOOK.post` → `post.setExtras()`
+
+| 参数 | 默认 | 作用 |
+|---|---:|---|
+| `?grain=N` | 0.030 | 胶片颗粒（0 = 关） |
+| `?ca=N` | 0.16 | 径向色散（只作用在边缘） |
+| `?grade=N` | 0.35 | 色彩分级总强度（0 = 退回原观感） |
+| `?contrast=N` / `?sat=N` / `?temp=N` | 1.06 / 1.05 / 0.02 | 对比 / 饱和 / 色温（正 = 偏暖） |
+| `?bloomStrength=N` | 0.30 | 泛光（和 `main.js` 同一路，默认已统一到 0.30） |
+
+> 这批参数**没有**调参台（`?tune=look` 只在 `look-tuning.js` 的头注释里写过，`dev/mount-tuners.js`
+> 里还没有这一块）—— 现在只能改 URL 或直接改 `LOOK` 默认值。
+
+### 已就绪但**尚未接线**的模块（2026-11-22）
+
+这两个文件是另一条支线先落地的模块，`main.js` **还没有 import 它们**，所以对现有行为零影响：
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `src/scene/camera-physics.js` | 手持物理相机（竖直身体弹簧 + 两段阻尼臂 + 转身滚转 + 手持噪声，纯数学、Node 可测） | 模块就绪，未接线 |
+| `src/scene/skip.js` | "跳过当前等待"注册表（五种时基各自注册 `fastForward`，带极简"点击跳过"提示） | 模块就绪，未接线 |
+
+接线时的入口/接口写在两个文件头注释里；**别把它们的参数当成已可用的 URL 开关**。
+
+### 正式演出（不带任何参数）屏幕上会出现什么 · debug UI 审计（2026-11-22）
+
+结论先说：**默认是干净的**——唯一的"调试读数"HUD 已改成默认隐藏，所有调参面板都是参数门控。
+
+| 元素 | CSS 选择器 | 默认可见？ | 出现条件 |
+|---|---|---|---|
+| 画布 | `#c` | ✅ | 永远（场景本体） |
+| **debug HUD**（fps / 电量 / 状态 / Bloom / 曲线 / 点数） | `#hud` | ❌ **隐藏** | `?hud=1` 才 `display`（`main.js`：`QS.get('hud') !== '1'` 就藏）。外壳另注入 `#hud{display:none!important}`（`shell/shell.js`，DEV 模式除外）→ 双保险 |
+| 交互提示（宋体"吃 面"等） | `#prompt` | ❌ | 聚焦到可交互物时加 `.on`（`opacity:0 → 1`）；`?prompt=0` 可由外壳接管字幕层 |
+| 锁定提示（"点击画面锁定视角 · ESC 退出"） | `#lock` | ⚠ standalone 可见 | 指针未锁定时显示，锁定后 `body.locked` 隐藏；**嵌在 iframe 里时 `main.js` 直接 `display:none`**（正式演出由外壳接管光标） |
+| 加载遮罩 | `#load` | ✅ 启动期，就绪后隐藏 | boot 末尾 `display:none`；**同时是就绪探针**（门禁/外壳都靠它） |
+| 错误面板 | `#err` | ❌ | 只在 `error` / `unhandledrejection` 时写入文本（无背景、无边框，空的时候不可见）；**是失败探针** |
+| 白场/色块 | `#wash` | ❌ | `opacity:0`，只有 director 的 `wash` 步骤会写 |
+| 旧 DOM 暗角 | `#vig` | ❌ | `opacity:0`（暗角已在 shader 里）；只有 `?vig=css` 才露出来 |
+| 台词层 | `#dlgstack` | ❌ | 初始为空，NPC 台词时才插 `.dlgline` |
+| 调参面板 | `#tuner`（通用面板，绝大多数 `?tune=*` 都用它）/ `#wk`（`?tune=walk`）/ `#gc`（`?gait=check`）/ `#motion-hud`（`?mhud=child`）/ `#rigpanel`（`?rig=debug`） | ❌ | **全部参数门控**：`?tune=*`、`?mood=1`、`?mhud=child`、`?gait=check\|legs`、`?rig=debug`（`dev/mount-tuners.js` 只在这些条件成立时才 `import`） |
+
+**门禁依赖的 #id**（改 DOM 前先看这里）：`test/*.mjs` 只用 **`#load`**（`display:none` = 就绪）和
+`accept-act2.mjs` 的 `#load` 文本（失败原因）；外壳同样读 `#load` / `#err`。
+`test/shot-x12.mjs` 里还引用了 `#prompt` 与 `#dlg` —— **`#dlg` 这个元素从来不存在**（index.html 里是 `#dlgstack`），
+那份出图脚本自身已坏，别把它当 DOM 契约。
+
+> 想恢复旧行为只要 `?hud=1`；`?hud=0` 仍然兼容（隐藏，本来就是隐藏）。
+> 如果以后再加常驻读数，请照这次的约定：**默认隐藏 + URL 才开**，别让它出现在正片里。
 
 ## 代码结构
 
@@ -112,6 +228,8 @@ src/
 ├─ main.js            启动编排：状态机（eat → steam → ending）、输入、焦点、调试参数
 │                     （调参台接线已经搬去 dev/mount-tuners.js，见下）
 ├─ core/config.js     全部参数：RIG、姿态、吃面节奏、gaze、结尾、dof/vig/refl/阴影/幼童…
+├─ core/look-tuning.js 观感参数集中层（LOOK.dof 物理光圈 / LOOK.particles 粒子尺度 / LOOK.post 后期栈
+│                     + 全部 URL 覆盖，见"观感系统集中层"一节；2026-11-22 新增）
 ├─ core/bus.js        事件总线
 ├─ core/assetcache.js 缓存：内容哈希 + assetVersion + 尺寸台账自证（见"缓存自愈"）
 ├─ gfx/materials.js   点云着色器 + 蒸汽着色器 + 代理阴影（胶囊 / 静物 OBB / 接触暗斑）
@@ -119,7 +237,7 @@ src/
 ├─ gfx/view-math.js   视线数学（basis / bearingTo 互逆；无 three 依赖，node 可测）
 ├─ core/npc-aim.js    NPC 瞄准点高度：读骨架 Head 按人算（无 three 依赖，node 可测）
 ├─ gfx/post.js        后期：离屏 RT / bloom / 高光滚降 / 胶片 S 曲线 / 暗角
-├─ gfx/dof.js         景深：CoC 预过滤 + 6 tap 圆盘 gather
+├─ gfx/dof.js         景深：CoC 预过滤 + **16 tap 黄金角圆盘** gather（`?bokeh=0` 退回 4 邻域软模糊）
 ├─ gfx/reflection.js  地面湿反射：运行时 envmap 查表（跟着吃面提亮走）
 ├─ scene/layout.js    props.json → 场景对象；按 clarity 控制可见性
 ├─ scene/proxy-shadow.js 每帧算投射体：NPC 胶囊 / 静物 OBB / 接触暗斑
@@ -127,6 +245,8 @@ src/
 ├─ scene/child-rig.js 幼童的实时覆盖：朝向 / 坐高 / 手 / 光值 / 影子倍率（同上，依赖注入）
 ├─ scene/interactions.js 交互注册表 + NPC 台词：碗/蒸汽/纸巾/料碟/充电/手机 + 台词与锚点跟随
 ├─ scene/vehicle.js   后街车辆（大运 / 校车）：路径、淡入淡出、车底影
+├─ scene/camera-physics.js 手持物理相机（弹簧/阻尼臂/滚转/噪声，纯数学）—— **已就绪未接线**
+├─ scene/skip.js      跳过当前等待的注册表（五套时基各自快进）—— **已就绪未接线**
 ├─ scene/noodles.js   BinNoodles：四态加载与交叉过渡
 ├─ scene/dialogue.js  NPC 台词（世界锚点，见"技术债"）
 ├─ rig/               骨架 / 实例 / 残影 / IK / motions（sit 27 KB、walk、stir）
@@ -261,10 +381,15 @@ A1 拍板（2026-11-12）：**默认白桌**（`props.json` 的 T01 → `T01_tab
 - **不引入亮度变化**：时间线不碰 exposure/fog/curve，只做局部高光（见 `shots/c/README.md` 的 charging/ready 中位 luma 对照，Δ0.00027）。
 - **第三批接口/状态机草图**（抽纸/凳子/料碟/点 NPC/相机页转场，只设计不实现）：`BATCH3.md`。
 
-## 相机页转场（第三批第一项，主链路 v0.1）
+## 相机页转场（第三批第一项，完整链路已跑通；节奏待重做）
 
 - 设计/时序/职责：`CAMERA_TRANSITION.md`（Lead + shell-orchestrator 已确认契约）；
-- `src/scene/camera.js`：独立状态机 `idle → picking(0.9s) → camera → shutter(0.35s) → frozen`；
+  ⚠ 那份文档的**时长表已按代码校准过**（2026-11-22），但"结尾转场要重做"是**已定的待办**，见文件头。
+- `src/scene/camera.js`：独立状态机（用 `performance.now()` 的绝对时间，不吃 `?speed`）：
+  `idle → picking(900ms) → camera(玩家操作) → shutter → birds(500ms) → dark(180ms) → whiteout(1000ms) → exit`；
+  picking 的 900 ms **写死在代码里**（`clamp01((now - t0) / 900)`），没有 URL 可调；
+  shutter 段：白闪 160 ms 衰减、**350 ms 后**转 birds；**shutter 起算到 `act2-camera-exit` 共 2030 ms**
+  （350 + 500 + 180 + 1000）；从"点击拿起手机"算起全程 ≈ 2930 ms（900 + 2030）；
   手机在眼前 **0.34 m、略偏右下、屏幕略转向一侧**（这样相机页里看得到手机本体，不只是取景框）；
   手机位相机每帧渲到 **phoneRT（480×1039，按手机屏幕物理 72.73×157.49 mm ≈ 0.4618，不是 16:9）**；
 - **取景渲染用它自己的投影参数**：`applyUniforms(view, …, {w:RT_W,h:RT_H})` → focal 用 RT 高度、
@@ -276,13 +401,22 @@ A1 拍板（2026-11-12）：**默认白桌**（`props.json` 的 T01 → `T01_tab
   （铁律 ①②③），`test/viewfinder-basis.test.mjs` 钉死；
   屏幕 quad 的 `uFlipX` 也不写死，按 `dot(手机局部+x, 观众 right) < 0` 每帧现算；
   排障：`__act2.camera.viewfinderInfo(__act2.view)` → `handedness` 必须 **+1**（-1 = 镜像）、`sameAsPhoneX` 应 < 0；
-- 快门：`act2-shutter` 事件 / `__act2.camera.shutter()` 双入口幂等（`state!=='camera'` 时 no-op），
+- **背景失焦（相机页）**：`post.js` 合成里 `uDof`（相机页 0..1）在**手机屏幕矩形之外**做 5 tap 十字模糊
+  （半径 = `uDofTexel × (1 + 3.9 × uDof)`），屏幕矩形内保持清晰 —— 所以"背景虚、手机屏锐"。
+  它不是世界那套 CoC 景深：相机页激活时 `stage.js` 会 **关掉世界景深**（`setDofEnabled(false)`），
+  避免"屏幕外均匀模糊 + 深度虚化"糊两层；
+- 快门：`act2-shutter` 事件 / canvas 左键 / `__act2.camera.shutter()` 幂等（`state!=='camera'` 时 no-op），
   冻结 + 160ms 白闪（`post.js` 的 `uFlash`）+ 把那一帧读回成 JPEG dataURL；
-- 事件：`act2-camera-enter {screenRect, aspect, rt, cornerRadius}`、`act2-shot {t, frozen, photo, rt, aspect}`；
+  ⚠ **没有 E 键**：`camera.js` 与 `main.js` 都不监听键盘 E（`KeyE` 只出现在 `?tune=*` 的观察镜头里），
+  相机页的入口只有"点击"和外壳转发的 `act2-shutter`；
+- 事件：`act2-camera-enter {screenRect, aspect, rt, cornerRadius}`、`act2-shot {t, frozen, photo, rt, aspect}`、
+  `act2-whiteout {}`、`act2-camera-exit {next:'act3', cut:'hard'}`；
 - 已验证：A1 机位 `screenRect ≈ (581,273,165,366)` CSS px（640×360 下 ≈ (288,170,94,209)），
   photo dataURL ≈ 110–121 KB；真实流程（C ready → activate phone）截图 `shots/camera/cam-realflow.png` 看得到手机本体+屏幕取景；
-- **未做**：背景失焦（DOF）、粒子鸟群、压黑、泛白、`act2-whiteout`/`act2-camera-exit`——下一段按
-  `CAMERA_TRANSITION.md` §3 接（外壳已在等这两个事件）。
+- **已做**：背景失焦、粒子鸟群、压黑、泛白、`act2-whiteout` / `act2-camera-exit`（全链路）；
+- **待办（用户已决定"以后专门设计"，本轮不改）**：鸟群的取点策略、压黑/泛白的节奏与时长、
+  整体转场时长（现在 2.03 s 偏快，文档旧稿里的 1.2 s / 0.4 s 是在描述一版**没有实现**的节奏）。
+  重做时以 `CAMERA_TRANSITION.md` 头部的待办清单为入口。
 
 回归：
 ```bash
@@ -430,7 +564,7 @@ python tools/gen_asset_manifest.py --check    # 提交前校验
 | 参数 | 含义 |
 |---|---|
 | `?pbrOff=1` | 关闭 PBR 手机，回退点云手机（对照/排障） |
-| `?pbrPhone=1` | 等价默认（兼容保留） |
+| ~~`?pbrPhone=1`~~ | ❌ **代码里没有这个参数**（2026-11-22 核对：`main.js` 只读 `?pbrOff`）。PBR 手机本来就是默认，要回点云用 `?pbrOff=1` |
 | `?freeze=1` | 只渲染 3 帧后停（截图取证；PBR 同步加载） |
 | `?preload=1` | 预载不启动，等 activate（独立打开时自动失效，否则会冻在待机帧） |
 | `?noIntro=1` | 跳过入场 |
@@ -461,8 +595,8 @@ python tools/gen_asset_manifest.py --check    # 提交前校验
 | `?tune=pink`（同 `?tune=place`） | **任意静物**的摆位台：下拉框选中场景里任何一件静物 → 显示/收起 + 沿**桌宽 / 桌深**两条场景轴的位置 + **高度 z（沿世界 UP）** + 绝对朝向；导出 JSON 里的 `pink.at` 抄回 props.json 对应那条。按 P / [拾取准星] 可切到准星最近的那件 |
 | `?tune=child` | 幼童 NPC：正面朝向 / 坐姿三个米数 / 光影对比（含**脸/侧·脸/顶**实时读数）/ 影子倍率（自动附带动作标识） |
 | `?mhud=child` | 只要幼童的**动作状态标识**（头顶浮窗：现在演哪一段 / 手挪了几 cm、屏幕上几 px / 头转了几度 + 强制某一态的按钮），不带调参面板 |
-| `?shadow=0` | 关闭地面接触阴影 |
-| `?rig=old` | 光照 rig 旧版对照 |
+| ~~`?shadow=0`~~ | ❌ **代码里没有这个参数**（2026-11-22 核对：`main.js` 不读 `?shadow`）。要关影子用 `?pshadow=0`（代理阴影）或 `?tune=shadow` 面板的 A/B 按钮 |
+| `?rig=old` | 光照 rig 旧版对照（**有**：`gfx/lightrig.js` 读 `?rig`；`?rig=debug` 另开蒙皮面板） |
 | `?pitch=..&yaw=..` | 固定机位 |
 | `?gaze=1` / `?gazeEnd=1` | 抬头看街 / 固定落点 |
 | `?steam=N` / `?steamDebug=1` | 蒸汽强度 / 调试 |
@@ -1540,13 +1674,21 @@ GPT 这轮只收拢了 ~0.9% 身高）；贴图自带烘焙阴影，接进受光
 ### 静物光影（2026-11-19：AO / 半球环境 / 反弹光 / 点溅射阴影）
 用户的第一轮反馈是"明暗区分不明显、暗面没有深浅、投影是一块圆斑"。三处对应改动：
 
-1. **逐点 AO**（`tools/bake_ao.py` → bin 的第 21 字节）。
+1. **逐点 AO**（`tools/bake_ao.py` → bin 记录内 **offset 19**，0-based，即**第 20 个字节**）。
    点云自己做遮挡体：体素栅格 + 余弦加权半球射线。两个坑：
    * 射线必须**沿法线抬起 1.5 个体素**，否则薄壳自己挡自己（纯平面会算出 AO≈0.66，应为 1.0）；
    * 凹面（碗底）解析 AO 会低到 0.2，直接乘上去整件发黑 —— 烘的时候有 **0.45 的下限**。
    格式**不涨字节**：还是 20 B/点 —— 把原来那 2 个字节（rough, metal）挤进 1 个
 （高 6 位 rough、低 2 位 metal），腾出来的那个给 AO；`props.json` 里写 `"ao": 1` 区分
 这两种 20 B 布局。老 bin 没有这个字段，仍然按 (rough, metal) 原样解释 —— 逐字节不变。
+
+   **字节口径（以 `scene/layout.js` 的读取代码为准，别再数错）**：一条记录 20 B，下标 0–19；
+   `offset 18`（第 19 个字节）= `rough6 << 2 | metal2`，`offset 19`（第 20 个字节）= **AO u8**
+   （`aoBuf[i] = u8[o + 19]`）。烘的时候 `tools/bake_ao.py` 也是 `out[:, 19] = ao`
+   （`REC_IN = REC_OUT = 20`）。⚠ 两个代码文件里都有**历史笔误**：
+   `layout.js` 头注释写"第 21 字节（AO）"（记录只有 20 B，没有第 21 个字节），
+   `bake_ao.py` 文档串写"输出 21 B"（实际 `REC_OUT = 20`，不涨字节）。
+   这些是注释错误、不影响运行；**以本段和读取代码为准**。
 2. **半球环境 + 桌面反弹光**。环境项从"一整块常量 `uLEnv`"变成
    `mix(down, up, 0.5+0.5·N·up) × AO`；另外把 T01 桌面当**真光源**（位置=桌面中心，
    强度每帧 × mood.bright），物件底面/内侧终于有反弹光。`?tune=lit` 四组滑条可调。

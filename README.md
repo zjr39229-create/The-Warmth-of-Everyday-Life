@@ -96,7 +96,7 @@ pwsh -File _work\tools\run-browser-test.ps1 -Name <yourname> -Command "<命令>"
 | --- | --- | --- |
 | 第一幕 纯 node | `node test/lamp-logic.mjs`、`infinite-down.mjs`、`a3-colliders.mjs`、`guide-path.mjs` | 全 PASS |
 | 第一幕 浏览器 | `node test/guide.mjs`、`test/lamp-stream.mjs`、`test/verify-all.mjs` | 7/7、4/4、全绿 |
-| 第二幕 浏览器 | `node test/shot-a3.mjs` + `python tools/regress_metrics.py`、`test/shot-a1-fix.mjs` | 门禁全 true |
+| 第二幕 浏览器 | `node test/accept-act2.mjs`（纯 node 6 段 ~230 项）、`node test/accept-act2.mjs --browser`（+ 真浏览器第 7 段）、`test/shot-a3.mjs` + `python tools/regress_metrics.py` | 全 PASS（2026-11-22 实测 229/229） |
 | 第三幕 浏览器 | `node test/avenue-stills.mjs`、`shell-e2e.mjs`、`photo-test.mjs`、`poke.mjs`、`bench.mjs` | 门禁 PASS / 60fps |
 | 外壳 | `node tools/verify-shell.mjs`、`verify-auto.mjs`、`verify-camera.mjs`、`verify-devconsole.mjs`、`verify-subtitles.mjs` | 14/14、11/11、14/14、29/29、8/8 |
 | **全片** | `node _work/tools/verify-fullflow.mjs` | **32/32 PASS（35.9s，真交互）** |
@@ -119,7 +119,7 @@ pwsh -File E:\Integration\_work\tools\run-browser-test.ps1 -Name shell -TimeoutS
 | 幕 | 完成 | 待办 |
 | --- | --- | --- |
 | 第一幕 | 世界（灯闪烁/无限向下/穿模/漏光/逐灯引导）· 手机（白机身/PBR/反射/灰尘/QQ 排版/滑动/力反馈）· 演出（灰影/撞人/字幕/三套绊倒运镜）· 红色数码管钟 | 实机确认灰影暗度、灰尘强度 |
-| 第二幕 | 后期/亮度曲线/白桌/接触阴影/桌面纹理/蒸汽/白 outline/充电宝时间线/相机页主链路 | 相机页 DOF+鸟群+白场、NPC 进场 |
+| 第二幕 | 情节层已转正（四态 / 电量闸门 / 聆听 + 吃面时间轴）· 后期与观感集中层（物理光圈 DOF / 颗粒色散分级）· 蒸汽 / 白 outline / 接触阴影 · 充电宝时间线 · 相机页全链路（取景 RT → 快门存图 → 鸟群 → 压黑 → 泛白 → 照片跨幕）· 10 具蒙皮 NPC 与步态 | 结尾转场节奏重做（用户已定：以后专门设计）· 相机页鸟群取点策略 · 音频素材到位 · 电量 UI 仍只有 HUD 文本 |
 | 第三幕 | 全流程（照片→气泡→打字→放下→抬头→标题→视差→无限停留）· 竖直柱+半圆拱（开口 1:1.5）与三级线系 · 标题回到单层干净白字（硬边、不透明，无玻璃/副本/晶体层）· 鼠标平缓波浪 · 光柱/散射/调色 | 等第二幕真照片接上（独立试玩为占位图） |
 | 外壳 | 剧情驱动三幕接力 · 字幕跨幕统一 · 音频总线 · 预载 · 相机页 UI · 照片跨幕 | 端到端真实跑一遍 |
 | 音频 | 清单已交付（30 项） | 等真实素材；当前为程序化占位 |

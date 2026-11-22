@@ -6,6 +6,8 @@
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
+// 观感参数集中层：默认值 + URL 覆盖（物理光圈 DOF / 粒子尺度 / 后处理栈）
+import { LOOK, applyLookTuning } from './core/look-tuning.js';
 // 情节交互层：只在 ?tune=interaction 时创建（见 STORY_MODE），不创建 = 现有行为一字不变。
 // 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
 import { StoryLayer } from './core/story.js';
@@ -57,6 +59,8 @@ const vigEl = document.getElementById('vig');
 applyOverrides();
 
 const QS = new URLSearchParams(location.search);
+// 观感参数集中层：先灌默认值，再吃 URL 覆盖（?fstop/?focal/?sizeProp/?grain/...）
+const LOOKCFG = applyLookTuning(CONFIG, QS);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
 // 情节交互层 = **默认行为**（2026-11-21 转正）。
 //   · 不带参数              → 情节层开。这是正片，也是外壳走的那条路
@@ -219,6 +223,13 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
     warmShift: QS.has('warmShift') ? +QS.get('warmShift') : undefined,
   });
 
+  // 完整后处理栈默认值（LOOK.post；?grain/?ca/?grade/?contrast/?sat/?temp 现场覆盖）
+  stage.post.setExtras({
+    grain: CONFIG.post.grain, ca: CONFIG.post.ca, grade: CONFIG.post.grade,
+    contrast: CONFIG.post.contrast, saturation: CONFIG.post.saturation,
+    temperature: CONFIG.post.temperature,
+  });
+
   // 景深 / 暗角（P0–P2）：默认值在 CONFIG，URL 只做 A/B 覆盖，不参与常规流程。
   //   ?dof=0 关　?dof=2 极限档（半径 ×1.8，验证深度是否真的通）
   //   ?dofMax=N 直接给半径　?dofBloom=1 让 bloom 吃虚化图（两版对照）
@@ -240,6 +251,10 @@ const WORLD = CONFIG.worldPresets[WORLD_KEY] || CONFIG.world;
     dbg: QS.has('dofDbg'),
     nearK: CONFIG.dof.nearK,
     farK: CONFIG.dof.farK,
+    physical: CONFIG.dof.physical,
+    focalMm: CONFIG.dof.focalMm, fNumber: CONFIG.dof.fNumber,
+    sensorHeightMm: CONFIG.dof.sensorHeightMm, bokeh: CONFIG.dof.bokeh,
+    physMaxCoc: CONFIG.dof.physMaxCoc, physNearK: CONFIG.dof.physNearK, physFarK: CONFIG.dof.physFarK,
   });
   stage.post.setDofSmooth(QS.has('dofSmooth') ? +QS.get('dofSmooth') : CONFIG.dof.smooth);
   const VIG = QS.get('vig') || 'shader';
@@ -261,6 +276,10 @@ function pushDof() {
     nearK: CONFIG.dof.nearK,
     farK: CONFIG.dof.farK,
     bloom: CONFIG.dof.bloom,
+    physical: CONFIG.dof.physical,
+    focalMm: CONFIG.dof.focalMm, fNumber: CONFIG.dof.fNumber,
+    sensorHeightMm: CONFIG.dof.sensorHeightMm, bokeh: CONFIG.dof.bokeh,
+    physMaxCoc: CONFIG.dof.physMaxCoc, physNearK: CONFIG.dof.physNearK, physFarK: CONFIG.dof.physFarK,
   });
   stage.post.setDofSmooth(CONFIG.dof.smooth);
 }
@@ -331,7 +350,14 @@ if (QS.has('trail')) {
 }
 // ?steamDepth=0：关掉软粒子的深度遮挡/散射（诊断用，对比"有/无深度"的观感差异）
 stage.post.steamDepth = QS.get('steamDepth') !== '0';
-if (QS.get('hud') === '0') hud.style.display = 'none';   // 出对比图时藏 HUD
+// 正式演出默认不挂 debug HUD（?hud=1 才显示；?hud=0 兼容旧的出图脚本）
+if (QS.get('hud') !== '1') hud.style.display = 'none';
+// 嵌在外壳里运行时隐藏「点击画面锁定视角」提示：正片里由外壳统一接管光标/交互，
+// 这行提示是 standalone 调试用的（2026-11-22：用户反馈正式演出不该出现）。
+if (window.parent !== window) {
+  const lockEl = document.getElementById('lock');
+  if (lockEl) lockEl.style.display = 'none';
+}
 // ?prompt=0：外壳接管字幕层时，关掉本场景自带的提示文案
 const HIDE_PROMPT = QS.get('prompt') === '0';
 
