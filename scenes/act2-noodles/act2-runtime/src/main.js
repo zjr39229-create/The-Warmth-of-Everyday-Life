@@ -106,8 +106,12 @@ addEventListener('click', (e) => {
   const tnow = performance.now();
   if (tnow - _skipClickAt < 1100) { _skipClickAt = 0; skip.trigger(); }
   else { _skipClickAt = tnow; }
-  e.preventDefault(); e.stopPropagation();
+  // 注意：**不能** preventDefault/stopPropagation（2026-11-22 用户复现）：
+  // 吞掉点击会让浏览器不把这次当作"用户手势"，第二幕的 pointer lock 拿不回来，
+  // 表现就是跳过吃面后点击失灵、离开 focus 再回来才有概率恢复。
 }, true);
+// 失焦时清掉"双击计时"，避免回来后的第一次点击误触发跳过
+addEventListener('blur', () => { _skipClickAt = 0; });
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
 // 情节交互层 = **默认行为**（2026-11-21 转正）。
 //   · 不带参数              → 情节层开。这是正片，也是外壳走的那条路
