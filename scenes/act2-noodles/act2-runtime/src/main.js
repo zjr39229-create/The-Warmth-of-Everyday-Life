@@ -99,6 +99,42 @@ if (CONFIG.litProp) {
 
 // —— 点击跳过：两次点击内触发（第一次不跳，第二次直接跳），并接管提示条 ——
 const skipHint = new SkipHint({ registry: skip, label: '再点一次跳过' });
+
+// —— 电池 UI billboard（契约 scenes/act1-phone/act1-scene/docs/ACT1-BATTERY-ANCHOR.md）——
+// 白色电池图标：常驻在手机与充电宝上方；悬浮发光；电量 >=60%（转场阈值）发光。
+const battEls = {};
+{
+  const st = document.createElement('style');
+  st.textContent = '#batt-layer{position:fixed;inset:0;pointer-events:none;z-index:8}'
+    + '.batt{position:absolute;width:52px;height:20px;transform:translate(-50%,-130%);border:2px solid rgba(232,236,240,.92);border-radius:3px;box-sizing:border-box;opacity:0;transition:opacity .25s ease,filter .18s ease;filter:drop-shadow(0 0 3px rgba(0,0,0,.6))}'
+    + '.batt::after{content:"";position:absolute;right:-6px;top:5px;width:4px;height:8px;background:rgba(232,236,240,.92);border-radius:1px}'
+    + '.batt i{position:absolute;left:2px;top:2px;bottom:2px;width:0;background:rgba(236,240,244,.95);border-radius:1px;transition:width .2s linear}'
+    + '.batt.low i{background:rgba(255,120,96,.95)}'
+    + '.batt.hover{filter:drop-shadow(0 0 8px rgba(255,255,255,.9)) drop-shadow(0 0 3px rgba(0,0,0,.6))}'
+    + '.batt.ready{filter:drop-shadow(0 0 11px rgba(255,255,255,1)) drop-shadow(0 0 3px rgba(0,0,0,.6))}';
+  document.head.appendChild(st);
+  const layer = document.createElement('div'); layer.id = 'batt-layer'; document.body.appendChild(layer);
+  for (const id of ['phone', 'powerbank']) { const el = document.createElement('div'); el.className = 'batt'; el.innerHTML = '<i></i>'; layer.appendChild(el); battEls[id] = el; }
+}
+let _outlineRadInit = false;
+function updateBattBadges(show, level, focusId, ready) {
+  for (const id of ['phone', 'powerbank']) {
+    const el = battEls[id]; if (!el) continue;
+    if (!show) { el.style.opacity = '0'; continue; }
+    let a = null;
+    try { a = interact && interact.anchors ? interact.anchors().find((x) => x.id === id) : null; } catch (e) { a = null; }
+    if (!a || !a.screenPos) { el.style.opacity = '0'; continue; }
+    const sb = a.screenBox;
+    el.style.left = `${a.screenPos.x}px`;
+    el.style.top = `${sb ? sb.y0 : a.screenPos.y}px`;
+    el.style.opacity = '1';
+    el.classList.toggle('hover', !ready && focusId === id);
+    el.classList.toggle('ready', !!ready);
+    el.classList.toggle('low', level < 0.30);
+    const fill = el.firstChild;
+    if (fill) fill.style.width = `${Math.round(Math.max(0, Math.min(1, level)) * 42)}px`;
+  }
+}
 let _skipClickAt = 0;
 let _skipCooldownUntil = 0;
 let _skipListenH = null, _skipEatH = null, _skipEntryH = null, _skipCamH = null;
@@ -2161,6 +2197,21 @@ function loop(now) {
     }
     state.focus = f ? f.id : null;
     stage.outlineItems = (f || interact.highlights.size) ? interact.outlineItems() : [];
+  // outline 平滑：鼠标移入/移出不再一帧跳变；半径可 ?outlineRad= 调
+  const wantOl = (f || interact.highlights.size) ? 1 : 0;
+  window.__olK = (window.__olK ?? 0) + (wantOl - (window.__olK ?? 0)) * 0.16;
+  {
+    const uu = stage.post && stage.post.matComposite && stage.post.matComposite.uniforms;
+    if (uu) {
+      uu.uOutline.value = 1;
+      if (uu.uOutlineAmt) uu.uOutlineAmt.value = window.__olK;
+      if (!_outlineRadInit && uu.uOutlineRad) { uu.uOutlineRad.value = QS.has('outlineRad') ? +QS.get('outlineRad') : 10; _outlineRadInit = true; }
+    }
+  }
+  // 电池 billboard：充上电之后常驻（story.battery > 2），手机/充电宝两个锚点
+  const battLvl = Math.max(0, Math.min(1, (story && Number.isFinite(story.battery) ? story.battery : 21) / 100));
+  const battOn = !!(story && story.battery > 2) && !(camera && camera.active);
+  updateBattBadges(battOn, battLvl, f ? f.id : null, !!(story && story.battery >= 60));
     // 外壳字幕层：焦点变化事件（宋体文案由外壳渲染；本场景的 #prompt 只是兜底）
     const fid = f ? f.id : null;
     if (fid !== window.__lastFocusId) {

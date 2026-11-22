@@ -80,6 +80,7 @@ uniform sampler2D tMask;      // B：可交互物剪影（白 = 物件覆盖）
 uniform vec2 uMaskTexel;      // 1/mask 尺寸（物理像素）
 uniform float uOutline;       // 0 = 关；1 = 白 outline 开
 uniform float uOutlineRad;    // 白色粗轮廓半径（物理像素，随 900p 归一化）
+uniform float uOutlineAmt;    // 0..1 平滑淡入淡出（鼠标移入/移出）
 uniform float uFlash;         // 相机白闪与转场白场（0..1）
 uniform vec4 uPhoneRect;      // 手机屏幕矩形（uv 空间 x,y,w,h）
 uniform vec2 uDofTexel;       // 1/画面尺寸（物理像素）
@@ -292,7 +293,7 @@ void main(){
     c += (gn - 0.5) * uGrain * 0.10 * (1.0 - smoothstep(0.75, 1.0, gl));
   }
 
-  if (uOutline > 0.5) {
+  if (uOutlineAmt > 0.001) {
     float m = texture(tMask, vUv).r;
     float dil = 0.0;
     for (int i = 0; i < 12; i++) {
@@ -304,7 +305,7 @@ void main(){
       }
     }
     // 实心纯白环：dil-m 只要有一点就快速拉满（旧版薄环只叠几%白，透出草地绿）
-    float ol = smoothstep(0.0, 0.18, dil - m);
+    float ol = smoothstep(0.0, 0.18, dil - m) * uOutlineAmt;
     c = mix(c, vec3(1.0), ol);
   }
 
@@ -440,7 +441,7 @@ export class PostFX {
       tMask: { value: null },
       uMaskTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
       uOutline: { value: 0 },
-      uOutlineRad: { value: 10 }, uFlash: { value: 0 }, uTime: { value: 0 },
+      uOutlineRad: { value: 10 }, uOutlineAmt: { value: 0 }, uFlash: { value: 0 }, uTime: { value: 0 },
       uPhoneRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       uDofTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
       uDof: { value: 0 }, uDark: { value: 0 },
