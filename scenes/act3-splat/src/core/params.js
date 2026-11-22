@@ -85,8 +85,19 @@ export const GFX = {
   scale: qf('scale', 1.0), // 渲染倍率（%），调试用
   dprMax: Math.min(window.devicePixelRatio || 1, qf('dprMax', 1.5)),
   dofOn: qb('dof', true),
-  dofStrength: qf('dofStrength', 0.0092), // 入场：只把背景拉虚，手机本体保持对焦（否则机身点被 DOF 糊成灰团）
-  dofMaxCoc: qf('dofMaxCoc', 0.029),
+  // ── 景深（2026-11 重做，模型推导见 gfx/post.js 顶部）─────────────────────────
+  // CoC 直径(px) = 画面高 × dofStrength × |z - F| / z    （z→∞ 收敛到 画面高×dofStrength）
+  // 半径(px)     = 0.5 × min(直径, 画面高 × dofMaxCoc)
+  // 1280×720 实测：对焦手机 0.30m → 背景 3.6–9.0px（柔和、可辨认）；
+  //                对焦街景 8.5m   → 手机 21.6px（封顶，明显虚化）、8.5m 处 0px、240m 处 8.8px。
+  // dofStrength 就是旧参数名，语义从"薄透镜 S"改成"远场 CoC 直径占画面高的比例"（同样的 0.0092
+  // 现在表示更小的光圈）；dofMaxCoc 只拦近场，不再影响远场。
+  dofStrength: qf('dofStrength', 0.0125),
+  // 对焦拉到街景时收小光圈：远场 CoC 直径 720p 下从 9px 收到 1.4px，
+  // log(对焦距离) 上平滑插值（两端导数为 0，落定后不再变虚）→ 抬头后街景是真清晰的。
+  dofStrengthFar: qf('dofStrengthFar', 0.0020),
+  dofMaxCoc: qf('dofMaxCoc', 0.030),
+  dofScale: qf('dofScale', 1.0), // 半径总倍率（对比用；=0 等价于 ?dof=0）
   postOn: qb('post', true),
   sceneOn: qb('scene', true), // ?scene=0 只画手机（调机身边框用）
   phoneOn: qb('phone', true), // ?phone=0 不画手机（抠图/轮廓检查用）

@@ -25,13 +25,13 @@ const MAX_FILL = 8;
  *  三种记录长度：
  *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 烘焙色资产
  *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ rough u8 + metal u8   ← lit:'runtime'
- *    20 字节（AO 版）  同上，但第 18 字节是 rough6|metal2、第 19 字节是 ao u8
+ *    20 字节（AO 版）  同上，但 offset 18（第 19 个字节）是 rough6|metal2、offset 19（第 20 个字节）是 ao u8
  *                        —— 不涨字节，靠 props.json 的 "ao": 1 区分
  *  第 17/18 字节是八面体压缩的法线；着色器里展开成单位向量。8 bit 的八面体精度约 0.5°，
  *  对漫反射足够，换来的是比 float×3 省 10 字节/点。
  *  **三种长度可以共存**：同一场景里既有烘焙道具、也有实时光物件，各走各的材质。
  *
- *  第 21 字节（AO）由 tools/bake_ao.py 离线烘：受光轨的 bin 存的是反照率，
+ *  记录内 offset 19（第 20 个字节）是 AO，由 tools/bake_ao.py 离线烘：受光轨的 bin 存的是反照率，
  *  AO 不能烘进反照率（会被所有光再乘一遍），只能单独一个通道、在着色器里只乘到环境项。 */
 export function geometryFromBin(buf, opts = {}) {
   const lit = !!opts.lit;
@@ -60,7 +60,7 @@ export function geometryFromBin(buf, opts = {}) {
     if (lit) {
       nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17];
       if (ao) {
-        // 20 B 的 AO 布局：第 18 字节是 rough6|metal2，第 19 字节是 AO。
+        // 20 B 的 AO 布局：offset 18（第 19 个字节）= rough6|metal2，offset 19（第 20 个字节）= AO。
         // 这里就地把它们展开成 aRM 的两个归一化分量，着色器那边完全不用改。
         const packed = u8[o+18];
         rm[i*2] = ((packed >> 2) / 63) * 255;

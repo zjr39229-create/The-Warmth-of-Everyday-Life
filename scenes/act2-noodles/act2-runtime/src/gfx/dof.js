@@ -86,6 +86,7 @@ uniform sampler2D tCoc;
 uniform vec2 uTexel;      // 1 / 半分辨率
 uniform float uMaxCoc;    // 半分辨率像素
 uniform float uRad;       // 半径总倍率（?dof=2 的极限档用它）
+uniform float uBokeh;     // 1 = 16 tap 黄金角圆盘；0 = 4 邻域软模糊（无 bokeh 形状）
 
 void main(){
   vec3 sum = texture(tColor, vUv).rgb;
@@ -96,18 +97,27 @@ void main(){
 
   // 半径不到半个像素就别开循环了：对焦区里 99% 的像素走这条捷径
   if (radius > 0.35) {
-    for (int i = 0; i < 16; i++) {
-      float fi = float(i) + 0.5;
-      float r = sqrt(fi * 0.0625);              // /16 → 面积均匀地铺满圆盘
-      float a = fi * 2.39996323;                // 黄金角
-      vec2 uv = vUv + vec2(cos(a), sin(a)) * (r * radius * uTexel);
-      vec3 sc = texture(tColor, uv).rgb;
-      vec2 s2 = texture(tCoc, uv).rg;
-      float s0 = max(s2.r, s2.g);
-      // 比中心更虚 = 在更后面 → 降权，治"背景糊到前景上"
-      float w = clamp(c0 / max(s0, 0.12), 0.0, 1.0);
-      sum += sc * w;
-      ws += w;
+    if (uBokeh > 0.5) {
+      for (int i = 0; i < 16; i++) {
+        float fi = float(i) + 0.5;
+        float r = sqrt(fi * 0.0625);              // /16 → 面积均匀地铺满圆盘
+        float a = fi * 2.39996323;                // 黄金角
+        vec2 uv = vUv + vec2(cos(a), sin(a)) * (r * radius * uTexel);
+        vec3 sc = texture(tColor, uv).rgb;
+        vec2 s2 = texture(tCoc, uv).rg;
+        float s0 = max(s2.r, s2.g);
+        // 比中心更虚 = 在更后面 → 降权，治"背景糊到前景上"
+        float w = clamp(c0 / max(s0, 0.12), 0.0, 1.0);
+        sum += sc * w;
+        ws += w;
+      }
+    } else {
+      // 无 bokeh 形状的软模糊：4 邻域（半径略收，避免和圆盘观感差太多）
+      float rr = radius * 0.75;
+      vec2 dx = vec2(rr * uTexel.x, 0.0), dy = vec2(0.0, rr * uTexel.y);
+      sum += texture(tColor, vUv + dx).rgb + texture(tColor, vUv - dx).rgb
+           + texture(tColor, vUv + dy).rgb + texture(tColor, vUv - dy).rgb;
+      ws += 4.0;
     }
   }
   o = vec4(sum / ws, 1.0);
@@ -130,10 +140,20 @@ export class Dof {
     this.renderer = renderer;
     this.on = true;
     // maxCoc / nearK / farK 是"观感参数"：单位统一是 900p 归一化像素
-    this.params = { maxCoc: 10, nearK: 0.85, farK: 1.0, rad: 1.0, base: 0 };
+    // 物理镜头（LOOK.dof）：focal/fNumber/sensorHeight 决定 CoC 上限；maxCoc 是艺术夹子
+    this.params = {
+      maxCoc: 10, nearK: 0.85, farK: 1.0, rad: 1.0, base: 0,
+      physical: false, focalMm: 42, fNumber: 1.8, sensorHeightMm: 24, bokeh: true,
+      physMaxCoc: 30, physNearK: 0.55, physFarK: 1.8,
+      // 对焦手感（2026-11-22）：慢变焦 + 缓慢随机对错焦，别永远糊成一团
+      smoothMin: 0.7, huntOn: true, huntAmp: 0.045, huntHz: 0.055,
+      _physKey: '', _physFull: Infinity,
+    };
     this.focus = 0.62;       // 目标焦点视距（米），由 Stage 每帧写
     this.focusCur = 0.62;    // 平滑后的实际值（吃面前倾时眼睛前移，焦点跟过去）
     this.smooth = 0.2;       // 秒；0 = 硬切
+    this._hunt = 0;           // 缓慢对错焦的当前偏移（米）
+    this._huntT = 0;
     this._t = 0;
     this.w = 0; this.h = 0;
 
@@ -169,7 +189,7 @@ export class Dof {
     this.matGather = quadMaterial(GATHER_FRAG, {
       tColor: { value: null }, tCoc: { value: null },
       uTexel: { value: new THREE.Vector2(1 / 640, 1 / 360) },
-      uMaxCoc: { value: 5 }, uRad: { value: 1 },
+      uMaxCoc: { value: 5 }, uRad: { value: 1 }, uBokeh: { value: 1 },
     });
   }
 
@@ -219,26 +239,52 @@ export class Dof {
     const now = performance.now();
     const dt = this._t ? Math.min(0.1, (now - this._t) / 1000) : 0;
     this._t = now;
-    if (this.smooth > 0.001 && dt > 0) {
-      const k = Math.min(1, 1 - Math.exp(-3 * dt / this.smooth));
+    // 慢变焦：物理模式下不低于 smoothMin（0.7s），焦点追目标时不再"啪"一下切过去
+    const sm = Math.max(this.smooth, this.params.smoothMin || 0);
+    if (sm > 0.001 && dt > 0) {
+      const k = Math.min(1, 1 - Math.exp(-3 * dt / sm));
       this.focusCur += (this.focus - this.focusCur) * k;
     } else {
       this.focusCur = this.focus;
     }
+    // 缓慢的"对错焦"：两个不同频率正弦叠加，像人眼在暗处慢慢找焦点（而不是永远糊死）
+    this._huntT += dt;
+    const P0 = this.params;
+    const huntTarget = (P0.huntOn === false) ? 0
+      : (P0.huntAmp || 0) * (0.65 * Math.sin(this._huntT * Math.PI * 2 * (P0.huntHz || 0.055))
+        + 0.35 * Math.sin(this._huntT * Math.PI * 2 * (P0.huntHz || 0.055) * 0.41 + 1.3));
+    this._hunt += (huntTarget - this._hunt) * Math.min(1, dt * 1.6);
 
     // 900p 归一化：换分辨率/DPR 时虚化半径的**视觉大小**不变（和 bloom 的 k 同一套约定）
     const k = Math.max(0.5, fullH / 900);
-    const maxCocFull = Math.max(0.5, this.params.maxCoc * this.params.rad * k);
+    // ---- 物理光圈：薄透镜 CoC 上限（缓存：只在参数变化时重算，逐帧只做一次乘法） ----
+    let physFull = Infinity;
+    const P = this.params;
+    if (P.physical && P.focalMm > 0 && P.fNumber > 0) {
+      const f = P.focalMm, N = P.fNumber, sh = P.sensorHeightMm > 0 ? P.sensorHeightMm : 24;
+      const focusMm = Math.max(50, this.focusCur * 1000);
+      // 无穷远端的 CoC（mm）：c = f² / (N·(s−f))；再按传感器高度换算成像素
+      const cInf = (f * f) / (N * Math.max(1, focusMm - f));
+      physFull = (cInf / sh) * fullH;
+    }
+    // 物理模式：段表每帧写的 maxCoc/nearK/farK 不参与上限，改用 LOOK 的 physMaxCoc/physNearK/physFarK；
+    // 这样既保留 S0 的 base 脉冲，又不会被"段表 7px 上限"吃掉。
+    const phys = !!this.params.physical;
+    const artCoc = phys ? (this.params.physMaxCoc ?? 30) : this.params.maxCoc;
+    const artFull = artCoc * this.params.rad * k;
+    const maxCocFull = Math.max(0.5, Math.min(artFull, Number.isFinite(physFull) ? Math.max(1.5, physFull) : artFull));
+    // 缓存物理上限（参数/焦点不变时不重复算）
+    this._physCache = maxCocFull;
 
     const a = this.matCoc.uniforms;
     a.tDepth.value = depthTex;
     a.uTexel.value.set(1 / fullW, 1 / fullH);
     a.uNear.value = near;
     a.uFar.value = far;
-    a.uFocus.value = this.focusCur;
+    a.uFocus.value = Math.max(0.05, this.focusCur + this._hunt);
     a.uMaxCoc.value = maxCocFull;
-    a.uNearK.value = this.params.nearK;
-    a.uFarK.value = this.params.farK;
+    a.uNearK.value = phys ? (this.params.physNearK ?? 0.55) : this.params.nearK;
+    a.uFarK.value = phys ? (this.params.physFarK ?? 1.8) : this.params.farK;
     a.uBase.value = Math.max(0, Math.min(1, this.params.base || 0));
     this._pass(this.matCoc, this.cocRT);
 
@@ -248,6 +294,7 @@ export class Dof {
     b.uTexel.value.set(1 / this.w, 1 / this.h);
     b.uMaxCoc.value = maxCocFull * 0.5;      // 全分辨率像素 → 半分辨率像素
     b.uRad.value = this.params.rad;
+    b.uBokeh.value = this.params.bokeh === false ? 0 : 1;
     this._pass(this.matGather, this.dofRT);
 
     return { color: this.dofRT.texture, coc: this.cocRT.texture, maxCoc: maxCocFull };

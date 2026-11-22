@@ -245,16 +245,66 @@ body.hud #hud { display: block; }
 #screen {
   --qq-bg: #0f0f11; --qq-head: #0e0d12; --qq-bub: #252628;
   --qq-text: #f0eff4; --qq-dim: #6f737c; --qq-key: #5d5f62;
+  /* 动效参数兜底：screen.js 的 UI_ANIM 会以内联变量覆盖（唯一参数源在 JS） */
+  --kb-dur: 260ms; --kb-ease: cubic-bezier(.22,.61,.36,1);
+  --cap-w-closed: 150px; --cap-w-open: 297px;
   background: var(--qq-bg); border-radius: 20px;
 }
-/* ---- 状态栏（0 → 34） ---- */
+/* ---- 状态栏（0 → 34）：左 = 时间 + 通知角标 + 更多；右 = 速率 / 5G / 双卡信号 / 电量 ---- */
 #screen .screen-bar {
-  height: 34px; padding: 0 18px; box-sizing: border-box;
+  height: 34px; padding: 0 24px; box-sizing: border-box;
   display: flex; align-items: center; justify-content: space-between;
-  font-size: 12px; letter-spacing: .02em; color: #f4f4f7;
+  font-size: 12px; letter-spacing: 0; color: #f4f4f7;
   text-shadow: none; background: none;
 }
-#screen .screen-bar .sb-right { letter-spacing: .06em; color: #d9dbe2; }
+#screen .sb-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+#screen .sb-time {
+  font-size: 13px; font-weight: 600; line-height: 1; letter-spacing: 0;
+  font-variant-numeric: tabular-nums; color: #f2f3f6;
+}
+/* 通知角标：14×14 蓝色网格方块 + 白色小机器人（参考图状态栏左侧那个图标） */
+#screen .sb-app {
+  width: 14px; height: 14px; border-radius: 4px; flex: 0 0 auto;
+  display: grid; place-items: center; color: #f2f7ff;
+  background:
+    linear-gradient(rgba(255,255,255,.15) 1px, transparent 1px) 0 0 / 4.7px 4.7px,
+    linear-gradient(90deg, rgba(255,255,255,.15) 1px, transparent 1px) 0 0 / 4.7px 4.7px,
+    linear-gradient(150deg, #5b8fc4, #2f5c86);
+  box-shadow: inset 0 0 0 .5px rgba(255,255,255,.34);
+}
+#screen .sb-app svg { width: 10px; height: 10px; display: block; }
+#screen .sb-more { display: flex; align-items: center; gap: 3px; margin-left: 1px; }
+#screen .sb-more u { display: block; width: 1.7px; height: 1.7px; border-radius: 50%; background: #e7e8ec; text-decoration: none; }
+#screen .sb-right { display: flex; align-items: center; gap: 5px; color: #f2f3f6; letter-spacing: 0; }
+/* 速率：28.2 在上、KB/s 在下（参考图那两行小字） */
+#screen .sb-rate {
+  display: flex; flex-direction: column; align-items: flex-end;
+  font-size: 8.5px; font-weight: 600; line-height: 9px; letter-spacing: .01em; color: #eceef3;
+}
+#screen .sb-rate b, #screen .sb-rate u { display: block; font: inherit; text-decoration: none; font-variant-numeric: tabular-nums; }
+#screen .sb-5g { font-size: 10.5px; font-weight: 700; line-height: 1; color: #fff; transform: translateY(-1.5px); }
+/* 信号格：15×12 四格递增；副卡同尺寸 + 叉（无服务） */
+#screen .sb-sig { width: 15px; height: 12px; flex: 0 0 auto; color: #f2f3f6; }
+#screen .sb-sig svg { width: 15px; height: 12px; display: block; fill: currentColor; }
+#screen .sb-sig-off { color: #9498a0; margin-left: -2px; }
+/* 电池：26×12 边框 + 57% 内部填充 + 电量数字 + 右侧电极帽 */
+#screen .sb-batt {
+  position: relative; width: 26px; height: 12px; box-sizing: border-box; flex: 0 0 auto;
+  border: 1.2px solid #f2f3f6; border-radius: 3.6px; margin-left: 1px;
+  display: grid; place-items: center; font-style: normal;
+}
+#screen .sb-batt u {
+  position: absolute; left: 1.2px; top: 1.2px; bottom: 1.2px; text-decoration: none;
+  width: calc(100% * var(--lvl, .57)); border-radius: 2.2px; background: rgba(255,255,255,.46);
+}
+#screen .sb-batt b {
+  position: relative; font-size: 7.5px; font-weight: 600; line-height: 1;
+  color: #fff; font-variant-numeric: tabular-nums;
+}
+#screen .sb-batt::after {
+  content: ""; position: absolute; right: -3px; top: 50%; width: 2px; height: 4.8px;
+  transform: translateY(-50%); border-radius: 0 1px 1px 0; background: #f2f3f6;
+}
 /* ---- 聊天头部（34 → 80） ---- */
 #screen .screen-head {
   position: absolute; left: 0; right: 0; top: 34px; height: 46px; z-index: 7;
@@ -282,7 +332,9 @@ body.hud #hud { display: block; }
   position: absolute; left: 0; right: 0; top: 80px; bottom: 137px; z-index: 6;
   display: flex; flex-direction: column; justify-content: flex-end;
   gap: 9px; padding: 4px 0 8px; overflow-y: auto; overflow-x: hidden;
-  scrollbar-width: none; pointer-events: none; transition: bottom .22s ease;
+  scrollbar-width: none; pointer-events: none;
+  /* 2d：键盘升降时聊天区让位，跟键盘/胶囊同一条曲线（不是 kb-on 一刀切） */
+  transition: bottom var(--kb-dur) var(--kb-ease);
 }
 #screen .screen-chat::-webkit-scrollbar { display: none; }
 #screen.kb-on .screen-chat { bottom: 427px; }
@@ -337,6 +389,8 @@ body.hud #hud { display: block; }
   0%, 60%, 100% { opacity: .32; transform: translateY(0); }
   30% { opacity: 1; transform: translateY(-2px); }
 }
+/* 屏内输入的蓝色光标（composer-text::after 引用；steps(1) 硬闪，不做淡入淡出） */
+@keyframes kbCaret { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
 /* 图片消息（第二幕照片）：固定 3:4 缩略图，竖拍照片不会把聊天撑满 */
 #screen .chat-bubble.photo .cb-body { width: 168px; max-width: 46%; padding: 3px; background: var(--qq-bub); border-radius: 12px; }
 #screen .chat-bubble.photo .cb-body img {
@@ -347,33 +401,62 @@ body.hud #hud { display: block; }
 /* ---- 输入区：胶囊 + 发送 + 6 个图标（465 → 565） ---- */
 #screen .screen-composer {
   position: absolute; left: 0; right: 0; bottom: 37px; height: 100px; z-index: 5;
-  background: var(--qq-bg); pointer-events: none; transition: bottom .22s ease;
+  background: var(--qq-bg); pointer-events: none;
+  transition: bottom var(--kb-dur) var(--kb-ease);
 }
 #screen.kb-on .screen-composer { bottom: 327px; }
-#screen .composer-row { display: flex; align-items: center; gap: 10px; height: 53px; padding: 5px 12px 0; box-sizing: border-box; }
+#screen .composer-row {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  height: 53px; padding: 5px 12px 0; box-sizing: border-box;
+}
+/* 输入胶囊（3 的主件）：收起 = 居中小胶囊 + 微沉；展开 = 满宽。
+   宽度走 transition；行内 justify-content:center + 发送键固定 81px 的位，
+   让胶囊在两种状态下都**居中**，于是宽度变化是"从正中央往两侧"对称展开。
+   回车发送 = kb-on 摘掉，同一条曲线反向收缩；没有任何逐帧写 style。 */
 #screen .composer-input {
-  position: relative; flex: 1 1 auto; height: 48px; border-radius: 24px;
+  position: relative; flex: 0 0 auto;
+  width: var(--cap-w-closed); height: 48px; border-radius: 24px;
   background: var(--qq-bub); display: flex; align-items: center;
   padding: 0 18px; box-sizing: border-box; overflow: hidden;
+  transform: translateY(3px);
+  transition: width var(--kb-dur) var(--kb-ease), transform var(--kb-dur) var(--kb-ease);
+  will-change: width, transform;
 }
+#screen.kb-on .composer-input { width: var(--cap-w-open); transform: none; }
 #screen .composer-text { font-size: 15px; line-height: 1.3; color: var(--qq-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #screen .composer-text::after {
   content: ""; display: inline-block; width: 1.5px; height: 18px; margin-left: 2px;
   vertical-align: -4px; background: #12b7f5; animation: kbCaret 1.05s steps(1) infinite;
 }
 #screen .composer-text:empty::after { content: none; }
+/* 占位提示：逐字拆成 <i>（screen.js 写 --i）。静止/收起时照常显示，
+   键盘弹起时重放一次逐字渐显（keyframes 从 0 起跳，延迟 14ms/字，总时长仍落在 kb 窗口内）。 */
 #screen .composer-ph {
   position: absolute; left: 18px; top: 50%; transform: translateY(-50%);
-  font-size: 15px; color: #7c828c; pointer-events: none; transition: opacity .16s ease;
+  display: flex; font-size: 15px; color: #7c828c; pointer-events: none; white-space: nowrap;
+}
+#screen .composer-ph i { font-style: normal; opacity: 1; transform: none; }
+#screen.kb-on .composer-ph i {
+  animation: phIn .17s var(--kb-ease) both;
+  animation-delay: calc(var(--i, 0) * 14ms);
+}
+@keyframes phIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
 }
 #screen .composer-text.has ~ .composer-ph { opacity: 0; }
 #screen .composer-send {
   flex: 0 0 auto; width: 81px; height: 44px; border-radius: 10px;
   background: #12b7f5; color: #fff; font-size: 15px; letter-spacing: .02em;
   display: grid; place-items: center; opacity: .35;
-  pointer-events: auto; cursor: pointer; transition: opacity .18s ease, background .1s ease;
+  pointer-events: auto; cursor: pointer;
+  transform: scale(.92);
+  transition: opacity .18s ease, background .1s ease, transform var(--kb-dur) var(--kb-ease);
 }
+#screen.kb-on .composer-send { transform: none; }
 #screen .composer-send.ready { opacity: 1; }
+/* 收起时发送键只在展开动画里出场：占位保留 81px（保证胶囊两边对称），视觉隐藏且不可点 */
+#screen:not(.kb-on) .composer-send { opacity: 0; pointer-events: none; }
 #screen .composer-send.down { background: #4cc6fb; }
 #screen .composer-ico {
   display: flex; align-items: center; justify-content: space-between;
@@ -383,11 +466,27 @@ body.hud #hud { display: block; }
 #screen .composer-ico svg { width: 25px; height: 25px; }
 
 /* ---- 输入法：工具栏 56 + 26 键 234，底部留 37 安全区 ---- */
+/* 2d：改成 transform 上滑（不再 display:none 一刀切），与聊天区/胶囊同一条曲线。
+   收起后 visibility:hidden（延迟到动画结束）保住"点不到、不挡发送键"。 */
 #screen .screen-ime {
   position: absolute; left: 0; right: 0; bottom: 37px; height: 290px; z-index: 8;
-  display: none; flex-direction: column; background: #222; pointer-events: auto;
+  display: flex; flex-direction: column; background: #222;
+  pointer-events: none; visibility: hidden;
+  transform: translateY(100%);
+  transition: transform var(--kb-dur) var(--kb-ease), visibility 0s linear var(--kb-dur);
+  will-change: transform;
 }
-#screen.kb-on .screen-ime { display: flex; }
+#screen.kb-on .screen-ime {
+  pointer-events: auto; visibility: visible; transform: none;
+  transition: transform var(--kb-dur) var(--kb-ease), visibility 0s linear 0s;
+}
+/* 键盘内部也分层落位：工具栏先到、键区后到（同一条曲线，不把总时长拉长） */
+#screen .screen-ime .ime-bar,
+#screen .screen-ime .kb-rows { transition: transform var(--kb-dur) var(--kb-ease), opacity var(--kb-dur) var(--kb-ease); }
+#screen .screen-ime .ime-bar { transform: translateY(6px); opacity: .55; }
+#screen .screen-ime .kb-rows { transform: translateY(16px); opacity: .45; }
+#screen.kb-on .screen-ime .ime-bar,
+#screen.kb-on .screen-ime .kb-rows { transform: none; opacity: 1; }
 #screen .ime-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 56px; padding: 0 12px; box-sizing: border-box; }
 #screen .ime-bar i { font-style: normal; display: grid; place-items: center; }
 #screen .ime-grid, #screen .ime-down { width: 34px; height: 34px; border-radius: 50%; background: #2e2e30; color: #d3d5db; }

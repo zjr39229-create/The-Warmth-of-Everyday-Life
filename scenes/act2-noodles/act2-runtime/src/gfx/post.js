@@ -110,6 +110,9 @@ uniform float uFiber;       // 纸纤维噪声强度（0 = 关）
 uniform float uWarmShift;   // 暗部暖色抬升（0 = 关）
 uniform float uWarmth;      // L1 暖光：色温推暖 + 暗部去蓝（0 = 原观感，1 = 最暖）
 uniform float uLift;        // L1 暖光：暗部抬升（0 = 不抬，1 = 最强）
+// 完整后处理栈（LOOK.post）：胶片颗粒 / 径向色散 / 色彩分级
+uniform float uGrain; uniform float uCA; uniform float uGrade;
+uniform float uContrast; uniform float uSaturation; uniform float uTemperature;
 void main(){
   vec3 c = texture(tScene, vUv).rgb;
 
@@ -271,6 +274,31 @@ void main(){
     c = mix(c, warm, uWarmShift);
   }
 
+  // 4.5) 完整后处理栈：径向色散 → 色彩分级 → 胶片颗粒（全部可关，默认轻量）
+  if (uCA > 0.001) {
+    vec2 rel = vUv - vec2(0.5);
+    float rr = dot(rel, rel);
+    vec2 off = rel * rr * uCA * 0.010;
+    // 有景深时从**虚化图**取色散（S0"看不清"时若从锐利图取，会把高频边缘染成满屏紫边）
+    bool useDof = uDofOn > 0.5;
+    float sr = useDof ? texture(tDof, vUv + off).r : texture(tScene, vUv + off).r;
+    float sb = useDof ? texture(tDof, vUv - off).b : texture(tScene, vUv - off).b;
+    c = vec3(mix(c.r, sr, 0.55), c.g, mix(c.b, sb, 0.55));
+  }
+  if (uGrade > 0.001) {
+    vec3 g = c;
+    g = (g - 0.5) * uContrast + 0.5;                       // 对比
+    float lg = dot(g, vec3(0.2126, 0.7152, 0.0722));
+    g = mix(vec3(lg), g, uSaturation);                     // 饱和
+    g *= vec3(1.0 + uTemperature, 1.0, 1.0 - uTemperature); // 色温
+    c = mix(c, g, clamp(uGrade, 0.0, 1.0));
+  }
+  if (uGrain > 0.001) {
+    float gn = fract(sin(dot(gl_FragCoord.xy + vec2(uTime * 37.0, uTime * 17.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float gl = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c += (gn - 0.5) * uGrain * 0.10 * (1.0 - smoothstep(0.75, 1.0, gl));
+  }
+
   // 5) 暗角（P0）：等值线是**恰好内接于屏幕的椭圆**，不是圆。
   //    归一化尺子：屏幕四边中点 = 1.0，四角 = √2 ≈ 1.414。
   //    p = (uv - center) * 2 这一步就是把 0..1 的 uv 拉成 -1..1，
@@ -412,6 +440,8 @@ export class PostFX {
       uRolloff: { value: 1 }, uRolloffKnee: { value: 0.9 }, uCurve: { value: 0.45 },
       uDither: { value: 1 }, uFiber: { value: 0 }, uWarmShift: { value: 0 },
       uWarmth: { value: 0 }, uLift: { value: 0 },
+      uGrain: { value: 0 }, uCA: { value: 0 }, uGrade: { value: 0 },
+      uContrast: { value: 1 }, uSaturation: { value: 1 }, uTemperature: { value: 0 },
       // 景深（P1–P2）：tCoc 与 tDof 在 _composite 里绑，关掉时绑 1x1 空图
       tDof: { value: null }, tCoc: { value: null },
       uDofOn: { value: 0 }, uDofMax: { value: 1 }, uDofDbg: { value: 0 },
@@ -489,6 +519,17 @@ export class PostFX {
 
   // ---------------------------------------------------------------- 景深（P1–P2）
   /** 景深参数。boot 时一次；?dof 系列覆盖。undefined = 不改。 */
+  /** 完整后处理栈参数（LOOK.post；main.js 启动时灌默认值，?grain 等 URL 已并入 CONFIG）*/
+  setExtras(o = {}) {
+    const u = this.matComposite.uniforms;
+    if (o.grain !== undefined) u.uGrain.value = o.grain;
+    if (o.ca !== undefined) u.uCA.value = o.ca;
+    if (o.grade !== undefined) u.uGrade.value = o.grade;
+    if (o.contrast !== undefined) u.uContrast.value = o.contrast;
+    if (o.saturation !== undefined) u.uSaturation.value = o.saturation;
+    if (o.temperature !== undefined) u.uTemperature.value = o.temperature;
+  }
+
   setDofParams(o = {}) {
     if (o.on !== undefined) {
       this.params.dofOn = o.on ? 1 : 0;
@@ -508,6 +549,15 @@ export class PostFX {
       if (o.farK !== undefined) d.params.farK = o.farK;
       // 对焦点上的残留虚化（0..1 × maxCoc）：第二幕 S0 的"看不清"用它，默认 0 = 旧观感
       if (o.base !== undefined) d.params.base = o.base;
+      // 物理光圈字段（LOOK.dof）：段表只写 maxCoc/nearK/farK，不会覆盖这几项
+      if (o.physical !== undefined) d.params.physical = !!o.physical;
+      if (o.focalMm !== undefined) d.params.focalMm = o.focalMm;
+      if (o.fNumber !== undefined) d.params.fNumber = o.fNumber;
+      if (o.sensorHeightMm !== undefined) d.params.sensorHeightMm = o.sensorHeightMm;
+      if (o.bokeh !== undefined) d.params.bokeh = !!o.bokeh;
+      if (o.physMaxCoc !== undefined) d.params.physMaxCoc = o.physMaxCoc;
+      if (o.physNearK !== undefined) d.params.physNearK = o.physNearK;
+      if (o.physFarK !== undefined) d.params.physFarK = o.physFarK;
     }
     return this;
   }

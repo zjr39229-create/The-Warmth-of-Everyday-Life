@@ -9,7 +9,7 @@ import * as msg from './core/msg.js';
 import { PointCloud, decodePoints } from './gfx/points.js';
 import { Sky } from './gfx/sky.js';
 import { Post } from './gfx/post.js';
-import { PhoneScreen } from './gfx/screen.js';
+import { PhoneScreen, UI_ANIM } from './gfx/screen.js';
 import { Phone, SCREEN } from './scene/phone.js';
 import { AvenueLight, SUN } from './scene/avenue-light.js';
 import { loadAvenue } from './scene/load-avenue.js';
@@ -72,6 +72,83 @@ let rafId = 0;
 let lastNow = 0;
 let simTime = 0;
 
+// ---------------------------------------------------------------- 手机机身运动（2b / 3）
+// 所有量都由主循环时间参数 `state.t` 求值，**不靠 CSS transition**：
+// 因此 advanceTo(t) 快进到任意时刻都能复现同一帧（测试可以抓中途帧）。
+//
+// 2b 切应用（相机/照片窗口 → 聊天窗口）的窗口级转场，四拍：
+//   ① 0.00–0.12s 当前窗口缩小一圈（1 → 0.94），四周露出桌面；
+//   ② 0.12–0.40s 相机/视口窗口加速左移（1.06 × 屏宽，inOutCubic：先加速后迅速减速）；
+//   ③ 0.18s 起新窗口以**相同尺寸**（0.94）延迟加速入场（outCubic 减速到 0）；
+//   ④ 0.30–0.46s 两者在减速中匹配到真实大小（新窗口 0.94 → 1.0）。
+const WIN_SWITCH = {
+  dur: 0.46,
+  shrink: 0.12,
+  camStart: 0.12,
+  camEnd: 0.40,
+  appDelay: 0.18,
+  appEnd: 0.46,
+  settleFrom: 0.30,
+  curScale: 0.94,   // ① "缩小一圈" = 6%
+  appScale: 0.94,   // ③ "相同尺寸"
+  travel: 1.06,     // 位移 = 1.06 × 屏宽（完全出画）
+  curFadeFrom: 0.32,
+  curFade: 0.75,
+};
+
+// 3 键盘上浮：时长/曲线与屏内键盘（含胶囊展开）同一支 —— screen.js 的 UI_ANIM 是唯一参数源。
+const KB_MOTION = { dur: UI_ANIM.kb / 1000, ease: UI_ANIM.ease, liftM: 0.009 };
+
+/** 与 CSS cubic-bezier 同解的求值器（牛顿迭代 + 二分兜底） */
+const cubicBezier = (x1, y1, x2, y2) => {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sx = (t) => ((ax * t + bx) * t + cx) * t;
+  const sy = (t) => ((ay * t + by) * t + cy) * t;
+  const dx = (t) => (3 * ax * t + 2 * bx) * t + cx;
+  return (x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 8; i++) {
+      const e = sx(t) - x;
+      if (Math.abs(e) < 1e-5) return sy(t);
+      const d = dx(t);
+      if (Math.abs(d) < 1e-6) break;
+      t -= e / d;
+    }
+    let lo = 0, hi = 1;
+    t = x;
+    for (let i = 0; i < 24; i++) {
+      const v = sx(t);
+      if (Math.abs(v - x) < 1e-5) break;
+      if (v < x) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+    return sy(t);
+  };
+};
+const EASE_KB = (() => {
+  const m = /cubic-bezier\(([^)]+)\)/.exec(KB_MOTION.ease || '');
+  if (!m) return EASE.outCubic;
+  const p = m[1].split(',').map(Number);
+  if (p.length !== 4 || p.some((v) => !Number.isFinite(v))) return EASE.outCubic;
+  return cubicBezier(p[0], p[1], p[2], p[3]);
+})();
+
+// 3 呼吸/键盘/切应用的运动状态（每帧由 updatePhoneMotion / updateAppSwitch 求值）
+const motion = {
+  breathOn: false,
+  kbOn: false,
+  kbT0: -1,
+  kbFrom: 0,
+  kbLift: 0,
+  kick: 0,
+  appActive: false,
+  appT0: -1,
+};
+let winLayers = null; // { desktop, cam, app, wallpaper, root } —— 2b 的窗口层（运行时建在 #screen 里）
+
 // ---------------------------------------------------------------- 载入
 
 function resize(force = false) {
@@ -91,6 +168,191 @@ function resize(force = false) {
   if (post) post.resize(W, H);
   if (shafts) shafts.resize(W, H);
   if (camera) camera.fov = CAM.fov;
+}
+
+// ---------------------------------------------------------------- 2b 窗口层 / 3 机身运动
+/**
+ * 2b · 在 `#screen` 里搭两层"应用窗口" + 一层桌面（只搬现有节点，不改 UI 文案/样式）：
+ *   · cam 窗口 = 相机/照片应用的可见内容（壁纸照片 + 暗角/颗粒/说明）；
+ *   · app 窗口 = 聊天应用的可见内容（头图 + 聊天流 + 输入区 + 键盘）；
+ *   · desktop = 桌面（同一张照片虚化压暗，作为"缩小一圈"露出来的底）。
+ * 状态栏/通知/反光/Home 条留在窗口层之外（系统 UI 不跟着窗口动）。
+ */
+function installAppWindows() {
+  if (!phoneScreen || !phoneScreen.el) return null;
+  const el = phoneScreen.el;
+  if (el.__winLayers) { winLayers = el.__winLayers; return winLayers; }
+  const take = (sels) => sels.map((s) => el.querySelector(s)).filter(Boolean);
+  const desktop = document.createElement('div');
+  desktop.className = 'win-desktop';
+  desktop.style.cssText = 'position:absolute;inset:0;z-index:0;overflow:hidden;' +
+    'background:radial-gradient(120% 92% at 50% 18%,#34353d 0%,#1e1f24 56%,#0d0e12 100%);';
+  const wallpaper = document.createElement('img');
+  wallpaper.className = 'win-wallpaper';
+  wallpaper.alt = '';
+  wallpaper.style.cssText = 'position:absolute;inset:-9%;width:118%;height:118%;object-fit:cover;' +
+    'filter:blur(16px) brightness(.56) saturate(.86);opacity:.95;';
+  wallpaper.src = (phoneScreen.img && phoneScreen.img.src) || './media/photo-placeholder.jpg';
+  desktop.appendChild(wallpaper);
+
+  const cam = document.createElement('div');
+  cam.className = 'win-cam';
+  cam.style.cssText = 'position:absolute;inset:0;z-index:2;overflow:hidden;' +
+    'background:#141415;border-radius:inherit;transform-origin:50% 50%;will-change:transform,opacity;' +
+    'box-shadow:0 0 0 1px rgba(255,255,255,.06), 0 14px 30px rgba(0,0,0,.5);';
+  const app = document.createElement('div');
+  app.className = 'win-app';
+  app.style.cssText = 'position:absolute;inset:0;z-index:3;overflow:hidden;' +
+    'background:var(--qq-bg,#0f0f11);transform-origin:50% 50%;will-change:transform,opacity;display:none;';
+
+  // 插到最前面：系统 UI（状态栏/通知/反光/Home 条）仍在窗口层之上
+  el.insertBefore(app, el.firstChild);
+  el.insertBefore(cam, app);
+  el.insertBefore(desktop, cam);
+  for (const node of take(['.photo-main', '.photo-glow', '.photo-vignette', '.photo-grain', '.screen-caption'])) cam.appendChild(node);
+  for (const node of take(['.screen-head', '.screen-chat', '.screen-composer', '.screen-ime'])) app.appendChild(node);
+  // 系统 UI 必须压在窗口层之上（窗口是 z2/z3 的定位元素；这几层原本是 auto，会被窗口背景盖住）
+  const bar = el.querySelector('.screen-bar');
+  if (bar) bar.style.zIndex = '6';
+  const glare = el.querySelector('.screen-glare');
+  if (glare) glare.style.zIndex = '5';
+
+  winLayers = { desktop, cam, app, wallpaper, el };
+  el.__winLayers = winLayers;
+  return winLayers;
+}
+
+/** 把窗口转场进度 p（秒，相对 t0）落成一次 DOM 状态；纯函数式，advanceTo 可复现 */
+function applyWindowState(p) {
+  if (!winLayers) return;
+  const SW = phoneScreen ? phoneScreen.cssW : 412;
+  const { cam, app } = winLayers;
+  const cur = clamp01(p / WIN_SWITCH.dur);
+  // ① 缩小一圈（露出桌面）
+  let curScale = 1 - (1 - WIN_SWITCH.curScale) * EASE.outCubic(clamp01(p / WIN_SWITCH.shrink));
+  // ② 相机/视口窗口加速左移（inOutCubic：先加速，末段迅速减速出画）
+  let curDx = 0;
+  if (p > WIN_SWITCH.camStart) {
+    const q = clamp01((p - WIN_SWITCH.camStart) / (WIN_SWITCH.camEnd - WIN_SWITCH.camStart));
+    curDx = -WIN_SWITCH.travel * SW * EASE.inOutCubic(q);
+    curScale -= 0.04 * EASE.inCubic(q);
+  }
+  const curOp = 1 - WIN_SWITCH.curFade * clamp01((p - WIN_SWITCH.curFadeFrom) / 0.14);
+  // ③ 新窗口以相同尺寸延迟加速入场 → ④ 减速匹配真实大小
+  let appDx = WIN_SWITCH.travel * SW;
+  let appScale = WIN_SWITCH.appScale;
+  if (p >= WIN_SWITCH.appDelay) {
+    const q = clamp01((p - WIN_SWITCH.appDelay) / (WIN_SWITCH.appEnd - WIN_SWITCH.appDelay));
+    appDx = WIN_SWITCH.travel * SW * (1 - EASE.outCubic(q));
+    const q2 = clamp01((p - WIN_SWITCH.settleFrom) / (WIN_SWITCH.dur - WIN_SWITCH.settleFrom));
+    appScale = WIN_SWITCH.appScale + (1 - WIN_SWITCH.appScale) * EASE.outCubic(q2);
+  }
+  // 机身的反冲（切应用时手被"顶"一下）：0→1→0 的单峰
+  motion.kick = Math.sin(Math.PI * cur);
+
+  cam.style.display = '';
+  cam.style.transform = `translate3d(${curDx.toFixed(3)}px,0,0) scale(${curScale.toFixed(5)})`;
+  cam.style.opacity = String(Math.max(0, Math.min(1, curOp)));
+  if (p >= WIN_SWITCH.appDelay) {
+    app.style.display = '';
+    app.style.transform = `translate3d(${appDx.toFixed(3)}px,0,0) scale(${appScale.toFixed(5)})`;
+    app.style.opacity = '1';
+  } else {
+    app.style.display = 'none';
+  }
+}
+
+/** 回到"还没切应用"的初始窗口状态（重播/首帧用） */
+function resetAppWindows() {
+  motion.kick = 0;
+  motion.appActive = false;
+  motion.appT0 = -1;
+  if (!winLayers) return;
+  const { cam, app } = winLayers;
+  cam.style.display = '';
+  cam.style.transform = '';
+  cam.style.opacity = '';
+  app.style.display = 'none';
+  app.style.transform = '';
+  app.style.opacity = '';
+  // 回到"照片应用"这一屏：聊天内容先藏起来（重播/首帧；正式流程里 openChat 才打开）
+  winLayers.el.classList.remove('chat-on');
+}
+
+/** 2b：开始切应用（相机/照片窗口 → 聊天窗口）。t0 = 主循环时刻（秒） */
+function startAppSwitch(t0) {
+  if (!phoneScreen) return;
+  installAppWindows();
+  motion.appActive = true;
+  motion.appT0 = t0;
+  if (winLayers) {
+    const src = phoneScreen.img && phoneScreen.img.src;
+    if (src && winLayers.wallpaper) winLayers.wallpaper.src = src;
+  }
+  // 新窗口的内容（聊天）立刻准备好，但窗口本体在画外，等 0.18s 才入场
+  phoneScreen.el.classList.add('chat-on');
+  applyWindowState(0);
+}
+
+/** 每帧推进窗口转场；p 由 state.t 求值，advanceTo 快进时同样成立 */
+function updateAppSwitch(t) {
+  if (!motion.appActive) return;
+  const p = t - motion.appT0;
+  applyWindowState(p);
+  if (p >= WIN_SWITCH.dur - 1e-6) {
+    motion.appActive = false;
+    motion.kick = 0;
+    if (winLayers) {
+      winLayers.cam.style.display = 'none';
+      winLayers.cam.style.transform = '';
+      winLayers.cam.style.opacity = '';
+      winLayers.app.style.display = '';
+      winLayers.app.style.transform = '';
+      winLayers.app.style.opacity = '';
+    }
+  }
+}
+
+const HANDHELD_PHASES = new Set(['entering', 'notice', 'messages', 'typing', 'sent', 'tap']);
+
+/** 3：把键盘开合、呼吸开关、切应用反冲写进机身（每帧，主循环时间驱动） */
+function updatePhoneMotion() {
+  const handheld = state.started && !state.ended && HANDHELD_PHASES.has(state.phase);
+  motion.breathOn = handheld;
+  const target = motion.kbOn ? 1 : 0;
+  const p = motion.kbT0 >= 0 ? clamp01((state.t - motion.kbT0) / KB_MOTION.dur) : 1;
+  motion.kbLift = clamp01(motion.kbFrom + (target - motion.kbFrom) * EASE_KB(p));
+  if (phone3d) {
+    phone3d.kbLift = motion.kbLift;
+    phone3d.breathOn = handheld;
+    phone3d.kick = motion.kick;
+  }
+}
+
+/** 3：开/关键盘 —— 同时改机身的上浮目标（同一支时间曲线） */
+function setKeyboard(on) {
+  if (!phoneScreen) return;
+  phoneScreen.showKeyboard(on);
+  const next = !!on;
+  if (next === motion.kbOn) return;
+  motion.kbFrom = motion.kbLift;
+  motion.kbOn = next;
+  motion.kbT0 = state.t;
+}
+
+function resetPhoneMotion() {
+  motion.kbOn = false;
+  motion.kbT0 = -1;
+  motion.kbFrom = 0;
+  motion.kbLift = 0;
+  motion.kick = 0;
+  motion.breathOn = false;
+  if (phone3d) {
+    phone3d.kbLift = 0;
+    phone3d.kick = 0;
+    phone3d.breathOn = false;
+  }
+  resetAppWindows();
 }
 
 // ---------------------------------------------------------------- 分镜
@@ -153,6 +415,7 @@ function startShow() {
   phone.drop = 0;
   phone.dissolve = 0;
   phone.visible = true;
+  resetPhoneMotion();
   tweens.clear();
   tweens.add(ch, 'bright', 1.0, 0.5, EASE.outCubic);
   emit(AUDIO.ENTER, {});
@@ -170,7 +433,8 @@ function startShow() {
 function openChat() {
   if (state.phase !== 'notice') return;
   phoneScreen.notice.hidden = true;
-  phoneScreen.el.classList.add('chat-on');
+  // 2b：不是一刀切切类，而是窗口级转场（相机/照片窗口 → 聊天窗口），由主循环时间驱动
+  startAppSwitch(state.t);
   showBubble1();
   schedule(state.t + TIME.msg2 - TIME.enter, showBubble2, { skippable: true });
   schedule(state.t + TIME.input - TIME.enter, showReply);
@@ -192,7 +456,9 @@ function showReply() {
   state.phase = 'typing';
   state.typingAt = state.t;
   replybar.show();
-  if (phoneScreen) { phoneScreen.showKeyboard(true); phoneScreen.setKeyboardText(''); }
+  // 3：键盘弹起 → 整机随同一支曲线自然上浮（setKeyboard 内部同步机身目标）
+  setKeyboard(true);
+  if (phoneScreen) phoneScreen.setKeyboardText('');
 }
 
 function doSend(text) {
@@ -200,7 +466,8 @@ function doSend(text) {
   state.sentText = text;
   state.phase = 'sent';
   replybar.hide();
-  if (phoneScreen) phoneScreen.showKeyboard(false);
+  // 3：回车发送 = 键盘收起 → 整机按同一支曲线下降回标准位置（之后点击才 drop 下沉）
+  setKeyboard(false);
   // 我发的图片消息（第二幕照片）+ 文字，进聊天流
   const photoMsg = phoneScreen ? phoneScreen.chatAddPhoto(phoneScreen.chatPhotoUrl) : null;
   const mine = phoneScreen
@@ -245,7 +512,7 @@ function putPhoneDown() {
   if (state.phase !== 'tap') return;
   state.phase = 'raise';
   state.clickT = state.t;
-  if (phoneScreen) phoneScreen.showKeyboard(false);
+  setKeyboard(false);
   $('tapHint').classList.remove('on');
   emit(AUDIO.PHONE_DOWN, {});
   state.events = state.events.filter((e) => !e.done);
@@ -307,6 +574,7 @@ async function receivePhoto(url) {
   if(!phoneScreen)return false;
   const accepted=await phoneScreen.setPhoto(url);
   if(accepted)titleUi.setPhoto(url);
+  if(accepted && winLayers && winLayers.wallpaper) winLayers.wallpaper.src = url;
   return accepted;
 }
 
@@ -320,8 +588,11 @@ function step(dt) {
   // 粒子散开期间把对焦拉回近处：否则 DOF 会把散开的点糊成一块半透明卡片
   runEvents();
   updateCamera(d);
-  // 点云版签名是 update(dt, time)、真模型版是 update(dt, camera, css)；两者都不读多余实参
-  phone.update(d, camera, state.css);
+  // 2b/3：窗口转场 + 机身呼吸/上浮（都只读 state.t，advanceTo 可确定性复现）
+  updateAppSwitch(state.t);
+  updatePhoneMotion();
+  // 手机在标题段 visible=false：彻底跳过（不 pose、不同步相机、不写 DOM）——C5 帧率
+  if (phone.visible !== false) phone.update(d, camera, state.css, state.t);
   updateOrb();
   // 自动演出（截图 / --autoplay）：替玩家打字与点击
   if (state.auto) {
@@ -641,12 +912,19 @@ async function boot() {
     ? { w: screenDims.w, h: screenDims.h, cssW: 412, body: false }
     : { w: screenDims.w, h: screenDims.h });
   phoneScreen.setGrade(PHOTO.grade);
+  // 2a：把 GLB 实测的显示面圆角半径下发给 DOM 屏幕（矩形四角的"突起"就收进模型圆角里）
+  if (phone3d && phone3d.displayInfo) {
+    const di = phone3d.displayInfo();
+    if (di && di.rCss) phoneScreen.setDisplayRadius(di.rCss);
+  }
   phoneScreen.notice = phoneScreen.el.querySelector('.notice');
   phoneScreen.notice.onclick = openChat;
   titleUi = new Title($('coda'));
   if(pendingPhoto)receivePhoto(pendingPhoto);
   else phoneScreen.setPhoto('./media/photo-placeholder.jpg');
   phoneScreen.setCaption('刚刚 · 夜市');
+  // 2b：窗口层（桌面 / 相机窗口 / 聊天窗口）——只搬节点，不动 UI 文案与样式
+  installAppWindows();
   // 屏内键盘点按 → 写回真输入框（与物理键盘共用 input 事件链）
   phoneScreen.onKey = (k) => {
     if (state.phase !== 'typing' || state.sentText !== null) return;
@@ -851,6 +1129,35 @@ window.__act3 = {
     if (phone3d && phone3d.loaded) return phone3d.stats();
     return phone.stats(camera, state.size[1], { dpr: state.dpr, sizeMul: phone.style === 'shaded' ? 1.0 : 1.12 });
   },
+  // 2a/2b/3 的验收面：显示面几何、呼吸/上浮、窗口转场状态
+  displayInfo() {
+    return phone3d && phone3d.displayInfo ? phone3d.displayInfo() : null;
+  },
+  phoneMotion() {
+    const d = phone3d && phone3d.displayInfo ? phone3d.displayInfo() : null;
+    return {
+      breathOn: motion.breathOn,
+      breath: phone3d ? phone3d.stats().breath : { x: 0, y: 0, rollDeg: 0, dxMm: 0, dyMm: 0 },
+      kbOn: motion.kbOn,
+      kbLift: +motion.kbLift.toFixed(4),
+      kbLiftM: +(KB_MOTION.liftM * motion.kbLift).toFixed(5),
+      kbCurve: { dur: KB_MOTION.dur, ease: KB_MOTION.ease },
+      kick: +motion.kick.toFixed(4),
+      appSwitch: {
+        active: motion.appActive,
+        t0: motion.appT0,
+        dur: WIN_SWITCH.dur,
+        progress: motion.appT0 >= 0 ? +clamp01((state.t - motion.appT0) / WIN_SWITCH.dur).toFixed(4) : 0,
+        curScale: WIN_SWITCH.curScale, appScale: WIN_SWITCH.appScale, travel: WIN_SWITCH.travel,
+        state: winLayers ? {
+          cam: winLayers.cam.style.transform, camOpacity: winLayers.cam.style.opacity,
+          app: winLayers.app.style.transform, appDisplay: winLayers.app.style.display,
+        } : null,
+      },
+      display: d,
+    };
+  },
+  get winLayers() { return winLayers; },
   messages: () => msg.messages(),
   ready: () => state.ready,
 };

@@ -147,11 +147,17 @@ story: {
 | `?dither=0` | 1 | 暗部抖动；关掉回到原观感 |
 | `?fiber=0.5` | 0 | 纸纤维 |
 | `?warmShift=0.5` | 0 | 暗部暖色抬升 |
-| `?curve=0.25` | 0.45 | 胶片 S 曲线 |
-| `?bloomStrength=0.4` | 0.25 | bloom |
+| `?curve=0.25` | **0.30** | 胶片 S 曲线（`post.js` 的 `params.curve`）。⚠ 同文件里 `uCurve` uniform 的初值 0.45 是**每帧被 `configure()` 覆盖的死值**，别当默认 |
+| `?bloomStrength=0.4` | **0.30** | bloom。**正片值由 `main.js` 传入**（`bloomOff ? 0 : 0.30`）；`post.js` 的 `params.strength = 0.25` 只是构造默认 |
 | `?post=0` | — | 严格直出（无后期） |
 
-改默认值：`src/gfx/post.js` 的 `PostFX` 构造函数 `params`。
+改默认值：`src/gfx/post.js` 的 `PostFX` 构造函数 `params`；**但正片里 bloom 强度 / 曲线/景深/暗角还会被
+`main.js` 与情节层（`core/story-data.js` 的段表）覆盖**，改之前先看 `act2-runtime/README.md` 的
+"景深 / 暗角：正片里哪些 URL 参数真的有效"那一节。
+
+> 2026-11-22 新增的观感集中层（`core/look-tuning.js`）：物理光圈 `?fstop/?focal/?sensorH/?bokeh`、
+> 粒子尺度 `?sizeScene/?sizeProp/?sizeNpc`、后期栈 `?grain/?ca/?grade/?contrast/?sat/?temp`
+> 都在这层里灌进 `CONFIG`，默认值在 `LOOK` 对象（不再直接写死在 `post.js` / `config.js`）。
 
 ---
 

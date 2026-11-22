@@ -1106,6 +1106,17 @@ export class StoryLayer {
     if (first && this._allListened()) this._emit('listen:all', {});
   }
 
+  /** 跳过聆听：结清电量、把拉回段直接走完（相机回标准状态）。供 skip 模块调用；幂等。 */
+  skipListen() {
+    const l = this.listen;
+    if (!l) return false;
+    if (l.phase !== 'out') this._endListen(l);
+    const L = this.S.listen;
+    this.clock += (L.camera.returnSec || 1.4) + 0.02;
+    this._tickListen(0);
+    return true;
+  }
+
   /** 停掉这一槽正在播的音频（窗口播放 / 旧版 <audio> 两条都管；幂等） */
   _stopListenAudio(l) {
     const h = l.handle;

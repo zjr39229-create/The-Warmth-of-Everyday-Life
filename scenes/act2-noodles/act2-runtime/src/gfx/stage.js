@@ -5,6 +5,7 @@ import { PostFX } from './post.js';
 import { OutlinePass } from './outline.js';
 import { sampleLitField } from './litfield.js';
 import { viewBasis, bearingFrom, angleBetweenDeg } from './view-math.js';
+import { CONFIG } from '../core/config.js';
 
 // 位置驱动的环境光每帧复用这一个数组（每帧、每具 NPC 各算一次，别在帧循环里分配）
 const _litEnv = [0, 0, 0];
@@ -157,6 +158,14 @@ export class Stage {
     for (const pts of this.points) {
       const u = pts.material.uniforms;
       if (!u || !u.uEye) continue;
+      // 粒子统一尺度（LOOK.particles）：按角色给点径/漂移倍率，全部可 URL/面板覆盖
+      const PT = CONFIG.particles || null;
+      const isSceneMat = !!(pts.material.userData && pts.material.userData.isScene);
+      const isNpcMat = !!pts.userData.isNpc;
+      if (PT) {
+        const sizeMul = isSceneMat ? (PT.sceneSizeMul ?? 1) : (isNpcMat ? (PT.npcSizeMul ?? 1) : (PT.propSizeMul ?? 1));
+        if (u.uSizeMul) u.uSizeMul.value = (PT.baseSizeMul ?? 1.1) * sizeMul;
+      }
       u.uEye.value.copy(view.eye);
       u.uRight.value.copy(right); u.uUp.value.copy(up); u.uFwd.value.copy(fwd);
       u.uFocal.value = focal; u.uW.value = w; u.uH.value = h; u.uDpr.value = dpr;
@@ -187,10 +196,17 @@ export class Stage {
             u.uNpcLiftCurve.value = A ? (A.curve ?? 2) : 2;
           }
         }
+        if (PT) {
+          const dotMul = isSceneMat ? (PT.sceneDotMul ?? 1) : (isNpcMat ? (PT.npcDotMul ?? 1) : (PT.propDotMul ?? 1));
+          if (dotMul !== 1) u.uDotPx.value *= dotMul;
+        }
         if (u.uDotRatio) u.uDotRatio.value = pts.userData.dotRatio ?? 0;
         // 逐点漂浮：uDrift 是"这件东西的开关"（0 完全静止），uDriftAmp 是全局幅度（米）。
         // 两层乘起来，props.json 的 "drift" 逐件覆盖，channels.driftScale 给 ?drift= 调试用。
-        u.uDrift.value = (channels.drift ?? 1) * (channels.driftScale ?? 1) * (pts.userData.drift ?? 1);
+        const roleDrift = isSceneMat ? (PT && PT.sceneDrift) ?? 1
+          : isNpcMat ? 1
+          : (PT && PT.propDrift) ?? 1;
+        u.uDrift.value = (channels.drift ?? 1) * (channels.driftScale ?? 1) * (pts.userData.drift ?? 1) * roleDrift;
         if (u.uDriftAmp && channels.driftAmp !== undefined) u.uDriftAmp.value = channels.driftAmp;
         if (u.uFade) u.uFade.value = pts.userData.fade ?? 1;
         // 代理阴影：只有"接收"的物体开（场景/道具），NPC 与补点层不吃
@@ -221,6 +237,8 @@ export class Stage {
         if (u.uLitDbg) u.uLitDbg.value = LP.dbg || 0;   // 分解视图（0 = 正常）
         if (u.uLWrap) u.uLWrap.value = LP.wrap ?? 0;
         if (u.uLSpecK) { u.uLSpecK.value = LP.specK ?? 0; u.uLSpecP.value = LP.specP ?? 28; }
+        if (u.uRimK) u.uRimK.value = LP.rim ?? 0.10;
+        if (u.uSheenK) u.uSheenK.value = LP.sheenK ?? 0.60;
         // 桌面反弹光：位置/颜色/强度全在外面算好，这里只搬 uniform。
         // 强度里已经含 mood 亮度，所以吃面提亮时反弹也跟着变强 —— 是真的光源，不是常数。
         if (u.uLBncI && this.bounce) {

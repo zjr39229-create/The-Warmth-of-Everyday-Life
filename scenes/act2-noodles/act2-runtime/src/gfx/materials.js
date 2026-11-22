@@ -50,6 +50,9 @@ uniform float uLitGain;
 uniform vec3 uLEnv;
 uniform float uLDir;
 uniform float uLSheen;
+// 白描边/白斑修复（2026-11-22）：rim 从硬编码 0.35 改为可调；sheen 掠射项加总倍率
+uniform float uRimK;
+uniform float uSheenK;
 // ---- 环境：从"一整块常量"升级成"上下半球 + AO"（2026-11-19）----
 // 常量环境光的毛病：暗面 = 常数，朝天的面和朝下的面一样亮，所以"暗面没有深浅变化"。
 // 这里按法线与世界 up 的夹角在 uLEnvDown / uLEnvUp 之间插值，再用逐点 AO 压凹陷。
@@ -97,7 +100,7 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   float lam = max((dot(nW, -uLKeyD) + uLWrap) / (1.0 + uLWrap), 0.0);
   float top = max(dot(nW, -uLSgnD), 0.0);
   vec3 vw = normalize(uEye - p);
-  float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * 0.35;
+  float rim = pow(1.0 - max(dot(nW, vw), 0.0), 3.0) * uRimK;
   // 半球环境：hemi = 0 朝下、1 朝天
   float hemi = clamp(0.5 + 0.5 * dot(nW, uLUp), 0.0, 1.0);
   // 接触暗部：贴地那一段把环境压掉（uLGndK = 1 → 恒等于 1，完全关）
@@ -123,7 +126,7 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
     float pw = aa > 0.001 ? mix(uLSpecP, 6.0, aa) : uLSpecP;
     vec3 Hk = normalize(-uLKeyD + vw);
     float nh = max(dot(nW, Hk), 0.0);
-    dirC += uLKeyC * (uLSpecK * pow(nh, pw) * lam * shVis);
+    dirC += uLKeyC * (uLSpecK * max(uLDir, 0.0) * pow(nh, pw) * lam * shVis);
   }
   // 桌面反弹（uLBncI = 0 时整段跳过，不影响任何老资产）
   vec3 bncC = vec3(0.0);
@@ -580,7 +583,7 @@ void main(){
     vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
     vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
     float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
-    float shW = uLSheen * (0.55 + 0.45 * pow(1.0 - ndvS, 3.0));
+    float shW = uLSheen * uSheenK * (0.55 + 0.30 * pow(1.0 - ndvS, 3.0));
     // 逐点材质（bin 的 pad 两字节）：x = roughness, y = metalness。
     // **0 表示"未设置"** —— 老 bin 全为 0，走上面这个沿用至今的风格化常量，
     // 所以已烘的 40 个道具渲染逐字节不变；只有新资产（烘焙时 --rough-metal）才进来。
@@ -905,6 +908,7 @@ export function makePointMaterial(opts = {}) {
       uOrigin: { value: new THREE.Vector3() },
       uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 },
       uSizeMul: { value: 1.1 }, uDpr: { value: 1 }, uDotPx: { value: 9 }, uDotRatio: { value: 0 },
+      uRimK: { value: 0.10 }, uSheenK: { value: 0.60 },
       uTime: { value: 0 }, uDrift: { value: 1 }, uFog: { value: 0.1 },
       // 漂浮：幅度/频率/空间相干/近景衰减（见 CONFIG.drift 的注释）
       uDriftAmp: { value: d.amp },

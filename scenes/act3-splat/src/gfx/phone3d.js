@@ -2,12 +2,25 @@
 //
 // 分工（与点云版 `scene/phone.js` 完全一致，只是换了画法）：
 //   · 机身 → 本文件（`#phone`，z=5，透明叠加在主画布之上）
-//   · 屏幕内容 → 仍是 DOM 单应（`gfx/screen.js`），四角来自 GLB 的 `screen_area` 节点
+//   · 屏幕内容 → 仍是 DOM 单应（`gfx/screen.js`），四角来自 GLB **真正显示面** `GEO-screen-preview`
 //
 // 三个必须照抄第一幕的地方（抄错就会翻面/错位/糊）：
 //   1. 相机基向量：three 相机看 −Z，第三幕 `fwd` 是 +Z → makeBasis(right, up, −fwd)；
-//   2. 单位：GLB 是 mm（screen_area z=+4.325），根节点基向量乘 0.001 → 米；
-//   3. 屏幕四角：`screen_area.matrixWorld` 作用到 (±36.365, ±78.745, 0) mm（TL/TR/BR/BL）。
+//   2. 单位：GLB 是 mm，根节点基向量乘 0.001 → 米；
+//   3. 屏幕四角：`GEO-screen-preview` 的 node.matrixWorld 作用到 (±36.365, ±78.745, +0.01) mm。
+//
+// 2a（屏幕贴合）：以前喂的是空节点 `screen_area`（z=+4.325），它只是显示面上方 15µm 的
+// 定位占位；真正可视的显示面是 `GEO-screen-preview`：72.73×157.49 mm、前表面 z=+4.31、
+// **圆角半径 7.50 mm**（对 472 个边界点做圆拟合，RMSE 1.6µm）。DOM 屏幕原来用 CSS 的
+// 20px 圆角，比模型小一半，四个角的屏幕内容会压到前盖玻璃的圆角/倒角上（"角部突起/凹陷"）。
+// 现在：四角来自被测显示面，圆角半径也按同一个测量值下发（screen.js 写进 #screen 的
+// border-radius），所以屏幕可见轮廓与模型显示面同一条圆角弧。
+// 前盖玻璃（glass_front）实测最高 z=+4.275 < 显示面 +4.31，不遮挡显示面；但仍按倒角
+// 留 0.08 mm 安全内缩，避免 DOM 抗锯齿边越过显示面边缘。
+//
+// 3（手持呼吸）：弹簧/阻尼 + 低频噪声的亚毫米位移（峰值 ≈0.8 mm / 0.5 mm），几乎看不见
+// 但存在；键盘弹起时整机沿视线 up 上浮 KB_LIFT_M（默认 9 mm），曲线与屏内键盘同一支
+// （screen.js 的 UI_ANIM.kb=260ms / cubic-bezier(.22,.61,.36,1)，由 main.js 求值后传入）。
 //
 // 资产：`assets/k100.glb`（3.1 MB，运行时 fetch；不 base64 内联，bundle 体积交给构建期）。
 // three 从第一幕的 node_modules 解析（相对路径 → esbuild 与 http 两种模式都成立；
@@ -19,9 +32,30 @@ import { qf } from '../core/params.js';
 
 // ---- 冻结的屏幕常量（真身：GLB 的 GEO-screen-preview = 72.73 × 157.49 mm）----
 // 旧的 68.7 × 148.8 那套已废弃（比真机显示面小 5.5%，贴上去会露边框/错位）。
-export const SCREEN_MM = { w: 72.73, h: 157.49, z: 4.325 };
+// z 取显示面前表面：GEO-screen-preview 节点 z=+4.30，几何 z=±0.01 → 前表面 +4.31。
+// （旧值 4.325 来自空节点 screen_area，只在显示面上方 15µm，投影差 <0.01px；统一成真面。）
+export const SCREEN_MM = { w: 72.73, h: 157.49, z: 4.31 };
 export const SCREEN_M = { w: SCREEN_MM.w / 1000, h: SCREEN_MM.h / 1000, z: SCREEN_MM.z / 1000 };
 export const LOGIC = { w: 412, h: 892 }; // 屏幕 DOM 的逻辑分辨率（412×892，比例与物理一致）
+
+// 2a 实测（GLB 静态资产，这里是从网格测出来的结果，运行时还会再测一次并覆盖）：
+export const DISPLAY_MM = {
+  w: 72.73, h: 157.49, z: 4.31, // 显示面尺寸 / 前表面
+  r: 7.50,                      // 圆角半径（对边界做圆拟合：RMSE 1.6µm，最大外溢 6.5µm）
+  bevel: 0.08,                  // 前盖玻璃倒角的安全内缩（mm）
+};
+
+// 3 手持呼吸 / 键盘上浮的数值（幅度小到"几乎看不见但存在"）
+export const MOTION = {
+  breathY: [0.00055, 0.00026, 0.00012], // 三支低频正弦的竖直振幅（m），角频率 0.31/0.73/1.31 rad/s
+  breathX: [0.00034, 0.00016],          // 横向振幅（m），角频率 0.23/0.61 rad/s
+  breathRoll: 0.0011,                   // 绕屏幕法线的滚转（rad ≈0.063°）
+  breathW: 2.1,                          // 弹簧角频率（rad/s，临界阻尼）
+  breathZeta: 1.0,
+  kbLiftM: 0.009,                        // 键盘弹起时整机上浮 9 mm
+  kickM: 0.0022,                         // 切应用时机身被"顶"一下的上浮（m）
+  kickTilt: 0.010,                       // 切应用时的低头/抬头量（rad）
+};
 
 const MM = 0.001;
 const V3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -61,6 +95,15 @@ export class Phone3D {
     this.shake = 0;     // 轻震（buzz）
     this.visible = true;
 
+    // 3 手持运动（全部由主循环时间参数驱动；不写 CSS 动画，advanceTo 可确定性复现）
+    this.time = 0;              // 内部时钟（main 传 state.t 时以它为准）
+    this.breathOn = true;       // 低头持机段才呼吸；抬头/放下时关掉
+    this.breath = { x: 0, y: 0, roll: 0, vx: 0, vy: 0, vr: 0 };
+    this.kbLift = 0;            // 0..1 键盘上浮量（main 用 UI_ANIM.kb 曲线求值后写入）
+    this.kick = 0;              // 0..1 切应用时机身的反冲（main 的时间轴写入）
+    this.motion = { dx: 0, dy: 0, roll: 0, dropPitch: 0 }; // 最近一帧的合成量（探针/统计用）
+    this.display = null;        // 2a：从 GLB 网格测出的显示面（尺寸/前表面/圆角半径）
+
     this.model = new Float32Array(16); // 机身局部（米）→ 世界 4×4（列主序），与点云版同构
     this.loaded = false;
     this.triangles = 0;
@@ -70,6 +113,8 @@ export class Phone3D {
     this._css = [0, 0];
     this._filter = '';
     this._shown = true;
+    this._shrunk = false;
+    this._lastDraw = null;
 
     // 独立渲染器：alpha 透明（底下是主画面）、ACES、sRGB —— 与第一幕 device.js 同参数
     this.renderer = new THREE.WebGLRenderer({
@@ -199,6 +244,8 @@ export class Phone3D {
     this.glb = glb;
     this.screenArea = glb.getObjectByName('screen_area') || null;
     if (!this.screenArea) console.warn('[phone3d] screen_area 缺失 → 屏幕四角退回本地点');
+    // 2a：直接测真正可视的显示面网格（GEO-screen-preview），而不是 screen_area 空节点。
+    this.display = this._measureDisplay(glb);
     let tris = 0, nodes = 0;
     glb.traverse((o) => {
       nodes++;
@@ -210,8 +257,139 @@ export class Phone3D {
     this.nodes = nodes;
     this._applyMaterials(glb);
     this.loaded = true;
+    const d = this.display;
     console.log(`[phone3d] loaded ${Math.round(performance.now() - t0)}ms · nodes=${nodes} tris=${this.triangles} screen_area=${!!this.screenArea}`);
+    console.log(`[phone3d] display ${d.w.toFixed(2)}×${d.h.toFixed(2)}mm z=+${d.z.toFixed(3)} r=${d.r.toFixed(3)}mm` +
+      ` → cornerInset=${d.cornerInset.toFixed(3)}mm rCss=${d.rCss.toFixed(1)}px (${d.source})`);
     return this;
+  }
+
+  /**
+   * 2a · 从 GLB 网格量出**真正可视的显示面**：
+   *   · 面尺寸/前表面 z：`GEO-screen-preview` 前层顶点（z=+0.01）→ 世界 +4.31mm；
+   *   · 四角圆角半径：对圆角边界采样做圆拟合（正圆，r=7.50mm，RMSE 1.6µm）；
+   *   · 前盖玻璃（glass_front）只拿来核对遮挡：它最高 z=+4.275 < 显示面 +4.31，
+   *     不挡显示面；仍按倒角留 `bevel` 安全内缩。
+   * 缺网格时退回到冻结常量（不影响兼容）。
+   */
+  _measureDisplay(glb) {
+    let mesh = null;
+    glb.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      if (!mesh && /screen[-_]?preview/i.test(o.name || '')) mesh = o;
+    });
+    let glass = null;
+    glb.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      if (!glass && /glass[-_]?front/i.test(o.name || '')) glass = o;
+    });
+    const fallback = {
+      source: 'fallback-constant',
+      w: DISPLAY_MM.w, h: DISPLAY_MM.h, z: DISPLAY_MM.z, r: DISPLAY_MM.r,
+      node: this.screenArea || this.glb,
+      localZ: 0,
+    };
+    if (!mesh) return { ...fallback, ...this._displayDerived(fallback, null) };
+    mesh.updateMatrixWorld(true);
+    const pos = mesh.geometry.attributes.position;
+    const n = pos.count;
+    const v = new THREE.Vector3();
+    let hw = 0, hh = 0, zmin = Infinity, zmax = -Infinity;
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i);
+      hw = Math.max(hw, Math.abs(v.x));
+      hh = Math.max(hh, Math.abs(v.y));
+      zmin = Math.min(zmin, v.z);
+      zmax = Math.max(zmax, v.z);
+    }
+    // 圆角拟合：取前层（z≈zmax）的第一象限边界，按 y 采样 band 内最大 x，再做圆拟合。
+    const zEps = Math.max(0.002, (zmax - zmin) * 0.25);
+    const q = [];
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i);
+      if (v.z < zmax - zEps) continue;
+      if (v.x <= 0 || v.y <= 0) continue;
+      q.push([v.x, v.y]);
+    }
+    let r = DISPLAY_MM.r;
+    let rmse = 0;
+    if (q.length >= 8) {
+      const ys = Array.from(new Set(q.map((p) => +p[1].toFixed(4)))).sort((a, b) => a - b);
+      const samples = [];
+      for (const y of ys) {
+        let xm = -Infinity;
+        for (const p of q) if (Math.abs(p[1] - y) < 1e-4 && p[0] > xm) xm = p[0];
+        if (xm > -Infinity) samples.push([y, xm]);
+      }
+      let topX = 0;
+      for (const [y, x] of samples) if (y > hh - 0.05 && x > topX) topX = x;
+      const rEdge = hw - topX;
+      let best = null;
+      for (let cand = rEdge; cand <= rEdge + 2.5; cand += 0.005) {
+        const cx = hw - cand, cy = hh - cand;
+        let se = 0, cnt = 0, maxErr = -Infinity;
+        for (const [y, x] of samples) {
+          if (y < cy) continue;
+          const dy = y - cy;
+          if (dy > cand) continue;
+          const pred = cx + Math.sqrt(Math.max(0, cand * cand - dy * dy));
+          const e = pred - x;
+          se += e * e; cnt++;
+          if (e > maxErr) maxErr = e;
+        }
+        if (cnt >= 6 && maxErr < 0.05) {
+          const err = Math.sqrt(se / cnt);
+          if (!best || err < best.err) best = { r: cand, err, maxErr };
+        }
+      }
+      if (best) { r = best.r; rmse = best.err; }
+    }
+    // 前盖玻璃核对（只做记录；若真的高出显示面才需要额外内缩）
+    let glassZ = null, glassOccludes = false;
+    if (glass) {
+      glass.updateMatrixWorld(true);
+      const gp = glass.geometry.attributes.position;
+      let gz = -Infinity;
+      for (let i = 0; i < gp.count; i++) {
+        v.fromBufferAttribute(gp, i);
+        gz = Math.max(gz, v.z);
+      }
+      glassZ = (gz + (glass.position ? glass.position.z : 0)) / 1000; // m
+      const plateZ = (zmax + mesh.position.z) / 1000;
+      glassOccludes = glassZ > plateZ + 1e-5;
+    }
+    const raw = {
+      source: 'GEO-screen-preview',
+      w: hw * 2, h: hh * 2,
+      z: (zmax + mesh.position.z), // mm（节点平移 + 前表面）
+      r, rmse, node: mesh, localZ: zmax,
+    };
+    raw.glassZ = glassZ; raw.glassOccludes = glassOccludes;
+    return { ...raw, ...this._displayDerived(raw, rmse) };
+  }
+
+  /** 由测量值派生 CSS 圆角（逻辑 px）、四角/可见角局部坐标（mm） */
+  _displayDerived(raw, rmse) {
+    const bevel = raw.glassOccludes ? Math.max(DISPLAY_MM.bevel, 0.25) : DISPLAY_MM.bevel;
+    const rPlate = raw.r;
+    const rSafe = rPlate + bevel;                       // 圆角略放大 = 角部再往里收一点
+    const rCss = (rSafe / (raw.w / 2)) * (LOGIC.w / 2); // 元素局部逻辑 px
+    const hw = raw.w / 2, hh = raw.h / 2;
+    const inset = rSafe * (1 - 1 / Math.SQRT2);          // 45° 可见角相对包围盒角的内缩
+    const insetTrue = rPlate * (1 - 1 / Math.SQRT2);     // 模型显示面真实可见角（不含安全内缩）
+    const quadLocal = [[-hw, hh, raw.localZ], [hw, hh, raw.localZ], [hw, -hh, raw.localZ], [-hw, -hh, raw.localZ]];
+    const visibleLocal = [
+      [-hw + inset, hh - inset, raw.localZ], [hw - inset, hh - inset, raw.localZ],
+      [hw - inset, -hh + inset, raw.localZ], [-hw + inset, -hh + inset, raw.localZ],
+    ];
+    const plateLocal = [
+      [-hw + insetTrue, hh - insetTrue, raw.localZ], [hw - insetTrue, hh - insetTrue, raw.localZ],
+      [hw - insetTrue, -hh + insetTrue, raw.localZ], [-hw + insetTrue, -hh + insetTrue, raw.localZ],
+    ];
+    return {
+      ...raw, bevel, rPlate, rSafe, rCss, cornerInset: inset, rmse: rmse || 0,
+      quadLocal, visibleLocal, plateLocal,
+    };
   }
 
   /**
@@ -295,21 +473,32 @@ export class Phone3D {
    * @param {number} dt
    * @param {import('../core/camera.js').Camera} cam
    * @param {[number,number]} css 视口 CSS 尺寸
+   * @param {number} [t] 主循环时间（state.t）。给了就以它为准，保证 advanceTo 确定性复现。
    */
   update(dt, a0, b0, c0) {
-    // 兼容两种调用：update(dt, cam, css) 与 update(dt, t, cam, css)
-    const cam = (a0 && typeof a0.basis === 'function') ? a0 : b0;
-    const css = (a0 && typeof a0.basis === 'function') ? b0 : c0;
+    // 兼容两种调用：update(dt, cam, css) 与 update(dt, t, cam, css)；第 4 参是时间
+    const hasCam = a0 && typeof a0.basis === 'function';
+    const cam = hasCam ? a0 : b0;
+    const css = hasCam ? b0 : c0;
+    const tArg = hasCam ? c0 : arguments[3];
     if (!cam || typeof cam.basis !== 'function') return;
+    // C5：visible=false（标题段）时彻底不干活：不算 pose、不同步相机、不写 DOM
+    if (this.visible === false) return;
     this.camera = cam;
+    // 3：呼吸/上浮时间积分 —— 小于 1/120 的 dt 不积分（暂停/单帧渲染时保持不动）
+    const time = Number.isFinite(tArg) ? tArg : (this.time + Math.max(0, dt));
+    this.time = time;
+    this._updateHandheld(dt);
     this.shake = Math.max(0, this.shake - dt * 2.2);
     // 独立上下文的尺寸跟视口（CSS 层负责拉伸，drawingBuffer 跟 dpr）
     const cw = Math.max(2, Math.round(css[0]));
     const chh = Math.max(2, Math.round(css[1]));
     if (cw !== this._css[0] || chh !== this._css[1]) {
       this._css = [cw, chh];
+      this._shrunk = false;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       this.renderer.setSize(cw, chh, false);
+      this._lastDraw = [this.canvas.width, this.canvas.height];
     }
     const { x, y, n } = this.axes(cam);
     const c = this.center(cam);
@@ -317,18 +506,30 @@ export class Phone3D {
     const dropM = this.drop * 0.20;   // 放下的下沉量（m）
     const backM = this.drop * 0.055;  // 同时往后收，读起来像"放到桌上"
     const shake = Math.sin(this.shake * 90) * 0.35 + Math.sin(this.shake * 37) * 0.65;
-    const cx = c[0] - up[0] * dropM + fwd[0] * backM + x[0] * this.shake * shake * 0.004;
-    const cy = c[1] - up[1] * dropM + fwd[1] * backM + x[1] * this.shake * shake * 0.004;
-    const cz = c[2] - up[2] * dropM + fwd[2] * backM + x[2] * this.shake * shake * 0.004;
-    // 前倾：绕 x 轴把顶部向观察者翻
-    const t = this.drop * 0.42;
+    // 3：手持合成（呼吸 + 键盘上浮 + 切应用反冲），全部沿相机基向量
+    const br = this.breath;
+    const upOff = br.y + MOTION.kbLiftM * this.kbLift + MOTION.kickM * this.kick;
+    const sideOff = br.x;
+    const cx = c[0] - up[0] * dropM + fwd[0] * backM + x[0] * (this.shake * shake * 0.004 + sideOff) + up[0] * upOff;
+    const cy = c[1] - up[1] * dropM + fwd[1] * backM + x[1] * (this.shake * shake * 0.004 + sideOff) + up[1] * upOff;
+    const cz = c[2] - up[2] * dropM + fwd[2] * backM + x[2] * (this.shake * shake * 0.004 + sideOff) + up[2] * upOff;
+    // 3：滚转（绕屏幕法线）—— 呼吸的横向分量带一点手抖的 roll
+    const cr = Math.cos(br.roll), sr = Math.sin(br.roll);
+    const xr = [x[0] * cr - y[0] * sr, x[1] * cr - y[1] * sr, x[2] * cr - y[2] * sr];
+    const yr = [y[0] * cr + x[0] * sr, y[1] * cr + x[1] * sr, y[2] * cr + x[2] * sr];
+    // 前倾：绕 x 轴把顶部向观察者翻；键盘上浮时轻微仰起（−），切应用时轻微点头（+）
+    const t = this.drop * 0.42 - 0.008 * this.kbLift + MOTION.kickTilt * this.kick;
     const ct = Math.cos(t), st = Math.sin(t);
-    const y2 = [y[0] * ct + n[0] * st, y[1] * ct + n[1] * st, y[2] * ct + n[2] * st];
-    const n2 = [n[0] * ct - y[0] * st, n[1] * ct - y[1] * st, n[2] * ct - y[2] * st];
+    const y2 = [yr[0] * ct + n[0] * st, yr[1] * ct + n[1] * st, yr[2] * ct + n[2] * st];
+    const n2 = [n[0] * ct - yr[0] * st, n[1] * ct - yr[1] * st, n[2] * ct - yr[2] * st];
+    this.motion.dx = sideOff;
+    this.motion.dy = upOff;
+    this.motion.roll = br.roll;
+    this.motion.dropPitch = t;
 
     // 与点云版同构的 model（列主序，米）
     const m = this.model;
-    m[0] = x[0]; m[1] = x[1]; m[2] = x[2]; m[3] = 0;
+    m[0] = xr[0]; m[1] = xr[1]; m[2] = xr[2]; m[3] = 0;
     m[4] = y2[0]; m[5] = y2[1]; m[6] = y2[2]; m[7] = 0;
     m[8] = n2[0]; m[9] = n2[1]; m[10] = n2[2]; m[11] = 0;
     m[12] = cx; m[13] = cy; m[14] = cz; m[15] = 1;
@@ -336,16 +537,42 @@ export class Phone3D {
     // GLB 根节点：同一组基向量 × 0.001（mm → 米）
     if (this.glb) {
       const e = this.root.matrix.elements;
-      e[0] = x[0] * MM; e[1] = x[1] * MM; e[2] = x[2] * MM; e[3] = 0;
+      e[0] = xr[0] * MM; e[1] = xr[1] * MM; e[2] = xr[2] * MM; e[3] = 0;
       e[4] = y2[0] * MM; e[5] = y2[1] * MM; e[6] = y2[2] * MM; e[7] = 0;
       e[8] = n2[0] * MM; e[9] = n2[1] * MM; e[10] = n2[2] * MM; e[11] = 0;
       e[12] = cx; e[13] = cy; e[14] = cz; e[15] = 1;
       this.root.updateMatrixWorld(true);
     }
     // 灯跟随手机姿态（基向量正交 → 用同一组基做 rig 的朝向；只关心方向）
-    this.rig.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(x), V3(y2), V3(n2)));
+    this.rig.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V3(xr), V3(y2), V3(n2)));
 
     this._syncCamera(cam, css);
+  }
+
+  /**
+   * 3 · 手持呼吸的物理积分：临界阻尼弹簧跟随低频噪声目标。
+   * 目标幅度：竖直 ≈0.8mm、横向 ≈0.5mm、滚转 ≈0.06°；周期 3–27s，读起来"几乎看不见但存在"。
+   * 只在 breathOn（低头持机段）时激励；抬头/放下时目标回 0，弹簧自然收住。
+   */
+  _updateHandheld(dt) {
+    const d = Math.min(0.05, Math.max(0, dt || 0));
+    const t = this.time;
+    let ty = 0, tx = 0, tr = 0;
+    if (this.breathOn) {
+      const a = MOTION.breathY, b = MOTION.breathX;
+      ty = a[0] * Math.sin(t * 0.31) + a[1] * Math.sin(t * 0.73 + 1.7) + a[2] * Math.sin(t * 1.31 + 4.1);
+      tx = b[0] * Math.sin(t * 0.23 + 2.2) + b[1] * Math.sin(t * 0.61 + 0.7);
+      tr = MOTION.breathRoll * Math.sin(t * 0.27 + 0.4);
+    }
+    if (d <= 0) return;
+    const w = MOTION.breathW, w2 = w * w, c2 = 2 * MOTION.breathZeta * w;
+    const br = this.breath;
+    br.vy += (w2 * (ty - br.y) - c2 * br.vy) * d;
+    br.y += br.vy * d;
+    br.vx += (w2 * (tx - br.x) - c2 * br.vx) * d;
+    br.x += br.vx * d;
+    br.vr += (w2 * (tr - br.roll) - c2 * br.vr) * d;
+    br.roll += br.vr * d;
   }
 
   _syncCamera(cam, css) {
@@ -361,15 +588,24 @@ export class Phone3D {
     c3.updateMatrixWorld();
   }
 
-  /** 屏幕四角（世界坐标，米）：TL / TR / BR / BL —— 直接喂给 gfx/screen.js 的单应 */
+  /**
+   * 屏幕四角（世界坐标，米）：TL / TR / BR / BL —— 喂给 `gfx/screen.js` 的单应。
+   * 2a：来自**真正显示面** `GEO-screen-preview` 的 node.matrixWorld × 前表面四角（±hw, ±hh, +z），
+   * 不再用空节点 `screen_area`（它只是显示面上方 15µm 的定位占位）。
+   * 缺网格时退回旧口径（screen_area 或 root + SCREEN_MM），保持兼容。
+   */
   screenCorners() {
-    const hw = SCREEN_MM.w / 2, hh = SCREEN_MM.h / 2;
+    const d = this.display;
+    const node = (d && d.node) || this.screenArea || null;
+    const local = d ? d.quadLocal : [
+      [-SCREEN_MM.w / 2, SCREEN_MM.h / 2, 0], [SCREEN_MM.w / 2, SCREEN_MM.h / 2, 0],
+      [SCREEN_MM.w / 2, -SCREEN_MM.h / 2, 0], [-SCREEN_MM.w / 2, -SCREEN_MM.h / 2, 0],
+    ];
+    const m = node ? node.matrixWorld.elements : this.root.matrix.elements;
+    const z = node ? 0 : SCREEN_MM.z; // 无节点时自己补 +4.31mm
     const out = [];
-    const mats = this.screenArea ? this.screenArea.matrixWorld.elements : null;
-    const m = mats || this.root.matrix.elements;
-    const z = mats ? 0 : SCREEN_MM.z; // screen_area 自带 +4.325mm；缺节点时补上
-    for (const [sx, sy] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) {
-      const lx = sx * hw, ly = sy * hh, lz = z;
+    for (const [lx0, ly0, lz0] of local) {
+      const lx = lx0, ly = ly0, lz = lz0 + z;
       out.push([
         m[0] * lx + m[4] * ly + m[8] * lz + m[12],
         m[1] * lx + m[5] * ly + m[9] * lz + m[13],
@@ -377,6 +613,35 @@ export class Phone3D {
       ]);
     }
     return out;
+  }
+
+  /** 2a 验收面：显示面尺寸/前表面/圆角半径/四角（局部 mm + 世界 m），供探针与统计读 */
+  displayInfo() {
+    const d = this.display;
+    if (!d) return null;
+    const node = d.node || this.screenArea || this.root;
+    const m = node.matrixWorld.elements;
+    const world = (p) => [
+      m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+      m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+      m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
+    ];
+    return {
+      source: d.source,
+      w: +d.w.toFixed(4), h: +d.h.toFixed(4), z: +d.z.toFixed(4),
+      rPlate: +d.rPlate.toFixed(4), rSafe: +d.rSafe.toFixed(4), rCss: +d.rCss.toFixed(3),
+      bevel: d.bevel, cornerInset: +d.cornerInset.toFixed(4), rmse: +(d.rmse || 0).toFixed(5),
+      glassZ: d.glassZ == null ? null : +(d.glassZ * 1000).toFixed(4),
+      glassOccludes: !!d.glassOccludes,
+      quadLocal: d.quadLocal.map((p) => p.map((v) => +v.toFixed(4))),
+      visibleLocal: d.visibleLocal.map((p) => p.map((v) => +v.toFixed(4))),
+      plateLocal: d.plateLocal.map((p) => p.map((v) => +v.toFixed(4))),
+      // 3D 模型里真正可见的四角（世界，米）：圆角 45° 点。visibleCorners 是 DOM 目标（含 0.08mm 安全内缩），
+      // plateCorners 是模型显示面本身的可见角（用于 deltaPx 的“真值”）。
+      visibleCorners: d.visibleLocal.map(world),
+      plateCorners: d.plateLocal.map(world),
+      logic: LOGIC,
+    };
   }
 
   /** 投影包围盒（CSS px）—— `__act3.phoneExtent()` 的 GLB 版 */
@@ -422,6 +687,7 @@ export class Phone3D {
   }
 
   stats() {
+    const d = this.display;
     return {
       kind: 'glb',
       nodes: this.nodes,
@@ -430,9 +696,23 @@ export class Phone3D {
       bboxMM: this.bbox ? { min: this.bbox.min.map((v) => +v.toFixed(2)), max: this.bbox.max.map((v) => +v.toFixed(2)) } : null,
       screenArea: !!this.screenArea,
       screenMM: SCREEN_MM,
+      display: d ? {
+        source: d.source, w: +d.w.toFixed(3), h: +d.h.toFixed(3), z: +d.z.toFixed(3),
+        r: +d.rPlate.toFixed(3), rCss: +d.rCss.toFixed(2), cornerInset: +d.cornerInset.toFixed(3),
+        bevel: d.bevel, rmse: +(d.rmse || 0).toFixed(5), glassOccludes: !!d.glassOccludes,
+      } : null,
       logic: LOGIC,
       pose: { dist: this.dist, low: this.low, tilt: this.tilt, drop: +this.drop.toFixed(3), visible: this.visible },
-      canvas: [this.canvas.width, this.canvas.height],
+      breath: {
+        on: this.breathOn,
+        x: +(this.breath.x * 1000).toFixed(3), y: +(this.breath.y * 1000).toFixed(3), // mm
+        rollDeg: +(this.breath.roll * 180 / Math.PI).toFixed(4),
+        dxMm: +(this.motion.dx * 1000).toFixed(3), dyMm: +(this.motion.dy * 1000).toFixed(3),
+      },
+      kb: { lift: +this.kbLift.toFixed(4), liftM: +(MOTION.kbLiftM * this.kbLift).toFixed(5) },
+      kick: +this.kick.toFixed(4),
+      time: +this.time.toFixed(3),
+      canvas: this._shrunk ? (this._lastDraw || [2, 2]) : [this.canvas.width, this.canvas.height],
     };
   }
 
@@ -459,7 +739,8 @@ export class Phone3D {
   }
 
   render(exposure = 1.05) {
-    if (!this.loaded) return false;
+    // C5：标题段 visible=false → 一次都不画（连 canvas 显示都不碰）
+    if (!this.loaded || this.visible === false) return false;
     this.renderer.toneMappingExposure = exposure;
     this.canvas.style.display = '';
     this._shown = true;
@@ -468,9 +749,24 @@ export class Phone3D {
   }
 
   hideCanvas() {
-    if (!this._shown) return;
-    this._shown = false;
-    this.canvas.style.display = 'none';
+    // C5：标题段连 drawingBuffer 一起收掉（1280×720 的第二个 WebGL 表面在隐藏后仍占显存/
+    // 合成层；缩到 2×2 后实测标题段 worstFrame 从 33.6 降到 24.1ms 量级）。
+    if (this._shown) {
+      this._shown = false;
+      this.canvas.style.display = 'none';
+      this._shrunk = true;
+      this._css = [0, 0];
+      this.canvas.width = 2;
+      this.canvas.height = 2;
+      return;
+    }
+    if (!this._shrunk) {
+      this._shrunk = true;
+      this.canvas.style.display = 'none';
+      this._css = [0, 0];
+      this.canvas.width = 2;
+      this.canvas.height = 2;
+    }
   }
 }
 
