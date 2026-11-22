@@ -11,7 +11,7 @@
 //   分段
 //     ① 背景音  → audio.json 的 beds.street.* + quality.*
 //     ② 吃面    → 每一口各自的 gain / fadeIn / fadeOut + 环境压低
-//     ③ 聆听    → 五段各自的 gain + 切口软硬 + 压低/压入/放开
+//     ③ 聆听    → 五段各自的 gain + **低切（频率 / Q）** + 切口软硬 + 压低/压入/放开
 //     ④ 公交    → 总音量 + 三趟各自 + 进场/出场
 //
 // **立刻播放**：每组都有 ▶，不用等剧情（不用真吃、不用走到 NPC 跟前、不用等车）。
@@ -212,13 +212,50 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
   });
 
   // ③ 聆听：五段各自 + 切口 + 压低/压入/放开
-  slots.forEach((sl, i) => add('listen', {
-    key: `listen.gain.${i}`, label: SLOT_NAME[sl.id] || sl.id, min: 0, max: 2.5, step: 0.01, fmt: 2, play: i,
-    get: () => num(sl.audio && sl.audio.gain, 1),
-    set: (v) => { if (sl.audio) sl.audio.gain = v; },
-    hint: SLOT_HINT[sl.id] || '小：听不清 ｜ 大：比别的段响',
-    exp: (o, v) => setPath(o['story-data.js'], `listen.slots.${i}.audio.gain`, v),
-  }));
+  //
+  // 每段多一条"低切"：播放侧**一级高通**（`filter: { type:'highpass', freq, q }`），
+  // 只改播放参数，音频文件一个字节不动（和嗦面那套 high-shelf 同一条规矩）。
+  // 为什么要它：pair-1 / auntie-2 的原文件 70% 能量在 50 Hz 以下、峰在 11 Hz（空调/远处的
+  // 低频嗡嗡），gain 一推，台词还没出来低频先顶上来了。0 Hz = 这一槽不开滤波。
+  const hpf = (sl) => {
+    const f = sl && sl.audio && sl.audio.filter;
+    return f && f.type === 'highpass' && num(f.freq, 0) > 0 ? f : null;
+  };
+  const qMemo = new Map();   // 关着的时候先记着 Q，别让"拖 Q"把滤波顺手打开
+  const setHpf = (sl, freq, q) => {
+    if (!sl.audio) return;
+    const hz = Math.round(num(freq, 0));
+    if (!(hz > 0)) { delete sl.audio.filter; return; }
+    sl.audio.filter = { type: 'highpass', freq: hz, q: Math.round(clamp(num(q, 0.7), 0.3, 6) * 100) / 100 };
+  };
+  slots.forEach((sl, i) => {
+    add('listen', { sub: SLOT_NAME[sl.id] || sl.id });
+    add('listen', {
+      key: `listen.gain.${i}`, label: '音量', min: 0, max: 2.5, step: 0.01, fmt: 2, play: i,
+      get: () => num(sl.audio && sl.audio.gain, 1),
+      set: (v) => { if (sl.audio) sl.audio.gain = v; },
+      hint: SLOT_HINT[sl.id] || '小：听不清 ｜ 大：比别的段响',
+      exp: (o, v) => setPath(o['story-data.js'], `listen.slots.${i}.audio.gain`, v),
+    });
+    add('listen', {
+      key: `listen.hpf.${i}`, label: '低切', min: 0, max: 200, step: 1, fmt: 0, unit: 'Hz', play: i,
+      get: () => { const f = hpf(sl); return f ? num(f.freq, 0) : 0; },
+      set: (v) => { const f = hpf(sl); setHpf(sl, v, f ? f.q : (qMemo.get(i) ?? 0.7)); },
+      hint: '0 = 关 ｜ 小：嗡嗡还在（切不够）｜ 大：人声发薄，像隔着一层门',
+      exp: (o) => setPath(o['story-data.js'], `listen.slots.${i}.audio.filter`, hpf(sl) || undefined),
+    });
+    add('listen', {
+      key: `listen.hpq.${i}`, label: '低切 Q', min: 0.3, max: 4, step: 0.05, fmt: 2,
+      get: () => { const f = hpf(sl); return f ? num(f.q, 0.7) : (qMemo.get(i) ?? 0.7); },
+      set: (v) => {
+        qMemo.set(i, v);
+        const f = hpf(sl);
+        if (f) setHpf(sl, f.freq, v);
+      },
+      hint: '小：过渡宽，切得软、听不出边 ｜ 大：截止点鼓个包，反而更"嗡"',
+      exp: (o) => setPath(o['story-data.js'], `listen.slots.${i}.audio.filter`, hpf(sl) || undefined),
+    });
+  });
   add('listen', {
     key: 'listen.fadeMul', label: '切口软硬', min: 0.3, max: 3, step: 0.05, fmt: 2,
     get: () => num(S.listen.audio.fadeMul, 1), set: (v) => { S.listen.audio.fadeMul = v; },
