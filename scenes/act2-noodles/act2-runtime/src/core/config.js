@@ -348,7 +348,7 @@ export const CONFIG = {
   mix: {
     master: 1,
     duck: 1,
-    fade: 1,
+    fade: 1.1,
   },
 
   // 逐点漂浮（"墨迹微漂"）：移植自参考实现 site/src/core/ParticleField.js 的 uIdle。

@@ -1001,10 +1001,14 @@ export class StoryLayer {
     const len = Math.hypot(d[0], d[1], d[2]) || 1;
     // 音频：旧写法是字符串（整段播），新写法是 { src, from, dur }（只播原文件的一段）。
     const win = normalizeListenAudio(slot.audio, L.fallbackSec);
-    // 总控的"软化"：所有淡入淡出时长统一乘 CONFIG.mix.fade（1 = 原值；MIX 台最上面那条）。
+    // 两处"软化"都乘在切口上：
+    //   L.audio.fadeMul —— 这一组自己的（MIX 台的"切口软硬"，1.5 = 更软）
+    //   this.ctx.mix.fade —— 总控的"总淡化"（CONFIG.mix.fade，作用于全部声音）
     {
+      const gm = Number.isFinite(+L.audio?.fadeMul) ? Math.max(0, +L.audio.fadeMul) : 1;
       const fm = Number.isFinite(+this.ctx.mix?.fade) ? Math.max(0, +this.ctx.mix.fade) : 1;
-      if (fm !== 1) { win.fadeIn *= fm; win.fadeOut *= fm; }
+      const k = gm * fm;
+      if (k !== 1) { win.fadeIn *= k; win.fadeOut *= k; }
     }
     const listen = {
       slot, t0: this.clock,

@@ -388,6 +388,8 @@ export const STORY = {
     audio: {
       // 五段的 gain / fadeIn / fadeOut 在各槽的 `audio` 里；这里的 duckTo 等是"这一组"的。
       // 总控（整体音量/压低/软化）在 CONFIG.mix，MIX 台最上面那一层。
+      // 2026-11-22 按 MIX 台定稿：五段 gain 0.75/1.0/0.62/1.27/0.46 → 1.7/2.2/1.4/2.1/1.5（整体抬 ~7 dB，各段略有差）。
+      fadeMul: 1.5,            // 切口淡入淡出统一乘 1.5（MIX 台"软硬"；乘在五段各自的 fadeIn/fadeOut 上）
       duckTo: 0.30,            // 环境压到 30%（≈ −10.5 dB）
       duckInSec: 0.25,
       duckOutSec: 0.60,
@@ -425,7 +427,7 @@ export const STORY = {
         //   所以 gain 只做"第 1 段要比第 2 段轻一点"的取向，不再补电平：
         //   等响点约 0.90，取 0.75（≈ −1.6 dB，听得出来但不抢戏）。
         //   旧值 2.2 是当初误按整段 RMS（−38.7）算的补电平，等于把第 1 段抬高了 +6.8 dB → 太响。
-        audio: { src: './audio/listen_auntie_1_a.wav', from: 0.5, dur: 8.5, gain: 0.75, fadeIn: 0.2, fadeOut: 0.3 },
+        audio: { src: './audio/listen_auntie_1_a.wav', from: 0.5, dur: 8.5, gain: 1.7, fadeIn: 0.2, fadeOut: 0.3 },
         note: '煮面阿姨 第 1 段（S2 起；原声 0.5–9.0 s）' },
       { id: 'auntie-2', entity: 'auntie', round: 2, npc: 'npc_noodle_cook',
         minState: 's3', gapSec: 10,
@@ -440,7 +442,7 @@ export const STORY = {
         //   11.0 s 落在台词（10.00–10.58 s，峰值 −21.9 dB）收完之后的余音里
         //         （10.85–11.00 s 已降到 −46 ~ −48 dB）→ 出 0.35 s 刚好把最后一口余音收干净，
         //         再长就吃到 10.50–10.58 s 那句最响的话（0.5 s 斜坡会压到 −36 dB 的内容），所以不能过半秒。
-        audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 1.0, fadeIn: 0.25, fadeOut: 0.35 },
+        audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 2.2, fadeIn: 0.25, fadeOut: 0.35 },
         note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s；原声 1–11 s）' },
       { id: 'pair-1', entity: 'pair', round: 1, minState: 's2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze',
@@ -453,7 +455,7 @@ export const STORY = {
         // 切口（实测，20 ms 分辨率）：起手就是内容（首 20 ms RMS −35.6 dB，首样本 −0.0079），
         //   硬起有 −42 dBFS 的阶跃 → 0.2 s 淡入；结尾被截在话中间（末样本 +0.048 = −26.3 dBFS，
         //   6.96–7.00 s 还有一次 −30.7 dB 的爆发）→ 0.35 s 淡出（0.25 s 会让最后 40 ms 掉得太陡）。
-        audio: { src: './audio/listen_pair_1_a.wav', from: 0, dur: 7.0, gain: 0.62, fadeIn: 0.2, fadeOut: 0.35 },
+        audio: { src: './audio/listen_pair_1_a.wav', from: 0, dur: 7.0, gain: 1.4, fadeIn: 0.2, fadeOut: 0.35 },
         note: '黄袄姑娘 + 蓝袄小伙 = 一个整体，第 1 段；**只能在"讨论"(gaze)那一段触发**（原声 0–7.0 s）' },
       { id: 'pair-2', entity: 'pair', round: 2, npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze', minState: 's3', gapSec: 10,
@@ -469,7 +471,7 @@ export const STORY = {
         //   −60 dBFS，但句子是硬起来的 → 0.2 s 淡入（到 3.20 s 已满，3.25 s 那个 −20 dBFS 的重音不受损）；
         //   23.0 s 落在 22.78–23.06 s 的一个**自然停顿**里（阶跃 −74 dBFS，前后 50 ms 都是 −45 ~ −48 dB）
         //   → 0.25 s 淡出，斜坡基本走在空处，纯粹防咔。
-        audio: { src: './audio/listen_pair_2_a.wav', from: 3.0, dur: 20.0, gain: 1.27, fadeIn: 0.2, fadeOut: 0.25 },
+        audio: { src: './audio/listen_pair_2_a.wav', from: 3.0, dur: 20.0, gain: 2.1, fadeIn: 0.2, fadeOut: 0.25 },
         note: '同一组第 2 段（S3 起 + 第 1 段听完隔 10 s + 讨论段；原声 3.0–23.0 s）' },
       { id: 'child-1', entity: 'child', round: 1, minState: 's2', npc: 'child_01',
         // 整段播（0–7.0 s；源文件 7.0187 s，末尾 18 ms 是数字静音，用窗口参数截掉，没碰字节）。
@@ -482,7 +484,7 @@ export const STORY = {
         // 切口（实测，20 ms 分辨率）：0–1.10 s 全是房间底噪（−42 ~ −51 dB），**人声 1.10 s 才起**
         //   （1.10–1.12 已 −33.7 dB）→ 0.3 s 淡入完全走在底噪里，一点不碰那声"妈——"；
         //   6.05 s 之后是底噪、7.0001 s 之后是**纯 0**（末样本 0.000000）→ 0.3 s 淡出纯粹是收尾听感。
-        audio: { src: './audio/listen_child_1_a.wav', from: 0, dur: 7.0, gain: 0.46, fadeIn: 0.3, fadeOut: 0.3 },
+        audio: { src: './audio/listen_child_1_a.wav', from: 0, dur: 7.0, gain: 1.5, fadeIn: 0.3, fadeOut: 0.3 },
         note: '小孩子 第 1 段（只有这一段；原声整段 0–7.0 s，人声 1.10 s 起）' },
     ],
     // 可选：某一轮想晚点才可听，给这一槽加 when（语法同 gates）
