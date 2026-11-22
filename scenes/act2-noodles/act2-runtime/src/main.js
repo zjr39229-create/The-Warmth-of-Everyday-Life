@@ -73,7 +73,7 @@ const camImpulses = [];
 const kickCam = (kind) => { if (CAMPHYS) camImpulses.push({ kind }); };
 // 缓慢平移（视差）：左右约 ±0.34m ≈ 一个人左右挪动的范围，前后 ±0.12m；周期 40–90s，无跳变
 const CAMSWAY = {
-  amp: QS.has('sway') ? +QS.get('sway') : 0.34,
+  amp: QS.has('sway') ? +QS.get('sway') : 0.12,
   hz: QS.has('swayHz') ? +QS.get('swayHz') : 0.011,
   hz2: 0.027,
   push: QS.has('swayPush') ? +QS.get('swayPush') : 0.12,
@@ -2085,8 +2085,8 @@ function loop(now) {
   const introOn = !!(intro && intro.active);
   if (intro) {
     const fx = intro.update(performance.now(), view);
-    // 开场紫闪：入场自带色散再压 55%（用户 2026-11-22：紫时长已短但仍有一瞬间）
-  stage.post.setEntry(fx.black, fx.blur, (fx.chrom || 0) * 0.45, fx.rot, fx.vig);
+    // 开场紫闪：入场自带色散直接归零（2026-11-22 用户：仍会闪一下）——紫边唯一稳定来源
+  stage.post.setEntry(fx.black, fx.blur, 0, fx.rot, fx.vig);
   } else {
     stage.post.setEntry(0, 0, 0);
   }
