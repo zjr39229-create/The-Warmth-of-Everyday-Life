@@ -360,7 +360,7 @@ export const CONFIG = {
   //   ?mix=0 → 强制关
   //   ?hud=0（出图 / 验收）→ 默认不开（但 ?mix=1 仍然能顶开）
   dev: {
-    mixConsole: true,     // true = 默认挂；展示前改 false
+    mixConsole: false,    // true = 默认挂；false = 从默认界面摘掉（?mix=1 仍能临时打开）
   },
 
   // 逐点漂浮（"墨迹微漂"）：移植自参考实现 site/src/core/ParticleField.js 的 uIdle。
