@@ -137,6 +137,7 @@ const audio = createAudio({
   disabled: QS.has('mute'),
   fx: QS.get('bedFx') !== '0',
   xfade: QS.get('bedXfade') !== '0',
+  mix: CONFIG.mix,          // 总控（MIX 台最上面那层）；引擎持的是同一个对象
 });
 // ready = 清单加载完（4 条 bed 的 decode 也在里面）。?tune=bed 会等它 —— 背景音没到齐时
 // 面板上的滑块没有对象可写，先等齐再挂，省得满屏红色 ⚠。
@@ -722,8 +723,12 @@ on('eat:arrive', () => {
   const take = eatTakeFor(CONFIG.eat.audio.takes, n);
   // ?eatFx=0：关掉全部"播放侧修音"（软压缩 + 滤波）做 A/B；?eatFade=1.5：淡入淡出整体乘一个系数，
   // 用来现场对"够不够柔和"—— 都不用改数据表。
+  // 淡入淡出另外还要乘总控的 CONFIG.mix.fade（MIX 台最上面那条"总淡化"）。
   const fxOn = QS.get('eatFx') !== '0';
-  const fadeMul = QS.has('eatFade') ? Math.max(0.1, Math.min(4, +QS.get('eatFade') || 1)) : 1;
+  const mixFade = Math.max(0.05, Number.isFinite(+CONFIG.mix.fade) ? +CONFIG.mix.fade : 1);
+  const fadeMul = (QS.has('eatFade')
+    ? Math.max(0.1, Math.min(4, +QS.get('eatFade') || 1))
+    : 1) * mixFade;
   // 嗦面音效：走**和聆听同一条通道** —— playWindow + exempt（直连 master，不被声音锁压）
   if (take && audio) {
     audio.playWindow({
@@ -1545,6 +1550,19 @@ async function boot() {
     }
   }
 
+  // 音量调参台（MIX）—— **默认不挂**，只在 `?mix=1` 时出现（2026-11-22 从默认界面摘掉）。
+  // 为什么之前默认：串联三幕时外壳只启动默认前端（不带参数），要按"接进外壳以后到底多响"调，
+  // 面板就必须默认在。参数已经定稿、调不动的几条也写进 README 了，所以回到"按需打开"。
+  //   `?mix=1` 打开；`?hud=0`（出图 / 验收）时一律不挂。
+  // 只调第二幕自己的参数（beds / eat / listen / bus），shell 的文件一个都不动。
+  // 等 audio.ready 再挂：bed 那几条滑条写的是 audio.json 的对象，清单没到就没有对象可写。
+  if (QS.get('mix') === '1' && QS.get('hud') !== '0') {
+    audio.ready
+      .then(() => importFresh(new URL('./dev/mix-console.js', import.meta.url).href))
+      .then((m) => { window.__mix = m.mountMixConsole({ CONFIG, audio, QS }); })
+      .catch((e) => console.warn('[mix] 音量台挂载失败', e));
+  }
+
   // ?litTest=1：路线 A 的双轨验收探针 —— 桌上并排两个一样的盒子：
   //   左 16 字节/点（颜色在 CPU 按 rig 烘死，走现有烘焙材质）
   //   右 20 字节/点（反照率 + 八面体法线，走运行时受光材质）
@@ -1625,6 +1643,8 @@ async function boot() {
     const storyCtx = {
       story: CONFIG.story.data,
       state, channels, view, look, config: CONFIG, stage, interact, layout, charge, audio,
+      // 总控（MIX 台最上面那层）：聆听切口的淡入淡出乘它。
+      mix: CONFIG.mix,
       up: UP.toArray(),
       V3,
       // 调试直达：?storyState=2&battery=30 —— 四段出图 / 自动走查用，默认 0（不影响正常启动）

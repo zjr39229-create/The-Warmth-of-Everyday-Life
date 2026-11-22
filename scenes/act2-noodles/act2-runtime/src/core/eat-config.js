@@ -40,6 +40,8 @@ export const EAT = {
   //     1: 峰值 −33.2 / 90 分位 −35.2 ｜ 2: −32.8 / −36.0 ｜ 3: −31.2 / −33.1（基准）
   //   → 1、2 口比"舒服的"第 3 口再低 1.5~2.5 dB，补偿高频的刺耳。
   audio: {
+    // 音量台（默认界面的 MIX 面板）调的是：每一口各自的 gain / fadeIn / fadeOut（就在 takes 里），
+    // 加上 CONFIG.mix 那层总控（master / duck / fade）。这里没有"整组系数"——总控在 config.js。
     duckTo: 0.45,        // 吃面时环境压到 45%（不如聆听压得狠：它是"身体在动"，不是"在听人说话"）
     duckInSec: 0.25,
     duckOutSec: 0.60,    // 松开的时长（规则：压到 max(回正结束, 声音结束) 再松）
@@ -51,7 +53,7 @@ export const EAT = {
       //   入口前 0.5 s 本来就安静（−33 dB），长淡入几乎不损内容；出口最后 0.3 s 也是安静尾巴，
       //   只有 2.5–2.75 s 那句最响（−22.7 dB）会被斜坡啃掉一半 —— 这是"淡出"该有的样子。
       // 高频 2026-11-21 第三次："第 2 口不错，第 1 口也一样的压一下" → 和第 2 口同一条 high-shelf。
-      { src: './audio/eat_slurp_a.wav', from: 3.0, dur: 3.0, gain: 0.24,
+      { src: './audio/eat_slurp_a.wav', from: 3.0, dur: 3.0, gain: 0.33,
         fadeIn: 0.80, fadeOut: 0.65, fadeShape: 'cos',
         tame: { thresholdDb: -26, ratio: 1.4 },
         filter: { type: 'highshelf', freq: 4000, gainDb: -6 },
@@ -59,7 +61,7 @@ export const EAT = {
       // 第 2 口：6.0–14.272 s（6–9 嗦面，9 之后是咀嚼）—— 三段里唯一还要"压高频"的
       // 导演："第二段还是稍微有一点炸，再压一点点高频。" 这里给 4 kHz 以上整体 −6 dB
       // （highshelf，**播放侧滤波，文件不动**）。想 A/B：?eatFx=0 关掉全部滤波+压缩。
-      { src: './audio/eat_slurp_a.wav', from: 6.0, dur: 8.272, gain: 0.30,
+      { src: './audio/eat_slurp_a.wav', from: 6.0, dur: 8.272, gain: 0.40,
         fadeIn: 0.90, fadeOut: 1.40, fadeShape: 'cos',
         tame: { thresholdDb: -26, ratio: 1.4 },
         filter: { type: 'highshelf', freq: 4000, gainDb: -6 },
@@ -67,7 +69,7 @@ export const EAT = {
       // 第 3 口：12.0–16.981 s（12–14 嗦面，14 之后是咀嚼/吧唧）—— 导演说这段"舒服"
       // 2026-11-21 第五次反馈："第 3 口的高频也稍微做一点点，不用前两口那么大" →
       // 同一条 high-shelf，但只降一半（−3 dB）。动态（tame）仍然不挂：它的动态本来就是对的。
-      { src: './audio/eat_slurp_b.wav', from: 12.0, dur: 4.9813, gain: 0.43,
+      { src: './audio/eat_slurp_b.wav', from: 12.0, dur: 4.9813, gain: 0.50,
         fadeIn: 0.80, fadeOut: 1.10, fadeShape: 'cos',
         filter: { type: 'highshelf', freq: 4000, gainDb: -3 },
         note: '12-最后嗦面biaji.wav 的 12 s–结尾' },

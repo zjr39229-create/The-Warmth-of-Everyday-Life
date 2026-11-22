@@ -267,9 +267,10 @@ export class WebAudioBackend {
    *        fadeShape：'linear'（旧行为）或 'cos'（余弦，起收没有折角，听感更柔）。
    *        tame：**只看播放的软压缩**（阈值以上按 ratio 压，安静段落不动）——
    *              用来把"太炸"的素材按平，音频字节一个都不改。
-   *        filter：**播放侧的频率整形**（BiquadFilter），用来"压一点高频"。
+   *        filter：**播放侧的频率整形**（BiquadFilter），用来"压一点高频"或"切掉低频轰鸣"。
    *              同一句话：文件不动，只是这条播放线路上串一个滤波器。
    *              例：{ type:'highshelf', freq:4000, gainDb:-6 } = 4 kHz 以上整体降 6 dB。
+   *                  { type:'highpass', freq:60, q:0.7 }    = 60 Hz 以下切掉（聆听那条的"嗡嗡"）。
    *        有 fadeShape:'cos' / tame / filter 时走**一条曲线 + 一级滤波**，否则走原来的两条线性斜坡。
    * @returns {{src:AudioBufferSourceNode, g:GainNode, filter:BiquadFilterNode|null}|null}
    */
@@ -279,10 +280,12 @@ export class WebAudioBackend {
     src.buffer = buf;
     const g = this.ctx.createGain();
     // filter：串在 source 和 gain 之间（只有播放侧，不碰文件）
+    //   支持 highpass / lowpass / highshelf / lowshelf（highpass 没有 gainDb，只有 freq/Q）。
     let bq = null;
     if (filter && filter.type) {
       bq = this.ctx.createBiquadFilter();
-      bq.type = filter.type === 'lowpass' || filter.type === 'lowshelf' ? filter.type : 'highshelf';
+      const TYPES = ['highpass', 'lowpass', 'highshelf', 'lowshelf', 'bandpass', 'peaking'];
+      bq.type = TYPES.includes(filter.type) ? filter.type : 'highshelf';
       if (Number.isFinite(filter.freq)) bq.frequency.value = filter.freq;
       if (Number.isFinite(filter.q)) bq.Q.value = filter.q;
       bq.gain.value = Number.isFinite(filter.gainDb) ? filter.gainDb : 0;
