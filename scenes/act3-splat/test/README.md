@@ -53,7 +53,9 @@ pwsh -NoProfile -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act3
 - 第一段走 **自带 http 的 `/offline/`**（`offline=true` + `points.bin` 返回 500）：
   必须加载的是 `viewer-local.js`；坏 bin 提示"文件大小不符"；选对 bin 后 `#pick` 隐藏。
 - 第二段完整流程（时间锚点相对 `clickT`）：white-hold → notice → messages → 打字 →
-  `#screen` 2 个 `.chat-bubble.on` → replybar class=on 且 opacity>0.99 → sent → raise →
+  `#screen` 2 个 `.chat-bubble.on` → `#replybar` 激活但**不可见**（`.on`+`.kb-hidden`，按
+  `getComputedStyle` 判实际可见度）→ 屏内 `.screen-composer` 才是可见输入 UI（`#screen.kb-on`）→
+  sent → raise →
   `#echo` 光球在屏内 → title；`#print-reply` / `#print-photo` 正确；
   首字墨高 ≥ 视口 1/3；拱廊几何 30 条（4 拱/14 marks/7 strings、柱垂直、半圆、
   消失点 <0.15、三级线宽/透明度递减、16:9 开口比 1.5±.05 且净高≥5.3 m）；

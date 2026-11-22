@@ -2,7 +2,10 @@
 
 **当前版本（2026-11-21 深夜 2）**　四道拱是竖直柱＋真半圆顶（16:9 开口高 5.34 m、1:1.5），斗拱顶部横段已删，三级线系在同一消失点交接；圆撑在左肩给右上落款留余量。**所有白色元素保持硬边干净白**：线条是硬边半透明白 + 约 1 px 冷/暖色散边（drop-shadow，不是 blur）；标题是**单层半透明毛玻璃字**：字形轮廓内对背景做磨砂（backdrop-filter blur 22px + 亮度 1.24），白字以 `rgba(255,252,240,.72)` 半透明叠在上面；遮罩是字形硬边（不羽化），磨砂层在全部字形出现动画结束后才淡入（书写期间只有一层白字）；`?frost=0` 回到不透明白字。树叶吃鼠标划过处的**平缓窄带波浪**（约 2.4 s 回位）。观众发出的照片与回复收在右下角。现行分镜与验收数据见[梧桐道终章](docs/梧桐道终章.md)。以下保留早期原型记录。
 
-点云街景 + 手机粒子化 + 悬浮气泡 + 真键盘回复 + 抬头标题收尾。**裸 WebGL2，无 three**。
+点云街景 + 真模型手机（GLB，独立 `#phone` three 上下文）+ 屏内 QQ UI + 真键盘回复 + 抬头标题收尾。
+街景/后期是**裸 WebGL2**；three 只服务于手机机身，且已 **vendor 进本幕** `vendor/three/`
+（r187，MIT，见 `vendor/three/VENDOR.md`）—— 不再跨目录引 act1 的 `node_modules`，`viewer.html`
+也没有 importmap。升级 three：`node tools/vendor-three.mjs`（校验 `--check`）。
 入口：`viewer.html`（外壳 `shell.js` 的 act3 URL 指向它，不需要改外壳 URL）。
 
 状态（2026-11-12 晚）：**最小可跑版本已完成**——C1 机位、淡暖分级、大气散射、丁达尔光柱、
@@ -196,6 +199,8 @@ tools/                    离线探针（机位扫描 / 朝向导 / 调色 mock 
 - 白字绝对软边下限约 1.8 px 来自题签的 3D 贴面栅格化。要 ~1 px 需重排纸面尺寸，未做。
 - 线条是硬边半透明白 + 约 1 px 色散边（`avenue.css` 的 drop-shadow，0 模糊），线条边缘实测 1.02 px；要更淡改 `curb.js` 的 alpha 表。
 - `viewer-local.js` 是预构建离线包：改 JS 后必须 `node tools/build-local.mjs`，否则双击打开的离线入口仍是旧代码。
+- 手机机身只有一条路径：`src/gfx/phone3d.js` + `assets/k100.glb`（离线包把 GLB 内联成 data URL，双击也能拿到真机）。GLB 拉不下来是 **fail loud**（`#err` + `#pickText` 可见），不再静默回退点云；`?phone=0` 只表示不显示机身。旧的程序化点云机身保留在 `src/scene/phone.js`（已无人 import，勿再接线）。
+- three 是 **vendored** 的（`vendor/three/`，结构与第二幕 `act2-runtime/vendor/three` 一致；addons 的裸 `three` 已改成相对路径，所以不需要 importmap）。两种静态服务器根（仓库根 / `scenes/act3-splat` 根）都能直接跑；`test/avenue-stills.mjs` 的第二段会断言该根下所有请求都是 200。
 - 手机屏占比、输入条位置按 1280×720 调；标题是世界竖面投影，随视口重排（宽高比 ≤0.82 切两列）。
 - 光柱目前是屏幕空间（以世界太阳方位为准），落点与地面光斑同向但未逐条对齐；可换世界空间带状 billboard。
 - `points.bin` 左侧 yaw ≲ −30° 会露重建边界；本幕只允许 ±1.4° 视差，不会触发。

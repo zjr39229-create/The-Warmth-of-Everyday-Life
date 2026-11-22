@@ -23,11 +23,15 @@
 // （screen.js 的 UI_ANIM.kb=260ms / cubic-bezier(.22,.61,.36,1)，由 main.js 求值后传入）。
 //
 // 资产：`assets/k100.glb`（3.1 MB，运行时 fetch；不 base64 内联，bundle 体积交给构建期）。
-// three 从第一幕的 node_modules 解析（相对路径 → esbuild 与 http 两种模式都成立；
-// http 模式下 GLTFLoader 内部的裸 'three' 由 viewer.html 的 importmap 指到同一 URL）。
+// three 已 **vendor 进本幕**：`vendor/three/`（见 tools/vendor-three.mjs 与 vendor/three/VENDOR.md；
+// 目录结构与第二幕的 `act2-runtime/vendor/three` 一致）。以前用相对路径跨到
+// `../act1-phone/act1-scene/node_modules/three/…`，只有在"仓库根"作静态服务器根时才解析得到；
+// server 根是 `scenes/act3-splat` 时那个请求是 404 → 本文件动态 import 失败 → 整页 fail-loud
+// （真机、呼吸/上浮/圆角/切应用全部消失）。现在两条服务器根都只请求本幕目录内的文件，
+// `viewer.html` 的 importmap 也随之删除（addons 的裸 'three' 已改写成相对路径）。
 
-import * as THREE from '../../../act1-phone/act1-scene/node_modules/three/build/three.module.js';
-import { GLTFLoader } from '../../../act1-phone/act1-scene/node_modules/three/examples/jsm/loaders/GLTFLoader.js';
+import * as THREE from '../../vendor/three/three.module.js';
+import { GLTFLoader } from '../../vendor/three/loaders/GLTFLoader.js';
 import { qf } from '../core/params.js';
 
 // ---- 冻结的屏幕常量（真身：GLB 的 GEO-screen-preview = 72.73 × 157.49 mm）----

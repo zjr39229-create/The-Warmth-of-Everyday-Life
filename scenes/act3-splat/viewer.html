@@ -7,16 +7,10 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./styles.css">
 <link rel="stylesheet" href="./avenue.css">
-<!-- three（第一幕那份，不是 vendored）：GLTFLoader 内部是裸 'three' 说明符，
-     http 直跑时靠这张 importmap 指到与 src/gfx/phone3d.js 相对导入**同一个 URL**（同一个实例）。
-     file:// 模式由 esbuild 打成 viewer-local.js，本表不参与。 -->
-<script type="importmap">
-{
-  "imports": {
-    "three": "../act1-phone/act1-scene/node_modules/three/build/three.module.js"
-  }
-}
-</script>
+<!-- three 已 vendor 进本幕（vendor/three/，MIT）：src/gfx/phone3d.js 只 import 本地相对路径，
+     addons 的裸 'three' 也已改写成相对路径，所以这里**不需要 importmap**，也不再跨目录引
+     act1 的 node_modules —— 仓库根与 scenes/act3-splat 根两种静态服务器根都能直接跑。
+     file:// 模式由 esbuild 打成 viewer-local.js（three 一起打进去）。 -->
 </head>
 <body class="white-hold">
 <canvas id="c"></canvas>

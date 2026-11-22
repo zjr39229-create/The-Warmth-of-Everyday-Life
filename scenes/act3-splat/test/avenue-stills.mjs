@@ -51,8 +51,12 @@ console.log('bundle fresh:',(bundleInfo.mtimeMs/1000).toFixed(3),'>= src',(srcNe
 
 // 离线入口：/offline/viewer.html 注入 offline=true；/offline/points.bin 返回 500，
 // 把 loadAvenue 逼进"选本地文件"分支（这正是 file:// 旧写法的覆盖点）。
+// bad：非 200 的请求记录 —— 完整 http 流程那一段（server 根 = scenes/act3-splat）必须一条都没有。
+// 旧版 phone3d 跨目录引 ../../../act1-phone/...，在这个根下解析成 /act1-phone/... → 404。
+const bad=[];
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname!=='/offline/points.bin')res.on('finish',()=>{if(res.statusCode!==200&&res.statusCode!==304)bad.push(res.statusCode+' '+url.pathname);});
   const offlinePath=url.pathname.startsWith('/offline/')?url.pathname.slice('/offline'.length):null;
   if(offlinePath==='/points.bin'){res.writeHead(500,{'Cache-Control':'no-store'}).end('offline: use the local file picker');return;}
   const target=offlinePath??url.pathname;
@@ -91,14 +95,22 @@ try{
   await page.locator('#pointFile').setInputFiles(path.join(root,'points.bin'));
   await page.waitForFunction(()=>window.__act3?.ready(),{},{polling:80});
   assert.equal(await page.locator('#pick').isVisible(),false);
+  // 离线包 = 用户双击 viewer.html 的那条路（file://）：GLB 已内联进包，机身必须是真模型。
+  // 旧包的失败形态是"静默回退点云 / 干脆没有机身"，这里直接看 kind。
+  assert.equal(await page.evaluate(()=>window.__act3.phoneStats().kind),'glb','offline bundle must load the GLB body');
   assert(await page.locator('.keepsake figure').evaluate(el=>el.hidden));
   await page.waitForFunction(()=>window.__act3.state.started && typeof window.nextSceneFrame==='function',{},{polling:50});
   assert(await page.evaluate(()=>{const before=window.__act3.state.frames;window.nextSceneFrame(performance.now());return window.__act3.state.frames>before;}));
 
   // ---- ② 完整 http 流程（src/main.js）----
+  bad.length=0; // 只看这一段：脚本自带 server 的根就是 scenes/act3-splat
   await page.goto(origin+'/viewer.html?preload=1&scale=0.85&cards=0');
   await page.waitForFunction(()=>window.__act3?.ready() || document.querySelector('#err').textContent,{},{polling:100});
   assert.equal(await page.locator('#err').textContent(),'');
+  // vendor 自检：three / GLTFLoader / 依赖（vendor/three/*）与 assets/k100.glb 全部来自
+  // scenes/act3-splat 根内 → 一条非 200 都不该有。旧版跨目录引 ../act1-phone 时这里会亮 403/404。
+  assert.deepEqual(bad,[],'every request must be 200 with server root = scenes/act3-splat: '+JSON.stringify(bad.slice(0,8)));
+  console.log('requests all 200 (vendor/three + assets) at server root act3-splat');
   const photo=JSON.parse(await readFile(path.join(root,'test/fixtures/act2-photo.json'))).dataURL;
   await page.evaluate(url=>{for(const [type,payload] of [['photo',{dataURL:url}],['activate',{}]])window.postMessage({v:1,type,payload},location.origin);},photo);
   await page.waitForFunction(()=>window.__act3.state.started && document.querySelector('#screenPhoto').src.startsWith('data:'),{},{polling:20});
@@ -117,9 +129,33 @@ try{
     }
   });
   assert.equal(await page.locator('#screen .chat-bubble.on').count(),2);
-  // opacity 用 >0.99：过渡没跑完时可能是 0.98x，卡 '1' 会假红。
-  const replybar=await page.locator('#replybar').evaluate(el=>[el.className,+getComputedStyle(el).opacity]);
-  assert.equal(replybar[0],'on');assert(replybar[1]>0.99,'replybar opacity: '+replybar[1]);
+  // `#replybar` 的新语义（3）：它只剩"真 <input> 的事件源"这一个职责（IME / 物理键盘），
+  // 可见的输入 UI 已经搬进手机屏（`.screen-composer` 胶囊 + `#screenKb` 屏内键盘）。
+  // 所以不能再断言 className==='on' / opacity>0.99 —— 它激活时是 `.on` **且** `.kb-hidden`
+  // （opacity:0!important / clip-path:inset(50%) / pointer-events:none），可见性由类的组合决定。
+  // 判据改成"实际可见度"：有盒子 + 未 display:none + visibility 可见 + opacity>0 + 没被 clip-path 裁光。
+  const replybar=await page.locator('#replybar').evaluate(el=>{
+    const cs=getComputedStyle(el),r=el.getBoundingClientRect();
+    return {
+      classes:[...el.classList],
+      opacity:+cs.opacity,visibility:cs.visibility,display:cs.display,
+      pointerEvents:cs.pointerEvents,clipPath:cs.clipPath,
+      shown:r.width>1&&r.height>1&&cs.display!=='none'&&cs.visibility==='visible'
+        &&+cs.opacity>0.01&&cs.clipPath!=='inset(50%)',
+    };
+  });
+  assert(replybar.classes.includes('on'),'replybar must be activated (.on) while typing: '+JSON.stringify(replybar));
+  assert(replybar.classes.includes('kb-hidden'),'replybar must stay off-screen (.kb-hidden): '+JSON.stringify(replybar));
+  assert.equal(replybar.shown,false,'replybar must not be visible on screen: '+JSON.stringify(replybar));
+  assert.equal(replybar.pointerEvents,'none','the off-screen replybar must not eat pointer events: '+JSON.stringify(replybar));
+  // 真正可见的输入 UI：屏内键盘弹起（#screen.kb-on）+ 屏内输入胶囊有实际盒子且不透明
+  assert(await page.locator('#screen').evaluate(el=>el.classList.contains('kb-on')),'in-screen keyboard must be up while typing');
+  const composer=await page.locator('#screen .screen-composer').evaluate(el=>{
+    const cs=getComputedStyle(el),r=el.getBoundingClientRect();
+    return {w:+r.width.toFixed(1),h:+r.height.toFixed(1),opacity:+cs.opacity,visibility:cs.visibility};
+  });
+  assert(composer.w>40&&composer.h>20&&composer.opacity>0.5&&composer.visibility==='visible',
+    'in-screen composer must be the visible input while typing: '+JSON.stringify(composer));
   await page.screenshot({path:path.join(out,'typing.jpg')});await page.keyboard.press('Enter');
   assert.equal(await phase(),'sent');
   const clickT=await (async()=>{await seek(12.5);await page.mouse.click(30,200);return page.evaluate(()=>window.__act3.state.clickT);})();

@@ -2,9 +2,9 @@
 //
 // 基础态：URL 带 cards=0（与 C1/C2/C3 一致）。逐字卡片层（默认开启）是叠在基础演出之上的
 // 额外开销；本门禁守的是"核心标题段（点云基础路径）"的性能线（实测 56–59 fps，留 55 的余量）。
-// 手机真模型层（src/gfx/phone3d.js）正在并入，属另一条预算；要测生产路径就把 ACT3_URL 指到
-// 仓库根服务的 /scenes/act3-splat/viewer.html（serving act3 根时 importmap 的 three 会 404、
-// phone3d 走点云兜底，和 C1/C2/C3 的观察面一致）。
+// 手机真模型层（src/gfx/phone3d.js）正在并入，属另一条预算。three 已 vendor 进本幕
+// （vendor/three/），所以 act3 根与仓库根两种 server 根都走同一条 GLB 机身路径；
+// 要测生产入口就把 ACT3_URL 指到仓库根服务的 /scenes/act3-splat/viewer.html。
 //
 // 用法：
 //   node test/bench.mjs [1280x720]
