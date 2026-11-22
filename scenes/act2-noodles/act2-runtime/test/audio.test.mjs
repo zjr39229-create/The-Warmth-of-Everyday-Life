@@ -1,6 +1,7 @@
 // 音频逻辑测试（不依赖浏览器）：node test/audio.test.mjs
 import { normalizeManifest, bedTargetGain, approach } from '../src/audio/logic.js';
 import { AudioEngine } from '../src/audio/engine.js';
+import { normalizeListenAudio } from '../src/core/story.js';
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('  ✗', m); } else console.log('  ✓', m); };
@@ -176,6 +177,24 @@ class FakeBackend {
   ok(eng.beds.get('street').handle.opts.xfade === 0, '?bedXfade=0：退回整段硬循环');
   eng.setClarity(1);
   ok(eng.beds.get('street').handle.q === null, '旁路时换档也不会去写质感参数');
+}
+
+// --- 8. 聆听的播放侧高通（2026-11-22 修 pair-1/auntie-2 的"嗡嗡"）---
+// 这条最容易"写了没接上"：数据里有 filter、normalizeListenAudio 不搬、_startListen 不传，
+// 三处任一漏掉都不会报错，只是"听着还是嗡嗡"。这里把第一段钉住。
+{
+  const w = normalizeListenAudio({
+    src: 'x.wav', from: 0, dur: 7, gain: 1.4, fadeIn: 0.2, fadeOut: 0.35,
+    filter: { type: 'highpass', freq: 60, q: 0.7 },
+  }, 3);
+  ok(w.filter && w.filter.type === 'highpass' && w.filter.freq === 60 && w.filter.q === 0.7,
+    'filter 原样穿过 normalizeListenAudio（highpass 60 Hz / Q 0.7）');
+  ok(w.gain === 1.4 && w.fadeIn === 0.2, '同一份 window 的 gain / fadeIn 没被 filter 带歪');
+
+  const nof = normalizeListenAudio({ src: 'x.wav', gain: 1 }, 3);
+  ok(nof.filter === null, '没写 filter 的槽 → filter = null（不加料）');
+  const bad = normalizeListenAudio({ src: 'x.wav', filter: { freq: 60 } }, 3);
+  ok(bad.filter === null, 'filter 没有 type → 当作没写（不会建一个默认 highshelf）');
 }
 
 console.log(fails === 0 ? '\n全部通过' : `\n${fails} 项失败`);

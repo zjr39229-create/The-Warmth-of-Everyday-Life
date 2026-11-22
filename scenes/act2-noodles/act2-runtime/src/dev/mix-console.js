@@ -298,6 +298,7 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
       src: a.src, from: a.from || 0, dur: a.dur ?? null,
       gain: num(a.gain, 1),
       fadeIn: (a.fadeIn || 0) * f, fadeOut: (a.fadeOut ?? 0.04) * f,
+      filter: a.filter || undefined,        // 有的槽要切掉低频轰鸣（和正片同一条链路）
       exempt: true,
     }, `聆听 · ${SLOT_NAME[slots[i].id] || slots[i].id}`, {
       duckTo: num(S.listen.audio.duckTo, 0.3),

@@ -1,4 +1,4 @@
-// 第二幕 · 情节交互层（StoryLayer）
+﻿// 第二幕 · 情节交互层（StoryLayer）
 //
 // 只在 `?tune=interaction`（或将来把默认打开）时创建；不创建 = 现有行为一字不变。
 // 它读的是 core/story-data.js 那张纯数据表，自己不含任何写死的剧情数值。
@@ -1032,6 +1032,7 @@ export class StoryLayer {
       au.playWindow({
         src: win.src, from: win.from, dur: win.dur, gain: win.gain,
         fadeIn: win.fadeIn, fadeOut: win.fadeOut,   // 切口处要不要淡，由数据表决定
+        filter: win.filter || undefined,             // 播放侧滤波（有的槽要切掉低频轰鸣）
         exempt: true,     // ← 主角音：不参与声音锁（环境被压低，台词原样）
         // 停止旧音频也会触发 ended，只记录这一段自己的结束。
         onEnded: () => { listen.audioEnded = true; },
@@ -1362,7 +1363,7 @@ export class StoryLayer {
  * WebAudio 的 `start(when, offset, duration)`（见 audio/web-audio.js）。
  * `dur` 省略 = 播到结尾；`from` 省略 = 从头播。
  */
-function normalizeListenAudio(a, fallbackSec) {
+export function normalizeListenAudio(a, fallbackSec) {
   if (!a) return { src: null, from: 0, dur: null, gain: 1, fadeIn: 0, fadeOut: 0.04 };
   if (typeof a === 'string') return { src: a, from: 0, dur: null, gain: 1, fadeIn: 0, fadeOut: 0.04 };
   const num = (v, d) => (Number.isFinite(+v) ? +v : d);
@@ -1375,6 +1376,9 @@ function normalizeListenAudio(a, fallbackSec) {
     // 切口落在响的地方（比如从连续环境声中间剪开）就按数据给大一点。
     fadeIn: Math.max(0, num(a.fadeIn, 0)),
     fadeOut: Math.max(0, num(a.fadeOut, 0.04)),
+    // 播放侧滤波（可选）。例：{ type:'highpass', freq:60, q:0.7 } = 切掉 60 Hz 以下的低频轰鸣
+    // （pair-1 / auntie-2 那两段的"嗡嗡"，实测 70% 能量在 50 Hz 以下、峰在 11 Hz）。
+    filter: a.filter && a.filter.type ? a.filter : null,
   };
 }
 
