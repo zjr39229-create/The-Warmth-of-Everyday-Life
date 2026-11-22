@@ -71,6 +71,13 @@ const CAMPHYS = QS.get('camphys') !== '0';
 const camPhys = new HandheldCamera();
 const camImpulses = [];
 const kickCam = (kind) => { if (CAMPHYS) camImpulses.push({ kind }); };
+// 缓慢平移（视差）：左右约 ±0.34m ≈ 一个人左右挪动的范围，前后 ±0.12m；周期 40–90s，无跳变
+const CAMSWAY = {
+  amp: QS.has('sway') ? +QS.get('sway') : 0.34,
+  hz: QS.has('swayHz') ? +QS.get('swayHz') : 0.011,
+  hz2: 0.027,
+  push: QS.has('swayPush') ? +QS.get('swayPush') : 0.12,
+};
 addEventListener('act2-entry-done', () => kickCam('sit'));
 addEventListener('act2-shot', () => kickCam('shot'));
 addEventListener('act2-whiteout', () => kickCam('whiteout'));
@@ -2016,6 +2023,19 @@ function loop(now) {
       view.eye.copy(phys.eye);
       view.pitch += phys.pitchOffset;
       view.yaw += phys.yawOffset;
+      // 缓慢的左右/前后平移（展示视差）：两条不同周期正弦叠加，避免机械往返感
+      const bs = (typeof view.basis === 'function') ? view.basis() : null;
+      const rx = bs && bs.right ? bs.right.x : Math.cos(view.yaw);
+      const rz = bs && bs.right ? bs.right.z : -Math.sin(view.yaw);
+      const fx = bs && bs.fwd ? bs.fwd.x : -Math.sin(view.yaw);
+      const fz = bs && bs.fwd ? bs.fwd.z : -Math.cos(view.yaw);
+      const tt = performance.now() / 1000;
+      const lat = CAMSWAY.amp * (0.70 * Math.sin(tt * 2 * Math.PI * CAMSWAY.hz)
+        + 0.30 * Math.sin(tt * 2 * Math.PI * CAMSWAY.hz2 + 1.1));
+      const push = CAMSWAY.push * (0.60 * Math.sin(tt * 2 * Math.PI * CAMSWAY.hz * 0.7 + 0.7)
+        + 0.40 * Math.sin(tt * 2 * Math.PI * CAMSWAY.hz2 * 0.8 + 2.0));
+      view.eye.x += rx * lat + fx * push;
+      view.eye.z += rz * lat + fz * push;
     }
   }
   if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
