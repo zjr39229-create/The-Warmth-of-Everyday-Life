@@ -267,9 +267,7 @@ export class Player {
     // G1 旧手感 A/B 开关（?camcurves=0 = 旧"直接指数趋近"；默认新质量感模型）
     this.camCurves = (typeof location === 'undefined') ? true
       : new URLSearchParams(location.search).get('camcurves') !== '0';
-    // SP-09：无 Shift 疾跑。?sprint=1 只为调试保留（不进设计口径）。
-    this.sprintDebug = (typeof location === 'undefined') ? false
-      : new URLSearchParams(location.search).get('sprint') === '1';
+    // R13（用户拍板）：Shift 常驻疾跑（4.35 m/s）；低电量自动快走 walkSpeedMul 由 director 单写者平滑写 1.35。
     this.camShare = { x: 1, y: 1 };   // 只读诊断：本帧由 control.preUpdate 给的相机份额
     this.phoneIn = 0;          // 0=看路, 1=看手机（呼吸变浅变慢用；由 control 每帧写）
     this._debugBob = { x: 0, y: 0, roll: 0, breatheY: 0, breatheX: 0, step: 0, walk: 0 };
@@ -373,13 +371,13 @@ export class Player {
       }
     }
 
-    // movement input（SP-09：无 Shift 疾跑；?sprint=1 仅调试）
+    // movement input（R13：Shift 疾跑，与低电量自动快走 walkSpeedMul **相乘叠加**）
     let fwd = 0, side = 0;
     if (input.down('KeyW') || input.down('ArrowUp')) fwd += 1;
     if (input.down('KeyS') || input.down('ArrowDown')) fwd -= 1;
     if (input.down('KeyA') || input.down('ArrowLeft')) side -= 1;
     if (input.down('KeyD') || input.down('ArrowRight')) side += 1;
-    const run = this.sprintDebug && (input.down('ShiftLeft') || input.down('ShiftRight'));
+    const run = input.down('ShiftLeft') || input.down('ShiftRight');
     // 低头看手机时 speedScale < 1，走路会自然放慢；低电量快走用 walkSpeedMul 乘上去（外部写）
     const speed = (run ? 4.35 : 2.55) * (this.speedScale ?? 1) * (this.walkSpeedMul ?? 1);
     const len = Math.hypot(fwd, side);

@@ -26,6 +26,14 @@
 //     鼠标普通低头/转视角完全不受影响；与消息注意力（写 targetPitch 的缓慢下压）互不冲突。
 //   · snapshot().wheel 暴露 `headPitchDeg` / `headPitchTargetDeg`。
 //
+// Round14（2026-11-22）用户反馈：
+//   5) 计组群 g3 助教 seed 消息可左滑「收到」由 messages store 的 `ackable` 数据面负责
+//      （content.js 声明 ackable:true；本模块不参与）。
+//   7) **任意**新消息（task/story/noise）到达都触发一次轻量提示：轻微低头（task 保持原 -6.5° 注意力；
+//      story/noise 用更弱的 -2.5°/0.5s 回弹脉冲）+ 一个只读 ripple 事件 `lastMessagePulse`
+//      （预分配对象，id 单调递增；app/post 每帧比对该 id 即触发一次 ripple，不新增 DOM/订阅）。
+//      手机已完全抬起（phoneIn≥0.9）时只记录 pulse、不低头（不打扰正在看手机的人）。
+//
 // 接口
 //   纯函数（node 可测、无 DOM、无状态）：
 //     wheelDeltaPx(deltaY, deltaMode)   归一化到 CSS px（0=px/1=行×16/2=页×100）
@@ -35,6 +43,7 @@
 //     attentionNudgeDeg(sinceSec)       消息到达停顿权重 0..1（0.65s 平滑）
 //     attentionDriftDeg(sinceSec)       停顿之后的持续下压角（deg，≥0）
 //     attentionTargetPitchRad(p0, sec)  注意力目标 pitch（只向下、不高于起始、不低于 -14°）
+//     attentionPulseOffsetRad(sinceSec) 任意消息的弱脉冲低头增量（rad，0.5s 内平滑下压并回弹）
 //     cursorLiftAt / camShareAt / cursorClamp / stillnessAt  （沿用 Round3 契约）
 //     camShareAt: y = clamp(max(1-phoneIn, cursorLift))，x = clamp(max(1-phoneIn, 0.10))
 //   类：
@@ -42,6 +51,7 @@
 //     control.preUpdate(dt)              // 顶部收敛 + 算 camShare + 唯一鼠标拆分点
 //     control.postUpdate(dt, player)     // 光标 / phoneIn 唯一裁决点 / 注意力 / 输出 / 唯一写入口
 //     control.pullAttention({hold})      // director 过场 cue → 同一条"小幅向下停顿"（幂等+冷却；不锁输入）
+//     control.lastMessagePulse           // 只读：{id,at,kind,groupId,strength}；id 每次新消息 +1（app/post 触发 ripple）
 //     control.onWheelDelta(deltaPx, raw) // WheelEvent 入口（_installBridge 调；deltaPx 已归一化）
 //     control.seek(t) / snapshot() / applySnapshot(phone) / setScreenRect(rect) / dispose()
 //
@@ -109,6 +119,13 @@ export const ATTENTION = Object.freeze({
   COOLDOWN_SEC: 1.2,
   /** 向目标阻尼的速率（1/s）：0.65s 内实际压低 ~6.5°，同时玩家鼠标轻松可抵抗 */
   RATE: 6.0,
+  // ---- Round14【7】：任意消息（含 story/noise）的弱脉冲低头 + ripple 事件 ----
+  /** 弱脉冲低头幅度（story/noise；比 task 的 -6.5° 更轻，弱、不打扰） */
+  PULSE_DEG: -2.5,
+  /** 弱脉冲时长：0.5s 内平滑下压并回弹（不进入持续漂移） */
+  PULSE_SEC: 0.5,
+  /** ripple 事件强度（0..1；task=1，其它=该值；render/post 可再乘自身增益） */
+  PULSE_WEAK_STRENGTH: 0.55,
 });
 
 export const PHONE = Object.freeze({
@@ -216,6 +233,19 @@ export function attentionTargetPitchRad(pitch0Rad, sinceSec) {
   const p0Deg = p0 / DEG;
   const targetDeg = Math.max(ATTENTION.CAP_DEG, p0Deg + nudge + drift);
   return Math.min(p0, targetDeg * DEG);
+}
+
+/**
+ * 任意消息（story/noise）的弱脉冲低头增量（rad，≤0）：0.5s 内平滑下压到 PULSE_DEG 再回弹到 0。
+ * 只叠加在 player.extraPitch 上（不写 targetPitch），玩家鼠标一动即撤销（_splitMouse）。
+ */
+export function attentionPulseOffsetRad(sinceSec) {
+  const el = Math.max(0, finite(sinceSec, 0));
+  const dur = ATTENTION.PULSE_SEC;
+  if (el >= dur) return 0;
+  const attack = dur * 0.35;
+  const k = el < attack ? smoothstep(0, attack, el) : 1 - smoothstep(attack, dur, el);
+  return ATTENTION.PULSE_DEG * DEG * clamp01(k);
 }
 
 /**
@@ -359,7 +389,17 @@ export class PhoneControl {
     this._attnGroup = null;
     this._attnCoolUntil = -Infinity;
     this._attnEvents = 0;
-    this._lastUnread = this.messages ? finite(this.messages.unread, 0) : 0;
+    /** 当前注意力类型：'task'（原强提示）/'story'/'noise'（弱脉冲） */
+    this._attnKind = '';
+    /** 消息到达检测：messages.seq 单调递增（ack/open/remove/banner 更新都不会改它） */
+    this._lastSeq = this.messages ? finite(this.messages.seq, -1) : -1;
+    /** messages 重建代数（构造/seek 会 +1）：变了就是重建，不当作"消息到达" */
+    this._lastRebuilds = this.messages ? finite(this.messages.rebuilds, 0) : 0;
+    /**
+     * Round14【7】只读 ripple 事件（预分配，原地更新；app/post 每帧比对该 id 即可触发一次 ripple）。
+     * id 每次新消息（task/story/noise）+1；strength 0..1（task=1，其它=ATTENTION.PULSE_WEAK_STRENGTH）。
+     */
+    this._pulse = { id: 0, at: -Infinity, kind: '', groupId: '', strength: 0 };
 
     this._pitch = 0;            // 只读调试（pitch 不再驱动 phoneIn）
     this._speed = 0;
@@ -469,31 +509,65 @@ export class PhoneControl {
     return true;
   }
 
-  // ------------------------------------------------------------------ 消息 → 注意力
+  // ------------------------------------------------------------------ 消息 → 注意力 / ripple
+  /**
+   * 消息订阅回调（messages.subscribe：push/ack/remove/open/close 都会触发）。
+   * 只有**真正新增一条消息**才算"到达"：用 messages.seq 判断（ack/open/remove/banner 不改 seq）。
+   * seek 重建（seq 回退/批量跳变，或 messages.t 与本地 time 脱节）不触发。
+   * 任意 kind（task/story/noise）→ 记录一次只读 ripple 事件 + 轻量低头（弱脉冲/任务强提示）。
+   */
   _onMessages() {
-    const unread = this.messages ? finite(this.messages.unread, 0) : 0;
-    const increased = unread > this._lastUnread;
-    this._lastUnread = unread;
-    if (!increased) return;
-    const lp = this.messages && this.messages.lastPush;
-    const kind = lp && lp.kind;
-    if (kind !== 'task' && kind !== 'story') return;   // 噪音/林小雨静默消息：不抢视线
-    if (this.phoneIn >= 0.9) return;                   // 已经在看手机：不打扰
-    this.pullAttention({ from: 'message' });
+    const m = this.messages;
+    if (!m) return;
+    // 重建代数变化（构造/seek）= 历史回放，不是"新消息到达"：只对齐游标，不触发事件。
+    const rebuilds = finite(m.rebuilds, 0);
+    const seq = finite(m.seq, -1);
+    if (rebuilds !== this._lastRebuilds) {
+      this._lastRebuilds = rebuilds;
+      this._lastSeq = seq;
+      return;
+    }
+    const prev = this._lastSeq;
+    const jump = seq - prev;
+    this._lastSeq = seq;
+    const lp = m.lastPush;
+    // 只有"单条新增"才算到达；ack/open/remove/banner 不改 seq，批量/异常跳变忽略
+    if (!lp || jump <= 0 || jump > 1) return;
+
+    // 任意消息到达：ripple 事件（id 单调递增；app/post 每帧比对该 id 触发一次 ripple）
+    const kind = lp.kind === 'task' || lp.kind === 'story' ? lp.kind : 'noise';
+    const pulse = this._pulse;
+    pulse.id += 1;
+    pulse.at = this.time;
+    pulse.kind = kind;
+    pulse.groupId = lp.groupId || '';
+    pulse.strength = kind === 'task' ? 1 : ATTENTION.PULSE_WEAK_STRENGTH;
+
+    // 轻微低头：已经在看手机时不打扰（只记录 pulse）
+    if (this.phoneIn >= 0.9) return;
+    this.pullAttention({ from: 'message', kind });
   }
+
+  /** 只读 ripple 事件（预分配对象：{id,at,kind,groupId,strength}；id 每次新消息 +1，勿修改） */
+  get lastMessagePulse() { return this._pulse; }
 
   /**
    * 消息注意力（新消息 / director 过场 cue 共用；冷却 1.2s 防叠加）。
-   * 只把 player.targetPitch 轻轻往下压（小幅停顿 + 缓慢下压），不锁输入、可被鼠标抵抗。
+   * - task：原来的 -6.5°/0.65s 停顿 + 未读期间缓慢下压（强提示，仍不锁输入）；
+   * - story/noise（以及无 kind 的 director cue 退化）：-2.5°/0.5s 弱脉冲，只叠加在 player.extraPitch。
+   * @param {{hold?:number,kind?:string,from?:string}} [opts]
    * @returns {boolean} 本次是否接受（冷却中返回 false）
    */
   pullAttention(opts = {}) {
-    void opts;
+    const o = opts || {};
+    const lp = this.messages && this.messages.lastPush;
+    const raw = o.kind || (lp && lp.kind) || 'story';
+    const kind = raw === 'task' ? 'task' : (raw === 'story' ? 'story' : 'noise');
     if (this.time < this._attnCoolUntil) return false;
     this._attnActive = true;
     this._attnAt = this.time;
+    this._attnKind = kind;
     this._attnPitch0 = this.player ? finite(this.player.pitch, 0) : 0;
-    const lp = this.messages && this.messages.lastPush;
     this._attnGroup = lp && lp.groupId ? lp.groupId : null;
     this._attnCoolUntil = this.time + ATTENTION.COOLDOWN_SEC;
     this._attnEvents++;
@@ -574,6 +648,19 @@ export class PhoneControl {
     if (!this._attnActive) return 0;
     const p = this.player;
     const elapsed = this.time - this._attnAt;
+    // Round14【7】：story/noise（以及 director cue 的退化）用弱脉冲：0.5s 内下压 -2.5° 并回弹，
+    // 不依赖 unread（静默消息天然无未读）；同样不锁输入、鼠标一动即撤销。
+    if (this._attnKind !== 'task') {
+      if (elapsed >= ATTENTION.PULSE_SEC
+        || this.phoneIn >= 0.9
+        || !p
+        || p.lookOverride
+        || (this.input && this.input.keysEnabled === false)) {
+        this._attnActive = false;
+        return 0;
+      }
+      return attentionPulseOffsetRad(elapsed);
+    }
     const m = this.messages;
     const unread = m ? finite(m.unread, 0) : 0;
     const opened = !!(m && m.openGroup && this._attnGroup && m.openGroup === this._attnGroup);
@@ -632,6 +719,7 @@ export class PhoneControl {
     this._raised = false;
     this._headPitch = 0;
     this._attentionPitch = 0;
+    this._attnKind = '';
     if (this.player) this.player.extraPitch = 0;
   }
 
@@ -1024,7 +1112,11 @@ export class PhoneControl {
     this._computeOutputs();
     this.applySnapshot(this.phone);
 
-    this._lastUnread = this.messages ? finite(this.messages.unread, 0) : this._lastUnread;
+    // seek 重建不算"消息到达"：对齐 seq/rebuild 游标（不触发 ripple/低头）
+    if (this.messages) {
+      this._lastSeq = finite(this.messages.seq, this._lastSeq);
+      this._lastRebuilds = finite(this.messages.rebuilds, this._lastRebuilds);
+    }
     return this.snapshot();
   }
 
@@ -1078,12 +1170,24 @@ export class PhoneControl {
         active: this._attnActive,
         elapsed,
         events: this._attnEvents,
+        kind: this._attnKind,
+        weak: this._attnActive && this._attnKind !== 'task',
         group: this._attnGroup,
         pitch0Deg: this._attnPitch0 / DEG,
         targetDeg: attentionTargetPitchRad(this._attnPitch0, elapsed) / DEG,
+        offsetDeg: this._attentionPitch / DEG,
         capDeg: ATTENTION.CAP_DEG,
         maxSec: ATTENTION.MAX_SEC,
+        pulseSec: ATTENTION.PULSE_SEC,
       },
+      // Round14【7】：只读 ripple 事件（app/post 比对该 id 触发一次 ripple；null=还没有新消息）
+      lastMessagePulse: this._pulse.id > 0 ? {
+        id: this._pulse.id,
+        at: this._pulse.at,
+        kind: this._pulse.kind,
+        groupId: this._pulse.groupId,
+        strength: this._pulse.strength,
+      } : null,
       // 兼容字段
       pullActive: this._attnActive,
       raised: this.phoneIn >= 0.999,

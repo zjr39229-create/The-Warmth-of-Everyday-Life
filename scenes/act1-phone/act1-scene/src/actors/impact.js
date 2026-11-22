@@ -5,7 +5,8 @@
 //     ① 镜头：camera.impact({ intensity }) —— 来自 src/show/camera.js（Lead 实现）
 //        内含 上抬 pitch / 阻尼侧滚 roll / 眼睛下沉 / 后撤 dolly + **重新对焦**（DOF base→3m→base）；
 //     ② 手机：device.shake(intensity, dur) —— 撞人时手机一晃（未落地时静默降级）；
-//     ③ 字幕：subtitles.emit({ text, anchor }) —— 从**人影头部**发射黑体大字（hei，multiply + mask）；
+//     ③ 文字：优先真 3D 世界空间字体（this.text3d.spawn → 朝相机前方发射）；无 3D 时回退
+//        subtitles.emit({ text, anchor }) —— 旧 DOM 黑体字幕（hei，multiply + mask）；
 //     ④ 音频：audio.cue('impact') —— 外壳总线 / standalone 程序化（失败静默）。
 //
 // 不惩罚（用户 U16 明确）：**不扣电、不减速、不摔倒、绝不触发 trip / 任何剧情状态**。
@@ -44,11 +45,13 @@ function defaultNow() {
 export class Impact {
   constructor({
     camera = null, phone = null, subtitles = null, audio = null,
+    text3d = null,   // 可选：ImpactText3D（真 3D 世界空间文字；app/assemble 注入，**不静态 import**）
     battery = 21, getBattery = null, clock = null, now = null, rng = null,
   } = {}) {
     this.camera = camera;        // src/show/camera.js 的 CameraFX（撞人镜头包络 + 重新对焦）
     this.phone = phone;          // PhoneDevice 或 {device}
-    this.subtitles = subtitles;  // src/ui/subtitles.js 的 Subtitles
+    this.subtitles = subtitles;  // src/ui/subtitles.js 的 Subtitles（3D 不可用时的回退）
+    this.text3d = text3d;        // 可选：impactText3d.ImpactText3D（app/assemble 注入）
     this.audio = audio;          // audio/engine.js（cue('impact')）
     this.clock = clock;
 
@@ -106,9 +109,17 @@ export class Impact {
       try { dev.shake(IMPACT.SHAKE_INTENSITY * I, IMPACT.SHAKE_DUR); } catch (e) { /* 降级 */ }
     }
 
-    // ③ 字幕：从人影头部发射黑体大字（hei = 遮罩 + 正片叠底；暗背景自动退 alpha）
+    // ③ 文字：优先真 3D 世界空间字体（朝玩家视野发射；见 actors/impactText3d.js）。
+    //     Impact 不静态 import 该模块（保持 node 单测无 DOM/THREE 依赖），由 app/assemble 注入。
     const line = pickImpactLine(this._battery(), this._rng);
-    if (this.subtitles && typeof this.subtitles.emit === 'function') {
+    let text3dSpawned = false;
+    if (this.text3d && typeof this.text3d.spawn === 'function') {
+      try {
+        text3dSpawned = !!this.text3d.spawn({ anchor, phrase: line.text, intensity: I });
+      } catch (e) { text3dSpawned = false; }
+    }
+    // ③b 回退：旧 DOM 字幕（3D 缺失/初始化失败/无场景时保留兼容）
+    if (!text3dSpawned && this.subtitles && typeof this.subtitles.emit === 'function') {
       try {
         if (anchor && Number.isFinite(anchor.x)) {
           this.subtitles.emit({ text: line.text, anchor, style: 'hei' });
@@ -140,6 +151,7 @@ export class Impact {
       camera: !!(this.camera && this.camera.impact),
       phone: !!(dev && dev.shake),
       audio: !!(this.audio && this.audio.cue),
+      text3d: text3dSpawned,
     };
     return true;
   }

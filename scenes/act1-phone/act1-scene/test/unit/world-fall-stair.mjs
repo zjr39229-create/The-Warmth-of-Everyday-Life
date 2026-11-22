@@ -5,7 +5,7 @@
 import { test, check, eq, near, ok, report } from './_lib.mjs';
 import * as THREE from 'three';
 import { World } from '../../src/world/stream.js';
-import { isStairColumn, columnKind, columnOverride } from '../../src/world/layout.js';
+import { isStairColumn, columnKind, columnOverride, clearColumnKind } from '../../src/world/layout.js';
 import { CFG } from '../../src/config.js';
 
 const CH = CFG.chunk;      // 24
@@ -22,6 +22,11 @@ function makeWorld(x = 12, feet = 3 * FH) {
 }
 
 const key = (w, cx, f) => w.key(cx, 0, f);
+
+/** COLUMN_OVERRIDE 是模块级全局：跨 test 清理，保证每个 test 从正常布局开始 */
+function resetColumnOverrides() {
+  for (let cx = -48; cx <= 48; cx++) clearColumnKind(cx);
+}
 
 // ---------------------------------------------------------------------------
 // ① 任意列 / 任意朝向都能确保楼梯列 + fallColumn
@@ -169,6 +174,212 @@ test('⑤ 坠落期间井道 chunk 不被卸载（玩家跨 12 层后仍存在�
   ok(world.chunks.has(key(world, r.column, top - 1)), '⑤ 顶层井道 chunk 仍在');
   eq(world._isFallKey(key(world, r.column, probeFloor)), true, '⑤ _isFallKey 保护判定为 true');
   ok(world._isFallKey(key(world, r.column + 3, probeFloor)) === false, '⑤ 非该列不受保护');
+});
+
+// ---------------------------------------------------------------------------
+// ⑥ R13-B forceStairNearPlayer：任意列/朝向都能在 1 列内得到 stair 列 + fallInfo target
+// ---------------------------------------------------------------------------
+test('⑥ forceStairNearPlayer：任意列/朝向 1 列内得到楼梯列 + target/fallInfo', () => {
+  resetColumnOverrides();
+  const { world } = makeWorld(60, 3 * FH);   // cx2（非楼梯），朝 +x 时 cx3 也非楼梯 → 会触发 force
+  let cases = 0, forcedCases = 0, rebuiltCases = 0;
+  for (let cx = -6; cx <= 6; cx++) {
+    for (const dir of [1, -1]) {
+      const x = (cx + 0.5) * CH;
+      const feet = (3 + (cx % 3)) * FH;
+      const floor = Math.floor((feet + 0.4) / FH);
+      const r = world.forceStairNearPlayer({ x, z: Z, feet, dirX: dir, dirZ: 0, floors: 8 });
+      cases++;
+      ok(r.ok === true, `⑥ cx=${cx} dir=${dir} ok`);
+      ok(isStairColumn(r.column), `⑥ cx=${cx} dir=${dir} 返回列 ${r.column} 是 stair`);
+      const pcx = Math.floor(x / CH);
+      const ahead = (r.column - pcx) * dir;
+      ok(ahead === 0 || ahead === 1, `⑥ 列在当前/正前 1 列内（pcx=${pcx} col=${r.column} dir=${dir}）`);
+      eq(r.cx, r.column, '⑥ cx=column');
+      eq(r.floor, floor, `⑥ floor=${floor}`);
+      if (r.forced) forcedCases++;
+      if (r.rebuilt) rebuiltCases++;
+      check('⑥ target 有效（列中心/floor 地面/楼梯口 z=CH/2+2.68）',
+        Number.isFinite(r.target.x) && Math.abs(r.target.x - (r.column + 0.5) * CH) < 1e-6
+        && Math.abs(r.target.y - floor * FH) < 1e-6
+        && Math.abs(r.target.z - (CH / 2 + 2.68)) < 1e-6, JSON.stringify(r.target));
+      const info = world.fallInfo();
+      ok(info.active === true && info.column === r.column && info.target
+        && Math.abs(info.target.x - r.target.x) < 1e-9, `⑥ fallInfo 标记 column=${r.column} target 一致`);
+      // 幂等：同输入重复调用不重建、target 不变
+      const r2 = world.forceStairNearPlayer({ x, z: Z, feet, dirX: dir, dirZ: 0, floors: 8 });
+      ok(r2.ok === true && r2.rebuilt === false && r2.rebuildMs === 0, '⑥ 重复调用幂等（无重建）');
+      ok(JSON.stringify(r2.target) === JSON.stringify(r.target), '⑥ 重复调用 target 不变');
+    }
+  }
+  ok(cases === 26, `⑥ 共测 ${cases} 组`);
+  ok(forcedCases >= 1 || rebuiltCases >= 1, `⑥ 至少覆盖一次 force/rebuild 分支（forced=${forcedCases} rebuilt=${rebuiltCases}）`);
+  // 非走廊位置拒绝（防误调用把布局改坏）
+  const bad = world.forceStairNearPlayer({ x: 60, z: 2, feet: 3 * FH, dirX: 1, dirZ: 0 });
+  ok(bad.ok === false && bad.reason === 'not-corridor', '⑥ z 不在走廊带 → ok:false reason=not-corridor');
+  resetColumnOverrides();
+});
+
+// ---------------------------------------------------------------------------
+// ⑦ forceStairNearPlayer → 24 层预载 + 墙边开口可用（无阻挡） + fall target 可用
+// ---------------------------------------------------------------------------
+test('⑦ force 后 24 层预载完成、楼梯口可走进（北墙开口无阻挡）、target 可用于硬保底', () => {
+  resetColumnOverrides();
+  const { world } = makeWorld(60, 3 * FH);   // cx2 非楼梯，朝 +x → cx3 强改
+  const r = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, dirX: 1, dirZ: 0, floors: 24 });
+  ok(r.ok === true && r.column === 3 && r.forced === true && r.rebuilt === true, `⑦ 强制建成 cx3（rebuild=${r.rebuildMs}ms）`);
+  check('⑦ 同步重建成本可控（一次 ≤80ms）', r.rebuildMs >= 0 && r.rebuildMs <= 80, `rebuildMs=${r.rebuildMs}`);
+  const floor = r.floor;
+  const mouthKey = world.key(r.column, 0, floor);
+  const mouth = world.chunks.get(mouthKey);
+  ok(!!mouth && mouth.type === 'stair', '⑦ 楼梯口 chunk 类型 = stair');
+  ok(!!mouth.stairBox && mouth.stairBox.maxZ >= 13.55, '⑦ stairBox 覆盖北侧井道（z≥13.55）');
+  ok(world.isOnStairs(r.target.x, 14.2, floor * FH + 0.05), '⑦ 楼梯口地面 isOnStairs=true（可站立）');
+  const blocked = world.segmentBlocked(r.target.x, floor * FH + 0.9, CH / 2, r.target.x, floor * FH + 0.9, r.target.z - 0.3);
+  ok(blocked === false, '⑦ 走廊→楼梯口路径无 solid 阻挡（北墙开口可用）');
+  // 预载 24 层
+  let frames = 0, maxBuilt = 0, maxFallMs = 0, maxChunkMs = 0, first20 = -1;
+  while (frames < 90 && !world.fallInfo().done) {
+    world.update(60, 3 * FH, Z);
+    frames++;
+    maxBuilt = Math.max(maxBuilt, world.stats.fallLastBuilt);
+    maxFallMs = Math.max(maxFallMs, world.stats.fallLastMs);
+    maxChunkMs = Math.max(maxChunkMs, world.stats.genMs);
+    if (first20 < 0 && world.fallInfo().readyFloors >= 20) first20 = frames;
+  }
+  const info = world.fallInfo();
+  eq(info.readyFloors, 24, '⑦ 24 层井道就绪');
+  eq(info.done, true, '⑦ done=true');
+  eq(world.shaftReady(), 24, '⑦ shaftReady()=24');
+  check('⑦ 分帧完成（≤60 帧）且每帧 ≤1 chunk', frames <= 60 && maxBuilt <= 1, `frames=${frames} maxBuilt=${maxBuilt}`);
+  check('⑦ 单帧耗时 ≤ max(genBudget, 单块生成)+3ms', maxFallMs <= Math.max(CFG.genBudgetMs, maxChunkMs) + 3,
+    `maxFallMs=${maxFallMs.toFixed(2)} maxChunkMs=${maxChunkMs.toFixed(2)}`);
+  check('⑦ 首批 ≥20 层 ≤36 帧', first20 > 0 && first20 <= 36, `first20=${first20}`);
+  eq(info.target.x, r.target.x, '⑦ fallInfo target.x = 返回 target（硬保底直接可用）');
+  eq(info.target.z, r.target.z, '⑦ fallInfo target.z = 返回 target');
+});
+
+// ---------------------------------------------------------------------------
+// ⑧ clearFallState 恢复被强改列布局（seek 确定性）+ 同输入复现同列/target
+// ---------------------------------------------------------------------------
+test('⑧ clearFallState 恢复布局 override + 同输入复现同列/target', () => {
+  resetColumnOverrides();
+  const { world } = makeWorld(60, 3 * FH);   // cx2
+  const beforeStair = isStairColumn(3), beforeOverride = columnOverride(3);
+  const r1 = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, dirX: 1, dirZ: 0, floors: 12 });
+  ok(r1.forced === true && r1.rebuilt === true, '⑧ 首次调用强制重建');
+  eq(isStairColumn(3), true, '⑧ 强改后 cx3 是 stair');
+  eq(columnOverride(3), 'stair', '⑧ layout override=stair');
+  let n = 0;
+  while (n < 20 && !world.fallInfo().done) { world.update(60, 3 * FH, Z); n++; }
+  eq(world.clearFallState(), true, '⑧ clearFallState 返回 true');
+  eq(world.fallInfo().active, false, '⑧ clear 后 fallInfo inactive');
+  eq(columnOverride(3), null, '⑧ clear 后 override 已清（布局恢复）');
+  eq(isStairColumn(3), beforeStair, `⑧ clear 后 cx3 恢复原始布局（before=${beforeStair}）`);
+  const r2 = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, dirX: 1, dirZ: 0, floors: 12 });
+  eq(r2.column, r1.column, '⑧ 同输入复现同列');
+  eq(r2.floor, r1.floor, '⑧ 同输入复现同 floor');
+  eq(JSON.stringify(r2.target), JSON.stringify(r1.target), '⑧ 同输入复现同 target');
+  const p2 = world.preloadShaft({ cx: r2.column, floors: 12, budgetMsPerFrame: 4 });
+  eq(p2.topFloor, r2.floor, '⑧ 复现同 topFloor');
+  eq(p2.floors, 12, '⑧ 层数一致');
+  eq(beforeOverride, null, '⑧ 初始 override 为 null（正常布局）');
+});
+
+// ---------------------------------------------------------------------------
+// ⑨ R14-W preferCurrent：当前列（墙边）立即变 stair —— 允许顶掉已有结构、不传送玩家
+// ---------------------------------------------------------------------------
+test('⑨ preferCurrent：当前列变 stair、已有结构被替换、fallInfo target/开口可用', () => {
+  resetColumnOverrides();
+  const { world } = makeWorld(60, 3 * FH);   // cx2 = avenue（非 stair），当前列即墙边列
+  const floor = 3;
+  const key = world.key(2, 0, floor);
+  const beforeRec = world.chunks.get(key);
+  const beforeType = beforeRec && beforeRec.type;
+  ok(isStairColumn(2) === false, '⑨ 前置：当前列 cx2 不是 stair');
+  ok(!!beforeRec && beforeType !== 'stair', `⑨ 前置：已有结构 type=${beforeType}（会被顶掉）`);
+  const r = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, dirX: 1, dirZ: 0, preferCurrent: true, floors: 24 });
+  ok(r.ok === true && r.mode === 'current' && r.column === 2, `⑨ preferCurrent 返回当前列 cx2（column=${r.column} mode=${r.mode}）`);
+  eq(r.cx, 2, '⑨ cx=2');
+  eq(r.forced, true, '⑨ 当前列被强制改成 stair');
+  eq(r.rebuilt, true, '⑨ 发生同步重建（替换已有结构）');
+  check('⑨ 重建耗时 ≤30ms（任务目标）', r.rebuildMs <= 30, `rebuildMs=${r.rebuildMs}ms`);
+  const afterRec = world.chunks.get(key);
+  eq(afterRec && afterRec.type, 'stair', '⑨ 当前列 chunk 已替换为 stair');
+  ok(afterRec !== beforeRec, '⑨ 已有 chunk 记录被替换（结构顶掉，不是叠加）');
+  eq(isStairColumn(2), true, '⑨ layout override: cx2 → stair');
+  eq(columnOverride(2), 'stair', '⑨ columnOverride=stair');
+  // fall target 可用：x=当前列中心、y=floor*4.2、z=14.68；可直接给 trip
+  check('⑨ target = 当前列楼梯口世界坐标', Number.isFinite(r.target.x)
+    && Math.abs(r.target.x - (2 + 0.5) * CH) < 1e-6
+    && Math.abs(r.target.y - floor * FH) < 1e-6
+    && Math.abs(r.target.z - (CH / 2 + 2.68)) < 1e-6, JSON.stringify(r.target));
+  const info = world.fallInfo();
+  ok(info.active === true && info.column === 2 && info.target
+    && Math.abs(info.target.x - r.target.x) < 1e-9, '⑨ fallInfo target 与返回一致（硬保底可用）');
+  // 开口可走/无穿模：目标点可站 + 走廊→楼梯口无 solid 阻挡 + stairBox 覆盖北侧井道
+  ok(world.isOnStairs(r.target.x, 14.2, floor * FH + 0.05), '⑨ 楼梯口地面 isOnStairs=true（可走进去）');
+  ok(world.segmentBlocked(r.target.x, floor * FH + 0.9, CH / 2, r.target.x, floor * FH + 0.9, r.target.z - 0.3) === false,
+    '⑨ 走廊→楼梯口无 solid 阻挡（墙边开口可用/无穿模）');
+  ok(!!afterRec.stairBox && afterRec.stairBox.maxZ >= 13.55, '⑨ stairBox 覆盖北侧井道（z≥13.55）');
+  // 幂等：重复调用不重建、target 不变
+  const r2 = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, preferCurrent: true, floors: 24 });
+  ok(r2.forced === false && r2.rebuilt === false && r2.rebuildMs === 0, '⑨ 重复调用幂等（无重建）');
+  eq(JSON.stringify(r2.target), JSON.stringify(r.target), '⑨ 重复调用 target 不变');
+  // 24 层预载
+  let frames = 0, maxBuilt = 0, maxFallMs = 0, maxChunkMs = 0, first20 = -1;
+  while (frames < 90 && !world.fallInfo().done) {
+    world.update(60, 3 * FH, Z);
+    frames++;
+    maxBuilt = Math.max(maxBuilt, world.stats.fallLastBuilt);
+    maxFallMs = Math.max(maxFallMs, world.stats.fallLastMs);
+    maxChunkMs = Math.max(maxChunkMs, world.stats.genMs);
+    if (first20 < 0 && world.fallInfo().readyFloors >= 20) first20 = frames;
+  }
+  eq(world.fallInfo().readyFloors, 24, '⑨ 24 层井道就绪');
+  eq(world.shaftReady(), 24, '⑨ shaftReady()=24');
+  check('⑨ 预载分帧：每帧 ≤1 chunk、单帧 ≤max(genBudget,单块)+3ms、首批20层 ≤36 帧',
+    maxBuilt <= 1 && maxFallMs <= Math.max(CFG.genBudgetMs, maxChunkMs) + 3 && first20 > 0 && first20 <= 36,
+    `frames=${frames} maxBuilt=${maxBuilt} maxFallMs=${maxFallMs.toFixed(2)} maxChunkMs=${maxChunkMs.toFixed(2)} first20=${first20}`);
+  // 当前列已是 stair 时复用（0 成本）：切到 cx1（布局 stair）
+  const r3 = world.forceStairNearPlayer({ x: (1 + 0.5) * CH, z: Z, feet: 3 * FH, preferCurrent: true });
+  ok(r3.ok === true && r3.column === 1 && r3.forced === false && r3.rebuilt === false && r3.rebuildMs === 0,
+    `⑨ 当前列已 stair（cx1）→ 复用不重建（rebuildMs=${r3.rebuildMs}）`);
+  // 非走廊位置拒绝
+  const bad = world.forceStairNearPlayer({ x: 60, z: 2, feet: 3 * FH, preferCurrent: true });
+  ok(bad.ok === false && bad.reason === 'not-corridor', '⑨ 非走廊 z → ok:false reason=not-corridor');
+  resetColumnOverrides();
+});
+
+// ---------------------------------------------------------------------------
+// ⑩ preferCurrent + clearFallState：恢复原结构（seek 确定性）+ 同输入复现
+// ---------------------------------------------------------------------------
+test('⑩ preferCurrent clearFallState 恢复原结构 + 同输入复现同列/target/topFloor', () => {
+  resetColumnOverrides();
+  const { world } = makeWorld(60, 3 * FH);   // cx2 avenue
+  const floor = 3;
+  const beforeType = (world.chunks.get(world.key(2, 0, floor)) || {}).type;
+  const beforeKind = columnKind(2);
+  const r1 = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, preferCurrent: true, floors: 12 });
+  eq(world.chunks.get(world.key(2, 0, floor)).type, 'stair', '⑩ 强改后当前列是 stair');
+  eq(columnOverride(2), 'stair', '⑩ override 已设置');
+  // seek 到更早时间：清状态并恢复原结构
+  eq(world.clearFallState(), true, '⑩ clearFallState 返回 true');
+  eq(world.fallInfo().active, false, '⑩ clear 后 fallInfo inactive');
+  eq(columnOverride(2), null, '⑩ clear 后 override 清除');
+  eq(isStairColumn(2), false, '⑩ clear 后 cx2 不再被视作 stair');
+  eq(world.chunks.get(world.key(2, 0, floor)).type, beforeType, `⑩ clear 后当前列恢复原结构（${beforeType}）`);
+  eq(columnKind(2), beforeKind, '⑩ 列原始 kind 不变');
+  // 同输入再次 force → 同列/floor/target/topFloor（确定性）
+  const r2 = world.forceStairNearPlayer({ x: 60, z: Z, feet: 3 * FH, preferCurrent: true, floors: 12 });
+  eq(r2.column, r1.column, '⑩ 同输入复现同列');
+  eq(r2.floor, r1.floor, '⑩ 同输入复现同 floor');
+  eq(JSON.stringify(r2.target), JSON.stringify(r1.target), '⑩ 同输入复现同 target');
+  const p2 = world.preloadShaft({ cx: r2.column, floors: 12, budgetMsPerFrame: 4 });
+  eq(p2.topFloor, r2.floor, '⑩ 复现同 topFloor');
+  eq(p2.floors, 12, '⑩ 层数一致');
+  eq(r2.mode, 'current', '⑩ mode=current 保持');
+  resetColumnOverrides();
 });
 
 report();

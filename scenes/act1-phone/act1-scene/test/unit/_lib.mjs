@@ -24,14 +24,25 @@ export function test(name, fn) {
   }
 }
 
-export async function testAsync(name, fn) {
+const asyncPromises = [];
+export function testAsync(name, fn) {
   current = name;
-  try {
-    await fn();
-  } catch (e) {
-    fails.push({ name, error: e });
-    console.error(`FAIL  ${name}\n      ${e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n      ') : e}`);
-  }
+  const p = (async () => {
+    try {
+      await fn();
+    } catch (e) {
+      fails.push({ name, error: e });
+      console.error(`FAIL  ${name}\n      ${e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n      ') : e}`);
+    }
+  })();
+  asyncPromises.push(p);
+  return p;
+}
+
+/** 先等所有 testAsync 完成再出报告（推荐 async 测试文件用）。 */
+export async function reportAsync() {
+  await Promise.allSettled(asyncPromises);
+  report();
 }
 
 export function check(name, ok, detail = '') {

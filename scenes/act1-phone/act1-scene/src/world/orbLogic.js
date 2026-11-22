@@ -87,6 +87,20 @@ export const ORB_TUNE = Object.freeze({
   secAlongStairs: 1.00,      // 楼梯井沿路半径（窄井防切墙角）
   secVertical: 0.50,         // R5 垂直半径（0.35–0.6m）
   secFlyScale: 0.45,         // 飞行时次目标振幅缩放（顺流，不抖）
+  // ---- R14 疾跑前瞻（用户反馈：Shift 4.35 / 低电快走 5.87 会超过光球）----
+  sprintSpeed: 3.35,          // 玩家速度 > 该值视为疾跑/低电快走（走路 2.55，Shift 4.35，低电 ×1.35≈5.87）
+  sprintRamp: 2.2,            // 冲刺因子平滑速率（1/s）→ 平滑起停，不瞬移
+  sprintLeadExtra: 5.0,       // 疾跑时在 hoverAhead 基础上额外前瞻（m）
+  sprintLeadMax: 15.0,        // 疾跑目标弧长差上限（普通 8m 目标）
+  sprintLeadMinGap: 3.0,      // 疾跑时允许起飞的最小弧长差（普通 5.5；疾跑需要更早补位）
+  sprintFlyMaxDist: 18.0,     // 疾跑段最长飞行距离（≈2–3 个 guide route 点）
+  sprintFlySpeed: 6.4,        // 疾跑段平均速度（> 玩家 5.87，才能重新拉开领先量）
+  sprintFlyMaxSec: 3.8,       // 疾跑段最长时长
+  sprintMoveMaxSpeed: 7.2,    // 疾跑时物理速度上限（普通 4.6）
+  sprintMoveAccel: 9.0,       // 疾跑时加速度上限（普通 6.0）
+  // ---- R17 疾跑楼梯分支保护（紧急：疾跑时光球不能越过楼梯间入口）----
+  sprintBranchHold: 1.0,      // 疾跑前瞻在楼梯间分支前提前刹车的余量（m）
+  sprintBranchReleaseDist: 6.0,  // 玩家到"楼梯分支入口"的直线距离 ≤ 该值 → 放行（一起进楼梯）// 玩家离楼梯分支入口 ≤该距离 / 玩家已在楼梯上 → 解除刹车，和玩家一起进楼梯
   // ---- 物理漂浮运动（round2 优化6）----
   moveAccel: 6.0,            // 速度积分加速度上限（m/s²）→ 起停 ease、无速度突跳
   moveMaxSpeed: 4.6,         // 物理速度上限（略高于飞行平均速度，飞行中允许追赶）
@@ -115,6 +129,7 @@ export const ORB_TUNE = Object.freeze({
 });
 
 const DEG = Math.PI / 180;
+const SPEED_WALK = 2.55;  // 玩家普通走路速度（区分疾跑前瞻的基准）
 const DEFAULT_SEED = seedOf('act1-orb-presence-v2');
 const FLOOR_H = CFG.floorH;
 const CHUNK = CFG.chunk;
@@ -228,11 +243,14 @@ function pushBounded(arr, v, max) {
 }
 
 function startFly(p, reason, distOverride) {
+  const isSprint = reason === 'sprint';
   const dist = distOverride != null
     ? distOverride
     : (reason === 'close' || reason === 'idle-close' ? ORB_TUNE.closeFlyDist : p.rng.range(ORB_TUNE.flyMinDist, ORB_TUNE.flyMaxDist));
-  p.flyDist = clamp(dist, ORB_TUNE.flyMinDist, ORB_TUNE.flyMaxDist);
-  p.flyDur = flightDuration(p.flyDist);
+  p.flyDist = clamp(dist, isSprint ? 12.0 : ORB_TUNE.flyMinDist, isSprint ? ORB_TUNE.sprintFlyMaxDist : ORB_TUNE.flyMaxDist);
+  p.flyDur = isSprint
+    ? clamp(p.flyDist / ORB_TUNE.sprintFlySpeed, 2.2, ORB_TUNE.sprintFlyMaxSec)
+    : flightDuration(p.flyDist);
   p.flyTime = (reason === 'close' || reason === 'idle-close') ? p.flyDur * 0.22 : 0;
   p.flyTraveled = 0;
   p.flyPausedT = 0;
@@ -290,10 +308,18 @@ export function stepPresence(p, inp, dt) {
 
   // 起飞判定（只在等待态且允许飞行时；RETURN 由 OrbCore 自己收尾）
   if (!inMotion && inp.canFly !== false && p.holdT <= 0) {
-    if (inp.d3 < ORB_TUNE.closeDist) startFly(p, 'close');
-    else if (p.idleClose > ORB_TUNE.idleCloseSec) startFly(p, 'idle-close');
+    if (!inp.sprint && inp.d3 < ORB_TUNE.closeDist) startFly(p, 'close');
+    else if (!inp.sprint && p.idleClose > ORB_TUNE.idleCloseSec) startFly(p, 'idle-close');
     else if (p.seenTime >= ORB_TUNE.seenHoldSec && inp.gap <= ORB_TUNE.triggerDist && inp.gap >= ORB_TUNE.minFlyGap && inp.moving) {
-      startFly(p, 'seen');
+      // 疾跑时把"被看见"飞行升级成更远更快的前瞻飞行（保持 seen 语义，只是距离/速度更大）
+      const dOver = inp.sprint
+        ? clamp((inp.leadDist || ORB_TUNE.hoverAhead) + 2.0 - inp.gap, 12.0, ORB_TUNE.sprintFlyMaxDist)
+        : undefined;
+      startFly(p, inp.sprint ? 'sprint' : 'seen', dOver);
+    } else if (inp.sprint && inp.moving && inp.gap <= ORB_TUNE.triggerDist && inp.gap > ORB_TUNE.sprintLeadMinGap) {
+      // 疾跑补位：玩家冲得太快（可能没在 0.4s 窗口内被看见）→ 提前飞向更远 route 点
+      const dOver = clamp((inp.leadDist || ORB_TUNE.hoverAhead) + 2.0 - inp.gap, 12.0, ORB_TUNE.sprintFlyMaxDist);
+      startFly(p, 'sprint', dOver);
     }
   }
   return ev;
@@ -361,11 +387,18 @@ export class OrbCore {
     this._scratch2 = { node: null, next: null, skip: false, nextSkip: false, t: 0 };
     this._prevVel = { x: 0, y: 0, z: 0 };
     this._prevGhost = { x: 0, y: 0, z: 0, valid: false };
+    // R14：疾跑前瞻状态（平滑因子 + 动态领先距离）
+    this.sprintF = 0;                 // 0..1 疾跑因子（平滑）
+    this.leadDist = ORB_TUNE.hoverAhead;  // 当前动态领先距离（弧长差目标）
+    this._sprint = { active: false, factor: 0, speed: 0, lead: 0 };
+    this._branchHold = 0;            // >0 = 当前帧被楼梯分支刹车限制的推进量（调试）
+    this._branchDist = Infinity;     // 距下一个"会下楼梯"的分支入口（m）
+    this._branchWaitT = 0;           // 在楼梯入口等待玩家的时间（s，>3s 兜底放行）
     this._lastTurnRate = 0;
     this._lastAccel = 0;
     this._return = { active: false, reseatT: 0, seatX: 0, seatZ: 0, count: 0, reason: '', gapT: 0 };
     this.stats = {
-      flights: 0, arrived: 0, aborts: 0, regroups: 0, recoveries: 0,
+      flights: 0, arrived: 0, aborts: 0, regroups: 0, recoveries: 0, sprintFlights: 0,
       returns: 0, returnArrived: 0,
       maxStep: 0, maxAccel: 0, maxSpeed: 0, maxTurnRate: 0, snaps: 0, reseats: 0,
       walkPathBuilds: 0, flips: 0,
@@ -420,6 +453,40 @@ export class OrbCore {
       return { latMax: ORB_TUNE.secLateralStairs, alongMax: ORB_TUNE.secAlongStairs, vertMax: ORB_TUNE.secVertical * 0.4 };
     }
     return { latMax: ORB_TUNE.secLateral, alongMax: ORB_TUNE.secAlong, vertMax: ORB_TUNE.secVertical };
+  }
+
+  /**
+   * R17：从当前游标沿拓扑向前，找"下一个会下楼的楼梯间入口"分支点。
+   * 返回：从游标当前位置到该分支入口的弧长（m）；无分支 / 已在楼梯上 → Infinity。
+   * 语义：corridor(cx,f) 且 isRealStairColumn 且 skip 不跳过该列 → nextNode 会走 landing（下楼）。
+   */
+  _stairBranchInfo(limit = 48) {
+    const src = this.cursor;
+    if (!src || !src.node) return null;
+    const c = {
+      node: src.node, next: src.next, skip: !!src.skip,
+      nextSkip: !!src.nextSkip, t: src.t,
+    };
+    const atBranch = (nd, skip) => nd.kind === 'corridor' && isRealStairColumn(nd.cx, nd.f) && !skip;
+    // 当前节点本身就是"会下楼的楼梯 corridor"（skip=false）→ 已在分支入口
+    if (atBranch(c.node, c.skip)) return { dist: 0, x: c.node.x, y: c.node.y + ORB_H, z: c.node.z };
+    let acc = 0, guard = 0;
+    while (acc < limit && guard++ < 90) {
+      if (!c.next) {
+        const r = nextNode(c.node, this.dir, !!c.skip);
+        if (!r || !r.node) return null;
+        c.next = r.node;
+        c.nextSkip = !!r.skipDown;
+      }
+      const edge = Math.hypot(c.next.x - c.node.x, c.next.y - c.node.y, c.next.z - c.node.z);
+      acc += (1 - c.t) * edge;
+      if (atBranch(c.next, c.nextSkip)) {
+        return { dist: acc, x: c.next.x, y: c.next.y + ORB_H, z: c.next.z };
+      }
+      c.node = c.next; c.next = null; c.t = 0;
+      c.skip = !!c.nextSkip; c.nextSkip = false;
+    }
+    return null;
   }
 
   /** 光球（ghost）是否在楼梯井空间：y 离本层地面 0.45~FLOOR_H-0.45 */
@@ -800,7 +867,7 @@ export class OrbCore {
     // 主目标速度前馈（主目标是"机械准确"的推进目标，但轨迹仍是物理积分出来的）
     let pvx = 0, pvy = 0, pvz = 0;
     if (this._prevGhost.valid) {
-      const cap = ORB_TUNE.moveMaxSpeed;
+      const cap = ORB_TUNE.moveMaxSpeed + (ORB_TUNE.sprintMoveMaxSpeed - ORB_TUNE.moveMaxSpeed) * (this._inStairSpace() ? (this.sprintF || 0) * 0.1 : (this.sprintF || 0));
       pvx = clamp((this.ghost.x - this._prevGhost.x) / dSafe, -cap, cap);
       pvy = clamp((this.ghost.y - this._prevGhost.y) / dSafe, -cap, cap);
       pvz = clamp((this.ghost.z - this._prevGhost.z) / dSafe, -cap, cap);
@@ -815,7 +882,10 @@ export class OrbCore {
       + secGain * (sec.z - pos.z) - ORB_TUNE.dampAccel * (vel.z - pvz);
     // 加速度限幅（起停完全靠加速度）
     const am = Math.hypot(ax, ay, az);
-    const aMax = ORB_TUNE.moveAccel;
+    const sprintF = this.sprintF || 0;
+    // 楼梯井内疾跑速度/加速度收敛到普通值（窄井防切墙，保不穿墙）
+    const sprintEff = this._inStairSpace() ? sprintF * 0.1 : sprintF;
+    const aMax = ORB_TUNE.moveAccel + (ORB_TUNE.sprintMoveAccel - ORB_TUNE.moveAccel) * sprintEff;
     if (am > aMax && am > 1e-9) { const f = aMax / am; ax *= f; ay *= f; az *= f; }
     this._acc.x = ax; this._acc.y = ay; this._acc.z = az;
     this._acc.mag = Math.min(am, aMax);
@@ -823,9 +893,11 @@ export class OrbCore {
     // 速度上限保护：已在 cap 以上时，扣掉加速度里"继续加速"的径向分量（防止被加速度顶穿上限）
     const curSp = Math.hypot(vel.x, vel.y, vel.z);
     if (curSp > 1e-6) {
+      const sprintF0 = this._inStairSpace() ? (this.sprintF || 0) * 0.2 : (this.sprintF || 0);
+      const vMax0 = ORB_TUNE.moveMaxSpeed + (ORB_TUNE.sprintMoveMaxSpeed - ORB_TUNE.moveMaxSpeed) * sprintF0;
       const spCap0 = pres.state === ST.FLY
-        ? ORB_TUNE.moveMaxSpeed * (0.25 + 0.75 * this._cornerFactor())
-        : ORB_TUNE.moveMaxSpeed;
+        ? vMax0 * (0.25 + 0.75 * this._cornerFactor())
+        : vMax0;
       if (curSp >= spCap0) {
         const nx = vel.x / curSp, ny = vel.y / curSp, nz = vel.z / curSp;
         const along = ax * nx + ay * ny + az * nz;
@@ -835,10 +907,12 @@ export class OrbCore {
     vel.x += ax * d; vel.y += ay * d; vel.z += az * d;
     const dvxActual = vel.x - this._prevVel.x, dvyActual = vel.y - this._prevVel.y, dvzActual = vel.z - this._prevVel.z;
     let sp = Math.hypot(vel.x, vel.y, vel.z);
-    let spCap = ORB_TUNE.moveMaxSpeed;
+    const sprintF2 = this._inStairSpace() ? (this.sprintF || 0) * 0.2 : (this.sprintF || 0);
+    const vMax = ORB_TUNE.moveMaxSpeed + (ORB_TUNE.sprintMoveMaxSpeed - ORB_TUNE.moveMaxSpeed) * sprintF2;
+    let spCap = vMax;
     if (pres.state === ST.FLY) {
       const cf = this._cornerFactor();
-      spCap = ORB_TUNE.moveMaxSpeed * (0.25 + 0.75 * cf);
+      spCap = vMax * (0.25 + 0.75 * cf);
     }
     if (sp > spCap && sp > 1e-9) {
       // 限速也用加速度完成：每帧最多降 moveAccel*d，速度连续（|Δv| ≤ accel*dt）
@@ -1014,7 +1088,7 @@ export class OrbCore {
         this._beginReturn(player, 'patient');
         return;
       }
-      const behind = gap > ORB_TUNE.returnGap;
+      const behind = gap > Math.max(ORB_TUNE.returnGap, this.leadDist + 2.0);
       this._return.gapT = behind ? this._return.gapT + d : 0;
       if (behind && this._return.gapT > ORB_TUNE.returnWaitSec) this._beginReturn(player, 'left-behind');
       return;
@@ -1077,7 +1151,8 @@ export class OrbCore {
       pres.stateTime = 0;
       pres.reason = 'recovery';
       pres.flyDist = flyDist;
-      pres.flyDur = clamp(flyDist / ORB_TUNE.recoverySpeed, 1.5, 8);
+      const recSpeed = Math.max(ORB_TUNE.recoverySpeed, (this._sprint.speed || 0) + 1.5);
+    pres.flyDur = clamp(flyDist / recSpeed, 1.5, 8);
       pres.flyTime = 0;
       pres.flyTraveled = 0;
       pres.flyPausedT = 0;
@@ -1193,24 +1268,68 @@ export class OrbCore {
     this._refreshGap(player);
     const gap = this.arcGap;
 
+    // ---- R14 疾跑前瞻：平滑冲刺因子 + 动态领先距离（普通 8m；疾跑最多 +5m） ----
+    const sprintWant = spd > ORB_TUNE.sprintSpeed ? 1 : 0;
+    this.sprintF += (sprintWant - this.sprintF) * (1 - Math.exp(-ORB_TUNE.sprintRamp * d));
+    const leadWant = ORB_TUNE.hoverAhead + this.sprintF * clamp((spd - SPEED_WALK) * 1.4, 0, ORB_TUNE.sprintLeadExtra);
+    this.leadDist += (leadWant - this.leadDist) * (1 - Math.exp(-2.2 * d));
+    this._sprint.speed = spd;
+    this._sprint.factor = this.sprintF;
+    this._sprint.lead = this.leadDist;
+    this._sprint.active = this.sprintF > 0.15;
+
     // ---- 存在感状态机 ----
     const ev = stepPresence(this.presence, {
       seen, d3, spd, gap,
       moving: spd > 0.25,
       closing: closing > 0.15,
       canFly: this.visible,
+      sprint: this.sprintF > 0.25,
+      leadDist: this.leadDist,
     }, d);
     if (ev.started) { this.stats.flights++; this.recovery = false; }
 
-    // ---- 飞行推进（位置唯一来源：游标） ----
+    // ---- R14 疾跑连续前瞻：冲刺时把光球持续推到 leadDist 前方（连续速度，平滑不瞬移） ----
     const pres = this.presence;
     let stepArc = 0;
-    if (pres.state === ST.FLY) {
+    const sprintLeadMode = this.sprintF > 0.25 && this.visible && pres.state !== ST.RETURN &&
+      pres.holdT <= 0 && gap < this.leadDist;
+    if (sprintLeadMode) {
+      if (pres.state !== ST.FLY || pres.reason !== 'sprint-cont') {
+        pres.state = ST.FLY;
+        pres.stateTime = 0;
+        pres.reason = 'sprint-cont';
+        pres.flyTime = 0; pres.flyTraveled = 0; pres.flyPausedT = 0;
+        pres.flightCount++;
+        this.stats.flights++;
+        this.stats.sprintFlights++;
+        const est = clamp(this.leadDist - gap + 5.0, 12.0, ORB_TUNE.sprintFlyMaxDist);
+        pushBounded(pres.segments, { dist: +est.toFixed(3), dur: +(est / ORB_TUNE.sprintFlySpeed).toFixed(3), reason: 'sprint' }, 40);
+        pushBounded(pres.log, { s: 'FLY', r: 'sprint-cont', dist: +est.toFixed(2) }, 60);
+      }
+      const need = this.leadDist - gap;
+      const cf = this._cornerFactor();
+      const vWant = clamp((spd * 1.10 + Math.min(Math.max(0, need), 4) * 0.7) * Math.max(0.55, cf), 0, ORB_TUNE.sprintMoveMaxSpeed * 0.92);
+      stepArc = Math.min(ORB_TUNE.maxStepPerUpdate, vWant * d);
+      // （楼梯分支刹车在下面统一处理，所有推进途径都受保护）
+      pres.flyTime += d;
+      pres.flyTraveled += stepArc;
+    } else if (pres.state === ST.FLY && (pres.reason === 'sprint-cont' || pres.reason === 'sprint-branch')) {
+      // 冲刺结束/已回到目标领先量：恢复普通等待语义（保留等/被看见/回找）
+      pres.state = ST.WAIT_SEEN;
+      pres.stateTime = 0;
+      pres.seenTime = 0; pres.unseen = 0;
+      pres.reason = 'sprint-settle';
+      this._branchHold = 0;
+      pres.flyPausedT = 0;
+    } else if (pres.state === ST.FLY) {
       // 过场停等（hold）：原地停住看玩家，不推进游标/不推进飞行计时（姿态下沉由渲染层做）
       if (pres.holdT > 0) {
         pres.flyPausedT = 0;
       } else {
-      const tooFar = !this.recovery && gap > ORB_TUNE.followMaxDist - ORB_TUNE.gapMargin;
+      const followMaxNow = ORB_TUNE.followMaxDist + this.sprintF * (ORB_TUNE.sprintLeadMax - ORB_TUNE.followMaxDist);
+      const gapMarginNow = ORB_TUNE.gapMargin * (1 - 0.35 * this.sprintF);
+      const tooFar = !this.recovery && gap > followMaxNow - gapMarginNow;
       if (tooFar) {
         // 落后 >12m：停住等（不继续飞走）。等太久就退回 WAIT_SEEN（等待态，不是冻结）
         pres.flyPausedT += d;
@@ -1229,7 +1348,7 @@ export class OrbCore {
         stepArc = want - pres.flyTraveled;
         if (stepArc > ORB_TUNE.maxStepPerUpdate) stepArc = ORB_TUNE.maxStepPerUpdate;
         // 弧长差上限硬约束：离 12m 只剩多少就最多走多少（避免单帧越界）
-        const roomToMax = (ORB_TUNE.followMaxDist - ORB_TUNE.gapMargin) - gap;
+        const roomToMax = (followMaxNow - gapMarginNow) - gap;
         if (roomToMax > 0 && stepArc > roomToMax) stepArc = roomToMax;
         if (roomToMax <= 0) stepArc = 0;
         if (u >= 1) {
@@ -1243,6 +1362,34 @@ export class OrbCore {
           this.stats.arrived++;
         }
       }
+      }
+    }
+    // ---- R17 楼梯分支刹车（统一）：疾跑状态时，任何推进都不得越过"会下楼"的楼梯分支 ----
+    if (stepArc > 0 && this.sprintF > 0.2 && pres.state === ST.FLY) {
+      const onStairsNow = onStairs || this._inStairSpace();
+      const info = this._stairBranchInfo();
+      this._branchDist = info ? info.dist : Infinity;
+      // 放行条件：玩家已在楼梯上 / 玩家接近分支入口（直线距离）/ 近 3s 内玩家明显靠近（防卡死）
+      let release = true;
+      if (info && !onStairsNow) {
+        const dP = Math.hypot(player.pos.x - info.x, player.pos.z - info.z);
+        release = dP <= ORB_TUNE.sprintBranchReleaseDist;
+        if (!release) {
+          this._branchWaitT += d;
+          if (this._branchWaitT > 3.0) release = true;   // 兜底：等太久放行（不卡死）
+        } else {
+          this._branchWaitT = 0;
+        }
+      } else {
+        this._branchWaitT = 0;
+      }
+      if (info && !release) {
+        const room = Math.max(0, info.dist - ORB_TUNE.sprintBranchHold);
+        if (stepArc > room) {
+          this._branchHold = stepArc - room;
+          stepArc = room;
+          if (pres.reason === 'sprint-cont') pres.reason = 'sprint-branch';
+        }
       }
     }
     if (stepArc > 0) {
@@ -1288,6 +1435,11 @@ export class OrbCore {
     dbg.secondary.x = +this.secondary.x.toFixed(3); dbg.secondary.y = +this.secondary.y.toFixed(3); dbg.secondary.z = +this.secondary.z.toFixed(3);
     dbg.accVec.x = +this._acc.x.toFixed(3); dbg.accVec.y = +this._acc.y.toFixed(3); dbg.accVec.z = +this._acc.z.toFixed(3);
     dbg.accVec.mag = +this._acc.mag.toFixed(3);
+    dbg.sprint = this.sprintF;
+    dbg.leadDist = +this.leadDist.toFixed(3);
+    dbg.branchDist = Number.isFinite(this._branchDist) ? +this._branchDist.toFixed(3) : null;
+    dbg.branchHold = +this._branchHold.toFixed(3);
+    this._branchHold = 0;
     dbg.secMode = this._sec.mode;
     dbg.secRadius = +this._sec.radius.toFixed(3);
     dbg.return.count = this._return.count;
@@ -1380,6 +1532,9 @@ export class OrbCore {
         primaryTarget: { x: +this.primary.x.toFixed(3), y: +this.primary.y.toFixed(3), z: +this.primary.z.toFixed(3) },
         secondaryTarget: { x: +this.secondary.x.toFixed(3), y: +this.secondary.y.toFixed(3), z: +this.secondary.z.toFixed(3) },
         accel: { x: +this._acc.x.toFixed(3), y: +this._acc.y.toFixed(3), z: +this._acc.z.toFixed(3), mag: +this._acc.mag.toFixed(3) },
+        sprint: { factor: +this.sprintF.toFixed(3), lead: +this.leadDist.toFixed(3), speed: +this._sprint.speed.toFixed(2), active: this.sprintF > 0.15,
+          branchDist: Number.isFinite(this._branchDist) ? +this._branchDist.toFixed(3) : null,
+          branchHold: +this._branchHold.toFixed(3) },
         secondary: {
           mode: this._sec.mode, cycle: +this._sec.cycle.toFixed(3), env: +this._sec.env.toFixed(3),
           radius: +this._sec.radius.toFixed(3),

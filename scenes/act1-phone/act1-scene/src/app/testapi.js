@@ -283,6 +283,17 @@ export function createTestApi({ parts = {}, hooks = {} } = {}) {
       const rec = world.chunks.get(cx + ',' + cz + ',' + f);
       return rec ? { type: rec.type, cx, cz, f, genMs: rec.genMs, windows: (rec.windows || []).length, fixtures: (rec.fixtures || []).length } : null;
     },
+    /** 撞击 3D 世界空间文字（只读快照；QA/取证：active/spawned/recycled/capacity） */
+    get impactText() {
+      const t = parts.impactText;
+      try { return t && typeof t.snapshot === 'function' ? t.snapshot() : null; } catch (e) { return null; }
+    },
+    /** 撞击 3D 文字调试发射（forceSpawn：不经过撞人编排，验证 3D 字本身；返回真实发射结果） */
+    spawnImpactText(phrase = '看路啊', intensity = 1) {
+      const g = parts.impactText;
+      if (g && typeof g.spawn === 'function') { try { return !!g.spawn({ anchor: null, phrase, intensity }); } catch (e) { return false; } }
+      return false;
+    },
     /** 撞人演出（唯一入口：impact 编排层优先，否则直接打镜头包络） */
     forceImpact(intensity = 1) {
       const impact = parts.impact;

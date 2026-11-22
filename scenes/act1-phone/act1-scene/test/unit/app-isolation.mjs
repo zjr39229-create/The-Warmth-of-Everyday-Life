@@ -396,7 +396,7 @@ test('__TEST 兼容别名挂在 fake parts 上（narrative/story/beacon/seek）'
   T.seek(30);
   eq(parts.clock.t, 30);
   T.story.battery = 1;
-  eq(parts.director.seekCalls[parts.director.seekCalls.length - 1], 120);
+  eq(parts.director.seekCalls[parts.director.seekCalls.length - 1], 75);
   eq(JSON.stringify(T.snapshot()).length > 0, true);
 });
 

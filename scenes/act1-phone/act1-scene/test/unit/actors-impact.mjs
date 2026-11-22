@@ -175,4 +175,38 @@ test('静态：撞人绝不触发 trip / 剧情（U16）', () => {
   ok(/不惩罚/.test(src) && /不扣电|不减速|不摔倒/.test(src), '模块头写清"不惩罚"不变量');
 });
 
+test('R6：注入 text3d → 优先 3D 世界空间发射、不重复出 DOM 字幕；失败/异常回退字幕', () => {
+  // 成功：spawn 拿到 phrase/anchor/intensity；subtitles.emit 不调用
+  const st = fakeStage();
+  const spawns = [];
+  const text3d = { spawn(o) { spawns.push(o); return true; } };
+  const imp = new Impact({ ...st, text3d, now: () => 0, rng: () => 0.5 });
+  eq(imp.trigger({ anchor: { x: 1, y: 1.7, z: 12 }, intensity: 1.4, pedId: 5 }), true, '触发成功');
+  eq(spawns.length, 1, 'text3d.spawn 调用一次');
+  eq(spawns[0].anchor.x, 1, 'anchor 透传给 3D');
+  eq(spawns[0].intensity, 1.4, 'intensity 透传给 3D');
+  ok(typeof spawns[0].phrase === 'string' && spawns[0].phrase.length > 0, `phrase 来自文案池（${spawns[0].phrase}）`);
+  eq(st.calls.some((c) => c[0] === 'emit'), false, '3D 成功时不重复出 DOM 字幕');
+  eq(imp.lastEvent.text3d, true, 'lastEvent.text3d=true');
+  // 仍保留镜头/手机/音频四件套
+  const kinds = st.calls.map((c) => c[0]);
+  ok(kinds.includes('camera') && kinds.includes('shake') && kinds.includes('audio'), '镜头/手机/音频不受影响');
+
+  // 返回 false → 回退字幕
+  const st2 = fakeStage();
+  const imp2 = new Impact({ ...st2, text3d: { spawn() { return false; } }, now: () => 0 });
+  imp2.trigger({ anchor: { x: 0, y: 1.6, z: 12 }, pedId: 0 });
+  eq(st2.calls.filter((c) => c[0] === 'emit').length, 1, 'spawn=false → 回退 DOM 字幕');
+  eq(imp2.lastEvent.text3d, false, 'lastEvent.text3d=false');
+
+  // 抛异常 → 回退字幕且不崩
+  const st3 = fakeStage();
+  const imp3 = new Impact({ ...st3, text3d: { spawn() { throw new Error('3d boom'); } }, now: () => 0 });
+  let threw = null;
+  try { imp3.trigger({ anchor: { x: 0, y: 1.6, z: 12 }, pedId: 0 }); } catch (e) { threw = e; }
+  eq(threw, null, '3D 异常被隔离');
+  eq(st3.calls.filter((c) => c[0] === 'emit').length, 1, '异常后回退字幕');
+  eq(imp3.snapshot().impacts, 1, '仍计一次撞人');
+});
+
 report();

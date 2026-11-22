@@ -11,7 +11,7 @@
 // 接口（docs/ACT1-REWRITE-CONTRACTS.md §15.3）
 //   new Messages({ content = QQ_CONTENT })
 //   push(groupId, line) → msg        // line={from,text,kind:'task'|'noise'|'story',me?,time?}
-//   ack(msgId) → bool                // 「收到」：只有 kind==='task' 需要确认
+//   ack(msgId) → bool                // 「收到」：只有 ackable（task 或显式 ackable seed）可确认
 //   remove(msgId) → bool             // 删除一条已确认任务消息（C 的「删除」动作）
 //   unread / all / groups            // getter：未确认任务数 / 全量消息 / 会话列表（含 unread/last/time）
 //   listOf(id) / unreadOf(id) / lastOf(id) / lastTime(id)
@@ -25,9 +25,10 @@
 //   1. push/ack/remove/seek 都不产生剧情副作用（不扣电、不减速、不加 debuff）—— 那些由调用方/UI 决定；
 //   2. 无 DOM 依赖，纯 node 可测；
 //   3. seek(t, plan) 后，同一 plan + 同一 t → 同一消息序列（id 也一致）；
-//   4. 只有 kind==='task' 的消息计入 unread、ackable=true；story/noise 永远 acked 且 **ackable=false**
-//      （Round4 用户反馈 4：林小雨的消息是 kind='noise' 普通静默消息，与普通消息几乎完全一致，
-//       横幅/会话预览/聊天内容都出现，但天然不可"已阅"/不可删除、不触发任何剧情事件）。
+//   4. `ackable` 是**数据面声明**：kind==='task' 恒 true，其余 kind 只有显式 `ackable:true` 的 seed
+//      才是 true（R14【5】：g3 助教 seed 消息要能左滑「收到」）。ackable 才可 ack/删除；
+//      unread / 视野 debuff 仍只统计 kind==='task' 的未确认消息 —— seed ackable(noise) 不增加 unread。
+//      story/noise 默认 ackable=false（林小雨静默消息天然不可"已阅"）。
 //
 // 调试开关：无（确定性数据；调试用 snapshot()）。
 
@@ -55,6 +56,9 @@ export class Messages {
 
   // ---------------------------------------------------------------- 内部
   _reset() {
+    // 重建代数：构造/seek 每次 +1。订阅者（phone/control 的消息到达检测）用它区分
+    // "真正新增一条消息" 与 "seek 重建/批量回放"（后者不触发 ripple/低头事件）。
+    this.rebuilds = (this.rebuilds || 0) + 1;
     this.channels = {};
     this.seq = 0;
     this.t = 0;
@@ -79,6 +83,9 @@ export class Messages {
     const gid = typeof groupId === 'string' && groupId ? groupId : 'g1';
     const src = line || {};
     const kind = src.kind === 'task' || src.kind === 'story' ? src.kind : 'noise';
+    // ackable = 数据面声明：task 恒可确认；其它 kind 只有显式 ackable:true 的 seed 可确认
+    // （unread 仍只看 kind==='task'，所以 ackable seed 不会制造未读/debuff）。
+    const ackable = kind === 'task' || src.ackable === true;
     const list = this.channels[gid] || (this.channels[gid] = []);
     const msg = {
       id: `${gid}-m${++this.seq}`,
@@ -88,10 +95,9 @@ export class Messages {
       kind,
       me: !!src.me,
       time: typeof src.time === 'string' ? src.time : '',
-      // 只有任务消息需要「收到」并可删除；story/noise 天生已读且 ackable=false
-      // （UI 口径：ackable=false 的消息不渲染「已阅/删除」动作）
-      acked: kind !== 'task',
-      ackable: kind === 'task',
+      // ackable 才需要「收到」并可删除；其余天生已读
+      acked: !ackable,
+      ackable,
       opened: false,
       at: fin(src.at, this.t),
     };
@@ -130,23 +136,23 @@ export class Messages {
     return msg;
   }
 
-  /** 「收到」：只有未确认的 task 消息返回 true（幂等；重复 ack 返回 false） */
+  /** 「收到」：只有 ackable 且未确认的消息返回 true（幂等；重复 ack 返回 false） */
   ack(msgId) {
     const m = this._find(msgId);
-    if (!m || m.kind !== 'task' || m.acked) return false;
+    if (!m || !m.ackable || m.acked) return false;
     m.acked = true;
     if (this.banner && this.banner.msgId === m.id) this.banner = null;
     this._emit();
     return true;
   }
 
-  /** 删除一条任务消息（story/noise 是剧情记录，不允许删） */
+  /** 删除一条已 ackable 的消息（非 ackable 的剧情/静默记录不允许删） */
   remove(msgId) {
     for (const gid of Object.keys(this.channels)) {
       const list = this.channels[gid];
       const i = list.findIndex((x) => x.id === msgId);
       if (i >= 0) {
-        if (list[i].kind !== 'task') return false;
+        if (!list[i].ackable) return false;
         list.splice(i, 1);
         if (this.banner && this.banner.msgId === msgId) this.banner = null;
         this._emit();
@@ -305,7 +311,7 @@ export class Messages {
     const all = this.all;
     const last = all[all.length - 1];
     this.lastPush = last
-      ? { groupId: last.groupId, text: last.text, from: last.from, kind: last.kind, id: last.id }
+      ? { groupId: last.groupId, text: last.text, from: last.from, kind: last.kind, id: last.id, ackable: last.ackable }
       : null;
     this.banner = null;                // 重建不重放横幅
     this.openGroup = null;

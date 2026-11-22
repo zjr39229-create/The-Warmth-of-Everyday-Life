@@ -149,7 +149,7 @@ try {
   assert.equal(await ordinaryMessage.locator('.qq-swipe-actions').count(), 0, 'story line remains non-actionable');
   await sample('04b-story');
   await page.evaluate(() => window.__QQ.close());
-  await page.evaluate(() => { window.__TEST.seek(120); window.__TEST.resetPerf(); });
+  await page.evaluate(() => { window.__TEST.seek(75); window.__TEST.resetPerf(); });
   await page.waitForTimeout(2200);
   await sample('05-low-battery');
   await page.mouse.wheel(0, 500);
@@ -158,7 +158,7 @@ try {
   await page.evaluate(() => {
     const test = window.__TEST;
     test.setPose(37.13, 16.8, 14.2, Math.PI, -0.22);
-    test.seek(120);
+    test.seek(75);
   });
   await waitFrames(45);
   const beforeTrip = await page.evaluate(() => {
@@ -196,7 +196,7 @@ try {
       await host.frame.evaluate(() => {
         const test = window.__TEST;
         test.setPose(37.13, 16.8, 14.2, Math.PI, -0.22);
-        test.seek(120);
+        test.seek(75);
       });
       await host.frame.waitForFunction(() => window.__TEST.world.fallInfo().done, null, { timeout: 10000 });
       await host.frame.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW' })));

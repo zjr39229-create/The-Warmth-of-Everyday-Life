@@ -1,9 +1,9 @@
-// e2e-cutscenes：三段过场（10 / 45 / 85s）
+// e2e-cutscenes：三段过场（6 / 28 / 53s，75s 总时长）
 //
 // 判据（ACT1-DESIGN-v2 §11 A2；ACT1-REWRITE-CONTRACTS §4 scenario/director）：
 //   · seek 到过场时刻后 director.beatIndex 前进（-1/0/1/2），消息队列增加（不新增设定、走普通队列）
 //   · 过场不锁输入（keysEnabled 保持 true）
-//   · t≥120 后不再触发第 4 段（beatIndex 钉在 2、消息数不再增长）
+//   · t≥75 后不再触发第 4 段（beatIndex 钉在 2、消息数不再增长）
 //
 // 旧实现没有 __TEST.seek/director → PENDING（不是 PASS）。
 // 跑法：
@@ -78,7 +78,7 @@ try {
     check((at5.beatIndex ?? at5.narrativeBeat) === -1, 't=5 未触发过场（beatIndex=-1）', JSON.stringify(at5));
     numbers.at5 = at5;
 
-    const marks = [10.5, 45.5, 85.5];
+    const marks = [6.5, 28.5, 53.5];
     const expectIdx = [0, 1, 2];
     let prevCount = at5.msgCount ?? 0;
     const rows = [];
@@ -101,12 +101,12 @@ try {
     const at50 = await seekState(page, 50);
     check((at50.beatIndex ?? at50.narrativeBeat) === 1, 't=50 只到第 2 段（beatIndex=1），无提前触发', String(at50.beatIndex ?? at50.narrativeBeat));
 
-    // t≥120 不再触发第 4 段。注意：messagePlan 里 120s 内的任务消息会在 seek(200) 时补入（合法），
+    // t≥75 不再触发第 4 段。注意：messagePlan 里 75s 内的任务消息会在 seek(200) 时补入（合法），
     // 判据 = story 消息数不再增长 + beatIndex 钉住 + 静置后总数不变（core-integration 探针同口径）。
     const at200 = await seekState(page, 200);
     const beat200 = at200.beatIndex ?? at200.narrativeBeat;
     const story200 = (at200.kinds && at200.kinds.story) || 0;
-    // 期望 story 总数 = scenario 三段台词总和（85s 段有 3 条，其中 85.7s 那条在 seek(85.5) 时还没到，seek(200) 才补入）
+    // 期望 story 总数 = scenario 三段台词总和（53s 段有 3 条，其中 53.7s 那条在 seek(53.5) 时还没到，seek(200) 才补入）
     const expectedStory = await page.evaluate(() => {
       try {
         const sc = window.__TEST.director && window.__TEST.director.scenario;

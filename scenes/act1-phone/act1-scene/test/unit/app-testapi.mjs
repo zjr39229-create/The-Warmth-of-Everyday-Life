@@ -8,13 +8,13 @@ import { CFG } from '../../src/config.js';
 
 class FakeClock {
   constructor() { this.t = 0; this.started = false; this.paused = false; this.seekCalls = []; }
-  seek(t) { this.t = Math.max(0, Math.min(120, Number(t) || 0)); this.started = true; this.paused = false; this.seekCalls.push(this.t); return this.t; }
-  get battery() { return 21 - 20 * Math.min(1, this.t / 120); }
-  get drained() { return this.t >= 120; }
-  get progress() { return Math.min(1, this.t / 120); }
+  seek(t) { this.t = Math.max(0, Math.min(75, Number(t) || 0)); this.started = true; this.paused = false; this.seekCalls.push(this.t); return this.t; }
+  get battery() { return 21 - 20 * Math.min(1, this.t / 75); }
+  get drained() { return this.t >= 75; }
+  get progress() { return Math.min(1, this.t / 75); }
   get clockText() { return '18:30'; }
   get sunT() { return 0.3; }
-  get finished() { return this.t >= 120; }
+  get finished() { return this.t >= 75; }
   pause() { this.paused = true; }
   resume() { this.paused = false; }
 }
@@ -63,22 +63,22 @@ test('CFG 契约常量（fullflow 写死）：chunk=24 / floorH=4.2', () => {
   eq(CFG.floorH, 4.2);
 });
 
-test('batteryToT：21%→0s，1%→120s，越界钳住', () => {
+test('batteryToT：21%→0s，1%→75s，越界钳住', () => {
   near(batteryToT(21), 0, 1e-9);
-  near(batteryToT(11), 60, 1e-9);
-  near(batteryToT(1), 120, 1e-9, 'story.battery=1 → seek(120)');
-  near(batteryToT(0), 120, 1e-9, '低于 1% 钳到 120');
+  near(batteryToT(11), 37.5, 1e-9);
+  near(batteryToT(1), 75, 1e-9, 'story.battery=1 → seek(75)');
+  near(batteryToT(0), 75, 1e-9, '低于 1% 钳到 75');
   near(batteryToT(99), 0, 1e-9, '高于 21% 钳到 0');
   near(batteryToT(NaN), 0, 1e-9, 'NaN 安全');
 });
 
 test('isCutsceneActive：三段过场 ±2.5s 窗口', () => {
-  eq(isCutsceneActive(9.9), false);
-  eq(isCutsceneActive(10), true);
-  eq(isCutsceneActive(12.4), true);
-  eq(isCutsceneActive(12.6), false);
-  eq(isCutsceneActive(45), true);
-  eq(isCutsceneActive(85), true);
+  eq(isCutsceneActive(3.4), false);
+  eq(isCutsceneActive(6), true);
+  eq(isCutsceneActive(8.4), true);
+  eq(isCutsceneActive(8.6), false);
+  eq(isCutsceneActive(28), true);
+  eq(isCutsceneActive(53), true);
   eq(isCutsceneActive(120), false);
   eq(isCutsceneActive(NaN), false);
 });
@@ -86,7 +86,7 @@ test('isCutsceneActive：三段过场 ±2.5s 窗口', () => {
 test('narrative.state 映射 0/1/2/3', () => {
   const { clock, director, trip } = makeParts();
   eq(narrativeStateOf({ director, trip }), 0, '开场 SEARCH=0');
-  clock.t = 10.5;
+  clock.t = 6.5;
   eq(narrativeStateOf({ director, trip }), 1, '过场窗口内 CUTSCENE=1');
   clock.t = 20;
   eq(narrativeStateOf({ director, trip }), 0, '过场后回 SEARCH');
@@ -106,23 +106,23 @@ test('story 兼容壳：读取 clock 视图，battery setter = director.seek', (
   eq(story.started, false);
   clock.seek(30);
   eq(story.started, true);
-  near(story.battery, 16, 1e-9);
+  near(story.battery, 13, 1e-9);
   eq(story.elapsed, 30);
   eq(story.dead, false);
   eq(story.clock, '18:30');
-  near(story.storyTime, 0.25, 1e-9, 'storyTime = 0..1 进度（旧模块兼容）');
+  near(story.storyTime, 0.4, 1e-9, 'storyTime = 0..1 进度（旧模块兼容）');
   story.battery = 1;
   eq(director.seekCalls.length, 1, '通过 director.seek 跳转一次');
-  near(director.seekCalls[0], 120, 1e-9, 'story.battery=1 → seek(120)');
+  near(director.seekCalls[0], 75, 1e-9, 'story.battery=1 → seek(75)');
   near(story.battery, 1, 1e-9);
-  eq(story.dead, true, '120s 后 dead');
+  eq(story.dead, true, '75s 后 dead');
 });
 
 test('story 兼容壳：director 缺失时退化为 clock.seek', () => {
   const clock = new FakeClock();
   const story = createStoryAlias({ clock, director: null });
   story.battery = 11;
-  near(clock.seekCalls[0], 60, 1e-9);
+  near(clock.seekCalls[0], 37.5, 1e-9);
 });
 
 test('narrative 兼容壳：beat/currentBeat/targetPos/triggerTrip/maybeStart', () => {
@@ -147,11 +147,11 @@ test('narrative 兼容壳：beat/currentBeat/targetPos/triggerTrip/maybeStart', 
 test('narrative.state：WALK 变体数过场用的 state===1 窗口', () => {
   const { clock, director, trip } = makeParts();
   const n = createNarrativeAlias({ director, trip, orb: null, clock });
-  clock.t = 45.1;
+  clock.t = 28.1;
   eq(n.state, 1, '第二段过场窗口');
-  clock.t = 46;
+  clock.t = 28.5;
   eq(n.state, 1, '窗口内仍为 CUTSCENE');
-  clock.t = 48;
+  clock.t = 32;
   eq(n.state, 0, '过窗口后回 SEARCH');
 });
 
@@ -235,11 +235,11 @@ test('createTestApi：完整 API 面 + 别名只读转发', () => {
   eq(snap.clock.t, 0);
 });
 
-test('createTestApi：story.battery=1 走 director.seek(120)', () => {
+test('createTestApi：story.battery=1 走 director.seek(75)', () => {
   const parts = makeParts();
   const api = createTestApi({ parts });
   api.story.battery = 1;
-  near(parts.director.seekCalls[parts.director.seekCalls.length - 1], 120, 1e-9);
+  near(parts.director.seekCalls[parts.director.seekCalls.length - 1], 75, 1e-9);
   eq(api.narrative.state, 2, 'drained → FINAL=2（fullflow 断言）');
 });
 

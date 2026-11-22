@@ -278,6 +278,15 @@ export class BokehPass {
     this.baselineStrength = 0.006; // control pose 原始值约 0.005..0.021
     this.baselinePhone = 0;        // 0=看路 1=看手机（由 strength 推导）
     this.phoneFocusMeters = 0.20;
+    // R15-B：自动距离对焦——真实 look/phone 距离，屈光度空间平滑混合（死区防呼吸）
+    this.lookMeters = 5.0;
+    this._lookTarget = 5.0;
+    this._lookSmooth = 5.0;
+    this._phoneKSmooth = 0;
+    this._autoPhoneKTarget = 0;
+    this._autoFocus = false;
+    this.phoneKSmoothRate = 6.0;
+    this.lookFocusRate = 5.0;
     this.focusRate = 8.0;          // 1/s 平滑
     this.strengthRate = 8.0;
     this.targetFocus = 5.0;
@@ -421,20 +430,89 @@ export class BokehPass {
     this._makeTargets(width, height);
   }
 
-  /** R4-5：app 每帧把 control pose 的 dofFocus/dofStrength 写进来（平滑映射） */
-  setBaseline(focusMeters, strength01) {
+  /** R4-5（legacy）：app 每帧把 control pose 的 dofFocus/dofStrength 写进来（平滑映射） */
+  setBaseline(focusMeters, strength01, phoneMeters) {
     const sb = Number.isFinite(strength01) ? strength01 : 0.006;
     const phoneK = Math.max(0, Math.min(1, (sb - 0.005) / 0.016));
     this.baselineStrength = sb;
     this.baselinePhone = phoneK;
-    this.baselineFocus = Number.isFinite(focusMeters) && focusMeters > 0 ? focusMeters : null;
+    if (Number.isFinite(phoneMeters) && phoneMeters > 0) {
+      this.phoneFocusMeters = Math.min(1.2, Math.max(0.08, phoneMeters));
+    }
+    // R15-B：core 已先调用 setAutoFocus（真实 look/phone 距离）时，本调用只同步 strength/coc，
+    // 不覆盖自动对焦目标（兼容 app 的 setAutoFocus → setDofFocus → setDofBaseline 顺序）。
+    if (this._autoFocus) {
+      this.targetStrength = Math.max(0.004, Math.min(0.095, sb * 3.4 - 0.012));
+      this.targetMaxCoc = 0.010 + 0.016 * phoneK;
+      return { phoneK, focus: this.targetFocus, strength: this.targetStrength, maxCoc: this.targetMaxCoc, auto: true };
+    }
+    // 新语义：给了第三参 phoneMeters → 第一参是真实 lookMeters；否则兼容旧用法：
+    //   <0.5m 视为手机焦平面（旧 pose.dofFocus），≥0.5m 视为真实混合/看路距离。
+    if (Number.isFinite(phoneMeters) && phoneMeters > 0) {
+      if (Number.isFinite(focusMeters) && focusMeters > 0) {
+        this._lookTarget = Math.min(30, Math.max(0.35, focusMeters));
+        this.lookMeters = this._lookTarget;
+        this.baselineFocus = null;
+      }
+    } else if (Number.isFinite(focusMeters) && focusMeters > 0) {
+      if (focusMeters >= 0.5) {
+        this._lookTarget = Math.min(30, Math.max(0.35, focusMeters));
+        this.lookMeters = this._lookTarget;
+        this.baselineFocus = null;
+      } else {
+        this.baselineFocus = focusMeters;   // 旧语义：手机屏距离
+      }
+    }
     const focusPhone = this.baselineFocus ?? this.phoneFocusMeters;
     const nearK = phoneK * phoneK;
-    this.targetFocus = 1 / ((1 - nearK) / 5.0 + nearK / focusPhone);
+    const look = Number.isFinite(this.lookMeters) ? this.lookMeters : 5.0;
+    this.targetFocus = 1 / ((1 - nearK) / look + nearK / focusPhone);
     // 映射：看路 0.005→~0.005 轻模糊；看手机 0.021→~0.06 粗重模糊；maxCoc 同步放大
     this.targetStrength = Math.max(0.004, Math.min(0.095, sb * 3.4 - 0.012));
     this.targetMaxCoc = 0.010 + 0.016 * phoneK;
+    this._autoFocus = false;
     return { phoneK, focus: this.targetFocus, strength: this.targetStrength, maxCoc: this.targetMaxCoc };
+  }
+
+  /**
+   * R15-B：自动距离对焦（core 每帧调用；与 task-59 对齐）。
+   * @param {{lookMeters?:number, phoneMeters?:number, strength?:number, phoneK?:number}} [o]
+   *   lookMeters：相机到前方实际场景表面距离（0.35..30m；死区 1.5%/0.06m 防微抖）；
+   *   phoneMeters：相机到手机屏真实距离（0.08..1.2m）；
+   *   strength：control.pose.dofStrength；phoneK：可选显式看手机程度（缺省由 strength 推导）。
+   */
+  setAutoFocus(o) {
+    const src = o || {};
+    if (Number.isFinite(src.lookMeters) && src.lookMeters > 0) {
+      const look = Math.min(30, Math.max(0.35, src.lookMeters));
+      // 死区：小于 6cm/1.5% 的变化不更新目标 → 避免射线距离抖动造成焦点呼吸
+      if (Math.abs(look - this._lookTarget) > Math.max(0.06, this._lookTarget * 0.015)) this._lookTarget = look;
+    }
+    if (Number.isFinite(src.phoneMeters) && src.phoneMeters > 0) {
+      this.phoneFocusMeters = Math.min(1.2, Math.max(0.08, src.phoneMeters));
+    }
+    const sb = Number.isFinite(src.dofStrength) ? src.dofStrength
+      : (Number.isFinite(src.strength) ? src.strength : this.baselineStrength);
+    this.baselineStrength = sb;
+    const phoneK = Number.isFinite(src.phoneK) ? Math.max(0, Math.min(1, src.phoneK))
+      : Math.max(0, Math.min(1, (sb - 0.005) / 0.016));
+    this.baselinePhone = phoneK;
+    this._autoPhoneKTarget = phoneK;
+    this._autoFocus = true;
+    this.targetStrength = Math.max(0.004, Math.min(0.095, sb * 3.4 - 0.012));
+    this.targetMaxCoc = 0.010 + 0.016 * phoneK;
+    return {
+      lookMeters: this._lookTarget,
+      phoneMeters: this.phoneFocusMeters,
+      strength: this.baselineStrength,
+      phoneK,
+      focus: this.targetFocus,
+    };
+  }
+
+  /** 关闭自动距离对焦（回到 legacy setDofBaseline 语义）。 */
+  clearAutoFocus() {
+    this._autoFocus = false;
   }
 
   render(colorTexture, depthTexture, camera, dt, fall = 0) {
@@ -451,11 +529,25 @@ export class BokehPass {
     }
 
     // ---- 外部直写检测（trip/cameraFX 写 focusDistance/strength/maxCoc 绝对值）：立即接管、不平滑 ----
-    if (Math.abs(this.focusDistance - this._smoothFocus) > 1e-6) { this._smoothFocus = this.focusDistance; this.targetFocus = this.focusDistance; }
+    const extFocus = Math.abs(this.focusDistance - this._smoothFocus) > 1e-6;
+    if (extFocus) { this._smoothFocus = this.focusDistance; this.targetFocus = this.focusDistance; }
     if (Math.abs(this.strength - this._smoothStrength) > 1e-6) { this._smoothStrength = this.strength; this.targetStrength = this.strength; }
     if (Math.abs(this.maxCoc - this._smoothMaxCoc) > 1e-6) { this._smoothMaxCoc = this.maxCoc; this.targetMaxCoc = this.maxCoc; }
 
     const d = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+    // R15-B：自动距离对焦（真实 look/phone 距离，屈光度空间平滑混合；外部直写时让位）
+    if (this._autoFocus && !extFocus) {
+      const aK = d > 0 ? 1 - Math.exp(-this.phoneKSmoothRate * d) : 0;
+      const aL = d > 0 ? 1 - Math.exp(-this.lookFocusRate * d) : 0;
+      this._phoneKSmooth += (this._autoPhoneKTarget - this._phoneKSmooth) * aK;
+      this._lookSmooth += (this._lookTarget - this._lookSmooth) * aL;
+      const k = Math.max(0, Math.min(1, this._phoneKSmooth));
+      const look = Math.max(0.35, this._lookSmooth);
+      const phone = Math.max(0.08, this.phoneFocusMeters);
+      this.targetFocus = 1 / ((1 - k) / look + k / phone);
+      this.lookMeters = look;
+      this.baselineFocus = look;
+    }
     const kF = d > 0 ? 1 - Math.exp(-this.focusRate * d) : 0;
     this._smoothFocus += (this.targetFocus - this._smoothFocus) * kF;
     this._smoothStrength += (this.targetStrength - this._smoothStrength) * kF;
@@ -479,7 +571,11 @@ export class BokehPass {
     this._prevCamPos.copy(camPos);
     this._prevCamQuat.copy(camQuat);
     const spK = Math.max(0, Math.min(1.4, this._speed / Math.max(0.2, this.motionRefSpeed)));
-    this._frameMB = Math.min(1.18, this.motionBlurMax * (Math.max(0, this.motionBlur) / 0.7) * Math.pow(spK, 1.15));
+    // R15-A：运动模糊死区——静止/微动（手持微晃 <0.16 m/s）时严格归零，
+    // 否则窗口等远景会被逐帧变化的快门拖影抹成"果冻状蠕动"。
+    let frameMB = Math.min(1.18, this.motionBlurMax * (Math.max(0, this.motionBlur) / 0.7) * Math.pow(spK, 1.15));
+    if (this._speed < 0.16) frameMB = 0;
+    this._frameMB = frameMB;
     const inactive = this._smoothStrength <= 0.007 && this._frameMB <= 0.028;
     // Exercise the shader on the loading frame before players can pan or focus.
     if (inactive && this.frame > 0) {

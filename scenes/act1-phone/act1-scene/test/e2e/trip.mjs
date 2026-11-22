@@ -66,7 +66,7 @@ async function seekTime(frame, t) {
     const T = window.__TEST;
     if (typeof T.seek === 'function') { T.seek(tt); return; }
     if (T.story) {
-      // 旧实现 battery setter：21→1 线性映射到 0..120s
+      // 旧实现 battery setter：21→1 线性映射到 0..75s
       T.story.battery = 21 - 20 * Math.max(0, Math.min(1, tt / 120));
     }
   }, t);
@@ -135,12 +135,12 @@ try {
   check(stair1.ok, '能定位楼梯并把玩家放进楼梯间（world.ensureStairAhead）', JSON.stringify(stair1.reason || stair1.q || {}).slice(0, 160));
   check(beforeDrain.state !== 3, '1% 前走进楼梯不触发 trip（ED-06 反向用例）', JSON.stringify({ state: beforeDrain.state, battery: beforeDrain.battery }));
 
-  // ★ 反向用例 a 结束后必须把玩家放回走廊再推进到 120s：
+  // ★ 反向用例 a 结束后必须把玩家放回走廊再推进到 75s：
   //   否则 drain 那刻玩家正好在楼梯上 → 按设计"1% + 在楼梯"立即 trip（Lead 2026-11-17 指出测试口径问题）
   await frame.evaluate(() => { const T = window.__TEST; T.setPose(2.0, 0.05, 2.0, 0, 0.01); });
   await page.waitForTimeout(300);
 
-  // 2) 到 120s（新实现 clock.drained；旧实现顺序播完 3 段过场进入 FINAL=2）
+  // 2) 到 75s（新实现 clock.drained；旧实现顺序播完 3 段过场进入 FINAL=2）
   await seekTime(frame, 120);
   const drainedWait = await (async () => {
     const t0 = Date.now();
@@ -152,7 +152,7 @@ try {
     return await stateOf(frame);
   })();
   numbers.drained = drainedWait;
-  check(drainedWait.battery != null && Math.abs(drainedWait.battery - 1) < 0.1, '时间到 120s / 电量 1%', JSON.stringify({ battery: drainedWait.battery, elapsed: drainedWait.elapsed }));
+  check(drainedWait.battery != null && Math.abs(drainedWait.battery - 1) < 0.1, '时间到 75s / 电量 1%', JSON.stringify({ battery: drainedWait.battery, elapsed: drainedWait.elapsed }));
 
   // 3) 反向用例 b：1% 后站着不动（不在楼梯上）→ 不触发
   await frame.evaluate(() => {

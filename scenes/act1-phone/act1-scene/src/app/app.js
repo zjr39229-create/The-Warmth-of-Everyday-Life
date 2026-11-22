@@ -25,6 +25,7 @@ import { PostPort, ShellMessageRouter } from './msg.js';
 import { SPAWN, resetPlayerPose, assemblyStatus, PENDING_MODULES } from './meta.js';
 import { createTestApi, NARRATIVE_STATE } from './testapi.js';
 import { bumpShake } from '../show/camera.js';
+import { LookMeter, blendedFocusMeters, DOF_PROBE } from './dofFocus.js';
 
 const DEFAULT_DPR = 0; // 0 = 不干预（沿用设备 DPR；手机层自己读 ?dpr=）
 
@@ -106,6 +107,18 @@ export class App {
     this._bumpSeq = 0;
     // post finale 转发状态（{p, black}；render-visual 接口缺失时完全 no-op）
     this._finale = { p: 0, black: false };
+    // R14：收尾 2s 固定 + 3s 渐隐（trip 全黑后由 app 计黑场时长；render 的 post HUD 用）
+    this._blackT = 0;
+    this._blackWas = false;
+    // R15：自动对焦距离源（真实前方距离 10–15Hz 节流；手机抬起时代码会跳过强算）
+    this._lookMeter = new LookMeter();
+    this._lookMeters = DOF_PROBE.fallback;
+    this._dofFocus = { lookMeters: DOF_PROBE.fallback, phoneMeters: null, phoneK: 0, dofStrength: 0.005, api: null };
+    // R14：消息到达 ripple（post.setMessagePulse；render 接口缺失时 no-op）
+    this._msgPulse = null;
+    this._msgPulseUnsub = null;
+    this._msgPulseCooldown = 0;
+    this._lastMessagePulseId = 0;   // phone-control：id 变化 = 一次新消息（不用 app 重复判定）
 
     // 性能环形缓冲（零分配）
     this._perf = {
@@ -286,22 +299,18 @@ export class App {
       try { p.control.postUpdate(dt, p.player); } catch (e) { this._countError('control.postUpdate', e); }
     }
 
-    // 4b) DOF 基线（render-visual R4 接口）：control 每帧派生的 dofFocus/dofStrength → post 基线。
-    //     focus 为 null 时渲染层按手机平面 0.20m；trip/cameraFX 直写 post.dof 的覆盖仍即时生效。
-    if (p.post && typeof p.post.setDofBaseline === 'function' && p.control && p.control.pose) {
-      try {
-        const dp = p.control.pose;
-        this._dofBaseline = p.post.setDofBaseline(
-          Number.isFinite(dp.dofFocus) && dp.dofFocus > 0 ? dp.dofFocus : null,
-          Number.isFinite(dp.dofStrength) ? dp.dofStrength : 0.005,
-        );
-      } catch (e) { this._countError('post.setDofBaseline', e); }
-    }
+    // 4b) R15 自动对焦：真实 lookMeters（10–15Hz 节流，world.segmentBlocked 步进+二分）
+    //     → render 新接口 setAutoFocus/setDofFocus（防御调用，等 render 冻结签名）；
+    //     旧 setDofBaseline 保持兼容（自带 mix），trip/cameraFX 的直写覆盖仍优先。
+    this._updateDofFocus(dt);
 
     // 5) world.update(pos) —— 流式加载（预算内）
     if (p.trip?.state !== 'hold' && p.world && typeof p.world.update === 'function' && p.player) {
       try { p.world.update(p.player.pos.x, p.player.pos.y, p.player.pos.z); } catch (e) { this._countError('world.update', e); }
     }
+
+    // R14：消息 ripple 订阅（只绑一次）
+    if (!this._msgPulseBound) { this._msgPulseBound = true; this._bindMessagePulse(); }
 
     // 6) director.update(dt) —— 剧情/演出的唯一裁决点（消息/过场/env+post 曲线/摔倒判定）
     if (p.director && typeof p.director.update === 'function') {
@@ -319,6 +328,11 @@ export class App {
       try {
         p.guidance.update(dt, { player: p.player, orb: p.orb || null, path: p.orb ? p.orb.path : null });
       } catch (e) { this._countError('guidance.update', e); }
+    }
+
+    // 8.5) R8：NPC 粒子参与环境光照（每帧 env.state → pedestrians.setLighting）
+    if (p.pedestrians && typeof p.pedestrians.setLighting === 'function' && p.env && p.env.state) {
+      try { p.pedestrians.setLighting(p.env.state); } catch (e) { this._countError('pedestrians.setLighting', e); }
     }
 
     // 9) pedestrians.update(dt, ctx) → 本帧撞击事件；交给 impact.trigger 编排（唯一演出编排点）
@@ -342,6 +356,12 @@ export class App {
       try { p.impact.update(dt); } catch (e) { this._countError('impact.update', e); }
     }
 
+    // 10b) 撞击 3D 世界空间文字：悬浮/漂浮/面向相机/淡出（scene 内渲染，参与 DOF/fog）
+    if (p.impactText && typeof p.impactText.update === 'function') {
+      try { p.impactText.update(dt, { camera: p.engine ? p.engine.camera : null }); }
+      catch (e) { this._countError('impactText.update', e); }
+    }
+
     // 11) camera：trip 接管标志每帧裁决（true 时 CameraFX 跳过撞击叠加），再叠撞人包络
     this._tripActive = !!(p.trip && p.trip.active);
     if (p.camera && typeof p.camera.setTripActive === 'function') {
@@ -357,11 +377,17 @@ export class App {
     }
 
     // 12b) R4 接线：trip 超长坠落依赖的 fall 楼梯/竖井预热（world-guidance API，防御 no-op）
-    this._updateFallPrep();
+    this._updateFallPrep(dt);
 
     // 12b) post finale 曲线（render-visual 提供的可选接口：{p, black}）
     //      只做防御转发；trip/outro 内部对手机屏幕/机身的写入口保持不变（app 不双写）。
     this._updateFinale();
+
+    // 12c) R14：电池 HUD（随电量；全黑后 2s 固定 + 3s 渐隐由 render 的 post HUD 完成）
+    this._updateBatteryHud(dt);
+
+    // 12d) R14：消息径向 ripple（所有消息，含 noise/story）
+    this._updateMessagePulse(dt, nowMsValue);
 
     // 13) subtitles.update(dt) —— 用本帧最终相机投影
     if (p.subtitles && typeof p.subtitles.update === 'function') {
@@ -502,12 +528,15 @@ export class App {
    *   · t≈100–110s 或 drained 时 world.ensureFallStair({x,z,feet,dirX,dirZ}) 标记坠落列；
    *   · world.fallInfo() 只读存 __APP/_fallInfoRead 供 QA/trip 对齐（不写 trip 参数）。
    */
-  _updateFallPrep() {
+  _updateFallPrep(dt = 0) {
     const p = this.parts;
     const world = p && p.world;
     if (!world) return;
-    if (!this._fallPrep) this._fallPrep = { ensured: false, preloadCalls: 0, readyFloors: 0, errors: 0 };
+    if (!this._fallPrep) {
+      this._fallPrep = { ensured: false, preloadCalls: 0, readyFloors: 0, errors: 0, nextTryAt: 0, api: null, target: null };
+    }
     const prep = this._fallPrep;
+    // 持续井道预载（world 内部非阻塞按帧预算推进；幂等）
     if (typeof world.preloadShaft === 'function') {
       try {
         const r = world.preloadShaft({ floors: 24, budgetMsPerFrame: 4 });
@@ -515,27 +544,133 @@ export class App {
         if (r && Number.isFinite(r.ready)) prep.readyFloors = r.ready;
       } catch (e) { prep.errors++; }
     }
-    if (!prep.ensured && p.player) {
-      const story = p.story;
-      const t = story && Number.isFinite(story.t) ? story.t : null;
-      const drained = !!(p.narrative && p.narrative.drained);
-      const due = (t !== null && t >= 100 && t <= 110) || drained;
-      if (due && typeof world.ensureFallStair === 'function') {
+    const clock = p.clock;
+    const t = clock && Number.isFinite(clock.t) ? clock.t : null;
+    const battery = clock && Number.isFinite(clock.battery) ? clock.battery : null;
+    const due = (t !== null && t >= 60) || (battery !== null && battery <= 5);
+    if (due && (t === null || t >= prep.nextTryAt || prep.nextTryAt === 0)) {
+      prep.nextTryAt = (t === null ? 0 : t) + 0.5;   // ~0.5s 节流（forceStair 首次同步重建 8–30ms，不能每帧）
+      const pl = p.player;
+      if (pl) {
+        const dirX = -Math.sin(pl.yaw), dirZ = -Math.cos(pl.yaw);
         try {
-          const pl = p.player;
-          const res = world.ensureFallStair({
-            x: pl.pos.x, z: pl.pos.z, feet: pl.feet,
-            dirX: -Math.sin(pl.yaw), dirZ: -Math.cos(pl.yaw),
-          });
-          prep.ensured = true;
-          this._fallInfo = res || null;
-          if (p.trip && res) { try { p.trip.fallInfo = res; } catch (e) { prep.errors++; } }
-        } catch (e) { prep.errors++; this._countError('world.ensureFallStair', e); }
+          let res = null;
+          if (typeof world.forceStairNearPlayer === 'function') {
+            prep.api = 'forceStairNearPlayer';
+            res = world.forceStairNearPlayer({ x: pl.pos.x, z: pl.pos.z, feet: pl.feet, dirX, dirZ, preferCurrent: true, floors: 24, budgetMsPerFrame: 4 });
+          } else if (typeof world.ensureFallStair === 'function') {
+            prep.api = 'ensureFallStair';
+            res = world.ensureFallStair({ x: pl.pos.x, z: pl.pos.z, feet: pl.feet, dirX, dirZ, maxCols: 1 });
+          }
+          if (res && res.ok !== false) {
+            prep.ensured = true;
+            prep.target = res.target || null;
+            this._fallInfo = res;
+            if (p.trip && res) { try { p.trip.fallInfo = res; } catch (e) { prep.errors++; } }
+            // 光球/引导：world 侧 fall 列/路线已就绪，orb 沿既有 world 路线引导（不新增 API）
+          }
+        } catch (e) { prep.errors++; this._countError('fall.ensureStair', e); }
       }
     }
     if (typeof world.fallInfo === 'function') {
       try { this._fallInfoRead = world.fallInfo(); } catch (e) { /* 可选 */ }
     }
+  }
+  /**
+   * R15：自动对焦距离源。
+   *   · lookMeters = 相机沿视线中心到场景实际表面的距离（LookMeter 10–15Hz 节流；无命中 9m）；
+   *   · phoneMeters = 手机屏幕到相机的真实距离（device.focusDistance）；
+   *   · phoneK = control.pose.phoneIn（0 看路 → 1 看手机），dofStrength = control.pose.dofStrength。
+   * 接口优先级：post.setAutoFocus({...}) → post.setDofFocus({...}) → 旧 post.setDofBaseline(focus, strength)（兼容）。
+   * 单写者：只此一处写 DOF 基线；trip/cameraFX 在之后直写 post.dof 仍覆盖（优先级最高）。
+   */
+  _updateDofFocus(dt) {
+    const p = this.parts;
+    const post = p && p.post;
+    if (!post) return;
+    const pose = p.control && p.control.pose ? p.control.pose : null;
+    const phoneK = pose && Number.isFinite(pose.phoneIn) ? Math.max(0, Math.min(1, pose.phoneIn)) : 0;
+    const dofStrength = pose && Number.isFinite(pose.dofStrength) ? pose.dofStrength : 0.005;
+    let phoneMeters = null;
+    try {
+      const device = p.phone && p.phone.device;
+      if (device && Number.isFinite(device.focusDistance) && device.focusDistance > 0) phoneMeters = device.focusDistance;
+    } catch (e) { /* 可选 */ }
+    // 真实前方距离（节流；phoneK 高时 LookMeter 直接跳过重算）
+    let sample = null;
+    try {
+      sample = this._lookMeter.update(dt, p.world, p.engine ? p.engine.camera : null, { phoneK });
+      this._lookMeters = sample.value;
+    } catch (e) { this._countError('lookMeter.update', e); }
+    const lookMeters = Number.isFinite(this._lookMeters) ? this._lookMeters : DOF_PROBE.fallback;
+    const payload = { lookMeters, phoneMeters, phoneK, dofStrength };
+    try {
+      if (typeof post.setAutoFocus === 'function') {
+        this._dofFocus = { ...payload, api: 'setAutoFocus' };
+        post.setAutoFocus(payload);
+      } else if (typeof post.setDofFocus === 'function') {
+        this._dofFocus = { ...payload, api: 'setDofFocus' };
+        post.setDofFocus(payload);
+      } else if (typeof post.setDofBaseline === 'function') {
+        const focus = blendedFocusMeters(lookMeters, phoneMeters, phoneK);
+        this._dofFocus = { ...payload, focus, api: 'setDofBaseline' };
+        this._dofBaseline = post.setDofBaseline(focus, dofStrength);
+      }
+    } catch (e) { this._countError('post.setAutoFocus', e); }
+  }
+
+  /** R14：电池图标 HUD 接线（render-visual 的 post.setBatteryHud 可选接口，缺失 no-op） */
+  _updateBatteryHud(dt) {
+    const p = this.parts;
+    if (!p || !p.post || typeof p.post.setBatteryHud !== 'function') return;
+    const blackNow = !!(this._finale && this._finale.black);
+    this._blackT = blackNow ? (this._blackT + Math.max(0, Number(dt) || 0)) : 0;
+    this._blackWas = blackNow;
+    const battery = p.clock && Number.isFinite(p.clock.battery) ? p.clock.battery : 21;
+    const level = Math.max(0, Math.min(1, (battery - 1) / 20));
+    try {
+      p.post.setBatteryHud({
+        level, pct: battery,
+        blackT: this._blackT,
+        visible: true,
+      });
+    } catch (e) { this._countError('post.setBatteryHud', e); }
+  }
+
+  /** R14：消息 ripple 唯一事件源 = phone-control.lastMessagePulse（render 端按 id 去重）。
+   *  不再订阅 messages（否则每条消息会双脉冲）；ack/open/seek 重建不会触发 control pulse。 */
+  _bindMessagePulse() {
+    // 保留方法名给装配/测试调用；无订阅副作用（事件源在 _updateMessagePulse 里每帧读取）。
+  }
+
+  /**
+   * R14：消息 ripple 接线。圆心 = 手机屏幕在画面上的中心（device.screenQuad().center，CSS px → UV 0..1）；
+   * 每帧把 {since, center} 传给 post.setMessagePulse（render 侧按真实时间做从外向内收缩一次）。
+   */
+  _updateMessagePulse(dt, nowMsValue) {
+    const p = this.parts;
+    const pulse = p && p.control && p.control.lastMessagePulse;
+    if (!pulse || !Number.isFinite(pulse.id)) return;
+    // render-visual 冻结接口：原样每帧传 control pulse，render 内部按 id 去重（同 id 只触发一次）
+    if (p.post && typeof p.post.setMessagePulse === 'function') {
+      try { p.post.setMessagePulse(pulse); }
+      catch (e) { this._countError('post.setMessagePulse', e); }
+    }
+    // snapshot 只读镜像
+    this._msgPulse = {
+      id: pulse.id, kind: pulse.kind, groupId: pulse.groupId,
+      at: pulse.at, strength: pulse.strength,
+      since: (Number(nowMsValue) || 0) / 1000,
+    };
+  }
+
+  /** R14：拆消息订阅（dispose/seek 用） */
+  _unbindMessagePulse() {
+    if (typeof this._msgPulseUnsub === 'function') {
+      try { this._msgPulseUnsub(); } catch (e) { /* ignore */ }
+    }
+    this._msgPulseUnsub = null;
+    this._msgPulse = null;
   }
 
   /**
@@ -776,6 +911,7 @@ export class App {
     if (p.trip && typeof p.trip.reset === 'function') { try { p.trip.reset(); } catch (e) { this._countError('trip.reset', e); } }
     if (p.orb && typeof p.orb.hide === 'function') { try { p.orb.hide(); } catch (e) { this._countError('orb.hide', e); } }
     if (p.messages && typeof p.messages.seek === 'function') { try { p.messages.seek(0, null); } catch (e) { /* 调试路径 */ } }
+    this._msgPulse = null; this._blackT = 0;
     if (p.guidance && typeof p.guidance.seek === 'function') { try { p.guidance.seek(0); } catch (e) { this._countError('guidance.seek', e); } }
     // R4：回看/重开时清 fall 预热状态（world-guidance 契约：seek 到早于预热时间必须 clearFallState）
     if (p.world && typeof p.world.clearFallState === 'function') { try { p.world.clearFallState(); } catch (e) { /* 可选 */ } }
@@ -843,7 +979,7 @@ export class App {
     const p = this.parts;
     if (p) {
       if (typeof p.unmountPhoneUI === 'function') { try { p.unmountPhoneUI(); } catch (e) { /* noop */ } }
-      for (const key of ['audio', 'quality']) {
+      for (const key of ['audio', 'quality', 'impactText']) {
         const mod = p[key];
         if (mod && typeof mod.dispose === 'function') { try { mod.dispose(); } catch (e) { /* noop */ } }
       }
@@ -1068,6 +1204,15 @@ export class App {
       feel: p && p.player && typeof p.player.snapshotFeel === 'function' ? p.player.snapshotFeel() : null,
       bumps: this.bumpLog.slice(-8),
       finale: { p: +this._finale.p.toFixed(3), black: !!this._finale.black },
+      batteryHud: { blackT: +this._blackT.toFixed(3), hasApi: !!(p.post && typeof p.post.setBatteryHud === 'function') },
+      messagePulse: this._msgPulse ? { since: this._msgPulse.since, center: this._msgPulse.center, strength: this._msgPulse.strength, kind: this._msgPulse.kind, id: this._msgPulse.id } : null,
+      dof: {
+        focus: this._dofFocus,
+        lookMeter: { value: this._lookMeter.value, samples: this._lookMeter.samples, reason: this._lookMeter.lastReason },
+      },
+      // R14 联调：render-visual 的 HUD/ripple 快照（接口缺失时 null）
+      postHud: (p.post && typeof p.post.batteryHudSnapshot === 'function') ? p.post.batteryHudSnapshot() : null,
+      postPulse: (p.post && typeof p.post.pulseSnapshot === 'function') ? p.post.pulseSnapshot() : null,
     };
   }
 

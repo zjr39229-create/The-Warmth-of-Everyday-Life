@@ -12,6 +12,7 @@ import {
 import { createCompositeMaterial } from './pipeline/composite.js';
 import { createFinalMaterial } from './pipeline/final.js';
 import { OpticalStage } from './pipeline/optical.js';
+import { installDomLens, lensMapUV as lensMapUVImpl, lensInverseUV as lensInverseUVImpl, domLensSnapshot } from './lensDom.js';
 
 /**
  * 后期管线（v2 重写）—— 单源 HDR 链 + 显式分辨率策略 + 权威调试开关。
@@ -45,9 +46,15 @@ import { OpticalStage } from './pipeline/optical.js';
  *   post.giEnabled / fogEnabled / dofEnabled / bloomEnabled / aaEnabled / exposureEnabled
  *   post.setQualityTier(t) / setResolutionScale(s) / qualityTier / resScale
  *   post.applyStory(p, unread, drained) / setStoryTime(t) / storyMode / frozen
- *   post.setDofBaseline(meters, strength01) / dofBaseline / phoneGrade()
+ *   post.setDofBaseline(meters, strength01, phoneMeters?) / dofBaseline / phoneGrade()
+ *   R15-B：post.setAutoFocus({lookMeters, phoneMeters, strength, phoneK?}) / clearAutoFocus() / autoFocusSnapshot()
+ *           （真实距离自动对焦：看路=lookMeters、看手机=phoneMeters，phoneK 平滑混合；legacy setDofBaseline 仍兼容）
  *   post.setOrbOverlay(o) / orbOverlayCtx() / finalMat / compMat / aaMat
  *   post.setFinale({p, black}) / resetFinale() / finaleSnapshot()
+ *   R14-V：post.setMessagePulse({id?,kind?,groupId?,at?,since|age?,center?,strength?}) / pulseSnapshot()
+ *           post.setBatteryHud({level, pct, blackT, visible}) / batteryHudSnapshot()
+ *           （final pass：轻微鱼眼 + bodycam 黑边/圆角 + 边缘色散 + 电池 HUD；
+ *            锚点见 docs/ACT1-BATTERY-ANCHOR.md）
  *   post.prewarmScene(scene, camera) / dispose() / stats / profiler
  *   post.clearOverrides() / post.clearOverride(name) / post.overrideSnapshot()
  */
@@ -279,10 +286,38 @@ export class Post {
     this.finaleActive = false;
     this._fovRef = 0;
     this._finaleWarned = false;
+    // ---- R14-V：消息到达径向扭曲 + 电池 HUD（app 每帧防御调用；final pass 绘制）----
+    this._pulseSince = -1;                       // <0 = 无脉动（animTime 秒）
+    this._pulseCenter = new THREE.Vector2(0.5, 0.60); // 屏幕 UV（y 向上；app 传 CSS 坐标会在 setter 里翻转）
+    this._pulseStrength = 1;
+    this._pulseId = -1;                          // R14：事件 id 去重（同一事件每帧调用只触发一次）
+    this._pulseKind = null;
+    this._pulseGroup = null;
+    this._pulseAt = null;
+    this._battery = { level: 1, alpha: 0, blackT: 0, visible: false };
+    // bodycam 镜头（R16：全局 DOM lens pass 优先；本地 final 模式为回退）
+    // 映射恒定：宽高比校正径向畸变 k1/k2 + overscan scale；不随时间/fP/fovK 波动。
+    this.lens = { k1: 0.115, k2: 0.018, scale: 1.0, global: false };
+    this._domLens = null;
+    // R15-B：自动距离对焦（core 每帧写真实 lookMeters/phoneMeters；legacy setDofBaseline 仍兼容）
+    this.autoFocus = { active: false, lookMeters: 5.0, phoneMeters: 0.2, strength: 0.006, phoneK: 0 };
+
     // 场景 pass 的硬件多重采样数（0 = 关；WebGL2 有效）
     this.msaaSamples = 4;
 
     this._makeTargets(1280, 720);
+
+    // R16-V：浏览器环境自动安装全局 DOM lens pass（#lens-stage + SVG displacement）。
+    // 无 DOM（node 单测）/ 安装失败时保持本地 final warp 回退，不影响功能。
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const self = this;
+      const boot = () => {
+        if (self._domLens) return;
+        try { installDomLens({ post: self }); } catch (e) { console.warn('[post] 全局 lens pass 安装失败，回退本地 final warp:', e && e.message); }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+      else window.requestAnimationFrame(boot);
+    }
   }
 
   // ------------------------------------------------------------------ 调试开关
@@ -413,18 +448,110 @@ export class Post {
     return this;
   }
 
-  // ------------------------------------------------------------------ DOF 基线（R4-5）
+  // ------------------------------------------------------------------ DOF 对焦基线
+
+  // ------------------------------------------------------------------ R16-V 全局 lens 接口
+
+  /** 镜头参数（冻结；phone-visual / QA 用） */
+  lensParams() {
+    const W = this.baseWidth || 1280, H = this.baseHeight || 720;
+    return {
+      k1: this.lens.k1, k2: this.lens.k2, scale: this.lens.scale,
+      centerX: 0.5, centerY: 0.5, width: W, height: H, aspect: W / Math.max(1, H),
+      global: !!(this._domLens && this._domLens.enabled),
+    };
+  }
+  /**
+   * 视觉/屏幕归一坐标（y 向下）→ 采样源归一坐标（= final duv）。
+   * 方向：[视觉/截图] → [DOM 逻辑/源]。截图取样换算用 lensMapPoint/lensMapUV。
+   */
+  lensMapUV(u, v) { return lensMapUVImpl(this, u, v); }
+  /**
+   * DOM 逻辑/源归一坐标 → 视觉/屏幕归一坐标（y 向下）。
+   * 方向：[DOM 逻辑] → [视觉/截图/屏幕]。求"逻辑点在屏幕上位置"用 lensInversePoint/lensInverseUV。
+   */
+  lensInverseUV(u, v) { return lensInverseUVImpl(this, u, v); }
+  /** 视觉/截图像素 → DOM 逻辑像素（方向：截图 → 逻辑） */
+  lensMapPoint(x, y) {
+    const W = this.baseWidth || 1280, H = this.baseHeight || 720;
+    const p = this.lensMapUV(x / W, y / H);
+    return { x: p.x * W, y: p.y * H };
+  }
+  /** DOM 逻辑像素 → 视觉/屏幕像素（方向：逻辑 → 截图） */
+  lensInversePoint(x, y) {
+    const W = this.baseWidth || 1280, H = this.baseHeight || 720;
+    const p = this.lensInverseUV(x / W, y / H);
+    return { x: p.x * W, y: p.y * H };
+  }
+  lensDomSnapshot() { return domLensSnapshot(this); }
+  /** 调试：切换全局 DOM lens / 本地 final warp（回退对比用） */
+  setGlobalLens(on) {
+    const want = !!on;
+    if (this._domLens && this._domLens.setEnabled) { this._domLens.setEnabled(want); return want; }
+    this.lens.global = want;
+    return want;
+  }
 
   /**
-   * R4-5：app 每帧在 control.postUpdate 之后调用，把手机/看路的对焦基线写进渲染层。
+   * R4-5（legacy）：app 每帧在 control.postUpdate 之后调用，把手机/看路的对焦基线写进渲染层。
    * @param {number|null} focusMeters control pose.dofFocus（米制；null=按手机平面 0.20m）
    * @param {number} strength01     control pose.dofStrength（0.005 看路 .. 0.021 看手机）
+   * @param {number} [phoneMeters] 可选：相机到手机屏幕的真实距离（R15-B；给定时覆盖 0.20 fallback）
    */
-  setDofBaseline(focusMeters, strength01) {
+  setDofBaseline(focusMeters, strength01, phoneMeters) {
     if (!this.dof) return null;
-    const r = this.dof.setBaseline(focusMeters, strength01);
-    this.dofBaseline = { focus: r.focus, strength: r.strength, maxCoc: r.maxCoc, phoneK: r.phoneK, at: this.time };
+    const r = this.dof.setBaseline(focusMeters, strength01, phoneMeters);
+    this.dofBaseline = {
+      focus: r.focus, strength: r.strength, maxCoc: r.maxCoc, phoneK: r.phoneK,
+      lookMeters: this.dof.lookMeters ?? null, phoneMeters: this.dof.phoneFocusMeters ?? null,
+      auto: false, at: this.time,
+    };
     return this.dofBaseline;
+  }
+
+  /**
+   * R15-B：自动距离对焦（推荐 core 每帧调用；与 task-59 对齐）。
+   * 看路时用真实 `lookMeters`（相机到前方场景表面），看手机时用 `phoneMeters`（相机到手机屏），
+   * 焦平面按 phoneK（0..1）在屈光度空间平滑混合；平滑与死区避免呼吸/pumping。
+   * @param {{lookMeters?:number, phoneMeters?:number, strength?:number, phoneK?:number}} o
+   *   strength：control.pose.dofStrength（默认沿用上次）；phoneK：可选显式看手机程度（0..1）。
+   * @returns {{lookMeters:number, phoneMeters:number, strength:number, phoneK:number, focus:number}}
+   */
+  setAutoFocus(o) {
+    if (!this.dof) return null;
+    const src = o || {};
+    const r = this.dof.setAutoFocus(src);
+    this.autoFocus = { active: true, ...r };
+    this.dofBaseline = {
+      focus: r.focus, strength: r.strength, maxCoc: this.dof.targetMaxCoc,
+      phoneK: r.phoneK, lookMeters: r.lookMeters, phoneMeters: r.phoneMeters, auto: true, at: this.time,
+    };
+    return this.autoFocus;
+  }
+
+  /** 关掉自动对焦，回到 legacy setDofBaseline 语义（trip/cameraFX 直写覆盖不受影响）。 */
+  clearAutoFocus() {
+    this.autoFocus = { active: false, lookMeters: 5.0, phoneMeters: 0.2, strength: 0.006, phoneK: 0 };
+    this.dof?.clearAutoFocus?.();
+    return this.autoFocus;
+  }
+
+  autoFocusSnapshot() {
+    return { ...this.autoFocus, dof: this.dof ? { focus: this.dof.focusDistance, strength: this.dof.strength, maxCoc: this.dof.maxCoc, phoneK: this.dof.baselinePhone } : null };
+  }
+
+  /**
+   * 兼容 core 的 `setDofFocus(meters)` 调用：autoFocus 生效时为 no-op（真实距离以 setAutoFocus 为准）；
+   * 否则等价于 legacy `setDofBaseline(meters, 当前 strength)`。
+   */
+  setDofFocus(meters) {
+    if (!Number.isFinite(meters) || meters <= 0) return this;
+    this._dofFocusOverride = meters;
+    if (this.dof && !(this.autoFocus && this.autoFocus.active)) {
+      const s = this.dofBaseline && Number.isFinite(this.dofBaseline.strength) ? this.dofBaseline.strength : 0.006;
+      this.setDofBaseline(meters, s);
+    }
+    return this;
   }
 
   /**
@@ -494,19 +621,10 @@ export class Post {
       return;
     }
     const sourceX = 0.5 * projection.ndcX, sourceY = 0.5 * projection.ndcY;
-    const barrel = 0.166 + 0.082 * this.finaleP * this._fovK;
-    const fish = 0.032 + 0.021 * this.finaleP;
-    const overscan = (1 + 2 * barrel + 4 * fish) / 0.982;
-    let low = 0, high = overscan;
-    for (let index = 0; index < 14; index++) {
-      const scale = (low + high) / 2;
-      const radius = 4 * scale * scale * (sourceX * sourceX + sourceY * sourceY);
-      if (scale * (1 + radius * barrel + radius * radius * fish) < overscan) low = scale;
-      else high = scale;
-    }
-    const scale = (low + high) / 2;
-    u.uOrbLens.value.set(0.5 + sourceX * scale, 0.5 + sourceY * scale);
-    u.uOrbProjection.value.set(0.5 + sourceX, 0.5 + sourceY,
+    // R16：场景内容在 composite 坐标 s → 屏上位置 = f⁻¹(s)（局部 final 与全局 DOM lens 同式）
+    const sp = this.lensInverseUV(0.5 + sourceX, 0.5 + sourceY);
+    u.uOrbLens.value.set(sp.x, sp.y);
+    u.uOrbProjection.value.set(sp.x, sp.y,
       camera.projectionMatrix.elements[0] * orb.coreWorld / (2 * projection.dist), projection.dist);
     u.uOrbTint.value.copy(orb.coreColor);
     u.uOrbEye.value.set(camera.near, camera.far);
@@ -549,6 +667,99 @@ export class Post {
       fovK: this._fovK != null ? Math.round(this._fovK * 1000) / 1000 : 1,
       fovRef: this._fovRef || null,
     };
+  }
+
+  // ------------------------------------------------------------------ R14-V HUD
+
+  /**
+   * R14-V：消息到达径向像素扭曲（一次从外向内收缩；纯 UV 位移，不绘制新像素/颜色）。
+   * 推荐由 app 每帧把 `phoneControl.lastMessagePulse` 原样传入（id 去重 → 同一事件只触发一次）。
+   * @param {{id?:number, kind?:string, groupId?:number, at?:number,
+   *          since?:number, age?:number, center?:{x:number,y:number}, strength?:number}|null} o
+   *   id：事件 id（同一 id 重复调用被忽略；无 id 时按"每次调用都重启"旧行为）；
+   *   age/since：秒（与 post.animTime 同钟）；都不给 → 以当前时刻为 0 开始（一次性调用即可）；
+   *   at：control.time（仅记录/快照，不参与计时，避免时钟域混用）；
+   *   center：屏幕比例 0..1（CSS 原点左上），内部转 GL UV（y 向上），缺省 (0.5,0.60)；
+   *   strength：0..2（task=1、noise/story≈0.55），视觉幅度 ≤5px、1.3s 内收一次。
+   * o=null 清除。
+   */
+  setMessagePulse(o) {
+    if (!o) { this._pulseSince = -1; this._pulseId = -1; return this; }
+    const id = Number.isFinite(o.id) ? o.id : null;
+    if (id != null) {
+      if (id === this._pulseId) return this;   // 同一事件重复调用（每帧传入）：不重启动
+      this._pulseId = id;
+    }
+    const age = Number.isFinite(o.age) ? Math.max(0, Math.min(1.5, o.age))
+      : (Number.isFinite(o.since) ? Math.max(0, Math.min(1.5, this.animTime - o.since)) : 0);
+    this._pulseSince = this.animTime - age;
+    const strength = Number.isFinite(o.strength) ? Math.max(0, Math.min(2, o.strength)) : 1;
+    this._pulseStrength = strength;
+    this._pulseKind = typeof o.kind === 'string' ? o.kind : null;
+    this._pulseGroup = (typeof o.groupId === 'string' && o.groupId) ? o.groupId
+      : (Number.isFinite(o.groupId) ? o.groupId : null);   // 支持 store 的字符串 groupId（'g3'）
+    this._pulseAt = Number.isFinite(o.at) ? o.at : null;
+    if (o.center && Number.isFinite(o.center.x) && Number.isFinite(o.center.y)) {
+      this._pulseCenter.set(clamp01(o.center.x), clamp01(1 - o.center.y)); // CSS y 向下 → GL UV y 向上
+    }
+    return this;
+  }
+
+  pulseSnapshot() {
+    const t = this._pulseSince >= 0 ? this.animTime - this._pulseSince : -1;
+    return {
+      active: this._pulseSince >= 0 && t >= 0 && t <= 1.5,
+      t: +t.toFixed(3),
+      center: { x: +this._pulseCenter.x.toFixed(4), y: +this._pulseCenter.y.toFixed(4) },
+      strength: this._pulseStrength,
+      id: this._pulseId,
+      kind: this._pulseKind,
+      groupId: this._pulseGroup,
+      at: this._pulseAt,
+    };
+  }
+
+  /**
+   * R14-V：右上角电池 HUD（与手机电量同步；final pass 鱼眼空间绘制）。
+   * blackT = finale 全黑开始后的秒数：0→2s 固定显示，2→5s 线性渐隐，>5s 消失（转场由 core 延迟）。
+   * @param {{level?:number, pct?:number, blackT?:number, visible?:boolean}} o
+   */
+  setBatteryHud(o) {
+    const src = o || {};
+    if (src.visible === false) { this._battery.alpha = 0; this._battery.visible = false; this._battery.blackT = 0; return this; }
+    const level = clamp01(Number.isFinite(src.level) ? src.level : 1);
+    const pct = Number.isFinite(src.pct) ? src.pct : level * 100;
+    const blackT = Math.max(0, Number.isFinite(src.blackT) ? src.blackT : 0);
+    const alpha = blackT <= 2 ? 1 : (1 - smoothStepJs(2.0, 5.0, blackT));
+    this._battery = { level, pct, blackT, alpha: clamp01(alpha), visible: true };
+    return this;
+  }
+
+  batteryHudSnapshot() {
+    return { ...this._battery, level: +this._battery.level.toFixed(3), alpha: +this._battery.alpha.toFixed(4) };
+  }
+
+  /** 每帧把 R14-V 的 pulse/battery uniforms 写进 final pass（零分配）。 */
+  _applyHud() {
+    const u = this.finalMat.uniforms;
+    let pulseT = -1;
+    if (this._pulseSince >= 0) {
+      const t = this.animTime - this._pulseSince;
+      if (t >= 0 && t <= 1.5) pulseT = t;
+      else this._pulseSince = -1;
+    }
+    u.uPulseT.value = pulseT;
+    u.uPulseCenter.value.copy(this._pulseCenter);
+    u.uPulseStrength.value = this._pulseStrength;
+    u.uBatteryLevel.value = this._battery.level;
+    u.uBatteryAlpha.value = this._battery.visible ? this._battery.alpha : 0;
+    // R16：镜头 uniform（全局 DOM lens 模式时 final 不 warp；锚点按镜头映射反算，保证 HUD 屏上位置一致）
+    u.uLensK1.value = this.lens.k1;
+    u.uLensK2.value = this.lens.k2;
+    u.uLensScale.value = this.lens.scale;
+    u.uLensGlobal.value = (this._domLens && this._domLens.enabled) ? 1 : 0;
+    const hudSrc = this.lensMapUV(0.93, 0.07);          // 目标屏幕位置（y 向下）→ 源 UV（[视觉]→[源]）
+    u.uBatteryAnchor.value.set(hudSrc.x, 1 - hudSrc.y); // shader UV y 向上
   }
 
   /**
@@ -603,7 +814,8 @@ export class Post {
     const r = this.renderer;
     r.info.autoReset = false;
     r.info.reset();
-    if (this.finaleBlack >= 1) {
+    const hudOnBlack = this._battery.visible && this._battery.alpha > 0.001;
+    if (this.finaleBlack >= 1 && !hudOnBlack) {
       this._applyFinale(camera);
       const saved = this._clearColor || (this._clearColor = new THREE.Color());
       r.getClearColor(saved);
@@ -761,6 +973,7 @@ export class Post {
     u.uFade.value = this.fade * this.fade * (3 - 2 * this.fade);
     this._applyFinale(camera);
     this._applyOrbLens(camera);
+    this._applyHud();
     this.profiler.begin('final');
     this.quad.render(r, this.finalMat, null);
     this.profiler.end('final');

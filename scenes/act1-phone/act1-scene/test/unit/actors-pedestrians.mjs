@@ -10,13 +10,14 @@
 //   · 无越界：走廊车道/楼层/alpha/NaN；事件数组复用（无撞击帧零分配）
 //
 //   node test/unit/actors-pedestrians.mjs
-import { test, check, eq, near, ok, report } from './_lib.mjs';
+import { test, testAsync, check, eq, near, ok, report, reportAsync } from './_lib.mjs';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import {
-  Pedestrians, PED, GATE, GATE_REASONS, impactGate, headAnchorY, headAnchor, BODY_BONES, BODY_JOINTS,
+  Pedestrians, PED, LAB_RENDER, GATE, GATE_REASONS, impactGate, headAnchorY, headAnchor,
   playerInStairZone, playerOnCorridorGround, SEED,
 } from '../../src/actors/pedestrians.js';
+import { initLabFull, createNPCAnimator, stepNPCAnimator } from '../../src/actors/mocap/labRuntime.js';
 import { projectWorld } from '../../../../../shared/subtitle-core.js';
 import { projectAnchor } from '../../src/ui/subtitles.js';
 import { CORRIDOR_Z, CORRIDOR_HALF, CORRIDOR_SAFE, FLOOR_H, STAIR_Z_MIN } from '../../src/actors/corridorGate.js';
@@ -253,10 +254,10 @@ test('U7：玩家在楼梯段/井道 → impact=0 且不生成', () => {
   peds.autoSpawn = true;
   peds.forceSpawn({ dx: 0.05, lane: 0, dir: -1, speed: 1.2 });
   const before = peds.stats.spawns;
-  const { impacts } = runSeconds(peds, player, 5, { speedX: 2.0 });   // 在楼梯段上"走"
+  const { impacts } = runSeconds(peds, player, 5, { speedX: 0.4 });   // 始终留在楼梯列（x 10→12）
   eq(impacts, 0, '楼梯段内 0 impact（即使贴脸移动）');
   eq(peds.stats.spawns - before, 0, '楼梯段内不生成');
-  ok(peds.stats.peds <= 1, '已有行人被淡出/清空');
+  ok(peds.peds.filter((x) => x.active).every((x) => x.leave || x.fading), '已有行人进入 leave（走远后视野外淡出）');
 });
 
 test('U7：玩家走进楼梯口（z≥13.1）→ 不判定', () => {
@@ -277,15 +278,15 @@ test('PD-08：t≥66s（ctx.t 驱动）→ 不再生成、已有淡出', () => {
   runSeconds(peds, player, 8, { t0: 0 });
   ok(peds.snapshot().count > 0, `停生成前有行人（count=${peds.snapshot().count}）`);
   const spawnsBefore = peds.stats.spawns;
-  // 跨过 66s：一帧 ctx.t=66.02 → setSpawnEnabled(false) + fadeAll
+  // 跨过 66s：一帧 ctx.t=66.02 → setSpawnEnabled(false) → 已有 NPC 走远，视野外淡出（不原地消失）
   peds.update(DT, { t: 66.02 });
   eq(peds.spawnEnabled, false, 'spawnEnabled=false');
-  ok(peds.snapshot().fading >= 1, '已有行人进入淡出');
-  // 再跑 6s（引擎时间继续走，但生成必须是 0）
+  ok(peds.peds.filter((x) => x.active).every((x) => x.leave || x.fading), 't66 后已有行人标记 leave');
+  // 跑 30s 让其走出视野后再淡出
   const ctx = { t: 66.02 };
-  for (let i = 0; i < 6 * 60; i++) peds.update(DT, ctx);
+  for (let i = 0; i < 30 * 60; i++) peds.update(DT, ctx);
   eq(peds.stats.spawns, spawnsBefore, 't≥66s 后新生成=0');
-  eq(peds.snapshot().count, 0, '已有行人全部淡出（最后 50s 只剩玩家与光球）');
+  eq(peds.snapshot().count, 0, '已有行人全部走出视野后淡出');
 });
 
 test('PD-08 兜底：不传 ctx.t 时按内部模拟时间在 66s 停生成', () => {
@@ -468,6 +469,7 @@ test('静态：pedestrians/impact 不 import 剧情/trip，撞人绝不触发 tr
   const impSrc = src('../../src/actors/impact.js');
   for (const [name, s] of [['pedestrians.js', pedSrc], ['impact.js', impSrc]]) {
     ok(!/from\s+['"][^'"]*(trip|director|narrative)/.test(s), `${name} 不 import trip/director/narrative`);
+    ok(!/import\s*\(\s*['"][^'"]*(trip|director|narrative)/.test(s), `${name} 无动态 import trip/director/narrative`);
     ok(!/\btriggerTrip\b/.test(s), `${name} 无 triggerTrip`);
     ok(!/\btrip\s*\.\s*begin\b/.test(s), `${name} 无 trip.begin`);
     ok(!/\bbeginTrip\b/.test(s), `${name} 无 beginTrip`);
@@ -478,49 +480,157 @@ test('静态：pedestrians/impact 不 import 剧情/trip，撞人绝不触发 tr
 });
 
 
-test('GPU ink: static splats, animated skeleton and world-space trail', () => {
+// ============================================================ Round11：剪影拖影（弃粒子）+ 生成/消失稳定
+test('R11 渲染路径：弃用 Points 点云，改 lab SkinnedMesh 静态剪影拖影', () => {
+  const src = readFileSync('src/actors/pedestrians.js', 'utf8');
+  ok(!/new THREE\.Points/.test(src), '无 Points 点云渲染');
+  ok(!/LAB_POINTS_VERT|LAB_POINTS_FRAG/.test(src), '无粒子 shader');
+  ok(/MeshStandardMaterial/.test(src), '剪影用受光材质 MeshStandardMaterial');
+  eq(LAB_RENDER.mode, 'lab-silhouette-afterimage', '渲染模式 lab-silhouette-afterimage');
+  eq(LAB_RENDER.afterimage, 'frozen-skinned-silhouette', '静态剪影拖影');
+  ok(PED.AFTER_MIN >= 0.10 && PED.AFTER_MAX <= 0.30, `留影间隔 ${PED.AFTER_MIN}–${PED.AFTER_MAX}s`);
+  ok(PED.AFTER_LIFE_MIN >= 1.5 && PED.AFTER_LIFE_MAX <= 3.0, `淡出 ${PED.AFTER_LIFE_MIN}–${PED.AFTER_LIFE_MAX}s`);
+  ok(PED.GHOSTS_PER_NPC >= 6 && PED.GHOSTS_PER_NPC <= 10, `每 NPC 影子池 ${PED.GHOSTS_PER_NPC}`);
+  ok(PED.GHOST_TOTAL_MAX <= 32, `影子总数上限 ${PED.GHOST_TOTAL_MAX}≤32`);
+});
+
+testAsync('R11 lab 完整系统：25 clips + Layered D/IK，手臂/脚姿态自然（node 可跑）', async () => {
+  const lab = await initLabFull();
+  eq(lab.extraClips, 25, 'clips-cmu 全部 25 条');
+  ok(lab.rt.char.db.order.length >= 29, `动作库 ${lab.rt.char.db.order.length} 条`);
+  eq(lab.rt.info.n, 49, 'soldier 49 骨');
+  eq(lab.rt.fwdSign, -1, 'soldier forward -Z');
+  ok(Math.abs(lab.rt.height - 1.832203) < 1e-4, 'soldier 身高');
+  const anim = createNPCAnimator(lab, 0.37);
+  for (let f = 0; f < 90; f++) stepNPCAnimator(anim, DT, 1.15, -1, 0.37);
+  const skinned = (anim.clone.skinnedList || []).sort((x, y) => y.geometry.attributes.position.count - x.geometry.attributes.position.count);
+  ok(skinned.length >= 1 && skinned[0].geometry.attributes.position.count >= 7000, `平滑蒙皮 ${skinned[0].geometry.attributes.position.count} verts`);
+  ok(skinned[0].skeleton.bones.length === 49, '蒙皮绑定 49 骨');
+  ok(anim.bones.some((x) => x.name.includes('Foot')) && anim.bones.some((x) => x.name.includes('Hand')), '含手/脚骨（IK 可用）');
+  let badQ = 0;
+  for (const x of anim.bones) if (!Number.isFinite(x.quaternion.x + x.quaternion.y + x.quaternion.z + x.quaternion.w)) badQ++;
+  eq(badQ, 0, '骨骼姿态全有限');
+});
+
+testAsync('R11 剪影影子：3D SkinnedMesh 副本、冻结姿态、受光剪影材质、池化复用、1.5–3s 淡出', async () => {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(58, 1280 / 720, .1, 300);
   const player = makePlayer();
-  const peds = new Pedestrians({ scene, camera, player, world: makeWorld(), seed: SEED, allowHeadless: true });
-  peds.setSpawnEnabled(false);
-  camera.position.set(player.pos.x, player.pos.y + 1.6, player.pos.z - 8);
+  camera.position.set(player.pos.x, player.pos.y + 1.6, player.pos.z);
   camera.updateMatrixWorld();
-  const ped = peds.forceSpawn({ dx: 2.2, lane: .18, dir: -1, speed: 1.2, height: 1.75 });
-  ok(!!ped, 'test actor spawned');
-  for (let frame = 0; frame < 120; frame++) peds.update(DT, { t: 40 });
+  const peds = new Pedestrians({ scene, camera, player, world: makeWorld(), seed: SEED, allowHeadless: true });
+  peds.autoSpawn = false;
+  peds.setSpawnEnabled(false);
+  await peds._labReady;
+  const ped = peds.forceSpawn({ dx: 16, lane: 0, dir: -1, speed: 1.2, height: 1.75 });
+  ok(!!ped, 'forceSpawn 成功');
+  // 推进 2s 生成影子
+  for (let f = 0; f < 120; f++) peds.update(DT, { t: 40 + f * DT });
   const snap = peds.snapshot();
-  const body = peds.mesh.geometry.attributes;
-  const trail = peds.trailMesh.geometry.attributes;
-  const { uOrigin, uJoint } = peds._pointMat.uniforms;
-  const { uTrail } = peds._trailMat.uniforms;
-  eq(snap.render.mode, 'gpu-skeletal-ink');
-  ok(peds.mesh.isPoints && peds.trailMesh.isPoints, 'both collections are GPU point splats');
-  eq(body.position.count, PED.MAX * PED.PARTICLES);
-  eq(body.aBinding.count, body.position.count);
-  eq(body.aInk.count, body.position.count);
-  eq(trail.aStroke.count, PED.MAX * PED.TRAIL_SEGS * PED.INK_PER_SAMPLE);
-  ok(body.position.count >= 9000 && trail.position.count >= 9000, 'dense body and ink');
-  ok(uOrigin.value[0].w > .5 && uOrigin.value[1].w === 0, 'empty slots are culled');
-  eq(uJoint.value[0].w, ped.height * ped.dir, 'bone data holds signed actor scale');
-  const oldLeg = uJoint.value[BODY_JOINTS.KNEE_L].clone();
-  const oldOrigin = uOrigin.value[0].x;
-  const bufferVersion = body.position.version;
-  for (let frame = 0; frame < 25; frame++) peds.update(DT, { t: 41 });
-  ok(!oldLeg.equals(uJoint.value[BODY_JOINTS.KNEE_L]), 'GPU joints follow gait');
-  ok(Math.abs(uOrigin.value[0].x - oldOrigin) > .2, 'actor origin follows locomotion');
-  eq(body.position.version, bufferVersion, 'no per-frame upload of particle positions');
-  const history = uTrail.value.slice(0,PED.TRAIL_SEGS);
-  ok(history[0].w > .8 && history.at(-1).w < .1, 'paint dissipates with world-space sample age');
-  ok(history.every((source, index) => index === 0 || source.w <= history[index-1].w), 'ordered falloff');
-  ok(Math.abs(history[0].x - history.at(-1).x) > .8, 'ink remains in space behind the actor');
-  ok(peds._pointMat.depthTest && peds._trailMat.depthTest, 'opaque objects still occlude ink');
-  ok(!peds._pointMat.depthWrite && !peds._trailMat.depthWrite, 'transparent splats do not self-occlude');
-  const clone = new Pedestrians({ scene: new THREE.Scene(), camera, player, seed: SEED, allowHeadless: true });
-  eq(body.aBinding.array.every((value, index) => value === clone.mesh.geometry.attributes.aBinding.array[index]), true, 'bindings are deterministic');
-  clone.dispose();
+  eq(snap.render.mode, 'lab-silhouette-afterimage', 'snapshot 模式');
+  eq(snap.render.liveVisible, false, 'live 身体不可见（只有影子）');
+  ok(snap.render.ghosts.total > 0 && snap.render.ghosts.total <= PED.GHOSTS_PER_NPC, `影子池 ${snap.render.ghosts.total}`);
+  ok(snap.render.ghosts.active > 0, `活动影子 ${snap.render.ghosts.active}`);
+  const vis = ped.visual;
+  ok(!!vis && vis.ghosts.length >= 2, '影子池对象存在');
+  const g = vis.ghosts.find((x) => x.active);
+  ok(!!g, '有活动影子');
+  // 3D SkinnedMesh 副本
+  let skinnedCount = 0, meshes = 0;
+  g.root.traverse((o) => { if (o.isMesh) meshes++; if (o.isSkinnedMesh) skinnedCount++; });
+  ok(skinnedCount >= 1, `影子是真 SkinnedMesh（${skinnedCount}）`);
+  ok(g.bones.length === 49, '影子独立骨骼 49（soldier）');
+  ok(vis.ghosts[0].blur.length === PED.BLUR_COPIES - 1, '方向模糊子副本数');
+  ok(meshes >= 1, '影子有网格');
+  // 受光剪影材质 + 场景光照/雾/深度规则
+  const mat = g.mat;
+  ok(mat && mat.isMeshStandardMaterial, 'MeshStandardMaterial 受光材质');
+  ok(mat.transparent === true, '透明淡出');
+  ok(mat.depthTest === true, '受场景深度遮挡');
+  ok(mat.color.r < 0.3, '深色剪影颜色');
+  ok(g.root.parent === scene, '影子在主场景（不是独立浮层）');
+  // 冻结：live 继续走，影子骨骼不变
+  const q0 = g.bones[0].quaternion.clone();
+  for (let f = 0; f < 60; f++) peds.update(DT, { t: 42 + f * DT });
+  const q1 = g.bones[0].quaternion;
+  near(q0.x, q1.x, 1e-9, '影子骨骼被冻结（x）');
+  near(q0.y, q1.y, 1e-9, '影子骨骼被冻结（y）');
+  // 淡出：推进 >3.2s，活动影子减少/消失
+  const activeBefore = peds.snapshot().render.ghosts.active;
+  for (let f = 0; f < 220; f++) peds.update(DT, { t: 45 + f * DT });
+  const activeAfter = peds.snapshot().render.ghosts.active;
+  ok(activeAfter <= activeBefore, `影子随时间淡出（${activeBefore}→${activeAfter}）`);
+  // 池化：影子对象数量不随时间增长
+  const total = peds.snapshot().render.ghosts.total;
+  for (let f = 0; f < 120; f++) peds.update(DT, { t: 48 + f * DT });
+  eq(peds.snapshot().render.ghosts.total, total, '影子池复用（不新建）');
   peds.dispose();
-  eq(scene.children.length, 0, 'disposes both GPU draw objects');
+  eq(scene.children.length, 0, 'dispose 清理影子模型');
 });
 
-report();
+testAsync('R11 生成/消失稳定：远距+视野外刷新；仅远且久未见才消失；进视野取消淡出', async () => {
+  // 生成距离/人口/多列双向/间距
+  const player = makePlayer();
+  const peds = new Pedestrians({ world: makeWorld(), player, seed: 4242 });
+  peds.update(DT, { t: 0 });
+  const spawnSnap = peds.snapshot();
+  ok(spawnSnap.count >= 4 && spawnSnap.count <= 5, `目标人口 ${spawnSnap.count}（4–5）`);
+  for (const ped of peds.peds.filter((x) => x.active)) {
+    const dist = Math.abs(ped.x - player.pos.x);
+    ok(dist >= PED.SPAWN_MIN - 0.05, `生成距离 ${dist.toFixed(1)}m ≥14m`);
+  }
+  for (let i = 0; i < 3 * 60; i++) peds.update(DT, { t: i * DT });
+  const snap = peds.snapshot();
+  const act = peds.peds.filter((x) => x.active);
+  ok(new Set(act.map((x) => x.dir)).size >= 2, '双向分布');
+  ok(new Set(act.map((x) => Math.round(x.baseLane * 100))).size >= 2, '多列分布');
+  // 消失规则：视野内不淡出；远处+久未见才淡出；靠近/进视野取消
+  peds.autoSpawn = false;
+  peds.clear();
+  peds.setSpawnEnabled(false);
+  const ped = peds.forceSpawn({ dx: 20, lane: 0, dir: 1, speed: 1.0 });
+  // 远离视野（无相机 fallback: |x|<18 内才算可见）→ 20m 外；连续未见 0.8s 后允许淡出
+  for (let i = 0; i < 90; i++) peds.update(DT, { t: i * DT });
+  ok(ped.fading || !ped.active || ped.alpha < 1, '远离视野+久未见后开始淡出');
+  // 玩家靠近（<13m）→ 取消淡出，保留
+  ped.fading = false; ped.alpha = 1;
+  player.pos.x = ped.x - 10;
+  ped.dir = -1;
+  for (let i = 0; i < 60; i++) peds.update(DT, { t: i * DT });
+  ok(ped.active && !ped.fading, '玩家靠近时取消淡出并保留');
+  // 视野内（10m）即使 leave 也不淡出
+  ped.leave = true;
+  for (let i = 0; i < 120; i++) peds.update(DT, { t: i * DT });
+  ok(ped.active && !ped.fading, '视野内不中途消失');
+  // 确定性 seed：同 seed 初始人口/位置/方向一致
+  const mk = (seed) => {
+    const pl = makePlayer();
+    const p = new Pedestrians({ world: makeWorld(), player: pl, seed });
+    for (let i = 0; i < 120; i++) p.update(DT, { t: i * DT });
+    return p.peds.filter((x) => x.active).map((x) => [x.x.toFixed(3), x.z.toFixed(3), x.dir, x.baseLane.toFixed(3)]);
+  };
+  const A = mk(777), B = mk(777);
+  eq(A.length, B.length, '同 seed 生成数量一致');
+  let same = true;
+  for (let i = 0; i < A.length; i++) if (A[i].join('|') !== B[i].join('|')) same = false;
+  ok(same, '同 seed 生成位置/方向/车道一致');
+});
+
+
+// ============================================================ R12：方向模糊 + 18Hz 随机低强度闪烁
+test('R12 方向模糊：每影子 3 份（主+2 子副本）、消散中向后拉长', () => {
+  eq(PED.BLUR_COPIES, 3, '每影子 3 份');
+  ok(PED.BLUR_OFFSET > 0 && PED.BLUR_GROW > 0, '后向偏移/拉长参数为正');
+  ok(PED.BLUR_ALPHA[1] < 0.5 && PED.BLUR_ALPHA[2] < 0.5, '子副本低 alpha');
+  ok(PED.BLUR_GROW > PED.BLUR_OFFSET, '消散期间偏移持续增加');
+});
+
+test('R12 18Hz 闪烁：15–21Hz、±5–15%、每影子独立相位', () => {
+  ok(PED.FLICKER_MIN_HZ >= 15 && PED.FLICKER_MAX_HZ <= 21, '频率 15–21Hz');
+  ok(PED.FLICKER_AMP_MIN >= 0.05 && PED.FLICKER_AMP_MAX <= 0.15, '幅度 ±5–15%');
+  const src = readFileSync('src/actors/pedestrians.js', 'utf8');
+  ok(/flickerF = PED\.FLICKER_MIN_HZ/.test(src), '阴影独立随机频率');
+  ok(/flickerP = this\._rng\(\) \* Math\.PI \* 2/.test(src), '每影子独立相位');
+});
+
+await reportAsync();

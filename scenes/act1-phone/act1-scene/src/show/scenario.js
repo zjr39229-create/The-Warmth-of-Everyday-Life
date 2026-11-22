@@ -1,7 +1,7 @@
 // 第一幕 · 剧本数据（纯数据 + 纯函数，无副作用、无三/ DOM 依赖）
 //
 // 这是第一幕"演什么"的唯一数据源：
-//   · 三段过场（10/45/85s）的台词与 cue；
+//   · 三段过场（6/28/53s）的台词与 cue；
 //   · 噪声消息的确定性时间表（同一 t 永远同一批消息 —— seek 可重建）；
 //   · 低电量提示点、行人停生成点、音频 cue 名称。
 //
@@ -19,7 +19,7 @@ import { SHOW } from '../core/clock.js';
 // 时间点/文案不变；director 的过场 cue（orb/audio）是时间驱动，保持不动。
 export const CUTSCENES = Object.freeze([
   {
-    at: 10,
+    at: 6,
     group: 'f1',
     lines: [
       { from: '我', me: true, kind: 'story', text: '你充电宝借我用下呗，手机快没电了' },
@@ -28,13 +28,13 @@ export const CUTSCENES = Object.freeze([
     cue: { orb: 'spawn', audio: 'notify', gazePull: true, hold: 0.9 },
   },
   {
-    at: 45,
+    at: 28,
     group: 'f1',
     lines: [{ from: '林小雨', kind: 'noise', text: '我去上个厕所，你来三楼找我吧' }],
     cue: { orb: 'hold', audio: 'notify', gazePull: true, hold: 1.2 },
   },
   {
-    at: 85,
+    at: 53,
     group: 'f1',
     lines: [
       { from: '林小雨', kind: 'noise', text: '我刚上完厕所，我在教学楼一楼大门口' },
@@ -47,13 +47,13 @@ export const CUTSCENES = Object.freeze([
 
 /** 噪声/任务消息的调度阶段：[结束时间, 间隔秒]；与 content.js 的 scheduler 语义一致 */
 const MESSAGE_PHASES = Object.freeze([
-  [30, 22],
-  [90, 16],
-  [9999, 11],
+  [19, 14],   // R13：75s 重排（原 30/22）
+  [56, 10],   // 原 90/16
+  [9999, 7],  // 原 9999/11
 ]);
-const FIRST_NOISE_AT = 3;      // 开局先来一条，让玩家有事可做
-const MAX_TASKS = 13;          // 整幕任务消息上限（与 content.js scheduler.maxTasks 一致）
-const CUTSCENE_CLEAR_WINDOW = 2.5; // 过场前后 2.5s 不插噪声消息（防止 UI 抢戏）
+const FIRST_NOISE_AT = 2;      // R13：75s 时间轴下开局 2s 先来一条，让玩家有事可做
+const MAX_TASKS = 10;          // 整幕任务消息上限（R13：13→10，75s 内别刷屏）
+const CUTSCENE_CLEAR_WINDOW = 1.6; // R13：过场前后 1.6s 不插噪声消息（防止 UI 抢戏）
 
 /**
  * 确定性消息时间表：返回按 at 升序的 [{ at, group, line }]。
@@ -109,9 +109,9 @@ export const BATTERY_CUES = Object.freeze([
   { pct: 1, cue: 'lowbatt-1' },
 ]);
 
-/** 行人停止生成的时间点：电量 <10%（等价 t=66s，设计 §4.7 / PD-08） */
+/** 行人停止生成的时间点：电量 <10%（R13 自动公式：21%→1% over 75s → t≈41.25s） */
 export const NO_PEDESTRIAN_T = SHOW.duration * (SHOW.batteryStart - SHOW.noPedestrianBattery) /
-  (SHOW.batteryStart - SHOW.batteryEnd); // 66s
+  (SHOW.batteryStart - SHOW.batteryEnd); // ≈41.25s（75s 重定时）
 
 /** 场景/演出参数（集中管理，便于调节奏） */
 export const SHOW_TUNING = Object.freeze({

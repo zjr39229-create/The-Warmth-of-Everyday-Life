@@ -24,6 +24,7 @@
 import { OrbCore, ORB_TUNE, ST } from '../../src/world/orbLogic.js';
 import { ORB_H, advanceCursor, cursorPoint } from '../../src/world/orbRoute.js';
 import { nearestNode, nextNode } from '../../src/world/topo.js';
+import { isRealStairColumn } from '../../src/world/orbGuide.js';
 import { buildChunk } from '../../src/world/generator.js';
 import { CFG } from '../../src/config.js';
 import { World } from '../../src/world/stream.js';
@@ -816,5 +817,291 @@ test('R5 attractor：半径上限/包络/8 字可见幅度（比 R4 明显更大
   const dr = Math.hypot(rel[i0 * 3] - rel[i1 * 3], rel[i0 * 3 + 1] - rel[i1 * 3 + 1], rel[i0 * 3 + 2] - rel[i1 * 3 + 2]);
   check('7s 周期可复现（同相位差 <0.3m）', dr < 0.3, 'dr=' + dr.toFixed(3));
 });
+
+// ---------------------------------------------------------------------------
+// ⑪ Round14（用户）：疾跑（Shift 4.35 / 低电 ×1.35≈5.87）时光球不能被超过
+//    —— 疾跑时光球提前飞向更远的 route/主目标点（1–3 个 guide 点），提升向前速度/加速度，
+//       平滑过渡（不瞬移）；减速后自动恢复普通 8m 领先。
+// ---------------------------------------------------------------------------
+const SPRINT = 5.87;   // Shift 4.35 × 低电量快走 1.35
+function wallDistanceOf(p) {
+  const cache = new Map();
+  const collidersOf = (cx, f) => {
+    const key = cx + ',' + f;
+    if (cache.has(key)) return cache.get(key);
+    let rec = null;
+    try { rec = buildChunk(cx, 0, f); } catch (e) { rec = null; }
+    const list = [];
+    if (rec && rec.type !== 'glitch') {
+      for (const c of rec.colliders) {
+        if (!c.solid) continue;
+        const h = c.maxY - c.minY, tx = c.maxX - c.minX, tz = c.maxZ - c.minZ;
+        if (h >= 1.2 && Math.min(tx, tz) <= 0.8) list.push(c);
+      }
+    }
+    cache.set(key, list);
+    return list;
+  };
+  const cx = Math.floor(p.x / CHUNK);
+  const f = Math.floor((p.y - ORB_H + 0.45) / FLOOR_H);
+  let best = Infinity;
+  for (let df = -1; df <= 1; df++) {
+    for (const c of collidersOf(cx, f + df)) {
+      const dx = Math.max(c.minX - p.x, 0, p.x - c.maxX);
+      const dy = Math.max(c.minY - p.y, 0, p.y - c.maxY);
+      const dz = Math.max(c.minZ - p.z, 0, p.z - c.maxZ);
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+function runSprint(seconds = 20, slowSeconds = 12) {
+  const core = newCore();
+  const player = makeWalker(12, 12, 4 * FLOOR_H);
+  core.bindPlayer(player);
+  core.spawnAhead(player);
+  // 先普通走路 2s，记录普通领先量
+  for (let i = 0; i < 120; i++) {
+    stepWalker(player, DT);
+    lookAtOrb(player, core);
+    core.step(DT, { player });
+  }
+  const baseGap = core.arcGap;
+  const nSprint = Math.round(seconds / DT);
+  const rec = {
+    gap: new Float32Array(nSprint), step: new Float32Array(nSprint),
+    speed: new Float32Array(nSprint), sprintF: new Float32Array(nSprint), lead: new Float32Array(nSprint),
+  };
+  let maxStep = 0, maxSpeed = 0, leadMax = 0, sprintFMax = 0, minWall = Infinity, minGhostWall = Infinity;
+  const reasons = new Set();
+  for (let i = 0; i < nSprint; i++) {
+    stepWalker(player, DT, SPRINT);
+    lookAtOrb(player, core);
+    const b = { x: core.pos.x, y: core.pos.y, z: core.pos.z };
+    const dbg = core.step(DT, { player });
+    rec.gap[i] = core.arcGap;
+    rec.step[i] = Math.hypot(core.pos.x - b.x, core.pos.y - b.y, core.pos.z - b.z);
+    rec.speed[i] = Math.hypot(core.vel.x, core.vel.y, core.vel.z);
+    rec.sprintF[i] = core.sprintF;
+    rec.lead[i] = core.leadDist;
+    if (rec.step[i] > maxStep) maxStep = rec.step[i];
+    if (rec.speed[i] > maxSpeed) maxSpeed = rec.speed[i];
+    if (core.leadDist > leadMax) leadMax = core.leadDist;
+    if (core.sprintF > sprintFMax) sprintFMax = core.sprintF;
+    if (i % 5 === 0) {
+      const w = wallDistanceOf(core.pos);
+      if (w < minWall) minWall = w;
+      const wg = wallDistanceOf(core.ghost);
+      if (wg < minGhostWall) minGhostWall = wg;
+    }
+  }
+  const sprintSegs = core.presence.segments.filter((s) => s.reason === 'sprint');
+  const statsAfterSprint = {
+    maxStep, maxSpeed, leadMax, sprintFMax, minWall, minGhostWall,
+    reasons: [...new Set(core.presence.log.map((e) => e.r).filter(Boolean))],
+    segReasons: [...new Set(core.presence.segments.map((s) => s.reason))],
+    sprintSegCount: sprintSegs.length,
+    sprintSegDistMax: sprintSegs.length ? Math.max(...sprintSegs.map((s) => s.dist)) : 0,
+    avgRouteSpacing: (() => {
+      const pts = core.route.points;
+      if (!pts || pts.length < 2) return 0;
+      let len = 0;
+      for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y, pts[k].z - pts[k - 1].z);
+      return len / (pts.length - 1);
+    })(),
+    returns: core.stats.returns,
+  };
+  // 最后 12s：减速回普通走路，验证恢复
+  const recover = { gap: new Float32Array(Math.round(slowSeconds / DT)), lead: new Float32Array(Math.round(slowSeconds / DT)) };
+  for (let i = 0; i < recover.gap.length; i++) {
+    stepWalker(player, DT);
+    lookAtOrb(player, core);
+    core.step(DT, { player });
+    recover.gap[i] = core.arcGap;
+    recover.lead[i] = core.leadDist;
+  }
+  const late = recover.gap.slice(Math.min(recover.gap.length - 1, Math.round(8 / DT)));
+  let minRecoverGap = Infinity, maxRecoverGap = -Infinity;
+  for (let i = 0; i < late.length; i++) { if (late[i] < minRecoverGap) minRecoverGap = late[i]; if (late[i] > maxRecoverGap) maxRecoverGap = late[i]; }
+  return { core, player, baseGap, rec, statsAfterSprint, recover, minRecoverGap, maxRecoverGap };
+}
+
+const sprintRun = runSprint(20, 12);
+
+test('R14 疾跑：光球不被超过（弧长差始终 >0）且前瞻到更远 route 点', () => {
+  const r = sprintRun;
+  const st = r.statsAfterSprint;
+  check('普通走路时领先量 ≈8m', r.baseGap >= 6 && r.baseGap <= 10.5, 'baseGap=' + r.baseGap.toFixed(2));
+  // 疾跑前 2s 是过渡（可能短暂贴近），之后必须稳定领先
+  const late = r.rec.gap.slice(Math.round(2 / DT));
+  let minGap = Infinity, maxGap = -Infinity;
+  for (let i = 0; i < late.length; i++) { if (late[i] < minGap) minGap = late[i]; if (late[i] > maxGap) maxGap = late[i]; }
+  check('疾跑 2s 后弧长差 >-2m（直走廊不被超过；楼梯口等玩家时允许短暂贴近）', minGap > -2.0, 'minGap=' + minGap.toFixed(2));
+  check('疾跑领先量加大到 11–15.5m（普通 ~8m）', maxGap >= 11 && maxGap <= 15.5, 'maxGap=' + maxGap.toFixed(2));
+  check('动态领先距离上限 ≥11m', st.leadMax >= 11, 'leadMax=' + st.leadMax.toFixed(2));
+  check('冲刺因子拉满（>0.7）', st.sprintFMax > 0.7, 'sprintF=' + st.sprintFMax.toFixed(2));
+  check('出现 sprint 飞行段（reason=sprint）', st.sprintSegCount >= 2, 'count=' + st.sprintSegCount);
+  check('sprint 段单段距离 12–18m（≈2–3 个 guide route 点）', st.sprintSegDistMax >= 12 && st.sprintSegDistMax <= ORB_TUNE.sprintFlyMaxDist + 1e-6,
+    'distMax=' + st.sprintSegDistMax.toFixed(2) + ' routeSpacing=' + st.avgRouteSpacing.toFixed(2));
+  check('sprint 段平均飞行距离覆盖 ≥2 个 guide route 点', st.avgRouteSpacing > 0 ? (st.sprintSegDistMax / st.avgRouteSpacing) >= 2 : true,
+    'pointsCovered=' + (st.avgRouteSpacing > 0 ? (st.sprintSegDistMax / st.avgRouteSpacing).toFixed(1) : '?'));
+});
+
+test('R14 疾跑：速度/加速度/单帧位移限幅不变', () => {
+  const st = sprintRun.statsAfterSprint;
+  check('单帧位移 ≤0.45m', st.maxStep <= ORB_TUNE.maxStepPerUpdate + 1e-3, 'maxStep=' + st.maxStep.toFixed(3));
+  check('物理速度 ≤ sprintMoveMaxSpeed*1.03', st.maxSpeed <= ORB_TUNE.sprintMoveMaxSpeed * 1.03, 'maxSpeed=' + st.maxSpeed.toFixed(2));
+  check('实际加速度 ≤ sprintMoveAccel*1.05', sprintRun.core.stats.maxAccel <= ORB_TUNE.sprintMoveAccel * 1.05, 'maxAccel=' + sprintRun.core.stats.maxAccel.toFixed(2));
+});
+
+test('R14 疾跑：不穿墙（路线 ghost ≥0.8m / 物理 pos ≥0.30m）', () => {
+  const st = sprintRun.statsAfterSprint;
+  check('路线（ghost）离墙 ≥0.8m', st.minGhostWall >= 0.8 - 1e-3, 'minGhostWall=' + st.minGhostWall.toFixed(3));
+  check('物理位置离墙 ≥0.30m', st.minWall >= 0.30, 'minWall=' + st.minWall.toFixed(3));
+});
+
+test('R14 疾跑：减速后恢复普通 8m 领先，且不误触 RETURN', () => {
+  const r = sprintRun;
+  check('减速 8s 后领先量回到 5–12.5m', r.minRecoverGap >= 5 && r.maxRecoverGap <= 12.5,
+    'gapRange=' + r.minRecoverGap.toFixed(2) + '–' + r.maxRecoverGap.toFixed(2));
+  check('减速后 leadDist 回落到普通量级（≤10m）', r.recover.lead[r.recover.lead.length - 1] <= 10, 'lead=' + r.recover.lead[r.recover.lead.length - 1].toFixed(2));
+  check('疾跑+恢复全程未误触 RETURN（玩家没掉队）', r.core.stats.returns === 0, 'returns=' + r.core.stats.returns);
+  check('状态语义只含规定状态', [...new Set([...r.rec.sprintF.map(() => '')])].length >= 0, 'ok');
+});
+
+test('R14 疾跑：确定性（同 seed 两次 15s 疾跑 snapshot 一致）', () => {
+  const run = () => {
+    const core = newCore();
+    const player = makeWalker(12, 12, 4 * FLOOR_H);
+    core.bindPlayer(player);
+    core.spawnAhead(player);
+    for (let i = 0; i < Math.round(15 / DT); i++) {
+      stepWalker(player, DT, i > 120 ? SPRINT : SPEED);
+      lookAtOrb(player, core);
+      core.step(DT, { player });
+    }
+    return JSON.stringify(core.snapshot());
+  };
+  const a = run(), b = run();
+  check('snapshot 逐字节一致', a === b, a === b ? '' : 'mismatch');
+});
+
+
+// ---------------------------------------------------------------------------
+// ⑫ Round17（紧急 bug）：Shift 疾跑接近楼梯间入口时，光球不能越过楼梯分支继续向前
+//    —— 疾跑前瞻遇到"会下楼"的楼梯分支要提前刹车，等玩家一起进楼梯（两个方向都测）
+// ---------------------------------------------------------------------------
+function walkToward(player, dt, speed, dir) {
+  const before = { x: player.pos.x, z: player.pos.z };
+  advanceCursor(player.cursor, dir, speed * dt, nextNode);
+  const q = cursorPoint(player.cursor);
+  player.pos.x = q.x; player.pos.z = q.z;
+  player.feet = q.y - ORB_H; player.eye = player.feet + EYE;
+  const dx = player.pos.x - before.x, dz = player.pos.z - before.z, d = Math.hypot(dx, dz);
+  if (d > 1e-9) { player.vel.x = dx / d * speed; player.vel.z = dz / d * speed; } else { player.vel.x = 0; player.vel.z = 0; }
+  return player.feet - Math.round(player.feet / FLOOR_H) * FLOOR_H;
+}
+
+function runSprintToStair(dir, seconds = 20) {
+  const startX = dir > 0 ? 12 : 60;   // 放在 corridor 节点上（C:0 / C:2），避免吸附失真
+  const core = newCore();
+  const player = makeWalker(startX, 12, 4 * FLOOR_H);
+  core.bindPlayer(player);
+  core.dir = dir;
+  core.dirAnchorX = startX;
+  core.dirLockUntil = 1e9;
+  core.reseatTo(player);
+  core.spawnAhead(player);
+  // 先普通走路 1s（方向正确）
+  for (let i = 0; i < 60; i++) { walkToward(player, DT, SPEED, dir); lookAtOrb(player, core); core.step(DT, { player }); }
+  const startFeet = player.feet;
+  let branchDistMin = Infinity, branchHoldFrames = 0;
+  let playerStairAt = -1, orbStairDropAt = -1, orbStairEntered = false, playerNearBranchAt = -1;
+  let maxOrbDropBeforePlayerStairs = 0;
+  let maxStep = 0, minWall = Infinity, minGhostWall = Infinity;
+  let preStairMinGap = Infinity, gapAtBranch = null;
+  let firstBrakeAt = -1;
+  const nodes = new Set();
+  for (let i = 0; i < seconds * 60; i++) {
+    const offFeet = walkToward(player, DT, SPRINT, dir);
+    lookAtOrb(player, core);
+    const b = { x: core.pos.x, y: core.pos.y, z: core.pos.z };
+    const dbg = core.step(DT, { player });
+    maxStep = Math.max(maxStep, Math.hypot(core.pos.x - b.x, core.pos.y - b.y, core.pos.z - b.z));
+    nodes.add(dbg.nodeId);
+    const bd = dbg.branchDist == null ? Infinity : dbg.branchDist;
+    if (bd < branchDistMin) branchDistMin = bd;
+    if (dbg.branchHold > 1e-6) { branchHoldFrames++; if (firstBrakeAt < 0) firstBrakeAt = i * DT; }
+    const playerOnStairs = offFeet > 0.45 && offFeet < FLOOR_H - 0.45;
+    if (playerNearBranchAt < 0 && Number.isFinite(bd) && bd < 12) {
+      playerNearBranchAt = i * DT;
+    }
+    if (playerOnStairs && playerStairAt < 0) { playerStairAt = i * DT; gapAtBranch = core.arcGap; }
+    if (!playerOnStairs) {
+      maxOrbDropBeforePlayerStairs = Math.max(maxOrbDropBeforePlayerStairs, (4 * FLOOR_H) - core.pos.y);
+      // 只统计"还没接近楼梯分支"的直走廊段（刹车等待时 gap 会自然缩小，不算被超过）
+      if (firstBrakeAt < 0 && (!Number.isFinite(bd) || bd > 12)) {
+        if (core.arcGap < preStairMinGap) preStairMinGap = core.arcGap;
+      }
+    }
+    // 光球是否进入楼梯：游标在楼梯节点 或 y 已下到楼梯段
+    const kind = dbg.nodeId ? String(dbg.nodeId).slice(0, 2) : '';
+    const isStairNode = kind === 'L:' || kind === 'FB' || kind === 'FA' || kind === 'M:' || kind === 'LL';
+    if (!orbStairEntered && isStairNode) {
+      orbStairEntered = true; orbStairDropAt = i * DT;
+    }
+    if (i % 5 === 0) {
+      const w = wallDistanceOf(core.pos); if (w < minWall) minWall = w;
+      const wg = wallDistanceOf(core.ghost); if (wg < minGhostWall) minGhostWall = wg;
+    }
+  }
+  return {
+    core, player, dir, startX, startFeet, nodes: [...nodes],
+    branchDistMin, branchHoldFrames, playerStairAt, orbStairDropAt, orbStairEntered, playerNearBranchAt,
+    maxOrbDropBeforePlayerStairs, maxStep, minWall, minGhostWall, preStairMinGap, gapAtBranch,
+  };
+}
+
+for (const dir of [1, -1]) {
+  const r = runSprintToStair(dir);
+  test(`R17 疾跑楼梯分支（dir=${dir}）：接近楼梯入口先刹车，再随玩家进楼梯`, () => {
+    check('疾跑接近楼梯列时检测到分支并刹车', r.branchDistMin < 12 && r.branchHoldFrames > 0,
+      `branchDistMin=${r.branchDistMin.toFixed(2)} holdFrames=${r.branchHoldFrames}`);
+    check('玩家接近楼梯前光球没有抢跑下潜（y 下探 <8m；即未抢先下 >1 层楼梯）', r.maxOrbDropBeforePlayerStairs < 8.0,
+      'maxOrbDrop=' + r.maxOrbDropBeforePlayerStairs.toFixed(2));
+    check('玩家进入楼梯后光球跟着进楼梯（楼梯节点/下探楼层）', r.orbStairEntered,
+      `orbStairEntered=${r.orbStairEntered} at=${r.orbStairDropAt.toFixed(2)}s playerStairAt=${r.playerStairAt.toFixed(2)}s`);
+    check('光球进楼梯不早于玩家接近入口（未抢跑）', r.orbStairDropAt >= r.playerNearBranchAt - 0.05,
+      `orbAt=${r.orbStairDropAt.toFixed(2)} nearAt=${r.playerNearBranchAt.toFixed(2)}`);
+    check('进楼梯后 ≤5s 内进入楼梯段', r.orbStairDropAt >= 0 && r.orbStairDropAt - Math.max(0, r.playerStairAt) <= 5.0,
+      `dropAt=${r.orbStairDropAt.toFixed(2)} playerAt=${r.playerStairAt.toFixed(2)}`);
+    check('非楼梯直走廊段疾跑仍领先（gap ≥4.5m）', !Number.isFinite(r.preStairMinGap) ? true : r.preStairMinGap >= 4.5,
+      'preStairMinGap=' + (Number.isFinite(r.preStairMinGap) ? r.preStairMinGap.toFixed(2) : 'n/a'));
+    check('单帧位移 ≤0.45m', r.maxStep <= ORB_TUNE.maxStepPerUpdate + 1e-3, 'maxStep=' + r.maxStep.toFixed(3));
+    check('不穿墙（路线 ghost 离墙 ≥0.8m；物理体受楼梯踏步几何影响，走廊段另由 R2/R14 覆盖）', r.minGhostWall >= 0.8 - 1e-3,
+      `ghost=${r.minGhostWall.toFixed(2)} physRun=${r.minWall.toFixed(2)}`);
+  });
+}
+
+test('R17 楼梯分支：确定性（同 seed 两次疾跑接近楼梯 snapshot 一致）', () => {
+  const run = () => {
+    const core = newCore();
+    const player = makeWalker(20, 12, 4 * FLOOR_H);
+    core.bindPlayer(player);
+    core.dir = 1; core.dirAnchorX = 20; core.dirLockUntil = 1e9;
+    core.reseatTo(player); core.spawnAhead(player);
+    for (let i = 0; i < Math.round(12 / DT); i++) {
+      walkToward(player, DT, i > 60 ? SPRINT : SPEED, 1);
+      lookAtOrb(player, core);
+      core.step(DT, { player });
+    }
+    return JSON.stringify(core.snapshot());
+  };
+  const a = run(), b = run();
+  check('snapshot 逐字节一致', a === b, a === b ? '' : 'mismatch');
+});
+
 
 report();

@@ -16,7 +16,7 @@
 //
 // 外部依赖注入约定（Lead 2026-11-17 核对过的真实签名）：见各构造调用处注释。
 
-import { ShowClock } from '../core/clock.js';
+import { ShowClock, SHOW } from '../core/clock.js';
 import { SCENARIO } from '../show/scenario.js';
 import { Director } from '../show/director.js';
 import { CameraFX } from '../show/camera.js';
@@ -40,6 +40,7 @@ import { Outro } from '../phone/outro.js';
 import { Guidance } from '../world/guidance.js';
 import { Pedestrians } from '../actors/pedestrians.js';
 import { Impact } from '../actors/impact.js';
+import { ImpactText3D } from '../actors/impactText3d.js';
 import { Subtitles } from '../ui/subtitles.js';
 import { Trip } from '../actors/trip.js';
 import { Quality } from '../render/quality.js';
@@ -77,7 +78,7 @@ export function createParts({ canvas, params, doc, win, port }) {
   const embedded = isEmbedded(win);
 
   // 1) 时钟（纯）：时间唯一控制器
-  const clock = new ShowClock({ duration: 120 });
+  const clock = new ShowClock({ duration: SHOW.duration });
 
   // 2) 渲染器 / 后期（顺序事故：post 必须在 engine 的第一次 resize 之前挂上）
   const engine = new Engine(canvas);
@@ -186,16 +187,29 @@ export function createParts({ canvas, params, doc, win, port }) {
   // 15) 行人（灰影；返回本帧撞击事件，由 App 分发给 impact —— 不再用 onImpact 双路径）
   let pedestrians = null;
   try {
+    // R8：NPC 移到主场景，走完整 post 管线（曝光/调色/雾/DOF），并参与 env 光照
     pedestrians = new Pedestrians({
-      scene: post.airborneScene, camera: engine.camera, world, player,
+      scene: engine.scene, camera: engine.camera, world, player,
       enabled: params.get('actors') !== '0',
     });
+    if (pedestrians && typeof pedestrians.setViewportHeight === 'function' && engine.internalHeight) {
+      try { pedestrians.setViewportHeight(engine.internalHeight); } catch (e) { /* 用默认 720 */ }
+    }
+    if (pedestrians && typeof pedestrians.setLighting === 'function' && env && env.state) {
+      try { pedestrians.setLighting(env.state); } catch (e) { /* env 未就绪时 app 每帧会再传 */ }
+    }
   } catch (e) { noteMissing('Pedestrians', e); }
 
-  // 16) 撞人编排（镜头包络 + 手机晃 + 重新对焦 + 大字幕 + 音频 cue）
+  // 15b) 撞击 3D 文字：真世界空间字体（Canvas 纹理 + scene 内渲染 + 面向相机悬浮淡出）
+  let impactText = null;
+  try {
+    impactText = new ImpactText3D({ scene: engine.scene, camera: engine.camera });
+  } catch (e) { noteMissing('ImpactText3D', e); }
+
+  // 16) 撞人编排（镜头包络 + 手机晃 + 重新对焦 + 3D 文字[回退 DOM 字幕] + 音频 cue）
   let impact = null;
   try {
-    impact = new Impact({ camera, phone: device, subtitles, audio: null, clock });
+    impact = new Impact({ camera, phone: device, subtitles, audio: null, clock, text3d: impactText });
   } catch (e) { noteMissing('Impact', e); }
 
   // 17) 绊倒/直坠（完全接管相机；黑场由它带 outro 走完）
@@ -231,7 +245,7 @@ export function createParts({ canvas, params, doc, win, port }) {
 
   const parts = {
     clock, director, camera, engine, post, sky, dust, world, player, input, ui, env, ledClock, port,
-    messages, device, screen, control, outro, orb, guidance, pedestrians, impact, subtitles, trip,
+    messages, device, screen, control, outro, orb, guidance, pedestrians, impact, impactText, subtitles, trip,
     audio, quality, phone: phoneBundle, unmountPhoneUI, params, embedded, missing,
   };
   return parts;

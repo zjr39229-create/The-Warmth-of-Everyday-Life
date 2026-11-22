@@ -65,6 +65,8 @@ const FOV_LEAD = 0.06;
 // ---------------------------------------------------------------- 时间轴预设
 // 时间轴口径（第二轮）：成片 v1 总 3.2–4.0s；fall = cut - pre - stumble 为"更久的下降"；
 // 冲击帧硬切黑（black=1 当帧全黑）；fadeDur 只用于 post 参数恢复的调度，不再靠它淡出画面。
+// R14：全黑后**固定 5s**（电池图标 2s 固定 + 3s 渐隐）再交给 outro；trip 期间保持黑场。
+export const BLACK_HOLD_SEC = 5.0;
 export const TRIP_PRESETS = Object.freeze({
   v1: Object.freeze({
     label: '希区柯克变焦·硬切黑',
@@ -159,6 +161,7 @@ export class Trip {
     this.cutT = null;
     this.cutValues = null;
     this.outroStarted = false;
+    this.outroAt = null;           // = cutT + BLACK_HOLD_SEC（黑场后延迟交接）
     this.emergency = null;
     this.errors = 0;
     // 手机（第二轮：坠落全程可见，冲击帧一次 hardCut；不再有淡出）
@@ -347,6 +350,8 @@ export class Trip {
         this._restorePost();
         this._postRestored = true;
       }
+      // R14：黑场保持 5s 后再交接到第二幕（trip 继续保证 black=1）
+      if (!this.outroStarted && this.outroAt != null && t >= this.outroAt) this._startOutro();
       return;
     }
     if (t >= (this.fallbackSec || FALLBACK_SEC)) { this._emergency('watchdog'); return; }
@@ -371,7 +376,8 @@ export class Trip {
       this._hardCutPhone();
       this._applyFinale(1, 1);
       this.state = 'hold';
-      this._startOutro();
+      // R14：不立刻交接，先保持全黑 5s（render 的电池 HUD 完成 2s 固定 + 3s 渐隐）
+      this.outroAt = t + BLACK_HOLD_SEC;
       this._clearWatchdog();
     }
     this._applyFrozen();
@@ -1010,6 +1016,9 @@ export class Trip {
     const post = this.post;
     const P = this.preset;
     return {
+      blackHoldSec: BLACK_HOLD_SEC,
+      outroAt: this.outroAt,
+      outroStarted: this.outroStarted,
       active: this.active,
       state: this.state,
       phase: this.phase,

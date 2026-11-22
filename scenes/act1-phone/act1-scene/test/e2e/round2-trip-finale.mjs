@@ -41,7 +41,7 @@ await withRound2('e2e-round2-trip-finale', async (ctx) => {
     return null;
   })();
   numbers.drained = drained;
-  check(!!drained, '时间到 120s（clock.drained）', JSON.stringify(drained));
+  check(!!drained, '时间到 75s（clock.drained）', JSON.stringify(drained));
 
   await setPose(frame, 2.0, 0.05, 2.0, 0, 0.01);
   await sleep(500);

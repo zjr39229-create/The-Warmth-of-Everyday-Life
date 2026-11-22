@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CFG } from '../config.js';
 import { buildChunk, chunkKey } from './generator.js';
-import { ROOF, isStairColumn, forceColumnKind, chunkType } from './layout.js';
+import { ROOF, isStairColumn, forceColumnKind, clearColumnKind, chunkType } from './layout.js';
 import { setWallOverlap } from './kit.js';
 
 /**
@@ -190,7 +190,7 @@ export class World {
   // R4 8.5：电量清零 → 必生成可下楼梯 + 坠落点长井道预加载
   // =========================================================================
 
-  /** 初始化/覆盖 fall 状态（内部；ensureFallStair / preloadShaft 共用）。 */
+  /** 初始化/覆盖 fall 状态（内部；ensureFallStair / preloadShaft / forceStairNearPlayer 共用）。 */
   _initFall(column, floor, target, forced = false) {
     const CH = CFG.chunk;
     this.fall = {
@@ -204,6 +204,7 @@ export class World {
       budgetMs: 4,
       done: false,
       forced: !!forced,
+      overrideColumn: null,   // forceStairNearPlayer 强改过的列（clearFallState 时恢复布局）
     };
     return this.fall;
   }
@@ -227,6 +228,69 @@ export class World {
     }
     const F = this.fall;
     return { ok: true, column, cx: column, floor, target: F.target, forced: !!base.forced };
+  }
+
+  /**
+   * R13-B / R14-W：二级/硬保底 —— 实时确保楼梯列（墙边开口），**不传送玩家**。
+   *   · 当前列已是 stair → 直接复用（不重建）；
+   *   · `preferCurrent=true`（R14 硬保底默认用法）：**强制把玩家当前列**（墙边）rebuild 成
+   *     stair —— 允许顶掉该列已有结构（走廊/窗/房间），生成北墙楼梯口；玩家自己走进去坠落；
+   *   · `preferCurrent=false`（旧行为）：当前列非 stair 时取 pcx+dir（正前方 1 列内）。
+   * 强制时会 `forceColumnKind + rebuildColumn`（一次性 ~8–30ms，**不要每帧调用**）。
+   * 初始化/复用 fall 状态与 target（=楼梯口世界坐标，硬保底直接传给 trip），并自动登记
+   * 24 层井道预载（preloadShaft，分帧生成、非阻塞）。多次调用幂等（同列/层不重建、不重载）。
+   * 约束：只在走廊可站立位置调用（z 需在走廊带内）；楼梯生成器已有北墙开口，重建后即可用。
+   * @param {{x?:number,z?:number,feet?:number,dirX?:number,dirZ?:number,preferCurrent?:boolean,
+   *          floors?:number,budgetMsPerFrame?:number}} [o]
+   * @returns {{ok:boolean,mode:'current'|'forward',column:number,cx:number,floor:number,
+   *            target:{x:number,y:number,z:number},forced:boolean,rebuilt:boolean,rebuildMs:number,
+   *            preload:object,reason?:string}}
+   */
+  forceStairNearPlayer({ x = 0, z = 0, feet = 0, dirX = 1, dirZ = 0, preferCurrent = false, floors = 24, budgetMsPerFrame = 4 } = {}) {
+    const CH = CFG.chunk, FH = CFG.floorH;
+    const num = (v, d) => (Number.isFinite(+v) ? +v : d);
+    const px = num(x, 0), pz = num(z, CH / 2), py = num(feet, 0);
+    // 只在走廊地面/可站立位置触发（防误调用把布局改坏；core 只在走廊地面调用）
+    if (Math.abs(pz - CH / 2) > 6) {
+      return { ok: false, mode: preferCurrent ? 'current' : 'forward', column: null, cx: null, floor: null, target: null, forced: false, rebuilt: false, rebuildMs: 0, preload: null, reason: 'not-corridor' };
+    }
+    const pcx = Math.floor(px / CH);
+    const floor = Math.floor((py + 0.4) / FH);
+    const dir = Math.sign(dirX) || Math.sign(dirZ) || 1;
+    const mode = preferCurrent ? 'current' : 'forward';
+    let column = pcx;
+    let forced = false, rebuilt = false, rebuildMs = 0;
+    if (preferCurrent) {
+      // R14-W：当前列（墙边）优先 —— 允许顶掉已有结构，重建为 stair；不传送玩家
+      if (!isStairColumn(pcx)) {
+        forceColumnKind(pcx, 'stair');
+        const t0 = performance.now();
+        rebuilt = this.rebuildColumn(pcx) > 0;
+        rebuildMs = performance.now() - t0;
+        forced = true;
+      }
+    } else if (!isStairColumn(pcx)) {
+      column = pcx + dir;          // 当前列非楼梯 → 正前方 1 列
+      if (!isStairColumn(column)) {
+        forceColumnKind(column, 'stair');
+        const t0 = performance.now();
+        rebuilt = this.rebuildColumn(column) > 0;
+        rebuildMs = performance.now() - t0;
+        forced = true;
+      }
+    }
+    const prev = this.fall;
+    if (!prev || prev.column !== column || prev.floor !== floor) {
+      this._initFall(column, floor, null, forced);
+      if (forced) this.fall.overrideColumn = column;
+    } else {
+      prev.forced = prev.forced || forced;
+      if (forced && prev.overrideColumn == null) prev.overrideColumn = column;
+    }
+    const F = this.fall;
+    // 预载 24 层（复用 preloadShaft；幂等：已加载层计入 ready，不重建）
+    const preload = this.preloadShaft({ cx: column, floors, budgetMsPerFrame });
+    return { ok: true, mode, column, cx: column, floor, target: F.target, forced, rebuilt, rebuildMs: +rebuildMs.toFixed(2), preload };
   }
 
   /**
@@ -331,8 +395,18 @@ export class World {
     };
   }
 
-  /** R4 8.5：清空 fallColumn/预载状态（seek 到早于预热时间/重开时调用，保证确定性）。 */
+  /**
+   * R4 8.5 / R13-B：清空 fallColumn/预载状态（seek 到早于预热时间/重开时调用，保证确定性）。
+   * 若 fall 由 forceStairNearPlayer 强改过布局列：恢复该列原始 columnKind 并重建，
+   * 使 seek/重开后的世界布局与首次进入一致（不留下永久 override）。
+   */
   clearFallState() {
+    const F = this.fall;
+    if (F && Number.isInteger(F.overrideColumn)) {
+      clearColumnKind(F.overrideColumn);
+      // 恢复布局后同步重建可见 chunk（一次性成本，仅 seek/重开时发生）
+      this.rebuildColumn(F.overrideColumn);
+    }
     this.fall = null;
     this.stats.fallLastBuilt = 0;
     this.stats.fallLastMs = 0;

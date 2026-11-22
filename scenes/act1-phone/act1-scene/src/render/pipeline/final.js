@@ -50,6 +50,17 @@ uniform float uFinaleBlack;
 uniform float uFinaleFovK;
 uniform float uHasCoverage; // 1 = tColor.a 是景深 coverage；0 = 无景深层
 uniform sampler2D tFog;
+// ---- R14-V：消息到达径向扭曲 + 电池 HUD ----
+uniform float uPulseT;        // <0 无脉动；0..1.5 秒（从外向内收缩一次）
+uniform vec2 uPulseCenter;    // 手机屏幕中心（屏幕 UV 0..1）
+uniform float uPulseStrength; // 0..2（默认 1）
+uniform float uBatteryLevel;  // 0..1 手机电量
+uniform float uBatteryAlpha;  // 0..1 图标透明度（全黑后 2s 固定 + 3s 渐隐由 JS 控制）
+uniform float uLensK1;        // R15-V：恒定径向畸变系数（r²）
+uniform float uLensK2;        // R15-V：恒定径向畸变系数（r⁴）
+uniform float uLensScale;     // R15-V：统一内缩/overscan
+uniform float uLensGlobal;    // R16：1=全局 DOM lens pass 负责（final 不再 warp）
+uniform vec2 uBatteryAnchor;  // R16：电池锚点（鱼眼映射前的源 UV；post 由屏幕目标反算）
 
 float hash12(vec2 p){
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -95,6 +106,42 @@ vec3 lensStreak(vec2 uv) {
   return uOrbTint * ((thin * 3.2 + soft * .36) * envelope * shimmer * visible / 9. * uOrbGain);
 }
 
+float sdBox2(vec2 p, vec2 b) {
+  vec2 d = abs(p) - b;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+/** 圆角矩形 SDF（内部 <0；b=半尺寸，r=圆角半径，像素单位） */
+float sdRoundRect(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+/**
+ * R14-V：右上角电池 HUD（在「鱼眼空间」的 duv 上绘制 → 随镜头轻微弯曲；
+ * 全黑后固定 2s + 3s 渐隐由 JS 的 uBatteryAlpha 控制）。
+ * 锚点：源 UV 中心 (0.905, 0.088)，主体 60×22 px @720p（详见 docs/ACT1-BATTERY-ANCHOR.md）。
+ */
+vec4 batteryHud(vec2 p) {
+  if (uBatteryAlpha <= 0.001) return vec4(0.0);
+  // 锚点由 post 给出（全局 lens 模式下 = lensMapUV(屏幕目标)，本地模式同式）
+  vec2 anchor = uBatteryAnchor;
+  vec2 px = (p - anchor) * uResolution;
+  float s = clamp(uResolution.y / 720.0, 0.8, 1.5);
+  vec2 bodyHalf = vec2(30.0, 11.0) * s;
+  float sd = sdBox2(px, bodyHalf);
+  float outline = 1.0 - smoothstep(1.4 * s, 2.4 * s, abs(sd + 1.4 * s));   // 外框线
+  vec2 innerHalf = bodyHalf - vec2(4.0 * s, 4.0 * s);
+  float inner = 1.0 - smoothstep(-0.8 * s, 0.8 * s, sdBox2(px, innerHalf));
+  float fillEdge = mix(-innerHalf.x, innerHalf.x, clamp(uBatteryLevel, 0.0, 1.0));
+  float fill = inner * step(px.x, fillEdge);                                // 从左按电量填充
+  float nub = 1.0 - smoothstep(-0.6 * s, 0.9 * s, sdBox2(px - vec2(bodyHalf.x + 2.6 * s, 0.0), vec2(2.3 * s, 4.2 * s)));
+  float a = max(max(outline, fill), nub);
+  float low = 1.0 - smoothstep(0.12, 0.30, uBatteryLevel);
+  vec3 c = mix(vec3(0.90, 0.92, 0.94), vec3(1.0, 0.46, 0.36), low * 0.85);
+  return vec4(c, clamp(a, 0.0, 1.0) * uBatteryAlpha);
+}
+
 void main(){
   vec2 uv = vUv;
   if (uViewMode > 0.5 && uViewMode < 1.5) {
@@ -114,23 +161,44 @@ void main(){
     return;
   }
 
-  // R5-9：轻微鱼眼 + 更强桶形；终局（finale）继续加强，径向畸变按当前 fov 补偿（dolly zoom 不跳变）
-  vec2 c0 = uv - 0.5;
+  // R16：鱼眼镜头映射（宽高比校正、恒定参数）。两种模式二选一，避免双 warp：
+  //   uLensGlobal=1 → 全局 DOM lens pass（#lens-stage SVG displacement）负责，final 只输出未弯曲画面；
+  //   uLensGlobal=0 → final 自己弯曲（本地回退模式）。
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+  vec2 cScreen = uv - 0.5;
+  vec2 c0 = cScreen * vec2(aspect, 1.0);      // 以"屏幕高度"为单位的各向同性坐标
   float r2 = dot(c0, c0);
+  float r2max = 0.25 * (aspect * aspect + 1.0);
+  vec2 duv = uv;
+  if (uLensGlobal < 0.5) {
+    vec2 cdist = c0 * (1.0 + uLensK1 * r2 + uLensK2 * r2 * r2);
+    duv = 0.5 + cdist / vec2(aspect, 1.0) * uLensScale;
+  }
   float fP = clamp(uFinaleP, 0.0, 1.0);
   float fovK = clamp(uFinaleFovK, 0.5, 2.2);
-  float barrelK = 0.166 + 0.082 * fP * fovK;
-  float fishK = 0.032 + 0.021 * fP;
-  float tubeR2 = r2 * 4.0;
-  vec2 duv = 0.5 + c0 * (1.0 + tubeR2 * barrelK + tubeR2 * tubeR2 * fishK) * (.982 / (1.0 + 2.0 * barrelK + 4.0 * fishK));
-  // R4-11：更强、更电影化的边缘色散（radial + 轻微纵向分离；终局继续加强）
-  float ca = (0.00055 + 0.0026 * r2 * (0.70 + 0.60 * r2)) * uCA * (1.0 + 2.8 * fP);
-  vec2 caR = c0 * ca * (1.0 + 0.20 * r2);
-  vec2 caB = c0 * ca * (1.0 - 0.10 * r2);
+  // R14-V：消息到达 → 以手机屏幕中心为圆心、从外向内收缩一次的纯径向 UV 位移（不绘制新像素/颜色）
+  if (uPulseT >= 0.0) {
+    vec2 pd = uv - uPulseCenter;
+    float pr = length(pd);
+    float age = clamp(uPulseT / 1.30, 0.0, 1.0);
+    float ringR = mix(0.62, 0.02, age);          // 环从外向内收
+    float ringW = mix(0.10, 0.035, age);         // 越收越窄
+    float band = exp(-pow((pr - ringR) / max(ringW, 1e-4), 2.0));
+    float decay = 1.0 - smoothstep(0.55, 1.35, uPulseT);
+    float amp = 0.0035 * band * decay * uPulseStrength;   // ≤ ~4px @720（很轻，波纹可见即可）
+    vec2 dir = pr > 1e-4 ? pd / pr : vec2(0.0);
+    vec2 tang = vec2(-dir.y, dir.x);
+    duv += dir * amp + tang * (amp * 0.16);
+  }
+  // R15-V：边缘径向色散（中心无色边；半径越大越强；不随时间变化）
+  float rn = clamp(sqrt(r2 / max(r2max, 1e-4)), 0.0, 1.0);
+  float caPx = 1.15 * rn * rn;                                  // 边缘 ~1.2px @720p
+  vec2 caDir = r2 > 1e-6 ? c0 / sqrt(r2) : vec2(0.0);
+  vec2 caOff = (caDir / vec2(aspect, 1.0)) * (caPx / max(uResolution.y, 1.0)) * uCA;
   vec3 col;
-  col.r = sampleColor(duv + caR).r;
+  col.r = sampleColor(duv + caOff).r;
   col.g = sampleColor(duv).g;
-  col.b = sampleColor(duv - caB).b;
+  col.b = sampleColor(duv - caOff).b;
 
   col += texture2D(tBloom, duv).rgb;
   col += lensStreak(uv);
@@ -142,7 +210,7 @@ void main(){
     float wsum = 1.0;
     for (int i = 1; i <= 6; i++) {
       float f = float(i) / 6.0;
-      vec2 suv = duv - c0 * (amp * f);
+      vec2 suv = duv - cScreen * (amp * f);
       float w = 1.0 - 0.72 * f;
       acc += sampleColor(suv) * w;
       wsum += w;
@@ -201,7 +269,7 @@ void main(){
   col *= scan;
   // 终局"黑幕冲击相机"：黑幕从画面边缘向中心收拢（p→1 时全画面收成黑）
   if (fP > 0.002) {
-    float rq = length(c0) * 1.41421356;
+    float rq = length(cScreen) * 1.41421356;
     float closeK = smoothstep(0.55, 1.0, fP);
     float edge = mix(1.45, -0.35, closeK);
     float curtain = smoothstep(edge, edge + 0.16, rq);
@@ -212,6 +280,16 @@ void main(){
   col *= uFade;
   // 终局硬黑：放在最后一步，black=1 时整帧精确 (0,0,0)（QA 可采样验证）
   col = mix(col, vec3(0.0), clamp(uFinaleBlack, 0.0, 1.0));
+  // R16：自然曝光边缘——鱼眼采样超出 [0,1] 的区域输出黑（矩形边被畸变自然拉弯，
+  // 不是绘制的圆角矩形 mask）。全局 lens 模式下由 DOM filter 的透明外缘产生同样效果。
+  if (uLensGlobal < 0.5) {
+    vec2 e = abs(duv - 0.5);
+    float edgeM = (1.0 - smoothstep(0.4985, 0.5, e.x)) * (1.0 - smoothstep(0.4985, 0.5, e.y));
+    col *= edgeM;
+  }
+  // R14-V：电池 HUD 在硬黑之后叠加（全黑后固定 2s → 3s 渐隐）；duv=鱼眼空间 → 参与镜头弯曲
+  vec4 hud = batteryHud(duv);
+  col = mix(col, hud.rgb, hud.a);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -264,6 +342,16 @@ export function createFinalMaterial(THREE) {
       uFinaleBlack: { value: 0.0 },
       uFinaleFovK: { value: 1.0 },
       uHasCoverage: { value: 0 },
+      uPulseT: { value: -1.0 },
+      uPulseCenter: { value: new THREE.Vector2(0.5, 0.60) },
+      uPulseStrength: { value: 1.0 },
+      uBatteryLevel: { value: 1.0 },
+      uBatteryAlpha: { value: 0.0 },
+      uLensK1: { value: 0.115 },
+      uLensK2: { value: 0.018 },
+      uLensScale: { value: 1.0 },
+      uLensGlobal: { value: 0.0 },
+      uBatteryAnchor: { value: new THREE.Vector2(0.9725, 0.9725) },
     },
   });
 }

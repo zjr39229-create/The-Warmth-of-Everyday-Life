@@ -100,7 +100,7 @@ test('无 share 参数也等价（旧调用兼容）', () => {
   near(player.camShare.x, 1, 1e-9, '默认份额 1');
 });
 
-test('SP-09：Shift 不再是疾跑（默认参数下与不按 Shift 同速）', () => {
+test('R13：Shift 常驻疾跑 4.35 m/s（与不按 Shift 区分）', () => {
   const a = makePlayer({ colliders: flatColliders() });
   a.input.keys.add('KeyW');
   for (let i = 0; i < 90; i++) a.player.update(DT, a.input);
@@ -110,16 +110,16 @@ test('SP-09：Shift 不再是疾跑（默认参数下与不按 Shift 同速）',
   b.input.keys.add('KeyW');
   b.input.keys.add('ShiftLeft');
   for (let i = 0; i < 90; i++) b.player.update(DT, b.input);
-  near(Math.hypot(b.player.vel.x, b.player.vel.z), 2.55, 0.05, 'Shift 不加速（疾跑已删除）');
+  near(Math.hypot(b.player.vel.x, b.player.vel.z), 4.35, 0.08, 'Shift 疾跑 4.35m/s');
 });
 
-test('?sprint=1 调试开关仍可恢复疾跑', () => {
+test('R13：低电量自动快走 × Shift 相乘叠加（1.35 × 4.35 ≈ 5.87）', () => {
   const { player, input } = makePlayer({ colliders: flatColliders() });
-  player.sprintDebug = true;
+  player.walkSpeedMul = 1.35;
   input.keys.add('KeyW');
   input.keys.add('ShiftLeft');
   for (let i = 0; i < 90; i++) player.update(DT, input);
-  near(Math.hypot(player.vel.x, player.vel.z), 4.35, 0.08, '调试疾跑 4.35m/s');
+  near(Math.hypot(player.vel.x, player.vel.z), 4.35 * 1.35, 0.10, 'Shift 4.35 × 快走 1.35');
 });
 
 test('walkSpeedMul / speedScale 仍生效（楼梯慢走/看手机减速）', () => {

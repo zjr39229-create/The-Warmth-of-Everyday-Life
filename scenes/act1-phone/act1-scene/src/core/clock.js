@@ -1,8 +1,8 @@
 // 第一幕 · 演出时钟（唯一真相源）
 //
 // 设计（docs/第一幕-引导与流程.md）：
-//   · 时间是**唯一**剧情控制器：t=0 开始，120s 内电量 21% → 1%，之后恒 1%；
-//   · 三段过场（10/45/85s）纯按时间触发，不依赖玩家位置；
+//   · 时间是**唯一**剧情控制器：t=0 开始，75s 内电量 21% → 1%，之后恒 1%；
+//   · 三段过场（6/28/53s）纯按时间触发，不依赖玩家位置；
 //   · 画面变化（昼夜/位深/黑白/视野）全部是 t 的纯函数。
 //
 // 因此时钟必须满足：
@@ -16,21 +16,21 @@
 //   ShowClock（推进 + seek + 暂停）
 
 export const SHOW = Object.freeze({
-  duration: 120,          // 秒：0 → 120s
+  duration: 75,           // 秒：0 → 75s（R13 用户拍板：总时长 75s）
   batteryStart: 21,       // %
   batteryEnd: 1,          // %（之后恒定）
-  cutscenes: [10, 45, 85],// 三段过场的时间点（秒）
+  cutscenes: [6, 28, 53], // 三段过场的时间点（秒；R13：10/45/85 → 6/28/53）
   sunStart: 0.30,         // 黄昏
   sunEnd: 0.17,           // 刚过日落（不全黑）
   clockStartMin: 18 * 60 + 30, // 18:30
-  clockSpanMin: 120,      // → 20:30
+  clockSpanMin: 75,       // → 19:45（与 75s 总时长同比例）
   lowBatteryWarn: 20,     // 低电量提醒（只提示一次）
   noPedestrianBattery: 10,// 电量 <10%（t>66s）后不再生成行人
 });
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** t → 0..1 幕内进度（t 超过 120 后钉住 1） */
+/** t → 0..1 幕内进度（t 超过 75 后钉住 1） */
 export function progressAt(t) {
   return clamp01((Number(t) || 0) / SHOW.duration);
 }
@@ -60,7 +60,7 @@ export function cutsceneIndexAt(t) {
   return n;
 }
 
-/** t → 是否已进入"电量耗尽"（t >= 120；此后时间不再控制任何剧情，只有楼梯摔倒） */
+/** t → 是否已进入"电量耗尽"（t >= 75；此后时间不再控制任何剧情，只有楼梯摔倒） */
 export function isDrained(t) {
   return t >= SHOW.duration;
 }

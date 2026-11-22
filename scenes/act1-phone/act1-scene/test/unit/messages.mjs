@@ -24,11 +24,20 @@ const makePlan = () => ([
 test('构造：content 只读引用 + 历史噪音种子 + 初始 unread=0', () => {
   const m = new Messages({ content: QQ_CONTENT });
   eq(m.content, QQ_CONTENT, 'content 为只读引用（同一对象）');
-  eq(m.unread, 0, '初始 unread=0（噪音消息不算未读）');
+  eq(m.unread, 0, '初始 unread=0（噪音/seed 消息不算未读）');
   eq(m.groupMeta.length, QQ_CONTENT.groups.length, '群列表来自 content.groups');
   const seeds = m.listOf('g3');
   ok(seeds.length >= 1, 'content.chats 的历史噪音消息已种入（g3）');
-  ok(seeds.every((x) => x.kind === 'noise' && x.acked), '种子消息：kind=noise、已读');
+  // R14【5】：g3 助教 seed 声明 ackable=true（kind 仍 noise）→ 可左滑「收到」，但不计 unread
+  const ta = seeds.find((x) => x.from === '助教' && x.text.includes('课件'));
+  ok(!!ta, 'g3 助教 seed 存在');
+  eq(ta.kind, 'noise', '助教 seed kind=noise（不计未读/不触发剧情）');
+  eq(ta.ackable, true, '助教 seed ackable=true（可「收到」）');
+  eq(ta.acked, false, '助教 seed 初始未确认');
+  // 其它 seed（g7 谭小心）保持 ackable=false / 已读
+  const other = m.listOf('g7');
+  ok(other.length >= 1 && other.every((x) => x.kind === 'noise' && x.ackable === false && x.acked),
+    '其它 seed：kind=noise / ackable=false / 已读');
   eq(typeof m.lastPush, 'object', 'lastPush 初始为 null');
   eq(m.lastPush, null, 'lastPush 初始 null');
 });
@@ -58,10 +67,14 @@ test('push / unread：只有 task 计入未读，story/noise 天生已读', () =
   eq(noise.ackable, false, 'noise 消息 ackable=false（林小雨静默消息同口径）');
   eq(m.lastPush.ackable, false, 'lastPush.ackable 同步');
   eq(m.banner.ackable, false, 'banner.ackable 同步（UI 不渲染已阅/删除）');
+  // 重建代数：构造=1，seek 每次 +1；订阅者用它区分"新消息到达"与"seek 回放"
+  eq(m.rebuilds, 1, '构造后 rebuilds=1');
+  m.seek(10, makePlan());
+  eq(m.rebuilds, 2, 'seek 后 rebuilds+1');
 });
 
 // ===========================================================================
-test('ack：幂等、只对 task 有效、清未读', () => {
+test('ack：幂等、只对 ackable 有效（task / 显式 ackable seed）、清未读', () => {
   const m = new Messages({ content: QQ_CONTENT });
   const a = m.push('g1', { from: 'A', kind: 'task', text: 'x' });
   const b = m.push('g1', { from: 'B', kind: 'task', text: 'y' });
@@ -71,18 +84,39 @@ test('ack：幂等、只对 task 有效、清未读', () => {
   eq(m.ack(a.id), false, '重复 ack → false（幂等）');
   eq(m.ack('not-exist'), false, 'ack 不存在的 id → false');
   const s = m.push('f1', { from: '林', kind: 'story', text: 's' });
-  eq(m.ack(s.id), false, 'ack story → false（只有 task 需要确认）');
+  eq(m.ack(s.id), false, 'ack story → false（非 ackable）');
   eq(m.ack(b.id), true, 'ack 第二条 → true');
   eq(m.unread, 0, '全部确认后 unread=0');
 });
 
 // ===========================================================================
-test('remove：只允许删 task（story/noise 是剧情记录）', () => {
+test('R14【5】：g3 助教 seed 可 ack / 可删除，但不增加 unread（不破坏 debuff）', () => {
+  const m = new Messages({ content: QQ_CONTENT });
+  const ta = m.listOf('g3').find((x) => x.from === '助教' && x.text.includes('课件'));
+  ok(!!ta && ta.ackable === true, '助教 seed ackable');
+  eq(m.unread, 0, '初始 unread=0（seed 不算未读）');
+  eq(m.unreadOf('g3'), 0, 'g3 未读 0');
+  eq(m.ack(ta.id), true, '左滑「收到」→ ack 成功');
+  ok(ta.acked === true, 'ack 后 acked=true');
+  eq(m.unread, 0, 'ack 后仍 unread=0（不产生/不消耗 debuff 计数）');
+  eq(m.ack(ta.id), false, '重复 ack → false（幂等）');
+  // 删除动作（已 ack 的 ackable 消息可删）
+  eq(m.remove(ta.id), true, '已 ack 的助教 seed 可删除');
+  eq(m.listOf('g3').some((x) => x.id === ta.id), false, '删除后列表里没有该条');
+  // 非 ackable 的 noise seed 仍不可删
+  const normal = m.listOf('g7')[0];
+  eq(m.remove(normal.id), false, '非 ackable noise 不可删除');
+});
+
+// ===========================================================================
+test('remove：只允许删 ackable（task / 显式 ackable seed）', () => {
   const m = new Messages({ content: QQ_CONTENT });
   const t = m.push('g1', { from: 'A', kind: 'task', text: 'x' });
   const s = m.push('f1', { from: 'B', kind: 'story', text: 'y' });
+  const n = m.push('g3', { from: '助教', kind: 'noise', text: '普通噪音' });
   eq(m.remove('not-exist'), false, 'remove 不存在 → false');
   eq(m.remove(s.id), false, 'remove story → false');
+  eq(m.remove(n.id), false, 'remove 非 ackable noise → false');
   eq(m.remove(t.id), true, 'remove task → true');
   eq(m.unread, 0, '删除未读 task 后 unread=0');
   const t2 = m.push('g1', { from: 'A', kind: 'task', text: 'z' });
@@ -233,6 +267,16 @@ testAsync('seek 与 director 真实时间表兼容（scenario.messagePlan 形状
   ok(lin.every((x) => m.ack(x.id) === false), 'ack 林小雨消息 → false');
   ok(lin.every((x) => m.remove(x.id) === false), 'remove 林小雨消息 → false（无删除动作）');
   eq(m.unread, plan.filter((p) => p.at <= 60 && p.line.kind === 'task').length, 'unread 只来自 task');
+
+  // R14【5】：seek 重建后 g3 助教 seed 仍 ackable（可左滑「收到」）；taskPool 的 g3 助教任务也可 ack
+  const taSeed = m.listOf('g3').find((x) => x.from === '助教' && x.text.includes('课件'));
+  ok(!!taSeed && taSeed.kind === 'noise' && taSeed.ackable === true && taSeed.acked === false,
+    'seek 后 g3 助教 seed：noise / ackable / 未确认');
+  eq(m.ack(taSeed.id), true, 'g3 助教 seed 可 ack（左滑「收到」链路）');
+  const taTask = m.listOf('g3').find((x) => x.from === '助教' && x.kind === 'task');
+  ok(!!taTask, 'g3 taskPool 助教任务消息存在');
+  ok(taTask.ackable === true, 'g3 助教任务消息 ackable=true');
+  eq(m.ack(taTask.id), true, 'g3 助教任务消息可 ack');
 });
 
 // ===========================================================================

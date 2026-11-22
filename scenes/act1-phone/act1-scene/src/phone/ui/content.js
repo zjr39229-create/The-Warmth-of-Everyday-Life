@@ -38,7 +38,10 @@ export const QQ_CONTENT = {
     g1: [],
     f1: [],
     g3: [
-      { from: '助教', kind: 'noise', text: '课件已经传到群里了，自己下载。' },
+      // R14【5】：这条助教 seed 消息必须能像任务消息一样左滑「已读/收到」完成 ack。
+      // 数据面直接声明 ackable=true（kind 仍 noise：不计 unread、不触发剧情/未读 debuff）；
+      // messages store 对 ackable seed 落实 ack/删除语义，UI 一律只看 msg.ackable（无特殊 case）。
+      { from: '助教', kind: 'noise', ackable: true, text: '课件已经传到群里了，自己下载。' },
     ],
     g7: [
       { from: '谭小心', kind: 'noise', text: '有人还没交呢，我看到了啊。' },

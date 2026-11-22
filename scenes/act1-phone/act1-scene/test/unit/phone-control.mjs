@@ -12,7 +12,7 @@ import { test, check, eq, near, ok, between, report } from './_lib.mjs';
 import {
   PhoneControl, PHONE, WHEEL, ATTENTION, DEG,
   wheelDeltaPx, wheelFullAmount, wheelTargetAmount, wheelHeadPitchRad,
-  attentionNudgeDeg, attentionDriftDeg, attentionTargetPitchRad,
+  attentionNudgeDeg, attentionDriftDeg, attentionTargetPitchRad, attentionPulseOffsetRad,
   camShareAt, cursorLiftAt, cursorClamp, stillnessAt,
 } from '../../src/phone/control.js';
 
@@ -51,18 +51,25 @@ function makeRig({ pitchDeg = -10, onStairs = false, rect = RECT, dom = null, su
   };
   const world = { on: onStairs, isOnStairs: () => world.on };
   const subs = new Set();
+  let ctl = null;                              // Messages.push 用：把 stub t 对齐 control.time（模拟同一帧）
   const msgs = {
     unread: 0,
+    seq: 0,
+    t: 0,
+    rebuilds: 1,
     lastPush: null,
     openGroup: null,
     subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
-    /** 模拟 director 推一条消息：设置 unread/lastPush 并通知订阅者 */
+    /** 模拟 director 推一条消息：seq+1 / 设置 unread/lastPush 并通知订阅者 */
     push(kind, n = 1, groupId = 'g1') {
-      this.lastPush = { groupId, kind, text: 'x', from: 'A', id: groupId + '-m' + n, ackable: kind === 'task' };
+      this.seq += 1;
+      this.t = ctl ? ctl.time : this.t;
+      this.lastPush = { groupId, kind, text: 'x', from: 'A', id: groupId + '-m' + this.seq, ackable: kind === 'task' };
       this.unread = n;
       for (const cb of subs) cb();
     },
     ackAll() { this.unread = 0; for (const cb of subs) cb(); },
+    ackOne() { if (this.unread > 0) this.unread -= 1; for (const cb of subs) cb(); },
   };
   const poseLog = [];
   const phone = {
@@ -70,7 +77,7 @@ function makeRig({ pitchDeg = -10, onStairs = false, rect = RECT, dom = null, su
     setControlPose(p) { poseLog.push({ phoneIn: p.phoneIn, stairsSideAngle: p.stairsSideAngle }); },
   };
   const domCtx = dom || {};
-  const ctl = new PhoneControl({
+  ctl = new PhoneControl({
     player, input, phone, messages: subscribed ? msgs : null, world,
     win: domCtx.win || null,
     doc: domCtx.doc || null,
@@ -416,6 +423,14 @@ test('注意力纯函数：停顿 -6.5°/0.65s，之后 1°/s 下压，上限 -1
   const deep = rad2deg(attentionTargetPitchRad(deg(-20), 3));
   eq(deep, -20, '起始已经比 -14° 更低 → 不上抬（保持 -20°）');
   ok(attentionTargetPitchRad(deg(-5), 6) <= attentionTargetPitchRad(deg(-5), 2), '随时间单调向下');
+  // Round14【7】：任意消息弱脉冲（-2.5°，0.5s 下压并回弹）
+  eq(attentionPulseOffsetRad(0), 0, '弱脉冲 t=0 不下压');
+  const pulseMid = rad2deg(attentionPulseOffsetRad(ATTENTION.PULSE_SEC * 0.35));
+  between(pulseMid, -3.0, -2.0, `弱脉冲峰值 ${pulseMid.toFixed(2)}° ∈ [-3,-2]（比 task -6.5° 轻）`);
+  eq(rad2deg(attentionPulseOffsetRad(ATTENTION.PULSE_SEC)), 0, '弱脉冲结束回到 0');
+  ok(attentionPulseOffsetRad(0.8) === 0, '超时无残留');
+  between(ATTENTION.PULSE_SEC, 0.3, 0.8, '弱脉冲时长 0.3–0.8s');
+  between(ATTENTION.PULSE_WEAK_STRENGTH, 0.3, 0.8, '非 task ripple 强度较弱（0.3–0.8）');
 });
 
 test('注意力 class：新 task 消息 → 小幅下压（-5~-8°，0.65s），不锁输入', () => {
@@ -469,17 +484,96 @@ test('注意力 class：缓慢下压不破 -14° 上限；7s 后停止；手机�
   eq(rig3.ctl.snapshot().attention.active, false, '未读清零 → 注意力停止');
 });
 
-test('注意力：noise 消息不触发（林小雨静默消息不抢视线）', () => {
+test('Round14【7】任意新消息（task/story/noise）都触发 ripple 事件 lastMessagePulse', () => {
   const rig = makeRig({ pitchDeg: -2, subscribed: true });
   settle(rig, 5);
-  rig.msgs.push('noise', 0, 'f1');
+  eq(snapshot(rig).lastMessagePulse, null, '无消息时 lastMessagePulse=null');
+  eq(rig.ctl.lastMessagePulse.id, 0, 'id 初始 0');
+
+  rig.msgs.push('task', 1, 'g1');
+  let p = snapshot(rig).lastMessagePulse;
+  ok(!!p && p.id === 1, '第 1 条 task → pulse id=1');
+  eq(p.kind, 'task', 'kind=task');
+  near(p.strength, 1, 1e-9, 'task ripple strength=1');
+  eq(rig.ctl.lastMessagePulse.id, 1, '只读 getter 同步（预分配对象）');
+
+  settle(rig, 10);
+  rig.msgs.ackAll();                            // ack 不是到达：不产生新 pulse
+  eq(snapshot(rig).lastMessagePulse.id, 1, 'ack 不触发新 pulse');
+  rig.msgs.ackOne();
+
+  rig.msgs.push('story', 1, 'f1');              // story（"我"的台词/过场）
+  p = snapshot(rig).lastMessagePulse;
+  ok(p.id === 2 && p.kind === 'story', 'story 消息也触发 pulse（id=2）');
+  between(p.strength, 0.3, 0.8, 'story ripple 强度弱（<1）');
+
+  rig.msgs.push('noise', 0, 'f1');              // noise（林小雨静默消息）
+  p = snapshot(rig).lastMessagePulse;
+  ok(p.id === 3 && p.kind === 'noise', 'noise 消息也触发 pulse（id=3）');
+  eq(rig.msgs.unread, 0, 'noise 不增加 unread（debuff 语义不变）');
+  near(p.strength, ATTENTION.PULSE_WEAK_STRENGTH, 1e-9, 'noise ripple 用弱强度');
+});
+
+test('注意力 class：noise/story 弱脉冲轻微低头（-2~-3°），0.5s 内恢复且不动 targetPitch', () => {
+  const rig = makeRig({ pitchDeg: -2, subscribed: true });
   settle(rig, 5);
-  eq(rig.ctl.snapshot().attention.active, false, 'noise 消息（林小雨）不触发注意力');
-  eq(rig.ctl.snapshot().attention.events, 0, '注意力事件数 0');
+  const pitch0 = rig.player.targetPitch;
+  const extra0 = rig.player.extraPitch;
+  rig.msgs.push('noise', 0, 'f1');
+  ok(rig.ctl.snapshot().attention.active === true, 'noise 触发注意力（弱脉冲）');
+  eq(rig.ctl.snapshot().attention.weak, true, 'attention.weak=true（非 task 强提示）');
+  // 0.25s 左右到峰值
+  settle(rig, 15);
+  const drop = rad2deg((pitch0 + extra0) - (rig.player.pitch + rig.player.extraPitch));
+  between(drop, 0.6, 3.2, `弱脉冲低头 ${drop.toFixed(2)}°（-2.5° 量级，不打扰）`);
+  near(rig.player.targetPitch, pitch0, 1e-10, '弱脉冲不改写玩家的瞄准角度 targetPitch');
+  eq(rig.player.lookOverride, null, '不锁输入');
+  // 0.5s 后恢复并结束
+  settle(rig, 40);
+  eq(rig.ctl.snapshot().attention.active, false, '弱脉冲 0.5s 后自动结束');
+  near(rig.player.extraPitch, 0, 0.02, 'extraPitch 回落到 0（无残留低头）');
+  eq(rig.ctl.snapshot().lastMessagePulse.kind, 'noise', 'ripple 事件保留可读');
 });
 
 // ===========================================================================
 // 五、Bug1 点击前提 + 鲁棒性
+test('seek/重建不触发消息到达事件（seq 对齐），seek 后新消息仍触发', () => {
+  const rig = makeRig({ pitchDeg: -2, subscribed: true });
+  settle(rig, 5);
+  rig.msgs.push('noise', 0, 'f1');
+  eq(rig.ctl.snapshot().lastMessagePulse.id, 1, '先来一条 noise → pulse id=1');
+  // 模拟 messages.seek 重建：rebuild 代数 +1、seq 跳变，notify 一次
+  rig.msgs.rebuilds += 1;
+  rig.msgs.seq = 3;
+  rig.msgs.t = 10;
+  rig.msgs.lastPush = { groupId: 'g1', kind: 'task', text: 'r', from: 'A', id: 'g1-m3', ackable: true };
+  for (const cb of rig.subs) cb();
+  rig.ctl.seek(10);
+  eq(rig.ctl.snapshot().lastMessagePulse.id, 1, 'seek/重建不产生新 ripple');
+  eq(rig.ctl.snapshot().attention.active, false, 'seek 清空注意力');
+  // seek 后新消息照常触发
+  rig.msgs.push('task', 1, 'g1');
+  ok(rig.ctl.snapshot().lastMessagePulse.id === 2, 'seek 后新消息 pulse 正常 +1');
+});
+
+test('snapshot 暴露 lastMessagePulse/attention（app/post 只读接口）', () => {
+  const rig = makeRig({ pitchDeg: -2, subscribed: true });
+  settle(rig, 5);
+  rig.msgs.push('task', 1, 'g1');
+  const s = snapshot(rig);
+  ok(s.lastMessagePulse && s.lastMessagePulse.id === 1, 'snapshot.lastMessagePulse 可读');
+  ok(Number.isFinite(s.lastMessagePulse.at) && typeof s.lastMessagePulse.kind === 'string', 'pulse 字段有限/可序列化');
+  // render-visual R14 定稿契约：post.setMessagePulse 直接消费这些字段（app 每帧原样转发）
+  const pulseKeys = ['id', 'at', 'kind', 'groupId', 'strength'];
+  eq(pulseKeys.filter((k) => !(k in s.lastMessagePulse)).length, 0,
+    'lastMessagePulse 字段满足 render 契约 {id,at,kind,groupId,strength}');
+  ok(rig.ctl.lastMessagePulse && rig.ctl.lastMessagePulse.id === 1 && typeof rig.ctl.lastMessagePulse.strength === 'number',
+    'getter 供 app 逐帧读取（id/strength 可用）');
+  ok(s.attention && s.attention.active === true && s.attention.kind === 'task' && s.attention.weak === false,
+    'snapshot.attention 反映当前提示（task 强提示）');
+  eq(JSON.stringify(JSON.parse(JSON.stringify(s))), JSON.stringify(s), 'snapshot（含 pulse）可 JSON 往返');
+});
+
 // ===========================================================================
 test('Bug1 body.phone-handheld：举满时加 class、锁丢失移除、dispose 移除', () => {
   const dom = makeFakeDom();

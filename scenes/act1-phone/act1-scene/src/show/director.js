@@ -12,6 +12,10 @@
 // Director 只调用它们的窄接口（可选链调用，模块缺失时降级不崩，便于分阶段集成）。
 
 import { SHOW, batteryAt, sunTAt, cutsceneIndexAt } from '../core/clock.js';
+
+// R14：低电量自动快走（R13 保留）；硬保底传送已删除（用户硬要求：不传送，玩家自然走进楼梯）
+const WALK_FAST_MUL = 1.35;          // 低电量自动快走倍率（与 Shift 4.35 相乘 ≈5.87）
+const WALK_FAST_RAMP = 0.175;        // 每秒变化率（0.35 / 2s）
 import { SCENARIO, NO_PEDESTRIAN_T, SHOW_TUNING } from './scenario.js';
 
 export class Director {
@@ -103,7 +107,10 @@ export class Director {
     }
     if (this.drained && !this._tripActive()) this._maybeTrip(t);
 
-    // ⑦ phase
+    // ⑦ 移动单写者：低电量自动快走（仅 director 写 player.walkSpeedMul）
+    this._updateWalkSpeed(dt, t);
+
+    // ⑧ phase
     if (this._tripActive()) this.phase = 'trip';
     if (this._outroDone()) this.phase = 'end';
   }
@@ -207,6 +214,19 @@ export class Director {
     } catch (e) { this._log('trip-fail', t, String(e)); }
   }
 
+  /** R13：低电量自动快走（唯一写者；2s ramp 到 1.35；trip 时归 1） */
+  _updateWalkSpeed(dt, t) {
+    const pl = this.parts && this.parts.player;
+    if (!pl) return;
+    if (this._tripActive()) { pl.walkSpeedMul = 1; return; }
+    const target = batteryAt(t) <= 10 ? WALK_FAST_MUL : 1;
+    const cur = Number.isFinite(pl.walkSpeedMul) ? pl.walkSpeedMul : 1;
+    const step = WALK_FAST_RAMP * Math.max(0, Math.min(0.1, Number(dt) || 0));
+    let next = cur + Math.max(-step, Math.min(step, target - cur));
+    if (Math.abs(next - target) < 0.004) next = target;
+    pl.walkSpeedMul = next;
+  }
+
   // ---------------------------------------------------------------- 重建（seek）
   _rebuild(t) {
     const messages = this._messages();
@@ -246,6 +266,11 @@ export class Director {
 
     this.drained = t >= SHOW.duration;
     this._drainAnnounced = this.drained;
+    // R14：seek 重建 75s 新时间轴状态（快走确定性重置；不再有硬保底传送）
+    {
+      const pl = this.parts && this.parts.player;
+      if (pl) pl.walkSpeedMul = batteryAt(t) <= 10 ? WALK_FAST_MUL : 1;
+    }
     this._envPost(t);
     this._log('seek', t);
   }

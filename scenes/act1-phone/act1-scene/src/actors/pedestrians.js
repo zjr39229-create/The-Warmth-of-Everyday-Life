@@ -27,7 +27,8 @@
 //
 // 调试开关：`?actors=0` 关闭整体（由 App 传 enabled:false，本模块只认构造参数）。
 import * as THREE from 'three';
-import { MEDIUM } from '../render/fog.js';
+import { cloneCharacter } from './mocap/lab/rig.js';
+import { initLabFull, createNPCAnimator, stepNPCAnimator } from './mocap/labRuntime.js';
 import { clamp, clamp01, damp } from '../core/math.js';
 import { mulberry32 } from '../core/rng.js';
 import {
@@ -37,24 +38,42 @@ import {
 // ---------------------------------------------------------------- 参数（唯一来源）
 export const PED = Object.freeze({
   MAX: 6,                       // 同屏上限
-  PARTICLES: 1536,
-  INK_PER_SAMPLE: 84,
-  TRAIL_SEGS: 18,               // 残影曲线采样点（沿脊柱/历史位置）
-  TRAIL_DT: 0.073,
-  TRAIL_LIFE: 1.30,
-  POINT_MIN: 0.037,
-  POINT_MAX: 0.168,
+  // ---- R11：弃用粒子，改为 lab SkinnedMesh 静态剪影拖影 ----
+  AFTER_MIN: 0.10,              // 影子间隔下限（秒）
+  AFTER_MAX: 0.30,              // 影子间隔上限（秒）
+  AFTER_LIFE_MIN: 1.5,          // 单个影子淡出时长下限（秒）
+  AFTER_LIFE_MAX: 3.0,          // 上限
+  GHOSTS_PER_NPC: 6,            // 每 NPC 影子池（6–10）
+  GHOST_TOTAL_MAX: 30,          // 全场景影子上限（≤24–32）
+  GHOST_OPACITY: 0.90,          // 影子初始不透明度（受光剪影；渐隐到 0）
+  SILHOUETTE: '#0a0b0f',        // 深色剪影材质（仍受 engine 灯光/雾/曝光/DOF）
+  BLUR_COPIES: 3,               // R12：每影子沿运动方向的模糊子副本数（含主副本）
+  BLUR_OFFSET: 0.04,           // 模糊初始后向偏移（米）
+  BLUR_GROW: 0.10,              // 消散过程中后向拉长增量（米；随 age/life 增长）
+  BLUR_ALPHA: Object.freeze([1.0, 0.30, 0.18]),  // 子副本相对 alpha
+  FLICKER_MIN_HZ: 15,           // R12：每影子独立随机闪烁频率（Hz）
+  FLICKER_MAX_HZ: 21,
+  FLICKER_AMP_MIN: 0.05,        // 幅度 ±5–15%
+  FLICKER_AMP_MAX: 0.15,
+  LAB_HEIGHT: 1.832,            // soldier 绑定身高（米；运行时以 rt.height 为准）
+  // ---- 行为参数（与 R6 相同，别动）----
   RADIUS: 0.22,                 // 灰影碰撞半径
   PLAYER_RADIUS: 0.33,          // 玩家碰撞半径
   IMPACT_DIST: 0.61,            // 0.33 + 0.22 + 余量（走廊门禁的第三道）
   LANE_MAX: CORRIDOR_SAFE,      // 横向车道 ±0.95（走廊净宽 ±1.55，两侧留 0.6m 给墙/门）
   WALK_MIN: 1.0,                // 行走速度下限（< MIN_CLOSING_SPEED，保证"灰影自己走过来"撞不了人）
   WALK_MAX: 1.35,
-  SPAWN_MIN: 16,                // 生成距离（玩家前方/后方沿走廊）
+  TARGET_POP_MIN: 4,            // R10：目标人口（地图均匀分布）
+  TARGET_POP_MAX: 5,
+  SPAWN_MIN: 14,                // R11：生成距离（≥14m 且视野外才刷新）
   SPAWN_MAX: 30,
-  SPAWN_GAP_MIN: 1.5,           // 两次生成间隔
-  SPAWN_GAP_MAX: 3.5,
-  DESPAWN_DIST: 44,             // 走远淡出
+  SPAWN_GAP_MIN: 0.35,          // 低于目标人口时快速补齐
+  SPAWN_GAP_MAX: 0.9,
+  SPAWN_SPACING: 5.5,           // 同车道同方向最小纵向间距（米）
+  SPAWN_VIEW_DIST: 26,          // 视野内生成拒绝距离（避免 pop-in，优先视野外）
+  DESPAWN_MIN: 13,              // 消失距离下限（≥12–15m）
+  DESPAWN_UNSEEN: 0.8,          // 连续未被看到时长（0.6–1.0s）
+  DESPAWN_DIST: 42,             // 走远淡出（视野外）
   HEIGHT_MIN: 1.65,             // 成人体型
   HEIGHT_MAX: 1.85,
   HEAD_RATIO: 0.92,             // 头部锚点 = feetY + height * 0.92（PD-07）
@@ -70,33 +89,19 @@ export const PED = Object.freeze({
   AVOID_LANE: 0.78,             // 让道横向偏移（"绕开"的观感）
   NEAR_FADE_IN: 0.50,           // 离相机 <0.50m 开始淡出（避免贴脸时整屏被剪影糊住）
   NEAR_FADE_FULL: 1.40,         // 到 1.40m 完全可见
+  LAB_HEIGHT: 1.809,            // xbot 绑定身高（米）——粒子点云/骨架同一空间
 });
 
 export const SEED = 0x51a7;     // 旧实现同一个种子，保证"同 seed 同结果"
 
-// Round5 用户 2：每个粒子锚定到**人体骨架局部坐标**（不是世界坐标散点）。
-// body local 坐标：X = 前进方向（世界 ±X × ped.dir）、Y = 身高归一化 0..1、Z = 侧向；
-// 单位统一为"身高归一化"（乘 ped.height 得米）。骨骼端点每帧由步态相位纯函数求出。
-const J = Object.freeze({
-  HIP_C: 0, CHEST: 1, NECK: 2, HEAD: 3,
-  HIP_L: 4, KNEE_L: 5, ANKLE_L: 6,
-  HIP_R: 7, KNEE_R: 8, ANKLE_R: 9,
-  SHO_L: 10, ELB_L: 11, HAND_L: 12,
-  SHO_R: 13, ELB_R: 14, HAND_R: 15,
+// R7：渲染层对外可读的常量（单测/调试/快照用）
+export const LAB_RENDER = Object.freeze({
+  source: 'lab/motion-fusion 完整参考系统：xbot.glb 67 骨 + SkinnedMesh + 25 clip + Layered D/IK',
+  mode: 'lab-silhouette-afterimage',
+  afterimage: 'frozen-skinned-silhouette',
+  ghostPerNpc: PED.GHOSTS_PER_NPC,
+  ghostTotalMax: PED.GHOST_TOTAL_MAX,
 });
-const JOINT_N = 16;
-const JOINT_BUF_LEN = JOINT_N * 3;
-// 骨骼段（粒子按 t∈[0,1] 在 A→B 段上分布）
-const BONES = Object.freeze([
-  [J.HIP_C, J.CHEST], [J.CHEST, J.NECK], [J.NECK, J.HEAD],
-  [J.HIP_L, J.KNEE_L], [J.KNEE_L, J.ANKLE_L],
-  [J.HIP_R, J.KNEE_R], [J.KNEE_R, J.ANKLE_R],
-  [J.SHO_L, J.ELB_L], [J.ELB_L, J.HAND_L],
-  [J.SHO_R, J.ELB_R], [J.ELB_R, J.HAND_R],
-]);
-// 骨骼段注册表（供单测/调试读取）
-export const BODY_BONES = Object.freeze(BONES.map((b) => Object.freeze([b[0], b[1]])));
-export const BODY_JOINTS = Object.freeze({ ...J });
 
 // ---------------------------------------------------------------- 撞人判据（纯函数，唯一裁决点）
 export const GATE = Object.freeze({
@@ -199,93 +204,18 @@ function mkPed(id) {
     lane: 0, baseLane: 0, laneTarget: 0, height: 1.7,
     alpha: 0, fading: false, fadeFrom: 0, fadeT: 0, fadeDur: 0.3,
     stride: 0, seed: 0.5, age: 0, turnCd: 0, hitCd: 0,
-    // 曲线残影：环形缓冲 [x,z,feetY,height,t] × TRAIL_SEGS（构造时一次性分配）
-    trail: new Float32Array(PED.TRAIL_SEGS * 5),
-    trailHead: 0, trailCount: 0, trailTimer: 0,
+    // R11：lab 动画 + 剪影影子池 + 视野内不消失计时
+    anim: null, visual: null, unseenT: 0, afterT: 0,
   };
 }
 
-const POINT_VERT = /* glsl */`
-  attribute vec4 aBinding, aInk;
-  uniform vec4 uOrigin[6], uJoint[96];
-  uniform float uTime, uViewScale;
-  ${MEDIUM}
-  varying float vAlpha, vAngle, vWidth;
-  void main() {
-    int slot=int(aBinding.x);
-    vec4 body=uOrigin[slot];
-    if (body.w <= .001) {
-      gl_Position=vec4(2.,2.,2.,1.);
-      gl_PointSize=1.;
-      return;
-    }
-    int index=slot*16;
-    vec4 root=uJoint[index];
-    vec3 frame=uJoint[index+int(aBinding.y)].xyz;
-    vec3 local=mix(frame,uJoint[index+int(aBinding.z)].xyz,aBinding.w)+position;
-    float phase=aInk.y;
-    float time=uTime*(.9+fract(phase*.83));
-    local += vec3(sin(time+phase),cos(1.3*time+phase*1.8),sin(time*.83+phase*.65))*.027;
-    local *= abs(root.w);
-    vec3 center=body.xyz+vec3(local.x*sign(root.w),local.y,local.z);
-    vec4 view=modelViewMatrix*vec4(center,1.);
-    gl_Position=projectionMatrix*view;
-    float size=aInk.x*uViewScale/max(.35,-view.z);
-    gl_PointSize=clamp(size,1.3,64.);
-    vAlpha=body.w*aInk.z*smoothstep(.16,1.2,size);
-    vAlpha *= pathTransmission(cameraPosition,center);
-    vAngle=phase;
-    vWidth=mix(.55,1.,aInk.w);
-  }
-`;
-
-const INK_VERT = /* glsl */`
-  attribute vec4 aStroke;
-  uniform vec4 uTrail[108];
-  uniform float uOpacity[6];
-  uniform float uViewScale;
-  ${MEDIUM}
-  varying float vAlpha, vAngle, vWidth;
-  void main() {
-    vec4 source=uTrail[int(aStroke.x)];
-    float age=source.w;
-    if (age >= 1.) {
-      gl_Position=vec4(2.,2.,2.,1.);
-      gl_PointSize=1.;
-      return;
-    }
-    float phase=aStroke.y;
-    vec3 motion=vec3(sin(phase+age*3.1),cos(phase*1.4+age),sin(phase*2.1-age))*age;
-    vec4 view=modelViewMatrix*vec4(source.xyz+position*(1.+age*.78)+motion*vec3(.33,.17,.29),1.);
-    gl_Position=projectionMatrix*view;
-    float size=(aStroke.z+age*.10)*uViewScale/max(.35,-view.z);
-    gl_PointSize=clamp(size,1.1,58.);
-    vAlpha=uOpacity[int(aStroke.x)/18]*(1.-age)*(1.-age)*aStroke.w*smoothstep(.12,1.,size);
-    vAlpha *= pathTransmission(cameraPosition,source.xyz);
-    vAngle=phase*.22+age*.24-.33;
-    vWidth=mix(.16,.38,age);
-  }
-`;
-
-const SPLAT_FRAG = /* glsl */`
-  precision highp float;
-  uniform vec3 uColor;
-  uniform sampler2D tSceneDepth;
-  varying float vAlpha, vAngle, vWidth;
-  void main() {
-    vec2 p=gl_PointCoord-.5;
-    float co=cos(vAngle), si=sin(vAngle);
-    p=mat2(co,-si,si,co)*p;
-    float edge=length(vec2(p.x,p.y/vWidth));
-    float feather=1.-smoothstep(.06,.49,edge);
-    float fibers=.82+.18*sin(p.y*27.+p.x*9.+vAngle);
-    float alpha=feather*feather*fibers*vAlpha;
-    if (alpha < .002) discard;
-    if (gl_FragCoord.z > texelFetch(tSceneDepth,ivec2(gl_FragCoord.xy),0).r) discard;
-    gl_FragColor=vec4(uColor,alpha);
-  }
-`;
-
+// ---------------------------------------------------------------- R7 渲染 shader：黑粒子人形（GPU 蒙皮 + 湍流）
+// 数据纹理布局（与 lab rig.js 同一手法）：宽 4（mat4 的 4 个列），高 = 行数；
+// 每骨 1 行 × RGBA float = 4 个 vec4 列 → mat4。行号 = uBoneBase + boneIndex。
+// ---------------------------------------------------------------- R8 渲染 shader：黑色粒子人形（主场景 + 环境光照 + 粒子级拖影）
+// 数据纹理布局（与 lab rig.js 同一手法）：宽 4（mat4 的 4 个列），高 = 行数；
+// 每骨 1 行 × RGBA float = 4 个 vec4 列 → mat4。行号 = uBoneBase + boneIndex。
+// uView.w：0 = 当前姿态（体粒子），1 = 稀疏粒子级拖影（只画 aRand<uTrailSel 的子集 + 抖动）
 export class Pedestrians {
   /**
    * @param {object} deps
@@ -308,6 +238,8 @@ export class Pedestrians {
     this.enabled = enabled !== false;
     this.spawnEnabled = true;
     this.autoSpawn = true;
+    this._populated = false;      // R10：初始/seek 后按目标人口均匀铺开
+    this._targetPop = PED.TARGET_POP_MIN;
 
     this.peds = new Array(PED.MAX);
     for (let i = 0; i < PED.MAX; i++) this.peds[i] = mkPed(i);
@@ -330,180 +262,33 @@ export class Pedestrians {
 
     this.stats = { spawns: 0, impacts: 0, peds: 0 };
     this.lastImpact = null;
-    // 渲染资源（节点/单测环境可为空：scene=null 或 THREE 不可用）
+    // R11 剪影拖影资源（lab 数据只在需要渲染时初始化；scene=null 保持为空）
     this._mesh = null;
     this._points = null;
-    this._trailMesh = null;
-    this._pointMat = null;
-    this._trailMat = null;
-    this._pbase = [];
-    this._ptype = [];
-    this._pphase = [];
-    this._pdens = [];
-    this._pbind = [];              // 每粒子骨骼绑定：{boneA,boneB,t,jit,phase,size,dens,reg}
-    this._jointBuf = new Float32Array(JOINT_BUF_LEN);   // 每帧复用（零分配）
+    this._lab = null;
+    this._ghostTotal = 0;            // 全场景影子总数（≤ GHOST_TOTAL_MAX）
+    this._ghostMats = [];            // 影子材质（dispose 用）
+    this._dt = 0;
+    this._visible = false;
     this._viewportH = 720;
-    this._inkSample = { x: 0, z: 0, feet: 0, h: 1.7, t: 0 };
-
     this._canBuild = this.scene && typeof THREE !== 'undefined';
     if (this._canBuild && (typeof document !== 'undefined' || allowHeadless)) this._buildMesh();
   }
 
   // ---------------------------------------------------------------- 渲染资源
   _buildMesh() {
-    // ---- ① 人形粒子云（确定性分布：同 seed 同形态，不依赖生成顺序）
-    this._pbase = [];
-    this._ptype = [];
-    this._pphase = [];
-    this._pdens = [];
-    for (let i = 0; i < PED.MAX; i++) {
-      const rng = mulberry32((this.seed ^ ((i + 1) * 0x9e3779b9)) >>> 0);
-      const base = new Float32Array(PED.PARTICLES * 4);   // 静止局部位置(debug/确定性) + size
-      const type = new Uint8Array(PED.PARTICLES);
-      const phase = new Float32Array(PED.PARTICLES);
-      const dens = new Float32Array(PED.PARTICLES);
-      const boneA = new Uint8Array(PED.PARTICLES);
-      const boneB = new Uint8Array(PED.PARTICLES);
-      const tArr = new Float32Array(PED.PARTICLES);
-      const jit = new Float32Array(PED.PARTICLES * 3);   // 骨骼段径向抖动（body local）
-      const sizes = new Float32Array(PED.PARTICLES);      // 每粒子世界尺寸（独立数组，避免 strided subarray 陷阱）
-      for (let k = 0; k < PED.PARTICLES; k++) {
-        const r = rng();
-        const o = k * 4;
-        let bone = 0, t = 0, reg = 1, jx = 0, jy = 0, jz = 0, size;
-        if (r < 0.12) {                                   // 头（颈→头 段 + 球形抖动）
-          bone = 2; t = 0.15 + rng() * 0.85; reg = 0;
-          const th = rng() * Math.PI * 2;
-          const ph = Math.acos(2 * rng() - 1);
-          const rr = Math.cbrt(rng()) * 0.052;
-          jx = Math.sin(ph) * Math.cos(th) * rr * 0.95;
-          jy = Math.cos(ph) * rr * 0.9;
-          jz = Math.sin(ph) * Math.sin(th) * rr * 0.85;
-          size = (PED.POINT_MIN + rng() * (PED.POINT_MAX - PED.POINT_MIN)) * 1.18;
-        } else if (r < 0.58) {                            // 躯干（髋→胸→颈；椭球抖动）
-          bone = rng() < 0.55 ? 0 : 1;
-          t = rng(); reg = 1;
-          const th = rng() * Math.PI * 2;
-          const ph = Math.acos(2 * rng() - 1);
-          const rr = Math.cbrt(rng());
-          jx = Math.sin(ph) * Math.cos(th) * 0.075 * rr;
-          jy = Math.cos(ph) * 0.02 * rr;
-          jz = Math.sin(ph) * Math.sin(th) * 0.058 * rr;
-          size = PED.POINT_MIN + rng() * (PED.POINT_MAX - PED.POINT_MIN);
-        } else if (r < 0.88) {                            // 腿（大腿/小腿段，左右各半）
-          const left = rng() < 0.5;
-          const thigh = rng() < 0.55;
-          bone = left ? (thigh ? 3 : 4) : (thigh ? 5 : 6);
-          t = 0.08 + rng() * 0.84; reg = 2;
-          jx = (rng() - 0.5) * 0.030;
-          jy = (rng() - 0.5) * 0.020;
-          jz = (rng() - 0.5) * 0.042;
-          size = (PED.POINT_MIN + rng() * (PED.POINT_MAX - PED.POINT_MIN)) * 0.84;
-        } else {                                          // 臂（上臂/前臂段）
-          const left = rng() < 0.5;
-          const upper = rng() < 0.55;
-          bone = left ? (upper ? 7 : 8) : (upper ? 9 : 10);
-          t = 0.10 + rng() * 0.80; reg = 3;
-          jx = (rng() - 0.5) * 0.022;
-          jy = (rng() - 0.5) * 0.016;
-          jz = (rng() - 0.5) * 0.030;
-          size = (PED.POINT_MIN + rng() * (PED.POINT_MAX - PED.POINT_MIN)) * 0.72;
-        }
-        const seg = BONES[bone];
-        boneA[k] = seg[0];
-        boneB[k] = seg[1];
-        tArr[k] = t;
-        const jo = k * 3;
-        jit[jo] = jx; jit[jo + 1] = jy; jit[jo + 2] = jz;
-        // 静止局部位置（≈骨段中点 + 抖动；确定性、供 debug/旧断言）
-        base[o] = jx + (rng() - 0.5) * 0.02;
-        base[o + 1] = 0.05 + 0.9 * rng();
-        base[o + 2] = jz + (rng() - 0.5) * 0.02;
-        base[o + 3] = size;
-        sizes[k] = size;
-        type[k] = reg === 0 ? 0 : (reg === 1 ? 1 : (reg === 2 ? 2 : 3));
-        phase[k] = rng() * Math.PI * 2;
-        dens[k] = 0.72 + 0.28 * rng();
-      }
-      this._pbase.push(base);
-      this._ptype.push(type);
-      this._pphase.push(phase);
-      this._pdens.push(dens);
-      this._pbind.push({ boneA, boneB, t: tArr, jit, phase, size: sizes, dens });
-    }
-
-    const maxPts = PED.MAX * PED.PARTICLES;
-    const geometry = new THREE.BufferGeometry();
-    const offset = new Float32Array(maxPts*3);
-    const binding = new Float32Array(maxPts*4);
-    const ink = new Float32Array(maxPts*4);
-    for (let slot = 0; slot < PED.MAX; slot++) {
-      const bind = this._pbind[slot];
-      offset.set(bind.jit, slot * PED.PARTICLES * 3);
-      for (let part = 0; part < PED.PARTICLES; part++) {
-        const index = (slot * PED.PARTICLES + part) * 4;
-        binding.set([slot, bind.boneA[part], bind.boneB[part], bind.t[part]], index);
-        ink.set([bind.size[part], bind.phase[part], .21 * bind.dens[part], bind.dens[part]], index);
-      }
-    }
-    geometry.setAttribute('position', new THREE.BufferAttribute(offset,3));
-    geometry.setAttribute('aBinding', new THREE.BufferAttribute(binding,4));
-    geometry.setAttribute('aInk', new THREE.BufferAttribute(ink,4));
-    this._pointMat = new THREE.ShaderMaterial({
-      vertexShader: POINT_VERT, fragmentShader: SPLAT_FRAG,
-      uniforms: {
-        uMedium: { value: new THREE.Vector3() },
-        tSceneDepth: { value: null },
-        uColor: { value: new THREE.Color('#30303a') },
-        uOrigin: { value: Array.from({ length: PED.MAX }, () => new THREE.Vector4()) },
-        uJoint: { value: Array.from({ length: PED.MAX * JOINT_N }, () => new THREE.Vector4()) },
-        uTime: { value: 0 }, uViewScale: { value: 1 },
-      },
-      transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
-    });
-    this._points = new THREE.Points(geometry, this._pointMat);
-    this._points.frustumCulled = false;
-    this._points.renderOrder = 2;
-    this.scene.add(this._points);
-
-    const samples = PED.MAX * PED.TRAIL_SEGS;
-    const strokes = samples * PED.INK_PER_SAMPLE;
-    const trail = new THREE.BufferGeometry();
-    const offsets = new Float32Array(strokes*3), brush = new Float32Array(strokes*4);
-    const rng = mulberry32(this.seed ^ 0xd2b12037);
-    for (let i = 0; i < strokes; i++) {
-      const angle = rng() * 6.2831853, radial = Math.sqrt(rng());
-      offsets.set([Math.cos(angle)*radial*.28, (rng()-.5)*1.15, Math.sin(angle)*radial*.25],i*3);
-      brush.set([Math.floor(i / PED.INK_PER_SAMPLE),angle,.14+.35*rng(),.10+.14*rng()],i*4);
-    }
-    trail.setAttribute('position',new THREE.BufferAttribute(offsets,3));
-    trail.setAttribute('aStroke',new THREE.BufferAttribute(brush,4));
-    this._trailMat = new THREE.ShaderMaterial({
-      vertexShader: INK_VERT, fragmentShader: SPLAT_FRAG,
-      uniforms: {
-        uMedium: { value: new THREE.Vector3() },
-        tSceneDepth: { value: null },
-        uColor: { value: new THREE.Color('#3f3940') },
-        uTrail: { value: Array.from({ length: samples }, () => new THREE.Vector4(0,0,0,1)) },
-        uOpacity: { value: new Float32Array(PED.MAX) },
-        uViewScale: { value: 1 },
-      },
-      transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
-    });
-    this._trailMesh = new THREE.Points(trail, this._trailMat);
-    this._trailMesh.frustumCulled = false;
-    this._trailMesh.renderOrder = 1;
-    this.scene.add(this._trailMesh);
-    this._mesh = this._points;
+    // R11：完整 lab xbot SkinnedMesh 剪影拖影（弃用 points 点云）
+    this._labReady = initLabFull()
+      .then((lab) => { this._lab = lab; })
+      .catch((e) => { console.warn('[pedestrians] lab 完整运行时初始化失败', e && e.message); });
   }
+  get mesh() { return null; }
+  get trailMesh() { return null; }
+  get labMeshes() { return []; }
 
-  get mesh() { return this._points; }
-  get trailMesh() { return this._trailMesh; }
-
-  /** 集成方可选：告诉粒子真实视口高度（默认 720），只影响点精灵像素尺寸 */
-  setViewportHeight(h) {
-    if (Number.isFinite(h) && h > 0) this._viewportH = h;
-  }
+  /** 集成方接口兼容：剪影材质走 MeshStandard + engine 灯光；env.state 由 engine 灯光/后处理消费。 */
+  setLighting(state) { this._envState = state || null; }
+  setViewportHeight(h) { if (Number.isFinite(h) && h > 0) this._viewportH = h; }
 
   // ---------------------------------------------------------------- 世界查询（全部容错降级）
   _worldIsStairs(x, z, feet) {
@@ -595,62 +380,142 @@ export class Pedestrians {
     return n;
   }
 
-  _spawnOne() {
+  /** 目标人口（4–5，构造/seek 后固定；确定性）。 */
+  _targetPopulation() {
+    if (!Number.isFinite(this._targetPop)) this._targetPop = PED.TARGET_POP_MIN;
+    return this._targetPop;
+  }
+
+  /** 相机视野判定（含 fov 余量）；无相机时退化为距离+前后。 */
+  _inView(x, z) {
     const p = this.player;
     if (!p || !p.pos) return false;
+    const cam = this.camera;
+    if (cam && typeof cam.getWorldDirection === 'function') {
+      if (!this._camDir) { this._camDir = new THREE.Vector3(); this._camPosTmp = new THREE.Vector3(); }
+      cam.getWorldPosition(this._camPosTmp);
+      cam.getWorldDirection(this._camDir);
+      const dx = x - this._camPosTmp.x, dz = z - this._camPosTmp.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 34) return false;                       // 超出感知范围
+      const fwd = (dx * this._camDir.x + dz * this._camDir.z) / Math.max(1e-4, dist);
+      const fovK = cam.fov ? Math.cos(Math.min(1.35, (cam.fov * Math.PI / 180) * 0.62)) : 0.4;
+      return fwd > fovK;                                 // 在视野锥（含余量）内
+    }
+    // 无相机：用"玩家前方/身后"近似（前后 ±8m 内算可见）
+    return Math.abs(x - p.pos.x) < 18 && Math.abs(z - p.pos.z) < 10;
+  }
+
+  /** 与已有 NPC 的车道/方向/纵向间距检查（避免一坨同向排队）。 */
+  _spawnSpacingOk(x, z, dir, lane) {
+    for (let i = 0; i < PED.MAX; i++) {
+      const o = this.peds[i];
+      if (!o.active) continue;
+      if (Math.abs(o.z - z) > 1.3) continue;             // 不同车道允许近一点
+      if (o.dir === dir) {
+        if (Math.abs(o.x - x) < PED.SPAWN_SPACING) return false;
+      } else if (Math.abs(o.x - x) < 2.2) return false;   // 对向也别贴脸
+    }
+    return true;
+  }
+
+  /** 在给定位置放一个人（公共初始化；alpha 由调用方决定）。 */
+  _spawnAt(x, z, dir, lane, opts = {}) {
+    const p = this.player;
+    if (!p || !p.pos) return null;
     const feet = floorYOf(p.pos.y);
-    if (Math.abs(p.feet - feet) > PED.FEET_TOL) return false;   // 玩家不在地面（梯段上）不生成
+    if (Math.abs(p.feet - feet) > PED.FEET_TOL) return null;
+    if (!this._corridorWalkableAt(x, feet)) return null;
+    if (this._worldIsStairs(x, z, feet)) return null;
+    if (this._blockedAhead(x, z, feet, dir)) return null;
     const ped = this._freePed();
-    if (!ped) return false;
-
-    const side = this._rng() < 0.5 ? -1 : 1;
-    const dist = PED.SPAWN_MIN + this._rng() * (PED.SPAWN_MAX - PED.SPAWN_MIN);
-    const x = p.pos.x + side * dist;
-    const lane = (this._rng() * 2 - 1) * PED.LANE_MAX;
-    const z = CORRIDOR_Z + lane;
-    const facingPlayer = this._rng() < 0.7;
-    const dir = facingPlayer ? -side : side;      // 朝玩家走 = 往玩家方向
-
-    // 只在走廊：脚下有地板 + 不是楼梯 chunk（平台/梯段/井道都算）+ 前方可走
-    if (!this._corridorWalkableAt(x, feet)) return false;
-    if (this._worldIsStairs(x, z, feet)) return false;
-    if (this._blockedAhead(x, z, feet, dir)) return false;
-
+    if (!ped) return null;
     ped.active = true;
-    ped.x = x;
-    ped.z = z;
-    ped.feetY = feet;
+    ped.x = x; ped.z = z; ped.feetY = feet;
     ped.floor = Math.round(feet / FLOOR_H);
     ped.dir = dir;
-    ped.baseLane = lane;
-    ped.lane = lane;
-    ped.laneTarget = lane;
+    ped.baseLane = lane; ped.lane = lane; ped.laneTarget = lane;
     ped.speed = PED.WALK_MIN + this._rng() * (PED.WALK_MAX - PED.WALK_MIN);
     ped.height = PED.HEIGHT_MIN + this._rng() * (PED.HEIGHT_MAX - PED.HEIGHT_MIN);
     ped.stride = this._rng();
     ped.seed = this._rng();
+    ped.afterT = 0.1;
+    ped.spawnDist = Math.hypot(x - p.pos.x, z - p.pos.z);
+    this._initAnim(ped);
     ped.age = 0;
-    ped.alpha = 0;
-    ped.fading = false;
-    ped.fadeFrom = 0;
-    ped.fadeT = 0;
-    ped.fadeDur = 0.3;
-    ped.turnCd = 0;
-    ped.hitCd = 0;
-    this._resetTrail(ped);
+    ped.alpha = opts.instant ? 1 : 0;
+    ped.fading = false; ped.fadeFrom = ped.alpha; ped.fadeT = 0; ped.fadeDur = 0.3;
+    ped.turnCd = 0; ped.hitCd = 0;
+    ped.leave = false;
     this.stats.spawns++;
-    return true;
+    return ped;
+  }
+
+  /** 运行时补人：优先视野外/远处、满足车道/方向间距（确定性地尝试有限候选）。 */
+  _spawnCandidate() {
+    const p = this.player;
+    if (!p || !p.pos) return false;
+    const slots = [-0.85, -0.42, 0, 0.42, 0.85];
+    let fallback = null;
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const side = this._rng() < 0.5 ? -1 : 1;
+      const dist = PED.SPAWN_MIN + this._rng() * (PED.SPAWN_MAX - PED.SPAWN_MIN);
+      if (dist < PED.SPAWN_MIN) continue;
+      const x = p.pos.x + side * dist;
+      const slot = slots[Math.floor(this._rng() * slots.length)];
+      const z = CORRIDOR_Z + slot;
+      // 方向/车道交替：与同车道最近的人尽量反向，且不与其过近
+      const dir = this._rng() < 0.5 ? -side : side;
+      if (!this._spawnSpacingOk(x, z, dir, slot)) continue;
+      if (!this._corridorWalkableAt(x, floorYOf(p.pos.y))) continue;
+      if (this._worldIsStairs(x, z, floorYOf(p.pos.y))) continue;
+      if (this._blockedAhead(x, z, floorYOf(p.pos.y), dir)) continue;
+      if (this._inView(x, z)) continue;       // R11：只在视野外刷新
+      const ped = this._spawnAt(x, z, dir, slot);
+      if (ped) return true;
+    }
+    return false;
+  }
+
+  /** 初始/seek：按目标人口沿走廊均匀铺开（多列/多方向，不排队）。 */
+  _initialPopulate() {
+    const p = this.player;
+    if (!p || !p.pos) return;
+    const target = this._targetPopulation();
+    const offsets = [-14, -16, -18, -20, 16, 18, 20, 22];
+    const slots = [-0.85, 0.42, -0.42, 0.85, 0];
+    let made = 0;
+    // 两轮：第一轮固定 offsets；第二轮换 slot/方向补足人口（仍保证 ≥14m）
+    for (let pass = 0; pass < 2 && made < target; pass++) {
+      for (let k = 0; k < offsets.length && made < target; k++) {
+        if (Math.abs(offsets[k]) < PED.SPAWN_MIN) continue;
+        const x = p.pos.x + offsets[k] + (pass ? (k % 2 ? 3 : -3) : 0);
+        const slot = slots[(k + pass * 2) % slots.length];
+        const z = CORRIDOR_Z + slot;
+        let dir = (k % 2 === 0) ? (offsets[k] > 0 ? -1 : 1) : (offsets[k] > 0 ? 1 : -1);
+        if (pass) dir = -dir;
+        if (!this._spawnSpacingOk(x, z, dir, slot)) continue;
+        if (!this._corridorWalkableAt(x, floorYOf(p.pos.y))) continue;
+        if (this._worldIsStairs(x, z, floorYOf(p.pos.y))) continue;
+        if (this._blockedAhead(x, z, floorYOf(p.pos.y), dir)) {
+          dir = -dir;                                  // 前方被墙挡 → 反向走
+          if (this._blockedAhead(x, z, floorYOf(p.pos.y), dir)) continue;
+        }
+        const ped = this._spawnAt(x, z, dir, slot, { instant: true });
+        if (ped) made++;
+      }
+    }
+    this._populated = true;
   }
 
   _trySpawn(d) {
+    const target = this._targetPopulation();
+    const active = this._countActive();
+    if (active >= target) { this._spawnT = 0.6; return; }
     this._spawnT -= d;
     if (this._spawnT > 0) return;
-    if (this._countActive() >= PED.MAX) { this._spawnT = 0.5; return; }
-    if (this._spawnOne()) {
-      this._spawnT = PED.SPAWN_GAP_MIN + this._rng() * (PED.SPAWN_GAP_MAX - PED.SPAWN_GAP_MIN);
-    } else {
-      this._spawnT = 0.5;   // 生成失败（墙/楼梯）稍后再试
-    }
+    if (this._spawnCandidate()) this._spawnT = PED.SPAWN_GAP_MIN + this._rng() * (PED.SPAWN_GAP_MAX - PED.SPAWN_GAP_MIN);
+    else this._spawnT = 0.5;
   }
 
   // ---------------------------------------------------------------- 开关
@@ -660,7 +525,17 @@ export class Pedestrians {
     if (this.spawnEnabled === on) return;
     this.spawnEnabled = on;
     this._spawnT = Math.min(this._spawnT, 0.5);
-    if (!on) this.fadeAll(PED.DRAIN_FADE);
+    if (!on) this._requestLeave();          // R10：走远后仅在视野外淡出
+    else { this._populated = false; this._spawnT = 0.15; }  // 恢复时按目标人口重新铺开
+  }
+
+  /** R10：让已有 NPC 自然走远（不原地消失）；离开视野后才开始淡出。 */
+  _requestLeave() {
+    for (let i = 0; i < PED.MAX; i++) {
+      const ped = this.peds[i];
+      if (!ped.active || ped.fading) continue;
+      ped.leave = true;
+    }
   }
 
   /** 总开关（?actors=0 / 调试）：关掉后不再生成/判定，已有淡出 */
@@ -678,6 +553,7 @@ export class Pedestrians {
       const ped = this.peds[i];
       if (!ped.active || ped.fading) continue;
       ped.fading = true;
+      ped.forceFade = true;       // 显式 fadeAll（阻挡/过场）不受"视野内取消"影响
       ped.fadeFrom = ped.alpha;
       ped.fadeT = 0;
       ped.fadeDur = d;
@@ -693,6 +569,7 @@ export class Pedestrians {
   update(dt, ctx) {
     const d = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
     this._t += d;
+    this._dt = d;
     const events = this._frameEvents;
     events.length = 0;
     const p = this.player;
@@ -720,10 +597,12 @@ export class Pedestrians {
     // ---- ③ 抑制：摔倒/暂停/关总开关/离开走廊地面/玩家在楼梯区 → 只淡出 ----
     const suppress = !this.enabled || !this.spawnEnabled || paused || tripping || inStairZone || !this._playerCorridor;
     if (tripping || paused || !this.enabled) this.fadeAll(tripping ? 0.25 : PED.STAIR_FADE);
-    else if (inStairZone) this.fadeAll(PED.STAIR_FADE);
+    else if (inStairZone || !this._playerCorridor) this._requestLeave();  // 自然走远、视野外淡出
 
-    if (!suppress && this.autoSpawn) this._trySpawn(d);
-    else if (this._spawnT < 0) this._spawnT = 0.5;
+    if (!suppress && this.autoSpawn) {
+      if (!this._populated) this._initialPopulate();
+      this._trySpawn(d);
+    } else if (this._spawnT < 0) this._spawnT = 0.5;
 
     // ---- ④ 相机世界位置（billboard/距离需要）----
     const cam = this._camPos;
@@ -761,6 +640,7 @@ export class Pedestrians {
       // 走位
       ped.age += d;
       ped.stride = (ped.stride + d * ped.speed * 0.62) % 1;
+      // R7：动画相位由 lab SpeedBlendspace 按速度/距离推进（见 _writeFrame）
       ped.x += ped.dir * ped.speed * d;
 
       // 让道：玩家站定时从旁边绕（U12；车道强制夹在走廊内，绝不进楼梯间）
@@ -775,10 +655,6 @@ export class Pedestrians {
       ped.laneTarget = clamp(wantLane, -PED.LANE_MAX, PED.LANE_MAX);
       ped.lane = damp(ped.lane, ped.laneTarget, 2.2, d);
       ped.z = CORRIDOR_Z + clamp(ped.lane, -PED.LANE_MAX, PED.LANE_MAX);
-      // Round4：残影采样（沿过去位置，等间隔进环形缓冲）
-      if (ped.trailCount < 2) this._resetTrail(ped);
-      this._pushTrail(ped, d);
-
       // 撞人判定（同层 + 走廊 + 视线 + 相对接近速度；唯一纯函数裁决）
       if (!suppress && ped.hitCd <= 0) this._checkImpact(p, ped, i, events);
 
@@ -788,16 +664,24 @@ export class Pedestrians {
         ped.dir *= -1;
         ped.turnCd = 0.6;
       }
-      // 换层 / 走远 → 淡出
-      if (Math.abs(ped.x - p.pos.x) > PED.DESPAWN_DIST ||
-          Math.abs(ped.feetY - feet) > 1.0 ||
-          Math.abs(ped.z - p.pos.z) > 12) {
-        if (!ped.fading) {
-          ped.fading = true;
-          ped.fadeFrom = ped.alpha;
-          ped.fadeT = 0;
-          ped.fadeDur = 0.6;
+      // R11：距离≥13m + 连续未见≥0.8s + 不在视野，才淡出；若进入视野/靠近则取消淡出
+      const distP = Math.hypot(ped.x - p.pos.x, ped.z - p.pos.z);
+      const inView = this._inView(ped.x, ped.z);
+      ped.unseenT = inView ? 0 : (ped.unseenT || 0) + d;
+      if (ped.fading) {
+        if (!ped.forceFade && (inView || distP < PED.DESPAWN_MIN)) {
+          ped.fading = false; ped.fadeT = 0; ped.fadeFrom = 1; ped.alpha = 1;  // 取消消失，保留它
         }
+        continue;
+      }
+      const outOfRange = Math.abs(ped.x - p.pos.x) > PED.DESPAWN_DIST ||
+        Math.abs(ped.feetY - feet) > 1.0 || Math.abs(ped.z - p.pos.z) > 12;
+      const canFade = outOfRange || (!inView && distP >= PED.DESPAWN_MIN && ped.unseenT >= PED.DESPAWN_UNSEEN && (ped.leave || distP > PED.DESPAWN_MIN));
+      if (canFade) {
+        ped.fading = true;
+        ped.fadeFrom = ped.alpha;
+        ped.fadeT = 0;
+        ped.fadeDur = 1.0;
       }
     }
     this.stats.peds = activeCount;
@@ -873,146 +757,181 @@ export class Pedestrians {
 
   // ---------------------------------------------------------------- 残影轨迹（环形缓冲）
   /** 用当前位置填满环形缓冲（新生成/重显时避免从原点拉出一条长残影） */
-  _resetTrail(ped) {
-    const seg = PED.TRAIL_SEGS;
-    const T = ped.trail;
-    const h = Number.isFinite(ped.height) ? ped.height : 1.7;
-    for (let i = 0; i < seg; i++) {
-      const o = i * 5;
-      T[o] = ped.x; T[o + 1] = ped.z; T[o + 2] = ped.feetY; T[o + 3] = h; T[o + 4] = this._t;
+  /** R7：给 NPC 建动画状态（lab 未解码时为空；纯逻辑环境不建） */
+  /** R11：给 NPC 建 lab 动画 + 剪影影子池（透明人物模型副本，冻结姿态后渐隐）。 */
+  _initAnim(ped) {
+    if (!this._lab || !this._lab.rt || !this.scene) { ped.anim = null; ped.visual = null; return; }
+    try {
+      ped.anim = createNPCAnimator(this._lab, Number.isFinite(ped.seed) ? ped.seed : 0.5);
+      this._makeVisual(ped);
+    } catch (e) {
+      console.warn('[pedestrians] 剪影影子创建失败', e && e.message);
+      ped.anim = null; ped.visual = null;
     }
-    ped.trailHead = 0;
-    ped.trailCount = seg;
-    ped.trailTimer = 0;
+    const slot = this.peds.indexOf(ped);
+    if (slot >= 0) { ped.unseenT = 0; ped.afterT = PED.AFTER_MIN + this._rng() * (PED.AFTER_MAX - PED.AFTER_MIN); }
   }
 
-  /** 按 TRAIL_DT 等间隔采样当前脊柱位置（写进环形缓冲；无分配） */
-  _pushTrail(ped, d) {
-    if (!Number.isFinite(ped.x)) return;
-    ped.trailTimer += d;
-    const seg = PED.TRAIL_SEGS;
-    const T = ped.trail;
-    let guard = 0;
-    while (ped.trailTimer >= PED.TRAIL_DT && guard++ < 4) {
-      ped.trailTimer -= PED.TRAIL_DT;
-      const o = ped.trailHead * 5;
-      T[o] = ped.x; T[o + 1] = ped.z; T[o + 2] = ped.feetY;
-      T[o + 3] = ped.height; T[o + 4] = this._t;
-      ped.trailHead = (ped.trailHead + 1) % seg;
-      if (ped.trailCount < seg) ped.trailCount++;
+  /** 为 NPC 建影子池：主剪影 + 方向模糊子副本（各自完整 SkinnedMesh clone，独立骨骼/材质）。 */
+  _makeVisual(ped) {
+    const lab = this._lab;
+    const room = Math.max(0, PED.GHOST_TOTAL_MAX - this._ghostTotal);
+    const count = Math.min(PED.GHOSTS_PER_NPC, room);
+    const visual = { ghosts: [], liveHidden: true };
+    if (count < 2) { ped.visual = visual; return; }
+    const matOpts = (op) => ({
+      color: new THREE.Color(PED.SILHOUETTE),
+      roughness: 0.95, metalness: 0.0,
+      transparent: true, opacity: op, depthWrite: false, depthTest: true,
+      side: THREE.FrontSide, toneMapped: true,
+    });
+    const makeClone = (op) => {
+      const c = cloneCharacter(lab.char);
+      let main = null;
+      for (const m of (c.skinnedList || [])) {
+        if (!main || (m.geometry && m.geometry.attributes.position.count > main.geometry.attributes.position.count)) main = m;
+      }
+      const mat = new THREE.MeshStandardMaterial(matOpts(op));
+      for (const m of (c.skinnedList || [])) {
+        if (m !== main) { m.visible = false; continue; }
+        m.material = mat;
+        m.frustumCulled = false;
+        m.castShadow = false;
+        m.receiveShadow = false;
+      }
+      c.scene.visible = false;
+      c.scene.matrixAutoUpdate = true;
+      this.scene.add(c.scene);
+      return { scene: c.scene, skeleton: c.skeleton, bones: c.skeleton.bones, mat, main };
+    };
+    for (let i = 0; i < count; i++) {
+      const main = makeClone(1);
+      const blur = [];
+      for (let b = 1; b < PED.BLUR_COPIES; b++) {
+        const c = makeClone(PED.BLUR_ALPHA[b] || 0.25);
+        blur.push({ ...c, k: b });
+      }
+      visual.ghosts.push({
+        root: main.scene, skeleton: main.skeleton, bones: main.bones, mat: main.mat,
+        blur, active: false, age: 0, life: 2, dir: 1, flickerF: 18, flickerA: 0.1, flickerP: 0, index: i, rootScale: 1,
+      });
+      this._ghostTotal++;
     }
+    ped.visual = visual;
   }
 
-  /** 读第 k 个轨迹采样（0=最旧；越界夹到端点），写入复用对象 out */
-  _ringSample(ped, k, out) {
-    const n = ped.trailCount;
-    const seg = PED.TRAIL_SEGS;
-    if (n <= 0) {
-      out.x = ped.x; out.z = ped.z; out.feet = ped.feetY; out.h = ped.height; out.t = this._t;
-      return out;
+  /** 冻结当前完整姿态/根位姿 → 主剪影 + 方向模糊子副本（都真 3D SkinnedMesh、共享姿态）。 */
+  _spawnGhost(ped) {
+    const vis = ped.visual;
+    if (!vis || !ped.anim) return false;
+    let g = null;
+    for (let i = 0; i < vis.ghosts.length; i++) { if (!vis.ghosts[i].active) { g = vis.ghosts[i]; break; } }
+    if (!g) return false;
+    const rt = this._lab.rt;
+    const fwdSign = rt.fwdSign || 1;
+    const s = ped.height / (rt.height || PED.LAB_HEIGHT);
+    const yaw = ped.dir * fwdSign * Math.PI / 2;
+    const liveBones = ped.anim.skeleton.bones;
+    const copyPose = (bones) => {
+      for (let b = 0; b < liveBones.length && b < bones.length; b++) {
+        bones[b].position.copy(liveBones[b].position);
+        bones[b].quaternion.copy(liveBones[b].quaternion);
+        bones[b].scale.copy(liveBones[b].scale);
+      }
+    };
+    const place = (scene) => {
+      scene.position.set(ped.x, ped.feetY, ped.z);
+      scene.rotation.set(0, yaw, 0);
+      scene.scale.setScalar(s);
+      scene.visible = true;
+    };
+    copyPose(g.bones);
+    place(g.root);
+    g.root.updateMatrixWorld(true);
+    g.skeleton.update();
+    // 模糊子副本：沿世界运动反方向偏移（消散过程中偏移持续增加）
+    for (const b of g.blur) {
+      copyPose(b.bones);
+      place(b.scene);
+      b.scene.position.x = ped.x - ped.dir * PED.BLUR_OFFSET * b.k;
+      b.scene.updateMatrixWorld(true);
+      b.skeleton.update();
+      b.mat.opacity = PED.GHOST_OPACITY * (PED.BLUR_ALPHA[b.k] || 0.25);
     }
-    const kk = k < 0 ? 0 : (k >= n ? n - 1 : k);
-    const idx = (ped.trailHead - n + kk + seg * 2) % seg;
-    const o = idx * 5;
-    out.x = ped.trail[o]; out.z = ped.trail[o + 1]; out.feet = ped.trail[o + 2];
-    out.h = ped.trail[o + 3]; out.t = ped.trail[o + 4];
-    return out;
+    g.active = true;
+    g.age = 0;
+    g.dir = ped.dir;
+    g.rootScale = s;
+    g.life = PED.AFTER_LIFE_MIN + this._rng() * (PED.AFTER_LIFE_MAX - PED.AFTER_LIFE_MIN);
+    g.flickerF = PED.FLICKER_MIN_HZ + this._rng() * (PED.FLICKER_MAX_HZ - PED.FLICKER_MIN_HZ);
+    g.flickerA = PED.FLICKER_AMP_MIN + this._rng() * (PED.FLICKER_AMP_MAX - PED.FLICKER_AMP_MIN);
+    g.flickerP = this._rng() * Math.PI * 2;
+    g.mat.opacity = PED.GHOST_OPACITY;
+    return true;
   }
 
-  // ---------------------------------------------------------------- 每帧写渲染（零分配）
+  /** R12 渲染帧：lab Layered D/IK → 每 0.1–0.3s 冻结静态剪影 → 方向模糊拉长 + 18Hz 低强度闪烁 + 1.5–3s 渐隐。 */
   _writeFrame(cam) {
-    if (!this._points || !this._trailMesh) return;
-    const fov = this.camera && Number.isFinite(this.camera.fov) ? this.camera.fov : 58;
-    const scale = (this._viewportH * .5) / Math.tan((fov * Math.PI) / 360);
-    const body = this._pointMat.uniforms, ink = this._trailMat.uniforms;
-    body.uTime.value = this._t;
-    body.uViewScale.value = ink.uViewScale.value = scale;
-    let visible = false;
+    const lab = this._lab;
+    if (!lab) return;
+    const dt = this._dt || 0;
+    let anyVisible = false;
     for (let slot = 0; slot < PED.MAX; slot++) {
       const ped = this.peds[slot];
-      const dist = cam ? Math.hypot(ped.x - cam.x, ped.z - cam.z) : 10;
-      const near = clamp01((dist-PED.NEAR_FADE_IN)/(PED.NEAR_FADE_FULL-PED.NEAR_FADE_IN));
-      const opacity = ped.active ? ped.alpha * near * clamp01(1.15-dist/64) : 0;
-      visible ||= opacity > .001;
-      body.uOrigin.value[slot].set(ped.x,ped.feetY,ped.z,opacity);
-      ink.uOpacity.value[slot] = opacity;
-      if (opacity > .001) {
-        const joints = this._computeJoints(ped);
-        for (let joint=0; joint<JOINT_N; joint++) {
-          const offset = joint * 3;
-          body.uJoint.value[slot*JOINT_N+joint].set(joints[offset],joints[offset+1],joints[offset+2],ped.dir*ped.height);
+      if (!ped.active) {
+        if (ped.visual) for (const g of ped.visual.ghosts) {
+          if (!g.active) continue;
+          g.age += dt;
+          if (g.age >= g.life) { g.active = false; g.root.visible = false; for (const b of g.blur) b.scene.visible = false; }
+        }
+        continue;
+      }
+      if (!ped.anim) this._initAnim(ped);
+      if (!ped.anim) continue;
+      stepNPCAnimator(ped.anim, dt, ped.speed, ped.dir, ped.seed);
+      ped.afterT = (ped.afterT === undefined ? 0 : ped.afterT) - dt;
+      if (ped.afterT <= 0) {
+        this._spawnGhost(ped);
+        ped.afterT = PED.AFTER_MIN + this._rng() * (PED.AFTER_MAX - PED.AFTER_MIN);
+      }
+      const vis = ped.visual;
+      if (vis) {
+        for (const g of vis.ghosts) {
+          if (!g.active) continue;
+          g.age += dt;
+          if (g.age >= g.life) {
+            g.active = false; g.root.visible = false;
+            for (const b of g.blur) b.scene.visible = false;
+            continue;
+          }
+          const t = g.age / g.life;
+          const base = PED.GHOST_OPACITY * (1 - t) * clamp01(ped.alpha);
+          const flick = 1 + (g.flickerA || 0) * Math.sin(Math.PI * 2 * (g.flickerF || 18) * this._t + (g.flickerP || 0));
+          g.mat.opacity = clamp01(base * flick);
+          // 方向模糊：子副本沿运动反方向，随消散持续拉长
+          for (const b of g.blur) {
+            const d = PED.BLUR_OFFSET * b.k + PED.BLUR_GROW * t * b.k;
+            b.scene.position.x = g.root.position.x - g.dir * d;
+            b.mat.opacity = clamp01(base * (PED.BLUR_ALPHA[b.k] || 0.25) * flick);
+          }
+          anyVisible = true;
         }
       }
-      for (let seg=0; seg<PED.TRAIL_SEGS; seg++) {
-        const target = ink.uTrail.value[slot*PED.TRAIL_SEGS+seg];
-        if (opacity <= .001 || seg >= ped.trailCount) {
-          target.w = 1;
-          continue;
-        }
-        const sample = this._inkSample;
-        this._ringSample(ped,seg,sample);
-        target.set(sample.x,sample.feet+sample.h*.56,sample.z,clamp01((this._t-sample.t)/PED.TRAIL_LIFE));
+    }
+    this._visible = anyVisible;
+  }
+
+  /** clear() 用：清掉动画状态与影子池（场景对象保留复用，不重建）。 */
+  _resetAnim(ped) {
+    ped.anim = null;
+    if (ped.visual) {
+      for (const g of ped.visual.ghosts) {
+        g.active = false; g.root.visible = false;
+        for (const b of g.blur) b.scene.visible = false;
       }
     }
-    this._points.visible = this._trailMesh.visible = visible;
   }
 
-  /**
-   * 由步态相位求**body local 骨架关节**（纯函数，无分配；写入复用 _jointBuf）。
-   * 坐标：X=前进方向、Y=身高归一化 0..1、Z=侧向；Y 乘 ped.height 得米。
-   */
-  _computeJoints(ped) {
-    const B = this._jointBuf;
-    const S = ped.stride * Math.PI * 2;
-    const bob = Math.sin(2 * S) * 0.010;
-    const sway = Math.sin(S) * 0.012;
-    const hipY = 0.50 + bob;
-    const chestY = 0.665 + bob * 0.8;
-    const neckY = 0.79 + bob * 0.6;
-    const set = (j, x, y, z) => { const o = j * 3; B[o] = x; B[o + 1] = y; B[o + 2] = z; };
-    // 躯干/头
-    set(J.HIP_C, 0, hipY, sway);
-    set(J.CHEST, 0.004 * Math.sin(S * 0.9), chestY, sway * 0.7);
-    set(J.NECK, 0, neckY, sway * 0.5);
-    set(J.HEAD, 0.006 * Math.sin(S + 1.1), 0.885 + bob * 0.45, sway * 0.4);
-    // 腿：髋 → 膝 → 踝（摆腿 + 膝弯；左右反相）
-    for (let side = 0; side < 2; side++) {
-      const ph = side === 0 ? 0 : Math.PI;
-      const sPhase = S + ph;
-      const thighA = Math.sin(sPhase) * 0.52;
-      const kneeBend = Math.max(0, -Math.cos(sPhase)) * 0.62;
-      const shinA = thighA - kneeBend;
-      const hz = side === 0 ? 0.055 : -0.055;
-      const hipJ = side === 0 ? J.HIP_L : J.HIP_R;
-      const kneeJ = side === 0 ? J.KNEE_L : J.KNEE_R;
-      const ankleJ = side === 0 ? J.ANKLE_L : J.ANKLE_R;
-      set(hipJ, 0, hipY, hz);
-      const kx = Math.sin(thighA) * 0.245;
-      const ky = hipY - Math.cos(thighA) * 0.245;
-      set(kneeJ, kx, ky, hz);
-      set(ankleJ, kx + Math.sin(shinA) * 0.235, ky - Math.cos(shinA) * 0.235, hz);
-    }
-    // 臂：肩 → 肘 → 手（反相摆）
-    for (let side = 0; side < 2; side++) {
-      const ph = side === 0 ? Math.PI : 0;
-      const sPhase = S + ph;
-      const armA = Math.sin(sPhase) * 0.42;
-      const foreA = armA * 0.85 + 0.12;
-      const sz = side === 0 ? 0.105 : -0.105;
-      const shoJ = side === 0 ? J.SHO_L : J.SHO_R;
-      const elbJ = side === 0 ? J.ELB_L : J.ELB_R;
-      const handJ = side === 0 ? J.HAND_L : J.HAND_R;
-      set(shoJ, 0, 0.785 + bob * 0.6, sz);
-      const ex = Math.sin(armA) * 0.155;
-      const ey = 0.785 + bob * 0.6 - Math.cos(armA) * 0.155;
-      set(elbJ, ex, ey, sz * 1.02);
-      set(handJ, ex + Math.sin(foreA) * 0.145, ey - Math.cos(foreA) * 0.145, sz * 1.04);
-    }
-    return B;
-  }
-
-  // ---------------------------------------------------------------- 调试 / 测试
-  /** 在玩家附近确定位置放一个灰影（取证/单测用；不消耗 RNG） */
   forceSpawn({ dx = 4, lane = 0, dir = -1, speed = 1.2, height = 1.7 } = {}) {
     const p = this.player;
     if (!p || !p.pos) return null;
@@ -1033,6 +952,7 @@ export class Pedestrians {
     ped.height = height;
     ped.stride = 0.25;
     ped.seed = 0.5;
+    this._initAnim(ped);
     ped.age = 0;
     ped.alpha = 1;
     ped.fading = false;
@@ -1041,7 +961,6 @@ export class Pedestrians {
     ped.fadeDur = 0.3;
     ped.turnCd = 0;
     ped.hitCd = 0;
-    this._resetTrail(ped);
     this.stats.spawns++;
     return ped;
   }
@@ -1057,7 +976,7 @@ export class Pedestrians {
     }
     this.stats.peds = 0;
     this._frameEvents.length = 0;
-    for (let i = 0; i < PED.MAX; i++) this.peds[i].trailCount = 0;
+    for (let i = 0; i < PED.MAX; i++) this._resetAnim(this.peds[i]);
     if (this._points) this._writeFrame(null);
   }
 
@@ -1088,20 +1007,40 @@ export class Pedestrians {
       actualSpeed: +this._actualSpeed.toFixed(2),
       lastBlocked: this.lastBlocked.reason,
       render: {
-        mode: 'gpu-skeletal-ink',
-        particles: active * PED.PARTICLES,
-        trailSegs: active * PED.TRAIL_SEGS,
-        pointDepthWrite: !!(this._pointMat && this._pointMat.depthWrite),
-        trailDepthWrite: !!(this._trailMat && this._trailMat.depthWrite),
+        mode: LAB_RENDER.mode,
+        afterimage: LAB_RENDER.afterimage,
+        liveVisible: false,                   // 当前身体不可见；可见=静态剪影影子
+        ghosts: this._ghostStats ? this._ghostStats() : { total: this._ghostTotal, active: 0 },
+        afterimageCfg: {
+          intervalMin: PED.AFTER_MIN, intervalMax: PED.AFTER_MAX,
+          lifeMin: PED.AFTER_LIFE_MIN, lifeMax: PED.AFTER_LIFE_MAX, opacity: PED.GHOST_OPACITY,
+          blurCopies: PED.BLUR_COPIES, blurGrow: PED.BLUR_GROW,
+          flickerHz: [PED.FLICKER_MIN_HZ, PED.FLICKER_MAX_HZ], flickerAmp: [PED.FLICKER_AMP_MIN, PED.FLICKER_AMP_MAX],
+        },
+        spawn: { target: this._targetPopulation(), minDist: PED.SPAWN_MIN, spacing: PED.SPAWN_SPACING, viewDist: PED.SPAWN_VIEW_DIST, despawnMin: PED.DESPAWN_MIN, despawnUnseen: PED.DESPAWN_UNSEEN, outOfViewOnly: true },
+        pointParticles: false,
+        particles: 0,
+        drawCalls: 0,
+        jointCount: this._lab && this._lab.rt ? this._lab.rt.info.n : 67,
+        skeletonBones: this._lab && this._lab.rt ? this._lab.rt.info.n : 67,
+        anim: 'lab-cmu-walk',
+        animClips: this._lab && this._lab.rt ? this._lab.rt.char.db.order.length : 32,
         viewportH: this._viewportH,
-        skeletonBones: BODY_BONES.length,
-        bodyAnchored: true,          // 粒子按骨段 t∈[0,1] + 局部抖动/微漂
-        trailParticles: active * PED.TRAIL_SEGS * PED.INK_PER_SAMPLE,
       },
     };
   }
 
   /** 调试快照（含每个行人；会分配，只在调试/取证用） */
+  _ghostStats() {
+    let active = 0;
+    for (let i = 0; i < PED.MAX; i++) {
+      const v = this.peds[i].visual;
+      if (!v) continue;
+      for (const g of v.ghosts) if (g.active) active++;
+    }
+    return { total: this._ghostTotal, active };
+  }
+
   getStats() {
     const snap = this.snapshot();
     snap.peds = [];
@@ -1113,7 +1052,7 @@ export class Pedestrians {
         x: +ped.x.toFixed(2), z: +ped.z.toFixed(2), lane: +ped.lane.toFixed(2),
         feetY: +ped.feetY.toFixed(2), dir: ped.dir, alpha: +ped.alpha.toFixed(2),
         speed: +ped.speed.toFixed(2), height: +ped.height.toFixed(2),
-        fading: !!ped.fading, hitCd: +ped.hitCd.toFixed(2),
+        fading: !!ped.fading, hitCd: +ped.hitCd.toFixed(2), spawnDist: +(ped.spawnDist || 0).toFixed(2),
       });
     }
     return snap;
@@ -1121,21 +1060,24 @@ export class Pedestrians {
 
   dispose() {
     const sc = this.scene;
-    if (this._points) {
-      if (sc) sc.remove(this._points);
-      this._points.geometry.dispose();
+    for (let i = 0; i < PED.MAX; i++) {
+      const v = this.peds[i].visual;
+      if (!v) continue;
+      for (const g of v.ghosts) {
+        if (sc) sc.remove(g.root);
+        if (g.mat) g.mat.dispose();
+        for (const bl of (g.blur || [])) {
+          if (sc) sc.remove(bl.scene);
+          if (bl.mat) bl.mat.dispose();
+        }
+      }
+      v.ghosts.length = 0;
+      this.peds[i].visual = null;
     }
-    if (this._trailMesh) {
-      if (sc) sc.remove(this._trailMesh);
-      this._trailMesh.geometry.dispose();
-    }
-    if (this._pointMat) this._pointMat.dispose();
-    if (this._trailMat) this._trailMat.dispose();
-    this._points = null;
+    this._ghostTotal = 0;
+    this._ghostMats.length = 0;
+    this._lab = null;
     this._mesh = null;
-    this._trailMesh = null;
-    this._pointMat = null;
-    this._trailMat = null;
+    this._points = null;
   }
 }
-

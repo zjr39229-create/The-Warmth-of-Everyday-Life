@@ -15,7 +15,7 @@
 //   node test/unit/trip-timeline.mjs
 import fs from 'node:fs';
 import { test, check, eq, near, between, ok, noThrow, report } from './_lib.mjs';
-import { Trip, TripDirector, TRIP_PRESETS, FALLBACK_SEC } from '../../src/actors/trip.js';
+import { Trip, TripDirector, TRIP_PRESETS, FALLBACK_SEC, BLACK_HOLD_SEC } from '../../src/actors/trip.js';
 import {
   Outro, TRANSITION, buildTransitionMessage, isEmbedded, applyPhoneFinale,
 } from '../../src/phone/outro.js';
@@ -337,14 +337,19 @@ test('outro：硬切后 fast 启动 + transition payload 冻结（1800/1200/act2
   trip.begin({ stairInfo: STAIR });
   while (clock.ms / 1000 < P.cut + 0.02) { clock.ms += 1000 / 120; trip.update(1 / 120); }
   eq(trip.snapshot().state, 'hold', '已硬切黑');
-  const starts = outro && outro.started;
-  eq(starts, true, 'outro 在冲击帧启动');
-  while (!outro.done && clock.ms / 1000 < P.cut + 3) { clock.ms += 1000 / 120; trip.update(1 / 120); }
+  eq(outro.started, false, '全黑 5s 内不交接（电池图标 2s 固定 + 3s 渐隐）');
+  while (!outro.started && clock.ms / 1000 < P.cut + 5.2) { clock.ms += 1000 / 120; trip.update(1 / 120); }
+  eq(outro.started, true, '全黑 5s 后启动 outro');
+  while (!outro.done && clock.ms / 1000 < P.cut + 9) { clock.ms += 1000 / 120; trip.update(1 / 120); }
   eq(outro.done, true, 'outro 由 trip 的 update 带到 done');
   eq(portSent.length, 1, 'PostPort 只发一条 transition');
   eq(JSON.stringify(portSent[0]), JSON.stringify({ to: 'black', duration: 1.8, hold: 1200, next: 'act2' }),
     'payload 冻结（1.8/1200/act2）');
   trip.reset();
+});
+
+test('R14：BLACK_HOLD_SEC=5（2s 固定 + 3s 渐隐）', () => {
+  eq(BLACK_HOLD_SEC, 5, '黑场保持 5s');
 });
 
 test('TRANSITION / buildTransitionMessage：每次都是新对象（不被宿主改写）', () => {
@@ -551,7 +556,8 @@ test('新装配：phone={device,screen} 捆绑 + PostPort 交接（assemble.js �
   eq(trip.state, 'hold', '已硬切黑');
   near(dev.rec.screen.at(-1), 1, 1e-6, '硬切帧 device.setScreenFade(1)');
   eq(dev.rec.hidden.at(-1), true, '硬切帧 device.setHardHidden(true)');
-  while (!outro.done && clock.ms / 1000 < P.cut + 3) { clock.ms += 1000 / 120; trip.update(1 / 120); }
+  eq(outro.started, false, '全黑 5s 内不交接');
+  while (!outro.done && clock.ms / 1000 < P.cut + 9) { clock.ms += 1000 / 120; trip.update(1 / 120); }
   eq(portSent.length, 1, 'PostPort 只发一条 transition');
   eq(JSON.stringify(portSent[0]), JSON.stringify({ to: 'black', duration: 1.8, hold: 1200, next: 'act2' }),
     'PostPort payload 冻结');

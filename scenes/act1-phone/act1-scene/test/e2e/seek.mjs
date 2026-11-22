@@ -134,17 +134,17 @@ try {
         `A=${JSON.stringify(a)} B=${JSON.stringify(again)}`.slice(0, 240));
     }
 
-    // 120s 钉住：等 1.5s 真实时间不再推进（快照瞬间 pause，避免测试自身推进）
-    await page.evaluate(() => { window.__TEST.seek(120); try { window.__TEST.clock.pause(); } catch (e) {} });
+    // 75s 钉住：等 1.5s 真实时间不再推进（快照瞬间 pause，避免测试自身推进）
+    await page.evaluate(() => { window.__TEST.seek(75); try { window.__TEST.clock.pause(); } catch (e) {} });
     await waitFrames(page, 2);
     const s0 = await stableSnapshot(page);
     await page.evaluate(() => { try { window.__TEST.clock.resume(); } catch (e) {} });
     await page.waitForTimeout(1500);
     const s1 = await stableSnapshot(page);
     numbers.freeze = { t0: s0.t, t1: s1.t, battery0: s0.battery, battery1: s1.battery, beat0: s0.beatIndex ?? s0.narrativeBeat, beat1: s1.beatIndex ?? s1.narrativeBeat };
-    check(s1.t != null && s1.t <= 120.3, 't≥120 时间钉住（1.5s 后 clock.t 仍 ≈120）', `${s0.t?.toFixed(2)} → ${s1.t?.toFixed(2)}`);
+    check(s1.t != null && s1.t <= 75.3, 't≥75 时间钉住（1.5s 后 clock.t 仍 ≈75）', `${s0.t?.toFixed(2)} → ${s1.t?.toFixed(2)}`);
     check(s1.battery != null && Math.abs(s1.battery - 1) < 0.06, 't=120 电量=1%', String(s1.battery?.toFixed(2)));
-    check((s0.beatIndex ?? s0.narrativeBeat) === (s1.beatIndex ?? s1.narrativeBeat), '120s 后不再触发新过场（beat 不变）',
+    check((s0.beatIndex ?? s0.narrativeBeat) === (s1.beatIndex ?? s1.narrativeBeat), '75s 后不再触发新过场（beat 不变）',
       `${s0.beatIndex ?? s0.narrativeBeat} → ${s1.beatIndex ?? s1.narrativeBeat}`);
   } else {
     notes.push('旧 canonical 没有 __TEST.seek：本门禁在新 app/main 落地（M1）后自动变绿');

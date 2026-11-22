@@ -2,7 +2,8 @@
 import { SCENARIO, CUTSCENES, buildMessagePlan, NO_PEDESTRIAN_T, BATTERY_CUES } from '../../src/show/scenario.js';
 import { Director } from '../../src/show/director.js';
 import { ShowClock, SHOW } from '../../src/core/clock.js';
-import { test, check, eq, near, between, report } from './_lib.mjs';
+import fs from 'node:fs';
+import { test, check, eq, near, between, ok, report } from './_lib.mjs';
 
 // ------------------------------------------------------------------ fakes
 function fakeMessages() {
@@ -46,11 +47,11 @@ function newDirector(opts = {}) {
 }
 
 // ------------------------------------------------------------------ scenario 数据
-test('scenario：三段过场 10/45/85，台词同队列（林小雨=普通 noise）', () => {
+test('scenario：三段过场 6/28/53（75s），台词同队列（林小雨=普通 noise）', () => {
   eq(CUTSCENES.length, 3);
-  eq(CUTSCENES[0].at, 10);
-  eq(CUTSCENES[1].at, 45);
-  eq(CUTSCENES[2].at, 85);
+  eq(CUTSCENES[0].at, 6);
+  eq(CUTSCENES[1].at, 28);
+  eq(CUTSCENES[2].at, 53);
   eq(CUTSCENES[0].group, 'f1');
   check(CUTSCENES.every((c) => c.lines.length >= 1), '每段至少一句');
   // Round4 用户反馈 4：林小雨的消息是普通静默消息（noise），不再有 story 特殊处理
@@ -67,16 +68,16 @@ test('scenario：消息计划确定性、排序、不越界、避开过场窗口
   const b = buildMessagePlan();
   eq(JSON.stringify(a), JSON.stringify(b), '两次生成完全一致');
   check(a.length > 5, '计划有内容');
-  check(a.every((m) => m.at >= 0 && m.at <= SHOW.duration + 1e-9), '时间在 0..120');
+  check(a.every((m) => m.at >= 0 && m.at <= SHOW.duration + 1e-9), '时间在 0..75');
   let sorted = true;
   for (let i = 1; i < a.length; i++) if (a[i].at < a[i - 1].at) sorted = false;
   check(sorted, '按时间升序');
   check(a.every((m) => !('story' in m)), 'plan 项不再带 story 特殊标记（Round4）');
   const tasks = a.filter((m) => m.line.kind === 'task');
-  check(tasks.length <= 13, '任务消息 ≤13');
+  check(tasks.length <= 10, '任务消息 ≤10');
   const cuts = CUTSCENES.map((c) => c.at);
   for (const m of tasks) {
-    check(cuts.every((ct) => Math.abs(m.at - ct) >= 2.5), `任务消息避开过场窗口 t=${m.at}`);
+    check(cuts.every((ct) => Math.abs(m.at - ct) >= 1.6), `任务消息避开过场窗口 t=${m.at}`);
   }
   const cutMsgs = a.filter((m) => m.line.kind !== 'task');
   eq(cutMsgs.length, CUTSCENES.reduce((n, c) => n + c.lines.length, 0), '过场台词条数（全部按时间入队）');
@@ -85,7 +86,7 @@ test('scenario：消息计划确定性、排序、不越界、避开过场窗口
 });
 
 test('scenario：行人停生成点 = 电量 10% 对应时间', () => {
-  near(NO_PEDESTRIAN_T, 66, 1e-9);
+  near(NO_PEDESTRIAN_T, 41.25, 1e-9);
   eq(BATTERY_CUES.length, 4);
   eq(BATTERY_CUES[0].pct, 20);
   eq(BATTERY_CUES[3].pct, 1);
@@ -144,8 +145,8 @@ test('director：env/post 曲线由 director 唯一写', () => {
   clock.seek(60);
   // 用 clock 自己的真实基准注入 now → 确定性（不依赖墙钟）
   d.update(0.016, clock._t0 + 60000);
-  near(env.sunT, 0.30 - 0.13 * 0.5, 1e-6, 'sunT 跟时间');
-  near(post.storyTime, 0.5, 1e-9, 'story progress');
+  near(env.sunT, 0.30 - 0.13 * 0.8, 1e-6, 'sunT 跟时间（t=60/75）');
+  near(post.storyTime, 0.8, 1e-9, 'story progress（t=60/75）');
   eq(post.drained, false);
 });
 
@@ -159,34 +160,34 @@ test('director：?sun=manual 时不接管 env', () => {
   near(ctx.env.sunT, 0.30, 1e-9, '手动太阳不变');
 });
 
-test('director：行人停生成在 t≥66s（时间驱动）', () => {
+test('director：行人停生成在 t≥41.25s（时间驱动，75s 公式）', () => {
   const { d, clock, pedLog } = newDirector();
   d.begin();
-  for (let t = 60; t <= 70; t += 0.5) { clock.seek(t); d.update(0.5); }
+  for (let t = 35; t <= 45; t += 0.5) { clock.seek(t); d.update(0.5); }
   eq(pedLog[pedLog.length - 1], false, '停生成');
 });
 
 test('director：低电量提示按阈值只触发一次', () => {
   const { d, clock, audioLog } = newDirector();
   d.begin();
-  for (let t = 0; t <= 120; t += 2) { clock.seek(t); d.update(2); }
+  for (let t = 0; t <= 75; t += 2) { clock.seek(t); d.update(2); }
   const lows = audioLog.filter((n) => String(n).startsWith('lowbatt'));
   eq(new Set(lows).size, lows.length, '每个低电量 cue 只一次');
   check(lows.length >= 3, '至少触发 20/10/5/1 中三档');
 });
 
-test('director：1% + 楼梯 → trip 一次；1% 前/站着不摔', () => {
+test('director：耗尽后 + 楼梯 → trip 一次；未耗尽/站着不摔', () => {
   const { d, clock, world, player } = newDirector();
   d.begin();
-  // 1% 前走上楼梯
-  clock.seek(100);
+  // 75s 前（未耗尽）走上楼梯 → 不摔
+  clock.seek(74.9);
   world.onStairs = true;
   player.vel.z = 1;
   player.vy = -1;
   d.update(0.016);
-  eq(d.snapshot().tripActive, false, '1% 前不摔');
-  // 1% 后站着（不在楼梯）
-  clock.seek(120);
+  eq(d.snapshot().tripActive, false, '未耗尽不摔');
+  // 75s（耗尽）站着（不在楼梯）
+  clock.seek(75);
   player.vel.z = 0;
   player.vy = 0;
   d.update(0.016);
@@ -205,7 +206,7 @@ test('director：1% + 楼梯 → trip 一次；1% 前/站着不摔', () => {
 test('director：trip 只触发一次（trip.active 后不再 begin）', () => {
   const { d, clock, world, tripLog, player } = newDirector();
   d.begin();
-  clock.seek(120);
+  clock.seek(75);
   world.onStairs = true;
   player.vel.z = 1;
   player.vy = -1;
@@ -213,9 +214,9 @@ test('director：trip 只触发一次（trip.active 后不再 begin）', () => {
   eq(tripLog.length, 1, '只 begin 一次');
 });
 
-test('director：seek(120) 重建为"已耗尽 + 三段过场已完成"', () => {
+test('director：seek(75) 重建为"已耗尽 + 三段过场已完成"', () => {
   const { d, parts } = newDirector();
-  d.seek(120);
+  d.seek(75);
   eq(d.snapshot().drained, true);
   eq(d.beatIndex, 2);
   check(parts.messages.list.length >= 6, '所有计划消息已重建');
@@ -239,7 +240,7 @@ test('director：seek 后继续跑不再重复推消息/cue', () => {
 test('director：phase 随 trip/outro 正确切换', () => {
   const { d, clock, world, parts, player } = newDirector();
   d.begin();
-  clock.seek(120);
+  clock.seek(75);
   world.onStairs = true;
   player.vel.z = 1;
   player.vy = -1;
@@ -279,9 +280,55 @@ test('director：消息队列支持两种装配形态（顶层 / phone 下）—
   d.seek(12);
   check(ctx.parts.messages.list.some((m) => m.text.includes('四楼自习室')), 'phone.messages 下的过场台词已推送');
   const before = ctx.parts.messages.list.length;
-  for (let t = 12; t <= 120; t += 2) { clock.seek(t); d.update(2); }
+  for (let t = 12; t <= 75; t += 2) { clock.seek(t); d.update(2); }
   check(ctx.parts.messages.list.length > before, '后续任务消息继续推送');
   check(ctx.parts.messages.list.length >= 10, `消息总数 ≥10（实际 ${ctx.parts.messages.list.length}）`);
+});
+
+
+test('director：低电量快走 walkSpeedMul 平滑升到 1.35（单写者）', () => {
+  const { d, clock, player } = newDirector();
+  d.begin();
+  clock.seek(41);
+  d.update(0.5);
+  near(player.walkSpeedMul, 1, 1e-6, 't=41 仍 1');
+  clock.seek(42);
+  for (let i = 0; i < 180; i++) d.update(1 / 60);
+  near(player.walkSpeedMul, 1.35, 0.02, 'ramp 2s 后 1.35');
+});
+
+test('director：trip 时 walkSpeedMul 归 1', () => {
+  const { d, clock, world, player, tripLog } = newDirector();
+  d.begin();
+  clock.seek(75);
+  world.onStairs = true;
+  player.vel.z = 1;
+  player.vy = -1;
+  d.update(0.016);
+  eq(tripLog.length, 1, 'trip 触发');
+  near(player.walkSpeedMul, 1, 1e-6, 'walkSpeedMul=1');
+});
+
+
+
+test('R14：75s 后玩家不进楼梯 → 不自动 trip（无传送、不自动结束）', () => {
+  const { d, clock, world, player, tripLog } = newDirector();
+  d.begin();
+  clock.seek(75);
+  world.onStairs = false;
+  player.vel.z = 0;
+  player.vy = 0;
+  for (let i = 0; i < 20; i++) d.update(0.5);
+  eq(tripLog.length, 0, '不自动 trip（用户取舍：玩家必须自己走进楼梯）');
+});
+
+test('R14：无传送/无硬保底（源码静态断言）', () => {
+  const src = fs.readFileSync(new URL('../../src/show/director.js', import.meta.url), 'utf8');
+  ok(!/trip-timeout|_updateHardFallback|forceStairNearPlayer/.test(src), 'director 不再有硬保底传送/强制楼梯');
+  ok(!/setPose\(/.test(src), 'director 不传送玩家');
+  const appSrc = fs.readFileSync(new URL('../../src/app/app.js', import.meta.url), 'utf8');
+  ok(/preferCurrent:\s*true/.test(appSrc), 'app 软保底用 preferCurrent:true（墙边替换生成）');
+  ok(/forceStairNearPlayer/.test(appSrc), 'app 用 world.forceStairNearPlayer');
 });
 
 report();

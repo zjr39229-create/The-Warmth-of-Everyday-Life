@@ -1,58 +1,60 @@
 // 单元测试：core/clock.js（时间唯一控制器是整幕的地基，判据必须钉死）
+// R13（用户拍板）：总时长 75s；过场 6/28/53s；电量 21%→1% over 75s。
 import {
   SHOW, progressAt, batteryAt, sunTAt, clockTextAt, cutsceneIndexAt, isDrained, ShowClock,
 } from '../../src/core/clock.js';
-import { test, check, eq, near, between, report } from './_lib.mjs';
+import { test, check, eq, near, report } from './_lib.mjs';
 
-test('SHOW 常量与设计一致', () => {
-  eq(SHOW.duration, 120, 'duration=120s');
+test('SHOW 常量与 75s 设计一致', () => {
+  eq(SHOW.duration, 75, 'duration=75s');
   eq(SHOW.batteryStart, 21, '起 21%');
   eq(SHOW.batteryEnd, 1, '终 1%');
-  eq(SHOW.cutscenes.join(','), '10,45,85', '过场 10/45/85');
+  eq(SHOW.cutscenes.join(','), '6,28,53', '过场 6/28/53');
   eq(SHOW.clockStartMin, 18 * 60 + 30);
-  eq(SHOW.clockSpanMin, 120);
+  eq(SHOW.clockSpanMin, 75);
 });
 
-test('电量曲线 21 → 11 → 1 → 1（严格时间）', () => {
+test('电量曲线 21 → 1（75s 线性，t≥75 钉住）', () => {
   near(batteryAt(0), 21, 1e-9, 't=0 → 21');
-  near(batteryAt(30), 16, 1e-9, 't=30 → 16');
-  near(batteryAt(60), 11, 1e-9, 't=60 → 11');
-  near(batteryAt(120), 1, 1e-9, 't=120 → 1');
-  near(batteryAt(121), 1, 1e-9, 't=121 → 1（钉住）');
+  near(batteryAt(30), 13, 1e-9, 't=30 → 13');
+  near(batteryAt(41.25), 10, 1e-9, 't=41.25 → 10%（快走阈值）');
+  near(batteryAt(60), 5, 1e-9, 't=60 → 5%（软保底阈值）');
+  near(batteryAt(75), 1, 1e-9, 't=75 → 1');
+  near(batteryAt(76), 1, 1e-9, 't=76 → 1（钉住）');
   near(batteryAt(999), 1, 1e-9, 't=999 → 1');
   near(batteryAt(-5), 21, 1e-9, '负数回弹到 21');
   eq(batteryAt(undefined), 21);
   check(batteryAt(60) < batteryAt(30) && batteryAt(30) < batteryAt(0), '单调下降');
 });
 
-test('太阳曲线 0.30 → 0.17', () => {
+test('太阳曲线 0.30 → 0.17（75s）', () => {
   near(sunTAt(0), 0.30, 1e-9);
-  near(sunTAt(120), 0.17, 1e-9);
+  near(sunTAt(75), 0.17, 1e-9);
   near(sunTAt(200), 0.17, 1e-9);
-  check(sunTAt(60) > sunTAt(90) && sunTAt(60) < sunTAt(0), '单调下降且居中');
+  check(sunTAt(40) > sunTAt(60) && sunTAt(40) < sunTAt(0), '单调下降且居中');
 });
 
-test('手机时钟 18:30 → 20:30', () => {
+test('手机时钟 18:30 → 19:45', () => {
   eq(clockTextAt(0), '18:30');
   eq(clockTextAt(60), '19:30');
-  eq(clockTextAt(120), '20:30');
-  eq(clockTextAt(500), '20:30');
+  eq(clockTextAt(75), '19:45');
+  eq(clockTextAt(500), '19:45');
   eq(clockTextAt(-3), '18:30');
 });
 
-test('progress / 过场索引 / drained', () => {
+test('progress / 过场索引 / drained（75s 口径）', () => {
   near(progressAt(0), 0, 1e-9);
-  near(progressAt(60), 0.5, 1e-9);
-  near(progressAt(120), 1, 1e-9);
+  near(progressAt(60), 0.8, 1e-9);
+  near(progressAt(75), 1, 1e-9);
   eq(cutsceneIndexAt(0), 0);
-  eq(cutsceneIndexAt(9.99), 0);
-  eq(cutsceneIndexAt(10), 1);
-  eq(cutsceneIndexAt(44.9), 1);
-  eq(cutsceneIndexAt(45), 2);
-  eq(cutsceneIndexAt(85), 3);
+  eq(cutsceneIndexAt(5.99), 0);
+  eq(cutsceneIndexAt(6), 1);
+  eq(cutsceneIndexAt(27.9), 1);
+  eq(cutsceneIndexAt(28), 2);
+  eq(cutsceneIndexAt(53), 3);
   eq(cutsceneIndexAt(200), 3);
-  check(!isDrained(119.9), '119.9 未耗尽');
-  check(isDrained(120), '120 已耗尽');
+  check(!isDrained(74.9), '74.9 未耗尽');
+  check(isDrained(75), '75 已耗尽');
 });
 
 test('ShowClock：seek 后按真实时间继续', () => {
@@ -63,11 +65,11 @@ test('ShowClock：seek 后按真实时间继续', () => {
   near(c.update(now), 5, 1e-9, '5s 后 t=5');
   c.seek(60, now);
   near(c.t, 60, 1e-9);
-  near(c.battery, 11, 1e-9, 'seek(60) → 11%');
+  near(c.battery, 5, 1e-9, 'seek(60) → 5%');
   now += 2500;
   near(c.update(now), 62.5, 1e-9, 'seek 后继续走');
   c.seek(200, now);
-  near(c.t, 120, 1e-9, 'seek 超界钉到 120');
+  near(c.t, 75, 1e-9, 'seek 超界钉到 75');
   check(c.finished, 'finished');
   c.seek(-10, now);
   near(c.t, 0, 1e-9, 'seek 负数钳到 0');
@@ -90,9 +92,9 @@ test('ShowClock：暂停/恢复', () => {
 test('ShowClock：seek 可确定性重建（同样 t 同样状态）', () => {
   const a = new ShowClock();
   const b = new ShowClock();
-  a.seek(77.7);
+  a.seek(66.7);
   b.seek(10);
-  b.seek(77.7);
+  b.seek(66.7);
   eq(a.t, b.t);
   near(a.battery, b.battery, 1e-12);
   near(a.sunT, b.sunT, 1e-12);
