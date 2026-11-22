@@ -386,6 +386,8 @@ export const STORY = {
     //   · 进 0.25 s、出 0.6 s；"出"的时机在**镜头拉回之后**（与画面同步，不是人声一停环境就弹回来）；
     //   · 串联时另外请外壳把它的 ambient / bgm 总线也压一下（真实环境声是外壳在播，本幕压不到）。
     audio: {
+      // 五段的 gain / fadeIn / fadeOut 在各槽的 `audio` 里；这里的 duckTo 等是"这一组"的。
+      // 总控（整体音量/压低/软化）在 CONFIG.mix，MIX 台最上面那一层。
       duckTo: 0.30,            // 环境压到 30%（≈ −10.5 dB）
       duckInSec: 0.25,
       duckOutSec: 0.60,

@@ -1,6 +1,7 @@
 // 背街车辆（A 方案）：沿背街车道行驶 + 接触暗部 + 车流声起止
 import * as THREE from 'three';
 import { RIG } from '../gfx/lightrig.js';
+import { CONFIG } from '../core/config.js';
 import { clipStartSec, gainForPass } from './vehicle-audio.js';
 
 // 世界上方（Y 向下，所以 UP 是"上"）。朝向计算要用**世界 up**，
@@ -205,12 +206,15 @@ export class Vehicle {
     if (ctx && ctx.state !== 'running') { this._audioFired = true; return; }
     this._audioFired = true;
     const cfg = this.audioCfg;
+    const fadeK = Math.max(0.05, Number.isFinite(+CONFIG.mix?.fade) ? +CONFIG.mix.fade : 1);
     try {
       const p = this.audio.playWindow({
         src: cfg.src, from: cfg.from ?? 0, dur: cfg.dur ?? null,
         gain: this._audioGain,
-        fadeIn: cfg.fadeIn ?? 0,       // 起音不是零 → 不给斜坡会"咔"一下
-        fadeOut: cfg.fadeOut ?? 0,     // 尾巴也不完全归零 → 同理
+        // 起音不是零 → 不给斜坡会"咔"；尾巴也不完全归零 → 同理。
+        // 另外乘总控的 CONFIG.mix.fade（MIX 台最上面那条"总淡化"）。
+        fadeIn: (cfg.fadeIn ?? 0) * fadeK,
+        fadeOut: (cfg.fadeOut ?? 0) * fadeK,
       });
       if (p && p.then) p.then((h) => { if (h) this._audioHandle = h; }).catch(() => {});
     } catch (e) { /* 静音降级：没引擎/没文件都不影响车跑 */ }

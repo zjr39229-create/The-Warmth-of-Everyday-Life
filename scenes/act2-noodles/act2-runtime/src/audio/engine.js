@@ -4,9 +4,13 @@ import { bedTargetGain, approach, normalizeManifest } from './logic.js';
 import { QUALITY_DEFAULTS, qualityAt, mergeQuality } from './bed-quality.js';
 
 export class AudioEngine {
-  constructor(backend, { log = console.log, fx = true, xfade = true } = {}) {
+  constructor(backend, { log = console.log, fx = true, xfade = true, mix = null } = {}) {
     this.backend = backend;
     this.log = log;
+    // 总控（CONFIG.mix 的引用）：master 乘在最外层 master 上，duck 乘"压低量"，fade 乘所有淡入淡出。
+    // 传的是同一个对象 —— MIX 台改它，引擎下一次取值就生效。
+    this.mix = mix || { master: 1, duck: 1, fade: 1 };
+    this.baseMaster = 0.8;
     this.manifest = { master: 0.8, beds: [], cues: {}, quality: null };
     this.beds = new Map();      // id → { bed, gain, handle, buf, muted, quality }
     this.cues = {};             // name → [{ buf, gain }]
@@ -34,8 +38,9 @@ export class AudioEngine {
       return this;
     }
     this.manifest = normalizeManifest(raw);
-    this.master = this.manifest.master;
-    this.backend.setMaster?.(this.master);
+    // 最外层 master = 素材清单的 master（0.8）× 总控的 master（CONFIG.mix.master，1 = 现状）
+    this.baseMaster = this.manifest.master;
+    this.applyMix();
     // 质感链：manifest 里没写就用兜底（S0 闷 + 颗粒），写了以 manifest 为准
     this.quality = this.manifest.quality || {
       ...QUALITY_DEFAULTS,
@@ -142,9 +147,11 @@ export class AudioEngine {
   /** 每帧调用：把增益平滑到目标 + 补排交叉淡化的下一段 */
   tick(dt) {
     if (!this.unlocked) return;
+    const fadeK = Number.isFinite(+this.mix.fade) ? Math.max(0.05, +this.mix.fade) : 1;
     for (const [id, st] of this.beds) {
       const target = bedTargetGain(st.bed, this.clarity);
-      st.gain = approach(st.gain, target, dt, st.bed.fade);
+      // 总控的"软化"也乘在 bed 的 gain 斜坡上（1 = 数据表原值）
+      st.gain = approach(st.gain, target, dt, (st.bed.fade ?? 1.2) * fadeK);
       if (st.handle) {
         this.backend.setGain(st.handle, st.gain);
         this.backend.tickLoop?.(st.handle);
@@ -194,11 +201,20 @@ export class AudioEngine {
    *
    * @param {number} target 1 = 原样，0.3 = 压到 30%
    * @param {number} sec    渐变时长（秒）
+   *
+   * 总控（CONFIG.mix）在这里落一次：
+   *   duck  乘**压低量**：k=0.5 → 只压一半（0.3 变成 0.65）；k=1.5 → 压得更狠（0.3 变成 −0.05 → 夹到 0）
+   *   fade  乘进/出时长
+   * 聆听和吃面都走这一条，所以总控一个滑条管住两边。
    */
   duck(target = 1, sec = 0.3) {
-    const v = Math.max(0, Math.min(1, Number.isFinite(target) ? target : 1));
+    const t0 = Math.max(0, Math.min(1, Number.isFinite(target) ? target : 1));
+    const k = Number.isFinite(+this.mix.duck) ? Math.max(0, +this.mix.duck) : 1;
+    const v = Math.max(0, Math.min(1, 1 - (1 - t0) * k));
+    const fk = Number.isFinite(+this.mix.fade) ? Math.max(0.05, +this.mix.fade) : 1;
+    const t = Math.max(0.01, (Number.isFinite(sec) ? sec : 0.3) * fk);
     this._duck = v;
-    try { this.backend.setDuck?.(v, sec); } catch (e) { /* 没后端（静音/无 WebAudio）就算了 */ }
+    try { this.backend.setDuck?.(v, t); } catch (e) { /* 没后端（静音/无 WebAudio）就算了 */ }
     return v;
   }
 
@@ -259,6 +275,14 @@ export class AudioEngine {
   setMaster(v) {
     this.master = v;
     this.backend.setMaster?.(v);
+  }
+
+  /** 总控（MIX 台最上面那层）：改 CONFIG.mix 后调一下这个，master 立刻生效；
+   *  duck / fade 是"下次取值时"生效（bed 每帧读，事件音在开播那一刻读）—— 够实时了。 */
+  applyMix() {
+    const k = Number.isFinite(+this.mix.master) ? Math.max(0, +this.mix.master) : 1;
+    this.setMaster((this.baseMaster ?? 0.8) * k);
+    return this.mix;
   }
 
   dispose() { this.backend.dispose?.(); this.beds.clear(); }
