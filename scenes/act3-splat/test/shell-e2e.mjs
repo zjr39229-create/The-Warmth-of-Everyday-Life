@@ -84,25 +84,43 @@ try {
   if (!frame) throw new Error('找不到 act3 iframe');
   await frame.waitForFunction(() => window.__act3 && window.__act3.ready(), null, { timeout: 30000 });
 
-  // 真键盘：先快进到"可打字"，再点画面（这次点击会同时聚焦 iframe 与输入框）
-  await frame.evaluate(() => window.__act3.advanceTo(3.15));
+  // 真键盘：先确认 activate 已被 iframe 处理（started），再按真实流程走
+  // notice → 点通知（真鼠标，穿外壳进 iframe）→ messages → typing。
+  // 注意：act3 在 shell 模式里由外壳 activate 启动，主循环并不会自己跑（startShow 不 startLoop），
+  // 所以这里所有阶段推进都用 advanceTo（模拟时间），等的是 state 而不是墙钟。
+  await frame.waitForFunction(() => window.__act3.state.started === true, null, { timeout: 15000 });
+  await page.waitForFunction(() => !document.body.classList.contains('is-transitioning'), null, { timeout: 20000 }).catch(() => {});
+  await frame.evaluate(() => window.__act3.advanceTo(8));
+  await frame.waitForFunction(() => window.__act3.state.phase === 'notice', null, { timeout: 10000 });
+  const notice = await frame.locator('.notice').boundingBox();
+  if (!notice) throw new Error('找不到 .notice 热区');
+  await page.mouse.click(notice.x + notice.width / 2, notice.y + notice.height / 2);
+  await frame.waitForFunction(() => window.__act3.state.phase === 'messages', null, { timeout: 10000 });
+  // messages → typing（showReply 在 openChat 后 +2.1 s，模拟时间）
+  await frame.evaluate(() => window.__act3.advanceTo(window.__act3.state.t + 2.3));
+  await frame.waitForFunction(() => window.__act3.state.phase === 'typing', null, { timeout: 15000 });
   await page.mouse.click(640, 360);
   try { await frame.evaluate(() => window.focus()); } catch (e) { /* ignore */ }
+  const focused = await frame.evaluate(() => { const r = document.getElementById('reply'); r.focus(); return document.activeElement === r; });
+  if (!focused) throw new Error('无法把焦点放进 iframe 的 #reply');
   await page.keyboard.type('好');
   await frame.waitForFunction(() => document.getElementById('reply').value.length > 0, null, { timeout: 10000 });
   const typed = await frame.evaluate(() => document.getElementById('reply').value);
   await page.keyboard.press('Enter');
-  await frame.waitForFunction(() => window.__act3.state.phase === 'tap', null, { timeout: 15000 });
+  await frame.waitForFunction(() => window.__act3.state.phase === 'sent', null, { timeout: 10000 });
+  // sent → tap（+1.75 s，模拟时间）
+  await frame.evaluate(() => window.__act3.advanceTo(window.__act3.state.t + 1.9));
+  await frame.waitForFunction(() => window.__act3.state.phase === 'tap', null, { timeout: 10000 });
   await page.screenshot({ path: path.join(OUT, 'shell-e2e-tap.png') });
 
-  // 点击放下手机 → 标题（标题在 clickT + 0.55s；不再等并不存在的 #title 元素）
+  // 点击放下手机 → 标题（title 在 clickT + 0.55s；不再等并不存在的 #title 元素）
   await page.mouse.click(640, 360);
-  await frame.waitForFunction(() => window.__act3.state.phase === 'title', null, { timeout: 20000 });
-  await page.screenshot({ path: path.join(OUT, 'shell-e2e-title.png') });
+  await frame.waitForFunction(() => window.__act3.state.phase === 'raise', null, { timeout: 10000 });
   const clickT = await frame.evaluate(() => window.__act3.state.clickT);
-  const frames = await frame.evaluate(() => window.__act3.state.frames);
+  await frame.evaluate((t) => window.__act3.advanceTo(t), clickT + 1);
+  await frame.waitForFunction(() => window.__act3.state.phase === 'title', null, { timeout: 15000 });
+  await page.screenshot({ path: path.join(OUT, 'shell-e2e-title.png') });
   await frame.evaluate((t) => window.__act3.advanceTo(t), clickT + 9.3);
-  await frame.waitForFunction((f) => window.__act3.state.frames >= f + 2, frames, { timeout: 15000 });
 
   const msgs = await page.evaluate(() => window.__msgs);
   const count = (t) => msgs.filter((m) => m.type === t).length;

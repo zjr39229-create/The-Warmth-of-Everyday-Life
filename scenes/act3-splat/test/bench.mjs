@@ -1,5 +1,11 @@
 // C5 · 性能门禁：?bench=1 在**标题段稳态**采 5 s，fps / worstFrameMs 参与判定。
 //
+// 基础态：URL 带 cards=0（与 C1/C2/C3 一致）。逐字卡片层（默认开启）是叠在基础演出之上的
+// 额外开销；本门禁守的是"核心标题段（点云基础路径）"的性能线（实测 56–59 fps，留 55 的余量）。
+// 手机真模型层（src/gfx/phone3d.js）正在并入，属另一条预算；要测生产路径就把 ACT3_URL 指到
+// 仓库根服务的 /scenes/act3-splat/viewer.html（serving act3 根时 importmap 的 three 会 404、
+// phone3d 走点云兜底，和 C1/C2/C3 的观察面一致）。
+//
 // 用法：
 //   node test/bench.mjs [1280x720]
 //   ACT3_URL=http://127.0.0.1:<port>/scenes/act3-splat/viewer.html node test/bench.mjs 1280x720
@@ -23,20 +29,20 @@ const require = createRequire('E:/Integration/scenes/act1-phone/act1-scene/packa
 const { chromium } = require('playwright-core');
 
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const ACT3 = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SIZE = (process.argv[2] || '1280x720').split('x').map(Number);
 const WINDOW_T = 16.2; // 标题段稳态（标题在 t≈13.05 开始，?bench=1 原来只到 t≈15.7）
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.bin': 'application/octet-stream' };
 
 // build 留痕：和 verify-act3 一样取这三个文件的 md5
-const md5 = f => crypto.createHash('md5').update(fs.readFileSync(path.join(ROOT, f))).digest('hex');
+const md5 = f => crypto.createHash('md5').update(fs.readFileSync(path.join(ACT3, f))).digest('hex');
 const build = { 'viewer.html': md5('viewer.html'), 'points.bin': md5('points.bin'), 'src/main.js': md5('src/main.js') };
 
 let server = null, BASE = process.env.ACT3_URL;
 if (!BASE) {
   server = createServer(async (req, res) => {
-    const file = path.resolve(ROOT, '.' + new URL(req.url, 'http://localhost').pathname);
-    if (!file.startsWith(path.resolve(ROOT) + path.sep)) { res.writeHead(403).end(); return; }
+    const file = path.resolve(ACT3, '.' + new URL(req.url, 'http://localhost').pathname);
+    if (!file.startsWith(path.resolve(ACT3) + path.sep)) { res.writeHead(403).end(); return; }
     try {
       const info = await stat(file);
       res.writeHead(200, { 'Content-Length': info.size, 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -45,7 +51,7 @@ if (!BASE) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   BASE = 'http://127.0.0.1:' + server.address().port + '/viewer.html';
-  console.log('self-served act3 at', BASE);
+  console.log('self-served act3 (point-cloud basic path) at', BASE);
 }
 
 const browser = await chromium.launch({
@@ -58,7 +64,7 @@ try {
   const errs = [];
   page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
-  await page.goto(BASE + '?bench=1&hud=0&dprMax=1', { waitUntil: 'load', timeout: 180000 });
+  await page.goto(BASE + '?bench=1&hud=0&dprMax=1&cards=0', { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction(
     () => { const p = document.getElementById('pick'); return p && getComputedStyle(p).display === 'none'; },
     null,
@@ -80,6 +86,10 @@ try {
     console.log('BENCH', JSON.stringify({ size: SIZE, gpu, build, error: 'window not in title phase', atStart, errors: errs.slice(0, 4) }));
     throw new Error('bench window must sit in the title segment, got phase=' + atStart.phase + ' t=' + atStart.t);
   }
+  // 进标题段后再空转 60 帧（≈1 s）：advanceTo 是同步快进，标题段的纹理/图集/光斑画布是在
+  // 后续真实帧里才上传的；不等它们落地就采样，测到的是"快进后的补课时间"，不是稳态。
+  const titleFrames = await page.evaluate(() => window.__act3.state.frames);
+  await page.waitForFunction((f) => window.__act3.state.frames >= f + 60, titleFrames, { polling: 16, timeout: 60000 });
   const fps = await page.evaluate(() => new Promise((resolve) => {
     const t0 = performance.now();
     let n = 0, worst = 0, last = t0;

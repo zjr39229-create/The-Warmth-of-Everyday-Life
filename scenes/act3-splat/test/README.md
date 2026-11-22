@@ -21,15 +21,19 @@ pwsh -NoProfile -File E:\Integration\_work\tools\run-browser-test.ps1 -Name <nam
 不依赖 8123 / 8124 / 8134。需要打已有服务时用显式环境变量（`ACT3_URL` / `SHELL_URL`），
 脚本里没有再写死的默认端口。
 
-## 5 条命令（串行，总量约 3.5–4.5 min）
+## 5 条命令（串行）
 
-| # | 命令 | 唯一负责的失败信号 | 预计耗时 |
+实测（2026-11-22，无浏览器争用，src 快照 `main.js 90f2d6…` / `screen.js 5cea68…`，
+1280×720、cards=0 基础态）：**5 条合计 82.1 s**（不含 `node tools/build-local.mjs` 的 0.5 s）。
+审计报告里的 3.5–4.5 min 是按"每页 4.6 s × 页数"推的，实测冷启动比那快得多。
+
+| # | 命令 | 唯一负责的失败信号 | 实测耗时 |
 |---|---|---|---|
-| **C1** | `node test/avenue-stills.mjs` | 演出流程 / 布局 / 拱廊几何 / 点云任何一处坏 | 60–90 s |
-| **C2** | `node test/frost-map.mjs` | 标题毛玻璃坐标系坏了（uv、逐字形对位、视差刚性、bloom 污染） | 50–85 s |
-| **C3** | `node test/line-noise.mjs; node test/poke.mjs` | 标题段"线 / 光斑 / 叶浪"的呈现与交互坏了 | 60–95 s |
-| **C4** | `node test/shell-e2e.mjs` | 外壳跨幕协议/集成坏了（iframe 加载、真键盘、点击→标题） | 30–45 s |
-| **C5** | `node test/bench.mjs 1280x720` | 性能回退：标题段稳态 <55 fps 或 worstFrame >33 ms | 20–30 s |
+| **C1** | `node test/avenue-stills.mjs` | 演出流程 / 布局 / 拱廊几何 / 点云任何一处坏 | 16.8 s |
+| **C2** | `node test/frost-map.mjs` | 标题毛玻璃坐标系坏了（uv、逐字形对位、视差刚性、bloom 污染） | 14.9 s |
+| **C3** | `node test/line-noise.mjs; node test/poke.mjs` | 标题段"线 / 光斑 / 叶浪"的呈现与交互坏了 | 21.0 s |
+| **C4** | `node test/shell-e2e.mjs` | 外壳跨幕协议/集成坏了（iframe 加载、真键盘、点击→标题） | 12.3 s |
+| **C5** | `node test/bench.mjs 1280x720` | 性能回退：标题段稳态 <55 fps 或 worstFrame >33 ms | 17.1 s |
 
 一条条复制：
 
@@ -90,8 +94,14 @@ pwsh -NoProfile -File E:\Integration\_work\tools\run-browser-test.ps1 -Name act3
   （旧版停在 t≈9.5–15.7，采的是 raise→title 过渡）；5 s 内 `phase` 必须是 `title`。
 - 判定：`fps>=55 && worstFrameMs<=33`；`DSH_CHROME_COUNT>4` 时标记 `contended` 并跳过判定
   （run-browser-test.ps1 会设置这个变量）。
+- 测的是**点云基础路径 + cards=0**（与 C1/C2/C3 的观察面一致；逐字卡片层与正在并入的
+  手机真模型层各算一条独立预算，见 `bench.mjs` 头注）。要看生产路径就把 `ACT3_URL` 指到
+  仓库根服务的 `/scenes/act3-splat/viewer.html`。
 - 留痕：一行 `BENCH {...}`，含 `viewer.html` / `points.bin` / `src/main.js` 的 md5、
   `gpu`、canvas、phase、t、contended、pass。
+- 注意：判据只看 `DSH_CHROME_COUNT`（看不到用户自己开的 Edge 等 GPU 占用）。本机实测
+  57.1–58.0 fps 连过 4 次；机器上同时有别的浏览器/GPU 负载时会掉到 54 左右（会红）。
+  先确认是不是外部争用，再怀疑性能回退。
 - 红色含义：标题段性能回退（或 bench 窗口没落在 title）。
 
 ## 人审工具（不进取收集合，不参与判定）
