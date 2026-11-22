@@ -8,6 +8,7 @@
 // 想要"情节让他抬头"：inst.motion.forceLookUp()，或者播一幕（见 forceLookUp 注释）。
 import * as THREE from 'three';
 import { solveArm } from '../ik.js';
+import { ladleLocalOf, aimLadle } from './ladle.js';
 
 export const STIR_DEFAULTS = {
   // ── 锅（模型空间，x 右 / y 后 / z 上；由旧 cook 动画里勺尖轨迹反解，已乘 0.97 缩放）
@@ -65,18 +66,11 @@ export class StirMotion {
     inst.travel = 0;
     this._t = 0;
     // 长勺在**手骨局部**里的方向：中立姿势下 手骨世界朝向⁻¹ × (勺尖−手骨)。
-    // 算一次就够，之后每帧只要把当前手骨朝向转过去。
-    const hi = sk.bone('Hand.R');
-    if (hi >= 0) {
-      const q0 = sk.restWorldQ[hi].clone();
-      const d = new THREE.Vector3().fromArray(this.p.ladleVec).normalize();
-      this._ladleLocal = d.applyQuaternion(q0.clone().invert()).normalize();
-      this._handIdx = hi;
-    } else {
-      this._ladleLocal = null;
-      this._handIdx = -1;
-      console.warn('[stir] 没有 Hand.R，勺子朝向不做修正');
-    }
+    // 算一次就够，之后每帧只要把当前手骨朝向转过去（实现在 motions/ladle.js，
+    // cook.js 用的是同一份 —— 免得两边各修各的）。
+    this._ladleLocal = ladleLocalOf(sk, this.p.ladleVec);
+    this._handIdx = sk.bone('Hand.R');
+    if (!this._ladleLocal) console.warn('[stir] 没有 Hand.R，勺子朝向不做修正');
   }
 
   /** 情节里让他抬头：调一次就抬一次（dur 省略用 lookUpDur）。
@@ -120,16 +114,12 @@ export class StirMotion {
     //    IK 只保证"手在哪"，手绕小臂轴的转角是任意的 —— 不管它，勺尖会横到身体另一侧去。
     //    所以这里显式把手骨朝向转成"勺尖指向锅里那一点"。
     if (p.aimLadle > 0.5 && this._ladleLocal && this._handIdx >= 0) {
-      const hp = sk.pos(this._handIdx, new THREE.Vector3());
-      const qc = sk.worldQuat(this._handIdx, new THREE.Quaternion());
-      const dcur = this._ladleLocal.clone().applyQuaternion(qc).normalize();
+      // 手绕小臂轴的转角由 IK 随便给，这里显式把勺尖拧向锅里那一点。
       const target = new THREE.Vector3(
         p.potX + p.tipR * Math.cos(w + p.tipPhase),
         p.potY + p.tipR * Math.sin(w + p.tipPhase),
         p.potZ);
-      const dwant = target.sub(hp).normalize();
-      const q = new THREE.Quaternion().setFromUnitVectors(dcur, dwant);
-      sk.setWorldQuat(this._handIdx, q.multiply(qc));
+      aimLadle(sk, this._handIdx, this._ladleLocal, target, 1);
       sk.update();
     }
 

@@ -1,16 +1,19 @@
 {
   "schemaVersion": 2,
-  "assetVersion": "2026-11-17a",
-  "_comment": "assetVersion 是缓存键的第二段（version = props 内容哈希 + assetVersion）。重烘了同名 bin（路径没变、内容变了）以后必须改它，否则 Cache API 会一直发旧文件。改这里等于「强制所有客户端重新下载」。",
-  "assetVersion": "2026-11-18f",
+  "assetVersion": "2026-11-20-cook-placed",
   "_comment": "第二幕摆位表。schemaVersion 2 起支持 clips 多段动画；旧写法 bin/bins+frameSec 仍然等价于 clips.default。at = 物件局部原点（底面中心）的世界坐标；yaw = 绕 UP 的朝向角（度）。bin 若是世界坐标烘好的，at 填 [0,0,0]。role = 运行时渲染分类；lintRole = 烘焙/验收阈值（不写则退回 role）。",
   "scene": "./data/scene.bin",
   "props": [
     {
       "id": "T01",
-      "bin": "./data/T01_table_rt.bin",
+      "ao": 1,
+      "bin": "./data/T01_table_rt_ao.bin",
       "lit": "runtime",
-      "litAmb": [0.78, 0.78, 0.78],
+      "litAmb": [
+        0.78,
+        0.78,
+        0.78
+      ],
       "litDir": 0.55,
       "litSheen": 0.35,
       "at": [
@@ -42,14 +45,16 @@
     },
     {
       "id": "PWR",
-      "bin": "./data/C_powerbank.bin",
+      "bin": "./data/C_powerbank_v2_ao.bin",
+      "lit": "runtime",
+      "ao": 1,
       "space": "local",
       "at": [
-        3.24,
-        0.7452,
-        -0.47
+        3.1625,
+        0.7509,
+        -0.5195
       ],
-      "yaw": 44.5,
+      "yaw": 146,
       "dotPx": 2,
       "note": "C 回合占位充电宝：140×68×16 mm，本地坐标（x 宽 / y 进深 / z 桌面法向），tools/make_props_c.py；桌面平面 y=0.0043x-0.1292z+0.6706",
       "dotRatio": 1.3,
@@ -57,81 +62,159 @@
     },
     {
       "id": "PHN",
-      "bin": "./data/C_k100_phone.bin",
+      "bin": "./data/C_k100_phone_lit_ao.bin",
+      "lit": "runtime",
+      "ao": 1,
       "space": "local",
       "at": [
-        3.2401,
-        0.7293,
-        -0.472
+        3.3109,
+        0.7334,
+        -0.3731
       ],
-      "yaw": 44.5,
+      "yaw": 223,
       "dotPx": 9,
-      "visible": false,
+      "visible": true,
       "note": "C 回合手机：k100.glb 离线采样（只读 act1），162.91 mm（1:1，与第一幕 GLB 一致）；屏幕朝下，点充电宝后接上并随充电宝右移",
       "dotRatio": 1.35,
       "role": "flat"
     },
     {
-      "id": "npc_walk_01",
+      "id": "npc_leqian_01",
       "space": "local",
       "at": [
-        8.4,
-        1.5214,
-        -2.7
+        1.66032,
+        0.47179,
+        5.29372
       ],
-      "yaw": 318.5,
+      "yaw": 138.64,
       "dotPx": 9,
-      "note": "起点在店面右侧 (8.40,-2.70)，沿直线走到旧终点 (1.62,5.09)，全长 10.33 m —— 走过店面门口继续往前，不在门口淡出。",
-      "darken": 0.84,
+      "dotRatio": 1.35,
+      "npcStyle": {
+        "fillLayers": 2,
+        "scatter": 0.2
+      },
+      "note": "乐谦（蓝条纹衬衫 1.65 m）：**街上走路的预览条目**。运行期受光（*_lit.bin，20 B/点 = 反照率 + 八面体法线），和 npc_zhou 那批同一套材质：换 bin 时 rig / bin / skin 三个路径和 lit: runtime 必须一起改，只改 bin 会跑成烘色版。2026-11-21 在 ?tune=walk 里反向：yaw 318.5 → 138.5、起点搬到原终点，沿原线从另一头走过来（横向一格没动：实测这条走廊只有 ~0.6 m 宽）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB leqian_final.glb，身高 1.65，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_16_33，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [0, 11] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。",
+      "gaze": {
+        "target": [
+          7.657,
+          -0.283,
+          -0.416
+        ],
+        "enterDeg": 46,
+        "exitDeg": 82,
+        "nearM": 2.7,
+        "farM": 3.6,
+        "yawMax": 46,
+        "pitchMax": 8,
+        "ease": 0.8,
+        "speedScale": 1
+      },
+      "shadowScale": 1.0,
       "role": "npc_street",
-      "rig": "./data/rig/npc_walk_01.rig.json",
-      "bin": "./data/rig/npc_walk_01.bin",
-      "skin": "./data/rig/npc_walk_01.skin.bin",
+      "rig": "./data/rig/npc_leqian_01_lit.rig.json",
+      "bin": "./data/rig/npc_leqian_01_lit.bin",
+      "skin": "./data/rig/npc_leqian_01_lit.skin.bin",
+      "lit": "runtime",
       "motion": {
-        "name": "walk",
+        "name": "gait",
         "params": {
-          "stride": 0.62,
-          "speed": 0.62,
-          "duty": 0.62,
-          "stepH": 0.055,
-          "heelStrike": -14,
-          "toeOff": 20,
-          "pelvisBob": 0.022,
-          "pelvisSway": 0.012,
-          "pelvisYaw": 3,
-          "shoulderCounter": 0.55,
-          "lean": 3,
-          "headStab": 0.6,
-          "armSwing": 14,
-          "armOut": 2.5,
-          "elbow": 14,
-          "pocketIn": 16,
-          "pocketBack": 24,
-          "pocketElbow": -39,
-          "pocket": "L"
+          "clip": "cmu_walk_02_02",
+          "speed": 0,
+          "rate": 1,
+          "strideBias": 1.0,
+          "lean": 0,
+          "groundRef": 1,
+          "blend": 0.3
         },
         "path": {
-          "length": 10.33,
-          "fadeOut": 0.3,
-          "pause": 3.5,
-          "fadeIn": 0.4
+          "length": 9.9299,
+          "fadeOut": 1.2,
+          "pause": 3,
+          "fadeIn": 1.2,
+          "stop": 0,
+          "cycle": 36,
+          "win": [
+            0,
+            14
+          ]
+        },
+        "pause": {
+          "near": "npc_hoodie",
+          "chance": 0.3,
+          "afterGaze": 0.5,
+          "dwell": 1.0,
+          "decel": 0,
+          "accel": 0.7,
+          "glance": [
+            [
+              0.2,
+              0.8
+            ],
+            [
+              1.5,
+              2.1
+            ]
+          ]
         }
       },
-      "lintRole": "npc_street",
-      "warmTint": [
-        1.06,
-        1,
-        0.92
-      ]
+      "lintRole": "npc_street"
+    },
+    {
+      "id": "npc_blackblue_01",
+      "space": "local",
+      "at": [
+        8.75777,
+        1.52726,
+        -2.72844
+      ],
+      "yaw": 319.03,
+      "dotPx": 9,
+      "dotRatio": 1.35,
+      "npcStyle": {
+        "fillLayers": 2,
+        "scatter": 0.2
+      },
+      "note": "黑蓝外套（1.70 m）：**街上走路的预览条目**。运行期受光（*_lit.bin），同乐谦那条。2026-11-21 走向未动（从右向左）。改身高 / 骨长后必须重烘（ankleZ / stride 是按新 rig 量的）。GLB black_blue_poseable_v004.glb，身高 1.70，neutral_apose。 ★ 走位 2026-11-21：正弦步态 → 真人片段（motion.name = gait，片段 cmu_slowwalk_08_04，0.74 m/s）。走廊只有 0.6 m 宽、两具相向，横向让不开，所以改成**时间错位**：一轮 22s，这具只在 [11, 22] 秒出现并走完一趟，另一具在对面窗口走 —— 永远不会同时在线。时间窗在 ?tune=walk 里调。 ★ 2026-11-21：起点搬到乐骞的终点 (6.186, 0.178)（原来 4.826,1.820 在乐骞路径中段），终点不动 ≈ (1.692, 5.363)；路径 6.861 m。淡入淡出 1.2 s + smoothstep。",
+      "shadowScale": 1.0,
+      "role": "npc_street",
+      "rig": "./data/rig/npc_blackblue_01_lit.rig.json",
+      "bin": "./data/rig/npc_blackblue_01_lit.bin",
+      "skin": "./data/rig/npc_blackblue_01_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "gait",
+        "params": {
+          "clip": "cmu_walk_07_01",
+          "speed": 0,
+          "rate": 1,
+          "strideBias": 1.0,
+          "lean": 0,
+          "groundRef": 1,
+          "blend": 0.3
+        },
+        "path": {
+          "length": 10.761,
+          "fadeOut": 1.2,
+          "pause": 3,
+          "fadeIn": 1.2,
+          "stop": 0,
+          "cycle": 36,
+          "win": [
+            18,
+            32
+          ]
+        }
+      },
+      "lintRole": "npc_street"
     },
     {
       "id": "TISSUE",
       "bin": "./data/prop_tissue.bin",
       "space": "local",
       "at": [
-        3.335,
-        0.732,
-        -0.215
+        3.1399,
+        0.7127,
+        -0.0722
       ],
       "yaw": 18,
       "dotPx": 9,
@@ -145,11 +228,11 @@
       "bin": "./data/prop_saucer.bin",
       "space": "local",
       "at": [
-        3.01,
-        0.7199,
-        -0.285
+        2.9426,
+        0.7111,
+        -0.2187
       ],
-      "yaw": 22,
+      "yaw": 0,
       "dotPx": 9,
       "dotRatio": 1.35,
       "note": "料碟：程序化点云（tools/make_props_dish.py）",
@@ -206,165 +289,260 @@
       "role": "vehicle"
     },
     {
-      "id": "npc_boss",
+      "id": "npc_noodle_cook",
       "space": "local",
       "at": [
-        5.14,
-        0.8331,
-        2.6
+        5.3686,
+        0.8012,
+        2.8643
       ],
-      "yaw": 145,
+      "yaw": 183.5,
       "dotPx": 9,
+      "dotRatio": 1.3,
       "role": "npc",
-      "rig": "./data/rig/npc_boss.rig.json",
-      "bin": "./data/rig/npc_boss.bin",
-      "skin": "./data/rig/npc_boss.skin.bin",
+      "rig": "./data/rig/npc_noodle_cook_lit.rig.json",
+      "bin": "./data/rig/npc_noodle_cook_lit.bin",
+      "skin": "./data/rig/npc_noodle_cook_lit.skin.bin",
+      "lit": "runtime",
       "motion": {
-        "name": "stir",
-        "params": {}
+        "name": "cook",
+        "params": {
+          "potZ": 0.95,
+          "handRise": 0.32,
+          "handBack": 0.162,
+          "radius": 0.09,
+          "hz": 0.55,
+          "lean": 13,
+          "headDown": 6,
+          "restFwd": 0.32,
+          "restSide": 0.16,
+          "restZ": 1.22,
+          "lookSweep": 18,
+          "lookSweepSec": 3.4,
+          "lookYawMax": 82,
+          "lookPitchMax": 12,
+          "lookEase": 0.6,
+          "sequence": [
+            [
+              "stir",
+              9
+            ],
+            [
+              "putDown",
+              1.2
+            ],
+            [
+              "wait",
+              2
+            ],
+            [
+              "look",
+              4.4
+            ]
+          ]
+        }
       },
       "lintRole": "npc_upper",
-      "note": "老板：灶台后，程序化搅锅（右手握长勺画圈、左手撑台），偶发抬头 + 事件可强制抬头。cutBelowModel=1.12：柜台沿以下的点运行时丢弃 —— 长勺下半截看起来就\"伸到柜台后面\"了。",
+      "note": "煮面阿姨：接老板的煮面位。2026-11-20 定稿：?tune=cook 导出 at (5.3686, 0.8012, 2.8643) / yaw 183.5（脚底离地 0）。动作 cook = 煮面 9s → 放下勺子 1.2s → 等面发呆 2s → 环视客人 4.4s，循环。\n⚠ 环视中心**不是写死的方向**：每帧取「玩家镜头在她哪一侧」当中心，绕它左右偏 ±18°（src/rig/look.js），玩家走到哪边她就看哪边。\n⚠ 锅心 potZ=0.95 + handRise 0.32 → 手腕离地 1.27 m。她的勺只有 0.40 m，锅心压到 0.78 时手腕会落到台面 1.18 以下，画面里只剩一个断在柜台沿的手腕。从玩家坐姿（眼高 0.9）看，柜台前沿的遮挡线大约在 1.25–1.27 m，所以手刚好在线上、只露上半截；想让手更明显就把 potZ 抬到 1.00–1.05。\n勺子被柜台吃掉是已知且可接受的（用户 2026-11-20 确认）。\n烘法：bake_rig.py --id npc_noodle_cook --glb ..\\act2-assets\\m1_npc_vehicle\\npc\\noodle_cook\\npc_noodle_cook.glb --neutral data/rig/neutral_noodle_cook.json --lit。其余参数在 data/npc_bake.json。10 mm / 27,766 点（含勺子 286）/ baseScale 0.76 / occlusion 0.12。",
       "shadow": 0,
       "cutBelowModel": 1.12
     },
     {
       "id": "S02_A",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        2.5214,
-        0.9014,
-        1.9268
+        2.7131,
+        0.9255,
+        1.7454
       ],
-      "yaw": 0,
+      "yaw": 156,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 A（0.30 m）。按用户俯视图三个紫块的世界坐标放置。2026-11-19 用 ?tune=pink 挪到 u +0.42 / v −0.01（桌宽/桌深两轴）。⚠ 上面坐着 npc_phone_01：这条的 at 一动，npc_phone_01 的 at 必须加同一个位移，否则人会和凳子脱开。"
+      "note": "米色圆凳 A（座面 0.30 m）。2026-11-20 用 ?tune=pink 挪到 u −0.005 / v −0.265 导出（at 就是导出值；yaw 0 → 156，凳面是圆的、看不出差别）。⚠ 上面坐着 npc_blue_hoodie，**不是刚性的**：人用 seat:{id:S02_A} 由这把凳子的 at 反推自己的位置，凳子一动人跟着动，别手改那具的 at。"
     },
     {
-      "id": "npc_phone_01",
+      "id": "npc_blue_hoodie",
       "space": "local",
+      "seat": {
+        "id": "S02_A",
+        "back": 0.36,
+        "side": 0
+      },
       "at": [
-        2.7014,
-        0.8756,
-        2.1408
+        2.9977,
+        0.8997,
+        1.9644
       ],
-      "yaw": 40,
+      "yaw": 52,
       "dotPx": 9,
-      "darken": 0.85,
+      "dotRatio": 1.3,
       "role": "npc",
-      "rig": "./data/rig/npc_phone_01.rig.json",
-      "bin": "./data/rig/npc_phone_01.bin",
-      "skin": "./data/rig/npc_phone_01.skin.bin",
+      "rig": "./data/rig/npc_blue_hoodie_lit.rig.json",
+      "bin": "./data/rig/npc_blue_hoodie_lit.bin",
+      "skin": "./data/rig/npc_blue_hoodie_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
       "motion": {
-        "name": "sit",
+        "name": "seat",
         "params": {
-          "variant": "phone",
-          "headDown": 26,
-          "headTurn": 3,
-          "handFwd": 0.2,
-          "handSide": 0.04,
-          "handUp": 0.05,
-          "leftFwd": 0,
-          "leftUp": 0.04
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": -0.05,
+          "footOut": 0.2,
+          "kneeOut": 0.3,
+          "ankleZ": 0.065,
+          "lean": 16,
+          "leanUp": 5,
+          "leanUpSmooth": 1,
+          "leanUpDelay": 0,
+          "leanDownSmooth": 2,
+          "leanDownDelay": 2.5,
+          "headLowSmooth": 1.3,
+          "headLowDelay": 0.8,
+          "turnSmooth": 1.1,
+          "turnDelay": 0.2,
+          "headDown": 18,
+          "headTurn": 0,
+          "phoneDown": 32,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -15,
+          "elbowBend": 18,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "phoneBothW": 0,
+          "phoneBothDelay": 0.35,
+          "phoneR2Side": 0.07,
+          "phoneR2Up": -0.02,
+          "phoneTypeAmp": 0,
+          "phoneTypeHz": 3.4,
+          "talkMode": 1,
+          "talkNpc": "npc_yellow_jacket",
+          "talkNpcUp": 0.08,
+          "talkNpcInset": 10,
+          "talkYaw": -78,
+          "talkPitch": -2,
+          "gazeTwist": 0.4,
+          "gazeTwistMax": 30,
+          "lookIn": 0.9,
+          "lookHold": 9.4,
+          "lookOut": 1.4,
+          "lookW": 1,
+          "lookYawMax": 85,
+          "gazePace": 1,
+          "lookNpcW": 1,
+          "lookNpcUp": 0.1,
+          "syncTo": "npc_yellow_jacket",
+          "segLabels": {
+            "phone": "玩手机",
+            "gaze": "和黄袄姑娘说话"
+          },
+          "sequence": [
+            [
+              "phone",
+              10
+            ],
+            [
+              "gaze",
+              24
+            ],
+            [
+              "phone",
+              10
+            ]
+          ]
         }
       },
-      "note": "坐 S02_A 米凳，程序化坐姿（看手机）。prop_phone 100% 绑 Hand.R，随右手一起抬到胸前；腿 IK 钉地。⚠ 和 S02_A 是**刚性的**：凳子挪多少，这里的 at 就加同一个位移（2026-11-19 已同步 −0.2886 / +0.0364 / −0.3032）。",
-      "warmTint": [
-        1.06,
-        1,
-        0.92
-      ]
+      "note": "蓝袄小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 14,612 点）。**坐在 S02_A 那把米色凳上**（原来那具粗糙的 npc_phone_01 已从这里撤掉），yaw 52 = 和旁边两位同向、面朝灶台。三段轮播按用户的口述：「前倾、左手举手机玩、右手搭腿」14 s → 「略前倾、转头朝右侧的黄袄姑娘做交谈状」12 s → 又回到玩手机 18 s。★★ 两处机制（都写进 motion-tune 的「动作：坐」那一组说明里）：① **syncTo=npc_yellow_jacket** —— 段相位直接读她的 inst.time，不是各自从 0 数秒，所以「我的第 2 段」和「她的第 2 段（玩手机 14–26 s）」是同一个时间窗，任何一边被 pause/重建都不会错开（周期不一致控制台会警告）；② **talkNpc=npc_yellow_jacket** —— 说话段朝她**每帧现算**（取她的头骨位置），不写死角度，她挪位/换凳都跟得上。★ at 由椅子推导（layout._applySeatRef）：at = 凳心 + 朝前 × back；back 0.36 = hipBack 0.35 + 10 mm（屁股落在凳心），别手改 at。★ 资产：blue_hoodie_character_work/delivery/act2_blue_hoodie/blue_hoodie_act2_color0_v004.glb（COLOR_0 = u16 VEC4，79,007 顶点 / 158,054 三角 / 单一网格+20 骨），烘焙**必须**用随附的 neutral_rest.json（空表；GLB 自带低 A-pose，用成人那份 neutral.json 会把手臂再转 74°）。"
     },
     {
       "id": "S02_B",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        3.715,
-        1.0089,
-        1.1334
+        3.3118,
+        1.004,
+        1.1524
       ],
       "yaw": 0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 B（0.30 m）。按用户俯视图三个紫块的世界坐标放置。"
-    },
-    {
-      "id": "npc_sit_01",
-      "space": "local",
-      "at": [
-        4.9568,
-        1.1558,
-        0.0299
-      ],
-      "yaw": 15,
-      "dotPx": 9,
-      "darken": 0.85,
-      "role": "npc",
-      "rig": "./data/rig/npc_sit_01.rig.json",
-      "bin": "./data/rig/npc_sit_01.bin",
-      "skin": "./data/rig/npc_sit_01.skin.bin",
-      "motion": {
-        "name": "sit",
-        "params": {
-          "variant": "eat",
-          "headDown": 16,
-          "headTurn": -4,
-          "handFwd": 0.16,
-          "handSide": 0.06,
-          "handUp": -0.02,
-          "leftFwd": 0.02,
-          "leftUp": 0.05,
-          "bowlSide": -0.1,
-          "bowlUp": -0.04
-        }
-      },
-      "note": "坐 S02_C 米凳，程序化坐姿（吃面）。at/yaw 沿用旧摆位：脚底 = 凳心 + f×0.28；腿 IK 钉地，上身微动，右手在碗和嘴之间循环。⚠ 和 S02_C 是**刚性的**：凳子挪多少，这里的 at 就加同一个位移（2026-11-19 已同步 −0.5152 / +0.0245 / −0.2201）。",
-      "warmTint": [
-        1.06,
-        1,
-        0.92
-      ]
+      "note": "米色圆凳 B（0.30 m）。按用户俯视图三个紫块的世界坐标放置。2026-11-20 用户从 ?tune=place 导出（S02_B 上 u 0.05 / v 0.3）定到 [3.4667, 0.9854, 1.3075]；黄袄姑娘靠 \"seat\" 引用它，凳子一动她跟着一整套走。"
     },
     {
       "id": "S02_C",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        4.8848,
-        1.1894,
-        -0.2401
+        4.6935,
+        1.1768,
+        -0.1499
       ],
       "yaw": 0,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "米色圆凳 C（0.30 m）。按用户俯视图三个紫块的世界坐标放置。2026-11-19 用 ?tune=pink 挪到 u +0.52 / v +0.21。⚠ 上面坐着 npc_sit_01：这条的 at 一动，npc_sit_01 的 at 必须加同一个位移，否则人会和凳子脱开。"
+      "note": "米色圆凳 C（0.30 m）。★ 2026-11-20 用户从 ?tune=place 导出定稿（u 0.07 / v 0.2）：at 就是导出值 [4.6935, 1.1768, −0.1499]。**这把凳子上现在坐的是灰外套小伙（npc_zhou）**：他的 at = 凳心 + 朝前 × 0.36，所以凳子一动、他那条 at 必须加同一个位移，否则人会和凳子脱开。原来那具粗糙的 npc_sit_01 已从这里撤掉。"
     },
     {
       "id": "S02_D",
-      "bin": "./data/S02_lit.bin",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -381,17 +559,97 @@
       "note": "孩子那张米色圆凳（0.30 m）。位置定稿 2026-11-18：?tune=seat 拖到 u 0.45 / v −2.00 导出（基准是原来的拼桌中心，面板 u/v 已归零）。离地 h≈−0.00004 m（贴地）、距眼睛 2.18 m（stoolInfo 读数）。改摆位仍用 ?tune=seat，定稿后照旧把导出的 at 抄回这里、把 CONFIG.stool 归零。"
     },
     {
-      "id": "pink_stool",
-      "bin": "./data/pink_stool_lit.bin",
+      "id": "S02_E",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        4.1038,
-        0.9615,
-        1.5294
+        2.2625,
+        1.2174,
+        -0.5939
+      ],
+      "yaw": 0,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "prop",
+      "lintRole": "stool",
+      "note": "★ 厚袄小伙的座（复用米色圆凳 S02_lit_ao.bin：0.30 m 高 × 0.31 m 直径，14,509 点）。**位置已定稿 2026-11-20（第二次微调）**：用户在 ?tune=place 里从上一版再挪 u −0.045 导出，at 就是导出值（h≈0 贴地），yaw 0（圆凳，朝向无意义）。⚠ 这把凳子一动，坐上去的 npc_winter_jacket 会**自动跟着动** —— 它 props 里写了 seat:{id:'S02_E'}，at 由这条推出来（见 layout._applySeatRef），不需要两边各改一次。"
+    },
+    {
+      "id": "S_mid",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
+      "lit": "runtime",
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
+      "litDir": 0.55,
+      "litSheen": 0.15,
+      "space": "local",
+      "at": [
+        3.9898,
+        1.0916,
+        0.4915
+      ],
+      "yaw": 49,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "prop",
+      "lintRole": "stool",
+      "note": "● **位置已定稿 2026-11-20**：用户在 ?tune=place 里从推导位置挪到 u −1.73 / v −0.04 / yaw 49 导出，at 就是导出值（h ≈ −0.00008 m 贴地，yaw 49 的来历见下）。落点是一把**空凳**：凳缘在绿桌远端面外 0.34 m（凳心 0.49 m）、离 S02_B 凳心 0.95 m、离黄袄姑娘 0.96 m、离 npc_sit_01 那只 1.09 m，四周 0.35 m 内没有别的物件，不压桌腿也不压人。资产：复用米色圆凳 S02_lit_ao.bin（0.30 m 高 × 0.31 m 直径，14,509 点），和 S02_A…E 同一份 bin，受光参数照抄。★ 最早一版是我按「玩家自己的座」推导的（玩家没有身体模型，只能拿镜头基点 config.RIG.eye 的 x/z 落地），用户当场挪走了 —— 留这条是提醒：**别再把凳子往镜头基点下面塞**，第一人称机位不等于坐姿的髋位。yaw 49 没有物理意义（圆凳是圆的），只是导出时一起带出来的，留着和调参台对齐。要再挪仍用 ?tune=place（列表里选 S_mid），导出的 at / yaw 抄回这里。"
+    },
+    {
+      "id": "S_grandma",
+      "ao": 1,
+      "bin": "./data/S02_lit_ao.bin",
+      "lit": "runtime",
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
+      "litDir": 0.55,
+      "litSheen": 0.15,
+      "space": "local",
+      "at": [
+        5.1013,
+        1.3996,
+        -1.8985
+      ],
+      "yaw": 0,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "prop",
+      "lintRole": "stool",
+      "note": "白色小圆凳（0.30 m，给奶奶坐的那把）。资产复用米色圆凳 S02_lit_ao.bin（0.30 m 高 × 0.31 m 直径，14,509 点，和 S02_A…E / S_mid 同一份 bin，受光参数照抄），所以**不新增资产、不用重跑台账**。\n★ at（2026-11-21 第四次修正，也是现在唯一有效的口径）：奶奶**不再走路**（用户定稿：「把之前奶奶的所有走路全部取消，一直坐在旁边的凳子」），整场就坐在这把凳子上，位置只剩一个约束 —— **她坐着要能够到孩子的后背**。\n  定在 (5.16, −1.60)：在孩子的**右手边、略靠后**（到 S02_D 凳心 **0.472 m**、到孩子 0.456 m、到 pink_stool_4 0.444 m，两把凳子之间 0.16 m 净空，不叠不压）。\n  试过两版：① 原位置（离孩子 0.817 m）—— 上臂+小臂只有 0.477 m，坐着怎么倾都够不到；② 正后方 0.30 / 0.36 m（(5.06,−1.80)）—— 够得到了，但两个人的头在玩家视角里叠在一起，不像「坐在旁边」。现在是第 ③ 版：挪到侧面，既像并排坐，前倾时肩也正好往孩子那边收。\n★ 高度 = 落在地面平面上（dot(p, UP) + 1.1194034 = 0，实测 −0.00004 m 贴地），别手改 y。\n★ 凳子一动，`npc_grandma.at` 会由 seat 引用自动跟着走（layout._applySeatRef）——props 里那个 at 只是快照。\n★ 历史（别照着老公式算了）：前三版都是给「她会走过来 / 会转身 / 会坐下」算的凳位（靠 walkDist 4.93、转身后 yaw −41.53°、hipBack 0.35 反推）；走路取消后那套公式全部作废。\n★ 2026-11-21 第五次（用户给 ?tune=npcplace 导出的 u 0.02 / v -0.17）：凳子跟着奶奶一起挪了 0.171 m → at [5.2667, 1.3798, -1.7327]（h ≈ 0 仍贴地）。**凳子一挪，npc_grandma 的 at 就由 seat 公式自动跟过去，不用两边各改一次。**\n★ 2026-11-21 第七轮（导出 u 0.205 / v 0）：凳子再沿 u 挪 0.205 m → at [5.1013, 1.3996, -1.8985]（h ≈ 0）。**奶奶的每一次位移都同步落到这把凳子上**，她的 at 仍由 seat 公式重推。"
+    },
+    {
+      "id": "pink_stool",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
+      "lit": "runtime",
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
+      "litDir": 0.55,
+      "litSheen": 0.15,
+      "space": "local",
+      "at": [
+        3.9407,
+        0.9473,
+        1.6338
       ],
       "yaw": 62,
       "dotPx": 9,
@@ -402,49 +660,64 @@
     },
     {
       "id": "pink_stool_2",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        3.0644,
-        0.8287,
-        2.5316
+        3.3552,
+        0.856,
+        2.3297
       ],
       "yaw": 62,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "第二把粉色凳子：和 pink_stool 共用同一份 bin（S02_A/B/C/D 也是这么共用 S02_lit.bin 的），只是 at/yaw 不同。位置 2026-11-19 定稿：?tune=pink 选中它拖到 u +0.47 / v +0.95 导出（at 就是导出值，h≈0 贴地）。yaw 62 和第一把一致（凳面是圆的，看不出差别）。"
+      "note": "第二把粉色凳子：和 pink_stool 共用同一份 bin（S02_A/B/C/D 也是这么共用 S02_lit.bin 的），只是 at/yaw 不同。位置 2026-11-20 第二次定稿：用户从 ?tune=pink 导出（相对上一次 u 0 / v −0.12）。现在是蓝袄小伙**脚前那把**：实测在他正前方 0.51 m、偏他左手 0.07 m（他的脚在身前 5 cm、左右各 0.3 m，留了 ~0.45 m 净空，不会穿腿）。h = −0.0001 贴地。座面高 0.449 m、座面直径 ~0.32 m。"
     },
     {
       "id": "pink_stool_3",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
       "at": [
-        5.4884,
-        1.1432,
-        0.1556
+        5.2114,
+        1.1054,
+        0.4418
       ],
-      "yaw": 126,
+      "yaw": 191,
       "dotPx": 9,
       "dotRatio": 1.3,
       "role": "prop",
       "lintRole": "stool",
-      "note": "第三把粉色凳子：同样共用 data/pink_stool_lit.bin。位置 2026-11-19 定稿：?tune=pink 选中它拖到 u +0.005 / v −3.91 / yaw 126 导出（at 就是导出值，h≈0 贴地）。三把粉凳现在都在椅子那一侧。"
+      "note": "第三把粉色凳子：同样共用 data/pink_stool_lit.bin。★ 位置 2026-11-20 重定稿：?tune=place 选中它拖到 u −0.01 / v +0.4 / yaw 191 导出 —— at [5.2114, 1.1054, 0.4418] 就是导出值（h≈0 贴地）。上一版是 2026-11-19 的 [5.4884, 1.1432, 0.1556] / yaw 126。"
     },
     {
       "id": "dumpling_plate",
-      "bin": "./data/dumpling_plate_lit.bin",
+      "ao": 1,
+      "bin": "./data/dumpling_plate_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "litGain": 0.62,
@@ -463,9 +736,14 @@
     },
     {
       "id": "pink_stool_4",
-      "bin": "./data/pink_stool_lit.bin",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -482,10 +760,40 @@
       "note": "第四把粉色凳子：同样共用 data/pink_stool_lit.bin。位置 2026-11-19 定稿：?tune=pink 选中它拖到 u +1.225 / v −1.16 / yaw 219 导出（at 就是导出值，h≈0 贴地）。"
     },
     {
-      "id": "bin_green",
-      "bin": "./data/bin_green_lit.bin",
+      "id": "pink_mid",
+      "ao": 1,
+      "bin": "./data/pink_stool_lit_ao.bin",
       "lit": "runtime",
-      "litAmb": [1.15, 0.95, 0.88],
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
+      "litDir": 0.55,
+      "litSheen": 0.15,
+      "space": "local",
+      "at": [
+        4.5427,
+        1.023,
+        1.0633
+      ],
+      "yaw": 67,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "prop",
+      "lintRole": "stool",
+      "note": "第五把粉色凳子（0.45 m 高 × 0.32 m 座面），和 pink_stool…4 共用 data/pink_stool_lit_ao.bin。**位置已定稿 2026-11-20**：用户在 ?tune=place 里从起手落点挪到 u −0.175 / v +0.05 / yaw 67 导出，at 就是导出值（h ≈ −0.00004 m 贴地）。离 S_mid 那把米色凳 0.80 m、离 pink_stool 0.83 m、离 npc_zhou / 黄袄姑娘 0.99 m。yaw 67 和旁边几把粉凳的朝向同量级（圆凳，朝向本身无意义，只有以后换成非圆的东西才用得上）。要再挪仍用 ?tune=place（列表里选 pink_mid），导出的 at / yaw 抄回这条。"
+    },
+    {
+      "id": "bin_green",
+      "ao": 1,
+      "bin": "./data/bin_green_lit_ao.bin",
+      "lit": "runtime",
+      "litAmb": [
+        1.15,
+        0.95,
+        0.88
+      ],
       "litDir": 0.55,
       "litSheen": 0.15,
       "space": "local",
@@ -523,10 +831,22 @@
         "params": {
           "variant": "idle",
           "sequence": [
-            ["idle", 12],
-            ["finger", 9],
-            ["idle", 12],
-            ["gaze", 10]
+            [
+              "idle",
+              12
+            ],
+            [
+              "finger",
+              9
+            ],
+            [
+              "idle",
+              12
+            ],
+            [
+              "gaze",
+              10
+            ]
           ],
           "seatH": 0.36,
           "hipBack": 0.19,
@@ -554,10 +874,628 @@
           "elbowBend": 20,
           "leftOnKnee": 0,
           "leftFwd": 0.02,
-          "leftUp": 0.10
+          "leftUp": 0.1
         }
       },
       "note": "幼童（0.98 m / 22 骨 / 受光轨）。坐在 S02_D 米色圆凳上，yaw 27 = 侧身朝桌外（用户 2026-11-18 定稿）。★ 锚点是**骨盆**：applyChild() 把骨盆钉在座面正上方、再由它反推模型原点（脚底）写回 at/yaw，所以 at 只是落盘快照（at = 凳心 + 朝前方向 × hipBack），转朝向绕屁股转、脚动屁股不动。坐姿：seatH 0.36 = 凳面 0.30 + 髋 0.06；hipBack 0.19 = 脚往前伸；ankleZ 0.115 = 脚踝离地，幼童腿长 0.367 m > 凳高 0.30 m，所以脚是悬空的（由 IK 解膝弯，不硬掰）。手：fingerHand L = **左手吃手**，右手全程自然放置；leftRest + restThigh 让两只手在发呆/张望时都放大腿上（默认值等于旧行为，两具成人资产逐帧不变）。sequence：发呆 12s → 吃手指 9s → 发呆 12s → 四处张望 10s。光值 litGain 0.8 / dirK 0.9 / envAdd 0 / sheen 0 与 src/core/config.js 的 CONFIG.child 必须一致。资产来源 GPT_work/child_character_work/delivery/child_color0/child_poseable_v002.glb（COLOR_0 = u16 顶点色），烘焙用 neutral_child.json（空表，模型本来就是低 A-pose）。"
+    },
+    {
+      "id": "npc_auntie",
+      "space": "local",
+      "at": [
+        8.1128,
+        1.0019,
+        1.197
+      ],
+      "yaw": 152,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_auntie_lit.rig.json",
+      "bin": "./data/rig/npc_auntie_lit.bin",
+      "skin": "./data/rig/npc_auntie_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "stand",
+        "params": {
+          "sequence": [
+            [
+              "wipe",
+              9
+            ],
+            [
+              "idle",
+              5
+            ],
+            [
+              "look",
+              5
+            ]
+          ]
+        }
+      },
+      "note": "包子阿姨（1.72 m / 20 骨 / 受光轨 / 10 mm = 35,302 点）。站柜台后擦抹布，按 stand 的 sequence 轮播「擦柜台 9s → 发呆 5s → 转头看客人 5s」。at 是**占位**，用 ?tune=npcplace 摆好再把 at/yaw 抄回来。资产来源 GPT_work/npc_auntie_rig_work/delivery/npc_auntie/npc_auntie.glb，烘焙必须用随附的 neutral_auntie.json（空表；用成人那份会把手臂再转 74°）。台词接口：props 里加 \"dialogue\" 或 data/npc_dialogue.json 加一条即可，现在故意留空。"
+    },
+    {
+      "id": "npc_hoodie",
+      "space": "local",
+      "at": [
+        7.6477,
+        1.2253,
+        -0.2264
+      ],
+      "yaw": 20,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_hoodie_lit.rig.json",
+      "bin": "./data/rig/npc_hoodie_lit.bin",
+      "skin": "./data/rig/npc_hoodie_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.01,
+          0.05
+        ],
+        "euler": [
+          35,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "loiter",
+        "params": {
+          "pocketFwd": 0.075,
+          "pocketUp": -0.255,
+          "pocketSide": 0.1,
+          "phoneFwd": 0.27,
+          "phoneUp": -0.09,
+          "phoneSide": 0.06,
+          "headDown": 6,
+          "phoneDown": 30,
+          "phoneTurn": 5,
+          "lean": 3,
+          "sequence": [
+            [
+              "pocket",
+              12
+            ],
+            [
+              "phone",
+              14
+            ]
+          ]
+        }
+      },
+      "note": "卫衣小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 15,182 点）。站在阿姨擦抹布的摊位旁边，背对街、面朝摊位发呆；按 loiter 的 sequence 轮播「双手插兜 12s → 左手掏手机低头 14s」。★ 2026-11-20 定稿：at / yaw 与 loiter 的十个参数全部来自用户 ?tune=npcplace 的导出（u 0.245 / v −1.155 / z −0.02 / yaw 20 是相对占位 [7.0,1.078,0.75] 的增量，at 已经是算好的世界坐标 —— 别再拿 u/v 重算一遍）。插兜点收得比默认近（前 0.075、外 0.1），是让手腕落在袋鼠兜口而不是伸到衣服外面；因此脚底离地 −0.02 m（他把人压低了 2 cm 让脚踩实），摆位台会提示「⚠ 不在地面」，是预期的。资产来源 hoodie_character_work/delivery/act2_hoodie/hoodie_act2_color0_v002.glb（COLOR_0 = u16 VEC4），烘焙必须用随附的 neutral_rest.json（空表；他自己的绑定姿势就是低 A-pose，用成人那份会把手再压下去）。"
+    },
+    {
+      "id": "npc_orange_coat",
+      "space": "local",
+      "at": [
+        1.2734,
+        0.3282,
+        6.4137
+      ],
+      "yaw": 135,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_orange_coat_lit.rig.json",
+      "bin": "./data/rig/npc_orange_coat_lit.bin",
+      "skin": "./data/rig/npc_orange_coat_lit.skin.bin",
+      "lit": "runtime",
+      "motion": {
+        "name": "gait",
+        "params": {
+          "clip": "cmu_walk_07_01",
+          "speed": 0,
+          "rate": 0.78,
+          "strideBias": 1,
+          "lean": 0,
+          "armSwingAmp": 0,
+          "sway": 0,
+          "headDown": 0,
+          "toeOut": 0,
+          "groundRef": 1,
+          "blend": 0.3,
+          "stopBlend": 0.25,
+          "pocketW": 1,
+          "pocketFwd": 0.075,
+          "pocketUp": -0.255,
+          "pocketSide": 0.1,
+          "pocketBend": 6,
+          "footRate": 1,
+          "liftSmooth2": 0.02,
+          "liftHover": 0.012,
+          "liftSink": 0.008,
+          "kneeSoak": 1,
+          "kneeSoakBand": 0.02,
+          "kneeSoakReach": 0.995,
+          "kneeStraight": 0.008
+        },
+        "path": {
+          "length": 7.5,
+          "fadeOut": 1.2,
+          "pause": 3,
+          "fadeIn": 1.2,
+          "stop": 0,
+          "dh": -0.02,
+          "once": 1,
+          "fadeStand": 1
+        },
+        "cue": {
+          "when": "end",
+          "onListen": "auntie-1",
+          "after": 1.0
+        },
+        "stand": {
+          "breath": 0.9,
+          "breathHz": 0.22,
+          "sway": 0.7,
+          "swayHz": 0.06,
+          "dazeSec": 7.0,
+          "lookRight": 42,
+          "lookRightPitch": -3,
+          "headDown": 2,
+          "lookRightIn": 0.9,
+          "lookRightSec": 2.4,
+          "lookRightOut": 1.1,
+          "in": 0.6,
+          "out": 0.4
+        },
+        "pause": {
+          "near": "npc_noodle_cook",
+          "offset": 1.0,
+          "chance": 1,
+          "dwell": 2.0,
+          "decel": 0,
+          "accel": 0.9,
+          "hold": {
+            "untilListen": "auntie-2",
+            "releaseAfter": 0.8
+          },
+          "lookAt": {
+            "npc": "npc_noodle_cook",
+            "up": 0,
+            "in": 0.5,
+            "out": 0.9,
+            "yawMax": 80,
+            "pitchMax": 30
+          }
+        },
+        "_parkedLoiter": {
+          "pocketFwd": 0.075,
+          "pocketUp": -0.255,
+          "pocketSide": 0.1,
+          "phoneFwd": 0.27,
+          "phoneUp": -0.09,
+          "phoneSide": 0.06,
+          "headDown": 4,
+          "phoneDown": 30,
+          "phoneTurn": 5,
+          "lean": 3,
+          "sequence": [
+            [
+              "pocket",
+              24
+            ]
+          ]
+        }
+      },
+      "note": "橙袄姑娘（1.60 m / 20 骨 / 受光轨 / 10 mm = 23,915 点）。★ 位置定稿 2026-11-21：用户 ?tune=npcplace 导出 u −2.5 / v 3.85 / z 0 / yaw 135 → at (1.2734, 0.3282, 6.4137)，脚底离地 0.000（在街面上、离柜台那群人 6 m，1.2 m 内没有任何物件；yaw 135 = 侧身朝柜台这边看）。导出里的 u/v 是**相对上一版占位**的增量，at 已经是算好的世界坐标 —— 别拿 u/v 再叠一次。动作：loiter，sequence 只留**插兜**一段 24 s（她的 phone 段要举手机，而这条没有 handProp，切进去会举着一只空手；要开就在这条的 sequence 里加 [\"phone\", 14] + 补一个 handProp，照抄 npc_hoodie 的 attach/euler 再按她的手调）。插兜点沿用卫衣小伙定稿那组（前 0.075 / 下 0.255 / 外 0.1）：她的肩→腕 0.4707 m，目标离肩 0.381 m，余量 8 cm。★ 资产来源 orange_coat_character_work/delivery/act2_orange_coat/orange_coat_act2_color0_v001.glb（COLOR_0 = **线性** u16 VEC4 / 88,133 顶点 / 156,811 三角），烘焙三件必带（已写进 data/npc_bake.json 的这条）：neutral=neutral_apose.json（GLB 本来就是低 A-pose，上臂离竖直 23°，套成人 neutral 会把手再转 74°）、vcLinear2srgb（不转会整体暗 2 倍）、height 1.6（GLB 天生 1.600 m，写死一遍防以后换单位）。★ 反照率是全场最亮最饱和的一个（袄 mean RGB (216,137,38) / 亮部饱和 0.52，现有 NPC 0.08–0.30 / 整体 p50 66 对 27.6–59）：夜里她最跳 —— 嫌抢戏就给这条加 \"litGain\": 0.85（饺子盘就是这么压的），不用重烘。⚠ 交付的 GLB 里还躺着一个 42 顶点的 icosphere（叫「棱角球」，原点处、2 m 直径、无材质）：bake_rig 只取带 skin 的那一张网格，不会带进来 —— 我用同一套参数重烘过，产物与交付件 SHA-256 逐字节一致。"
+    },
+    {
+      "id": "npc_zhou",
+      "space": "local",
+      "at": [
+        4.9012,
+        1.1413,
+        0.142
+      ],
+      "yaw": 35,
+      "seat": {
+        "id": "S02_C",
+        "back": 0.36,
+        "side": 0
+      },
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_zhou_lit.rig.json",
+      "bin": "./data/rig/npc_zhou_lit.bin",
+      "skin": "./data/rig/npc_zhou_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "seat",
+        "params": {
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": -0.05,
+          "footOut": 0.2,
+          "kneeOut": 0.3,
+          "ankleZ": 0.105,
+          "lean": 16,
+          "leanUp": 5,
+          "headDown": 18,
+          "headTurn": 0,
+          "phoneDown": 32,
+          "leanUpSmooth": 0,
+          "leanUpDelay": 0,
+          "leanDownSmooth": 0,
+          "leanDownDelay": 0,
+          "headLowSmooth": 1.6,
+          "headLowDelay": 0,
+          "headUpSmooth": 0.8,
+          "headUpDelay": 0,
+          "turnSmooth": 0,
+          "turnDelay": 0,
+          "handDownSmooth": 1.6,
+          "handDownDelay": 0,
+          "handUpSmooth": 0.8,
+          "handUpDelay": 0,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -42,
+          "elbowBend": 14,
+          "phoneElbow": 92,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "voicePhoneFwd": 0.255,
+          "voicePhoneSide": 0.07,
+          "voicePhoneUp": 0.18,
+          "voiceHeadDown": 2,
+          "voiceHeadTurn": 0,
+          "voiceLean": 12,
+          "voiceSpeakAmp": 0.005,
+          "voiceSpeakHz": 0.3,
+          "voiceNod": 0,
+          "lookHold": 9.4,
+          "lookIn": 0.9,
+          "lookOut": 1.4,
+          "lookW": 1,
+          "lookYawMax": 85,
+          "gazeTwist": 0.4,
+          "gazeTwistMax": 30,
+          "phoneBothW": 0,
+          "phoneBothDelay": 0.35,
+          "phoneR2Side": 0.07,
+          "phoneR2Up": -0.02,
+          "phoneTypeAmp": 0,
+          "phoneTypeHz": 3.4,
+          "talkMode": 1,
+          "talkYaw": -78,
+          "talkPitch": -2,
+          "talkNpcInset": 0,
+          "talkNpcUp": 0.08,
+          "lookNpcW": 1,
+          "lookNpcUp": 0.1,
+          "segLabels": {
+            "voice": "语音输入",
+            "phone": "低头看手机"
+          },
+          "sequence": [
+            [
+              "voice",
+              24
+            ],
+            [
+              "phone",
+              16
+            ]
+          ]
+        }
+      },
+      "note": "灰外套小伙（周，1.68 m / 20 骨 / 受光轨 / 10 mm ≈ 22,600 点）。★ 2026-11-20 坐到 S02_C 那把米色凳上（原来那具粗糙的 npc_sit_01 已从这里撤掉）。yaw 35 = 面向柜台这边（用户 2026-11-20 定）（蓝袄那一排是 52、面朝灶台；这把凳子在桌子近侧，背对镜头就看不见他在演什么）。**两个状态**（用户口述；`seat` 的 `voice` 24 s / `phone` 16 s 两段轮播）：① 略前倾、左手把手机举到**脸边**、目视前方（语音输入）、右手搭腿 —— seat 的 `voice` 段；② 略前倾、左手把手机放低到**胸前**、缓缓低头看屏幕、右手搭腿 —— 就是 `phone` 段。两段之间手是端着手机移动的（同一套手部链路，只有目标点不同）。★ 2026-11-20 第二轮定稿：语音段**手不上下晃**（voiceSpeakAmp / voiceNod = 0，呼吸感由「手机挂在胸腔上」自带，静止也完全可以）；放下手臂单独走 handDownSmooth 1.6 s，而且**低头与放手同步** —— headLowSmooth 也填 1.6、两个 Delay 都 0，所以「手机放下来的同时头也低下去」；回语音段抬头/举手都是 0.8 s。「手·肘角」= 大臂与小臂的夹角（0 = 关，用自然解），它实际是把手沿「肩→手机」方向推到该角度对应的距离 —— 两骨 IK 里肘角由「手到肩的距离」唯一决定。at 的来历：= S02_C 凳心 + 朝前 × 0.36（凳心 [4.6935, 1.1768, −0.1499]、yaw 35、h≈0），凳子一挪就要加同一个位移。腿部参数按用户要求「参考蓝袄小伙」抄的（seatH/footY/footOut/kneeOut 同一套），只有 ankleZ 用他自己的 0.105（= 他绑定的踝高；蓝袄那双鞋是 0.065，直接抄会让脚陷进地里）。膝盖外张与脚外张在面板上是**两根独立的滑条**（腿·双脚外张 / 腿·膝盖外张），没有合并。资产来源 zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb，烘焙用随附 neutral_rest.json；比例在烘焙时用 --leg-stretch 1.12 / --height 1.68 修过（髋 46.7% → 49%）。"
+    },
+    {
+      "id": "npc_winter_jacket",
+      "space": "local",
+      "seat": {
+        "id": "S02_E",
+        "back": 0.4188,
+        "side": 0.0182
+      },
+      "at": [
+        2.5824,
+        1.1855,
+        -0.3249
+      ],
+      "yaw": 52,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_winter_jacket_lit.rig.json",
+      "bin": "./data/rig/npc_winter_jacket_lit.bin",
+      "skin": "./data/rig/npc_winter_jacket_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "seat",
+        "params": {
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": -0.085,
+          "footOut": 0.2,
+          "ankleZ": 0.065,
+          "lean": 16,
+          "leanUp": 5,
+          "headDown": 18,
+          "phoneDown": 32,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -15,
+          "elbowBend": 18,
+          "lookHold": 2,
+          "sequence": [
+            [
+              "idle",
+              14
+            ],
+            [
+              "phone",
+              12
+            ],
+            [
+              "gaze",
+              18
+            ]
+          ]
+        }
+      },
+      "note": "厚袄小伙（1.70 m / 20 骨 / 受光轨 / 13 mm = 14,381 点）。**坐在 S02_E 那把米色矮凳上**，面朝店面（yaw 52 ≈ 和玩家同向），三段轮播「前倾发呆 14 s → 左手举手机 12 s → 回正张望 + 转头看你 2 s 18 s」。★ at 的来历：模型原点 = 脚底，凳心在它前方 hipBack 处，所以 at = 凳心 + 朝前 × 0.28 m（沿用 sit.js 那排人实测的比例），y 按 h=0 反解 → 凳心 [2.2308,1.2212,−0.6256] + 朝前 0.28 m = 现在这个值。⚠ 凳子一动，这条必须跟着动。★ 「端详用户」不是写死的角度：seat.js 每帧拿 rig/eye.js 的当前眼位算「头 → 眼睛」，镜头一挪它自己跟得上（?tune=place 选中「用户（镜头）」就能挪眼睛，可以直接验证）。★ 动作参数全在 ?tune=npcplace 的「动作：坐·发呆 / 玩手机 / 张望看你」那一组里，含 seatH（矮凳 0.30 + 髋 0.08）与 lookHold。资产来源 winter_jacket_character_work/delivery/act2_winter_jacket/winter_jacket_act2_color0_v002.glb（COLOR_0 = u16 VEC4，80,789 顶点全带色，0 动画），烘焙用随附的 neutral_rest.json（空表 = 保留低 A-pose）。"
+    },
+    {
+      "id": "npc_yellow_jacket",
+      "space": "local",
+      "seat": {
+        "id": "S02_B",
+        "back": 0.3593,
+        "side": -0.0078
+      },
+      "at": [
+        3.6006,
+        0.9791,
+        1.3648
+      ],
+      "yaw": 52,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_yellow_jacket_lit.rig.json",
+      "bin": "./data/rig/npc_yellow_jacket_lit.bin",
+      "skin": "./data/rig/npc_yellow_jacket_lit.skin.bin",
+      "lit": "runtime",
+      "handProp": {
+        "attach": "Hand.L",
+        "space": "model",
+        "offset": [
+          0,
+          -0.03,
+          0.05
+        ],
+        "euler": [
+          40,
+          0,
+          0
+        ],
+        "dotPx": 5
+      },
+      "motion": {
+        "name": "seat",
+        "params": {
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "footY": -0.015,
+          "footOut": 0.085,
+          "ankleZ": 0.065,
+          "kneeOut": 0.01,
+          "lean": 16,
+          "leanUp": 5,
+          "leanUpSmooth": 1,
+          "leanUpDelay": 0.8,
+          "leanDownSmooth": 3.5,
+          "leanDownDelay": 0,
+          "headLowSmooth": 1.6,
+          "headLowDelay": 0,
+          "headUpSmooth": 1.4,
+          "headUpDelay": 0,
+          "turnSmooth": 1.2,
+          "turnDelay": 0,
+          "headDown": 4,
+          "headTurn": 0,
+          "phoneDown": 32,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "restThighSide": 0.12,
+          "handRoll": -15,
+          "elbowBend": 18,
+          "phoneFwd": 0.3,
+          "phoneSide": 0.07,
+          "phoneUp": -0.12,
+          "phoneBothW": 1,
+          "phoneBothDelay": 0.35,
+          "phoneR2Side": 0.07,
+          "phoneR2Up": -0.02,
+          "phoneTypeAmp": 0.005,
+          "phoneTypeHz": 3.4,
+          "talkMode": 1,
+          "talkYaw": 28,
+          "talkPitch": -4,
+          "talkNpc": "npc_blue_hoodie",
+          "talkNpcUp": 0.09,
+          "talkNpcInset": 28,
+          "lookNpc": "npc_noodle_cook",
+          "lookNpcUp": 0.1,
+          "lookNpcW": 0.7,
+          "lookHold": 2,
+          "lookW": 1,
+          "lookYawMax": 75,
+          "gazePace": 1,
+          "segLabels": {
+            "idle": "看阿姨",
+            "gaze": "看NPC",
+            "phone": "玩手机"
+          },
+          "sequence": [
+            [
+              "idle",
+              10
+            ],
+            [
+              "gaze",
+              24
+            ],
+            [
+              "phone",
+              10
+            ]
+          ]
+        }
+      },
+      "note": "黄袄姑娘（1.60 m / 23 骨（+3 马尾）/ 受光轨 / 13 mm）。**坐在 S02_B 那把空的米色矮凳上**，yaw 52 ≈ 和玩家同向。三段轮播「前倾发呆、望着煮面阿姨 14 s → 双手举手机打字 12 s → 转头和左边的 NPC 交谈 18 s」。★ at 由椅子推导（layout._applySeatRef）：at = 凳心 + 朝前 × back；⚠ 凳子一动这条跟着动，别手改。★ 和前一位厚袄小伙共用 seat.js，但两处不同：① 玩手机是**双手**（左手先起，右手 phoneBothDelay 秒后跟上，phoneTypeAmp 打字的拇指小幅抖动）；② 交谈段不是看镜头，而是 talkMode=1 时朝模型空间 talkYaw（+ = 她的左手边，28° 正对左边的 npc_phone_01）。asset: yellow_jacket_character_work/delivery/act2_yellow_jacket/yellow_jacket_act2_color0_v001.glb（COLOR_0 = u16 VEC4，80,486 顶点；烘焙用随附 neutral_rest.json = 空表）。"
+    },
+    {
+      "id": "npc_grandma",
+      "space": "local",
+      "at": [
+        5.2504,
+        1.3609,
+        -1.5842
+      ],
+      "yaw": 25,
+      "dotPx": 9,
+      "dotRatio": 1.3,
+      "role": "npc",
+      "rig": "./data/rig/npc_grandma_lit.rig.json",
+      "bin": "./data/rig/npc_grandma_lit.bin",
+      "skin": "./data/rig/npc_grandma_lit.skin.bin",
+      "lit": "runtime",
+      "litLive": true,
+      "motion": {
+        "name": "grandma",
+        "params": {
+          "seatH": 0.38,
+          "hipBack": 0.35,
+          "ankleY": 0.01,
+          "ankleZ": 0.1166,
+          "kneeOut": 0.12,
+          "footOut": 4.5,
+          "lean": 12,
+          "headDown": 12,
+          "breath": 0.9,
+          "sway": 0.8,
+          "handSide": 0.1,
+          "restThighUp": 0.07,
+          "restThighFwd": 0.08,
+          "elbowBend": 16,
+          "handRoll": -18,
+          "dazeSec": 9,
+          "gazeIn": 0.85,
+          "gazeKeys": [
+            [
+              32,
+              1.6
+            ],
+            [
+              -30,
+              1.6
+            ],
+            [
+              0,
+              0
+            ]
+          ],
+          "strokeHand": "L",
+          "strokeTarget": [
+            4.75,
+            0.762,
+            -1.44
+          ],
+          "strokeDown": [
+            0,
+            0.08,
+            0
+          ],
+          "strokeCount": 2,
+          "strokeDownT": 0.5,
+          "strokeUpT": 0.36,
+          "turnT": 0.6,
+          "reachT": 0.8,
+          "backT": 0.9,
+          "headTurn": 42,
+          "chestTurn": 8,
+          "leanPat": 5,
+          "twistPat": 1,
+          "tgtUp": 0,
+          "strokeLen": 0.08,
+          "armWrap": 40,
+          "elbowDrop": -0.05,
+          "arcOut": 0.12,
+          "arcBack": 0.16,
+          "arcDown": 0.2,
+          "handRollPat": 30,
+          "strokeIn": -0.07,
+          "strokeSide": 0.225,
+          "strokeArmWrap": 40,
+          "strokeElbowDrop": -0.2,
+          "strokePalmBend": -3,
+          "strokePalmTurn": 0,
+          "paused": false,
+          "patShoulder": 14,
+          "patElbow": -24
+        },
+        "cue": {
+          "when": "end",
+          "onListen": "child-1"
+        }
+      },
+      "note": "奶奶（1.65 m / 22 骨 / 受光轨 / 11 mm = 18,055 点）。★ **2026-11-21 定稿：她整场都坐在 `S_grandma` 上，不再走一步**（用户：「做不出来算了，把之前奶奶的所有走路全部取消」）。走姿 / 让行排点 / 收步 / 转身 / 坐下过渡都已经从 motions/grandma.js 删掉。\n★ 朝向 yaw 348 = **面朝店面**（店面/+z 是 0°）**再朝孩子那侧偏 12°**：孩子在「她的左手边偏 56°」的方向，所以是「身子朝店、略略侧过去」，不是正对孩子。\n★ 两个发呆变体轮播（用户给的两个动作，都**略微前倾** 12°、双手搭腿）：① 发呆 9 s；② 扭头环顾四方（+32° 看孩子那侧 → −30° 看街那侧 → 回正，每个角停 1.6 s）——关键帧在 motion.params.gazeKeys，整段时长由它自己算（≈6 s）。\n★ 一次性动作（**听完`child-1`之后**，cue.when = \"end\"）：扭头看他（+42°，胸口再带 8°）→ 左手从他背后绕过去、在他后背上抚摸两下（沿 strokeDown 上下 0.08 m × 2）→ 左手绕回来、头也回正。全程约 4.9 s，然后再发呆。实测：肩→手 **0.399 m** / 臂展 0.477 m（肘 ≈112°，自然弯），overshoot 0。\n★ 前倾只有 18°（不是 46°）：坐在侧面时孩子在她的左前方，**前倾是往店面方向压、并不朝孩子** —— 所以靠的是**伸胳膊**去到背后（这也正是用户说的「伸出左手绕到后方」），不用把身子折过去。\n★ at 由凳子推导（`seat: {id:'S_grandma', back:0.35}`）：at = 凳心 + 朝前 × 0.35，所以**凳子一挪她就跟着挪**，别手改这条 at（改了会被 layout 覆盖）。\n★ 资产原始单位只有 0.9806（Tripo 原样，和乐谦同一类坑），bake 必须 --height 1.65（写在 data/npc_bake.json 的 npc_grandma 里，只记 --id 和 --glb 就行）。\n★ 坐姿几何和旁边四个坐着的成人同一套（seatH 0.38 / hipBack 0.35 / ankleZ 0.1166）：髋 z 0.380 = 正好落在凳心，踝 z 0.1166 = 鞋底贴地（delta 0），头顶 ≈ 1.21 m（站姿 1.65）。\n★ 抬臂 >35–40° 时腋下会成「蝙蝠翼」（袖子与衣身是同一个面，没有布料解算）；抚摸是往外下方伸，肩角只在 20° 级，没进那个区。\n★ 贴图自带烘焙阴影（Tripo 投影贴图），接进受光轨后偏暗就用 litGain 单独压；位置定稿后建议补 lightAt 再烘一次（local SH 才是 NPC 融进环境的根）。\n★ 2026-11-21 第五次（用户导出 u 0.02 / v -0.17 / yaw 360）：at → [5.267, 1.3361, -1.3854]（= 新凳心 + 朝前 x 0.35，h ≈ 0），yaw 348 → **360 = 正对店面**（原来那 12 度的侧身取消了）。动作参数整块照用户导出写入：leanPat 45 → 10（几乎不前倾）、armWrap 0 → 3、strokeLen 0.08；其余是他导出里那些原本走默认值的旋钮（写出来便于下次对照）。\n★ 2026-11-21 第六轮（用户导出 u 0.03 / v 0 / yaw 360）：凳子沿 u 再挪 0.03 m（→ [5.2456, 1.3823, -1.7539]），npc at 由 seat 公式重推 → [5.2459, 1.3386, -1.4066]。参数按导出写入：leanPat 10、armWrap 40、arcDown 0.2；并新增 6 个「抚摸那一段」的旋钮 strokeIn / strokeSide / strokeArmWrap / strokeElbowDrop / strokePalmBend / strokePalmTurn（默认值与原来等价）。\n★ 2026-11-21 第七轮（导出 u 0.205 / v 0 / yaw 25）：at → [5.2504, 1.3609, -1.5842]（凳心 + 朝前 x 0.35），yaw 360 → **25**（她转向店面左前方）。动作参数整块照导出写入：leanPat 10 → 5、twistPat 8 → 10、strokeIn 0.2 / strokeSide 0.215 / strokeArmWrap 35 / strokePalmBend 4、ankleY 0.2 → 0.01、kneeOut 0.3 → 0.12、footOut 0.2 → 4.5。新增 params.paused（调参台「暂停」用，false = 正常演；不写进导出）。\n★ 2026-11-21 第八轮（导出 u 0 / v 0，位置不动）：strokeArmWrap 35 → 0、strokeElbowDrop -0.05 → -0.09、handRollPat 55 → 30、strokePalmBend 4 → -3、arcOut 0.16… 即 arcOut 0.1 → 0.12（其余同第七轮）。**「大臂水平摆角」两条滑条都放开到 -130…130**（负 = 肘甩到身前；代码本来就是按弧度算的，负角不需要改算法，只是滑条以前不给负的）。\n★ 2026-11-21 第九轮（导出 u 0 / v 0）：strokeIn 0.2 → **-0.07**（负 = 往她那边收，目标离她更近）、strokeSide 0.215 → 0.225、strokeElbowDrop -0.09 → **-0.2**（顶到肘圆上限）、strokeArmWrap 0 → 40。新增两个**关节角**旋钮 patShoulder / patElbow（在 IK 结果上再转，0 = 保持 IK 姿势；状态行报实测角度与「手腕离目标多远」）。\n★ 2026-11-21 第十轮（用户纠正）：patShoulder / patElbow 换成**水平面**角度 —— 绕竖直轴转肩 / 肘（俯视看下去的角度），第一版做成的是竖直平面（抬压、折伸），不是他要的。实测 +40° ⇒ 大臂水平 68.8° → 108.8°、小臂相对大臂 0.7° → 40.7°，手腕离地不变（纯水平摆）。抬/压用 leanPat / strokeElbowDrop / tgtUp。\n★ 2026-11-21 第十一轮（导出 u 0 / v 0）：patShoulder 0 → **14°**、patElbow 0 → **-24°**（这两根是**水平面**增量，叠在 IK 解出来的姿势上）、twistPat 10 → 1；其余同第九轮。",
+      "seat": {
+        "id": "S_grandma",
+        "back": 0.35,
+        "side": 0
+      }
     }
   ],
   "pending": [

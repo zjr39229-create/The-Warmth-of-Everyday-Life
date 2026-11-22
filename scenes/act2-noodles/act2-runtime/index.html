@@ -2,6 +2,9 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
+<!-- 空 data URI：Chrome 默认会去要 /favicon.ico，那条 404 会一直挂在控制台里，
+     验收口径是"404 清零（音频白名单除外）"，所以在这里直接给一个空图标。 -->
+<link rel="icon" href="data:,">
 <title>第二幕 · 运行时骨架</title>
 <style>
   html,body{margin:0;height:100%;background:#050505;overflow:hidden;
@@ -15,15 +18,23 @@
     color:#9fb;line-height:1.7;font-size:12px;white-space:pre-line}
   /* B：鼠标白色 1px 圆环由外壳统一提供，本场景不再画准星/光标；
      可交互提示用白 outline（后处理），这里只留一行宋体提示文案。 */
-  #lock{position:fixed;left:50%;bottom:7%;transform:translateX(-50%);pointer-events:none;
+  /* 锁定提示：放到贴着画面下沿的地方（2026-11-22：交互提示改到物件下方之后，
+     两者会在底部撞在一起；提示框优先，这行往下让 4%）。 */
+  #lock{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);pointer-events:none;
     color:#9fb;font-size:12px;letter-spacing:.12em;opacity:.75;text-shadow:0 1px 3px #000}
   body.locked #lock{display:none}
-  #prompt{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);
-    padding:10px 24px;border:1px solid rgba(255,255,255,.45);border-radius:2px;
-    background:rgba(0,0,0,.28);
+  /* 可交互提示：位置由 main.js 每帧算（贴在物件**下方**，缓慢跟随）。
+     这里的 left/top/transform 只是"没脚本时"的默认值，正好是旧的底部位置。
+     2026-11-22：导演要"再大一点、要软" —— 字号 16→22（和外壳宋体字幕同档）、
+     内边距 10/24→14/34、边框降到 .26、圆角 4、加外发光把硬边化开。 */
+  #prompt{position:fixed;left:50%;top:80%;transform:translate(-50%,0);
+    padding:14px 34px;border:1px solid rgba(255,255,255,.26);border-radius:4px;
+    background:rgba(0,0,0,.32);white-space:nowrap;
+    box-shadow:0 0 30px 8px rgba(0,0,0,.32);
     font-family:"Songti SC","SimSun","STSong",serif;
-    color:#fff;letter-spacing:.26em;font-size:16px;opacity:0;transition:opacity .3s;
-    pointer-events:none;text-shadow:0 0 10px rgba(0,0,0,.85),0 1px 2px rgba(0,0,0,.9)}
+    color:#fff;letter-spacing:.24em;font-size:22px;opacity:0;
+    transition:opacity .55s ease;
+    pointer-events:none;text-shadow:0 0 14px rgba(0,0,0,.9),0 1px 2px rgba(0,0,0,.9)}
   #prompt.on{opacity:1}
   #dlgstack{position:fixed;inset:0;pointer-events:none;z-index:6}
   .dlgline{position:absolute;left:0;top:0;transform:translate(-50%,-100%);
@@ -46,18 +57,35 @@
 <div id="err" style="position:fixed;left:12px;bottom:12px;max-width:90vw;color:#f66;
      font:12px/1.5 monospace;white-space:pre-wrap;z-index:20;pointer-events:none"></div>
 <script>
+  // 出错时把**调用栈**也露出来：只报一行 message:file:line 的时候，
+  // 像 "firstElem.toArray is not a function" 这种发生在 three 内部、根因在别处的错误，
+  // 没有栈根本查不下去（2026-11-19 就吃过这个亏）。
+  const showErr = (head, e) => {
+    let st = '';
+    if (e && e.stack) st = '\n' + String(e.stack).split('\n').slice(0, 8).join('\n');
+    document.getElementById('err').textContent = head + st;
+  };
   window.addEventListener('error', e => {
-    document.getElementById('err').textContent =
-      (e.message || 'error') + '\n' + (e.filename || '') + ':' + (e.lineno || '');
+    showErr((e.message || 'error') + '\n' + (e.filename || '') + ':' + (e.lineno || ''), e.error);
   });
   window.addEventListener('unhandledrejection', e => {
-    document.getElementById('err').textContent = 'promise: ' + (e.reason && e.reason.message || e.reason);
+    const r = e.reason;
+    showErr('promise: ' + ((r && r.message) || r), r);
   });
 </script>
 
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
-<script type="module" src="./src/main.js"></script>
+<script type="module">
+  // 入口也带版本号：`src/main.js` 是静态文件、python -m http.server 又不发 Cache-Control，
+  // 浏览器会按"启发式新鲜度"直接用缓存 —— 改了 dev/ 下的文件，普通刷新仍可能跑旧代码，
+  // 表现就是"调参台换了一半 / 参数还是上一个人的"。每次给一个新 URL 最省心（本地几十 KB 而已）。
+  // 其余 dev 模块由 src/dev/fresh-import.js 按 Last-Modified 现拼 URL，见那里的头注释。
+  import('./src/main.js?v=' + Date.now()).catch((e) => {
+    const el = document.getElementById('err');
+    if (el) el.textContent = 'main.js 载入失败：' + ((e && e.message) || e);
+  });
+</script>
 </body>
 </html>

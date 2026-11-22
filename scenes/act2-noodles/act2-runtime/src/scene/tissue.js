@@ -5,17 +5,17 @@ const VERT = /* glsl */`
 precision highp float;
 in vec3 position; in vec3 aDir; in float aPh;
 uniform vec3 uEye,uRight,uUp,uFwd,uOrigin;
-uniform float uTime,uFocal,uW,uH,uDpr,uOn;
+uniform float uFxT,uFocal,uW,uH,uDpr,uOn;
 out float vA;
 void main(){
-  float t = clamp(uTime, 0.0, 1.0);
+  float t = clamp(uFxT, 0.0, 1.0);
   vec3 p = uOrigin + aDir * (0.02 + 0.11 * t) + uUp * (0.05 * t - 0.03 * t * t);
   vec3 q = p - uEye; float z = dot(q, uFwd);
   if (z <= 0.05 || uOn < 0.5) { gl_Position = vec4(2.0); gl_PointSize = 0.0; vA = 0.0; return; }
   vec2 scr = vec2(uFocal * dot(q,uRight) / z, uFocal * dot(q,uUp) / z);
   gl_Position = vec4(scr.x/(uW*0.5), scr.y/(uH*0.5), 0.0, 1.0);
   gl_PointSize = clamp((4.2 - 2.0 * t) * uDpr, 1.5, 8.0);
-  vA = (0.85 - 0.6 * t) * (0.7 + 0.3 * sin(aPh * 6.2831 + uTime * 9.0));
+  vA = (0.85 - 0.6 * t) * (0.7 + 0.3 * sin(aPh * 6.2831 + uFxT * 9.0));
 }`;
 const FRAG = /* glsl */`
 precision highp float;
@@ -44,7 +44,7 @@ export class PaperBurst {
       uniforms: {
         uEye: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() },
         uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() },
-        uOrigin: { value: new THREE.Vector3() }, uTime: { value: 0 },
+        uOrigin: { value: new THREE.Vector3() }, uFxT: { value: 0 },
         uFocal: { value: 1000 }, uW: { value: 1 }, uH: { value: 1 }, uDpr: { value: 1 },
         uOn: { value: 0 },
       },
@@ -73,7 +73,7 @@ export class PaperBurst {
     u.uRight.value.copy(right); u.uUp.value.copy(up); u.uFwd.value.copy(fwd);
     u.uFocal.value = (innerHeight * 0.5) / Math.tan(view.fov * Math.PI / 360);
     u.uW.value = innerWidth; u.uH.value = innerHeight; u.uDpr.value = 1;
-    u.uTime.value = t / this.dur;
+    u.uFxT.value = t / this.dur;
     u.uOn.value = 1;
   }
 }

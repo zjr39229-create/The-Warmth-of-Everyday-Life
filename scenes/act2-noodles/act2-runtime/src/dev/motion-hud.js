@@ -188,9 +188,12 @@ export function openMotionHud(opts = {}) {
     state.cycleT = r.instance.time % (st.cycleDur || 1);
     state.label = CN[st.variant] || st.variant;
     state.color = CL[st.variant] || '#8d9b98';
-    state.lift = st.beat.lift;
-    state.turn = st.beat.turn;
-    state.pitch = st.beat.pitch;
+    // beat 只有一部分动作给（吃面/吃手指那种"节奏曲线"）；坐着的动作没有 → 当 0 处理，
+    // 不然 ?hud=npc_grandma 会在这一行直接抛异常（整张卡片不显示）。
+    const bt = st.beat || {};
+    state.lift = bt.lift || 0;
+    state.turn = bt.turn || 0;
+    state.pitch = bt.pitch || 0;
     if (!u) return state;
 
     // ── 实测：骨头在模型空间的位置 → 过 uBasis/uOrigin 变世界 → 投影成像素

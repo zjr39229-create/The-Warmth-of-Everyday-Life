@@ -34,6 +34,10 @@ dsh-blender-plugin/
 # 未处理的原始音频源（体积大，不入库；处理后的放 asset/ogg 或场景 audio 目录）
 *.WAV
 *.wav
+# 例外：第二幕聆听用的**原声片段**按导演要求"只接原音频、不做处理"，所以必须原样入库。
+# 文件在 scenes/act2-noodles/act2-runtime/audio/，播放窗口（从第几秒播几秒）写在 STORY.listen 里，
+# 音频字节一个都不改 —— 想加新片段就在这个目录里放 .wav，其它位置的 .wav 仍然不入库。
+!scenes/act2-noodles/act2-runtime/audio/*.wav
 
 
 # 临时预览构建（不入库）

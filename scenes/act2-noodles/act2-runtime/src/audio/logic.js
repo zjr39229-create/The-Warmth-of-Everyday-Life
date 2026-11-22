@@ -22,15 +22,26 @@ export function approach(current, target, dt, fade = DEFAULT_FADE) {
   return Math.max(target, current - step);
 }
 
-/** 整理 manifest：补默认值、去重、按 from 排序（后面的层压前面的） */
+/**
+ * 整理 manifest：补默认值、去重、按 from 排序（后面的层压前面的）。
+ *
+ * 2026-11-21 起多了两样跟"背景音接进来"有关的东西，**都是可选的**，不写就是老行为：
+ *   quality    全局质感链（闷 / 噪点 / 抖动），见 audio/bed-quality.js
+ *   loopXfade  每条 bed 的循环接缝交叉淡化秒数（0 = 老样子，整段硬循环）
+ */
 export function normalizeManifest(raw) {
   const m = raw || {};
   const beds = (m.beds || []).filter(b => b && b.id && b.src)
-    .map(b => ({ loop: true, gain: 0.6, from: 0, fade: DEFAULT_FADE, ...b }))
+    .map(b => ({ loop: true, gain: 0.6, from: 0, fade: DEFAULT_FADE, loopXfade: 0, offset: 0, dur: 0, ...b }))
     .sort((a, b) => a.from - b.from);
   const cues = {};
   for (const [k, list] of Object.entries(m.cues || {})) {
     cues[k] = (Array.isArray(list) ? list : [list]).filter(c => c && c.src);
   }
-  return { master: m.master ?? 0.8, beds, cues };
+  return {
+    master: m.master ?? 0.8,
+    beds,
+    cues,
+    quality: m.quality || null,
+  };
 }

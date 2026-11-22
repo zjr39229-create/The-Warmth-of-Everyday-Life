@@ -46,6 +46,7 @@ uniform float uNear, uFar;
 uniform float uFocus;     // 焦点视距（米）
 uniform float uMaxCoc;    // 全分辨率像素（只用来把 CoC 归一化成 0..1）
 uniform float uNearK, uFarK;
+uniform float uBase;      // 对焦点上的残留虚化（0..1，占 maxCoc 的比例）= "眼睛蒙了一层"
 
 vec2 cocAt(vec2 uv){
   float d = texture(tDepth, uv).r;
@@ -58,6 +59,9 @@ vec2 cocAt(vec2 uv){
   float k = z < uFocus
     ? dz / max(uFocus, 1e-3) * uNearK
     : dz / max(z, 1e-3) * uFarK;
+  // ★ 底噪：焦点处 CoC 本来是恒 0（永远锐利），加 uBase 才有"整幅都蒙着"的可能。
+  //   第二幕 S0 的"看不清"就靠它；默认 0 = 与第一幕逐位一致。
+  k = min(1.0, uBase + k);
   return z < uFocus ? vec2(k * uMaxCoc, 0.0) : vec2(0.0, k * uMaxCoc);
 }
 
@@ -126,7 +130,7 @@ export class Dof {
     this.renderer = renderer;
     this.on = true;
     // maxCoc / nearK / farK 是"观感参数"：单位统一是 900p 归一化像素
-    this.params = { maxCoc: 10, nearK: 0.85, farK: 1.0, rad: 1.0 };
+    this.params = { maxCoc: 10, nearK: 0.85, farK: 1.0, rad: 1.0, base: 0 };
     this.focus = 0.62;       // 目标焦点视距（米），由 Stage 每帧写
     this.focusCur = 0.62;    // 平滑后的实际值（吃面前倾时眼睛前移，焦点跟过去）
     this.smooth = 0.2;       // 秒；0 = 硬切
@@ -160,6 +164,7 @@ export class Dof {
       uNear: { value: 0.1 }, uFar: { value: 60 },
       uFocus: { value: 0.62 }, uMaxCoc: { value: 10 },
       uNearK: { value: 0.85 }, uFarK: { value: 1.0 },
+      uBase: { value: 0 },
     });
     this.matGather = quadMaterial(GATHER_FRAG, {
       tColor: { value: null }, tCoc: { value: null },
@@ -234,6 +239,7 @@ export class Dof {
     a.uMaxCoc.value = maxCocFull;
     a.uNearK.value = this.params.nearK;
     a.uFarK.value = this.params.farK;
+    a.uBase.value = Math.max(0, Math.min(1, this.params.base || 0));
     this._pass(this.matCoc, this.cocRT);
 
     const b = this.matGather.uniforms;
@@ -254,6 +260,7 @@ export class Dof {
       focus: +this.focusCur.toFixed(3),
       target: +this.focus.toFixed(3),
       maxCoc: this.params.maxCoc,
+      base: this.params.base || 0,
       rad: this.params.rad,
       halfW: this.w >> 1, halfH: this.h >> 1,
     };

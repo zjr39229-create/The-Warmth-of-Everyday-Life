@@ -1,0 +1,124 @@
+{
+  "kind": "act2-asset-lint",
+  "asset": "C_k100_phone_lit_ao",
+  "bin": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\data\\C_k100_phone_lit_ao.bin",
+  "role": "flat",
+  "space": "local",
+  "at": [
+    3.2401,
+    0.7254,
+    -0.4725
+  ],
+  "yaw": 134.5,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "metrics": {
+    "points": 26158,
+    "height": 0.011,
+    "foot": 0.4791,
+    "p16": 0.4823,
+    "p50": 0.5538,
+    "p84": 0.5538,
+    "p90": 0.5538,
+    "clip95": 0.0,
+    "clip99": 0.0,
+    "rb": 1.0362,
+    "median_size_m": 0.00126,
+    "coverage": 1.098,
+    "neighbors": {
+      "n": 55400,
+      "p50": 0.1441607843137255,
+      "p16": 0.05791764705882353,
+      "p84": 0.3651129098039215,
+      "emissive_frac": 3.7166624668380793e-06
+    },
+    "ratio": 3.841
+  },
+  "obj": null,
+  "checks": [
+    {
+      "name": "points",
+      "ok": true,
+      "value": 26158,
+      "expected": ">=100",
+      "note": "点数太少，可能采样失败",
+      "required": true
+    },
+    {
+      "name": "height",
+      "ok": true,
+      "value": 0.011,
+      "expected": [
+        0.002,
+        0.12
+      ],
+      "note": "扁平件 沿 UP 向高度",
+      "required": true
+    },
+    {
+      "name": "p50",
+      "ok": true,
+      "value": 0.5538,
+      "expected": [
+        0.04,
+        0.7
+      ],
+      "note": "资产中位亮度",
+      "required": false
+    },
+    {
+      "name": "clip95",
+      "ok": true,
+      "value": 0.0,
+      "expected": "<= 0.02",
+      "note": "过曝像素占比",
+      "required": true
+    },
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": 3.841,
+      "expected": [
+        0.45,
+        1.6
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=55400（受光轨：反照率 vs 受光色，不可比，仅参考）",
+      "required": false
+    },
+    {
+      "name": "color-cast",
+      "ok": true,
+      "value": 1.036,
+      "expected": [
+        0.7,
+        1.9
+      ],
+      "note": "R/B 中位比；夜市暖色允许 0.7-1.9",
+      "required": false
+    },
+    {
+      "name": "coverage",
+      "ok": true,
+      "value": 1.098,
+      "expected": ">=0.85",
+      "note": "中位点尺寸 / 采样间距 的平方；<0.85 近看会漏孔",
+      "required": true
+    }
+  ],
+  "warnings": [
+    {
+      "name": "local-ratio",
+      "ok": false,
+      "value": 3.841,
+      "expected": [
+        0.45,
+        1.6
+      ],
+      "note": "资产 p50 / 邻居 p50；邻居 n=55400（受光轨：反照率 vs 受光色，不可比，仅参考）",
+      "required": false
+    }
+  ],
+  "verdict": "PASS"
+}

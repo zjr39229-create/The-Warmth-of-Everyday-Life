@@ -26,18 +26,23 @@ export const LOOK_SCHEMA = {
       ],
     },
     {
-      name: '抬头阻尼（照第一幕）',
+      name: '边界 · 默认（全局底数）',
       items: [
         { type: 'note',
-          text: '越过"舒适上限"不是撞墙：每帧朝舒适区回漂"回漂速率"的比例，\n最多只能超出"最多超出"那么多。能硬顶上去，一松劲就自己滑回来。' },
-        { path: 'look.pitchComfort', label: '舒适抬头上限', min: 0, max: 85, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '越过后开始回漂。第一幕 ≈40°' },
-        { path: 'look.pitchOvershoot', label: '最多超出', min: 0, max: 80, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '能硬顶到的最大仰角 = 舒适上限 + 这个值（不会超过绝对上限 85°）。第一幕是 0.85 rad ≈ 48.7°' },
-        { path: 'look.pitchReturn', label: '回漂速率', min: 0, max: 6, step: 0.1, fmt: 1, unit: '/s',
-          hint: '1.4 = 第一幕原值（约 0.7 s 衰减到 1/e，1~2 s 滑回舒适区）；0 = 退回硬夹' },
-        { path: 'look.pitchMin', label: '低头极限', min: -89, max: 0, step: 0.5, fmt: 1, unit: '°', scale: D2R,
-          hint: '低头是硬夹（第一幕也没有低头阻尼）' },
+          text: '⚠ 2026-11-20 第五版：**一个圆心 + 四条半径 + 一个超椭圆 + 一股阻力**。\n'
+              + '边界内 1:1 纯跟随；出界后只有沿径向的一股力：`r × 越界深度` 度/秒。\n'
+              + '平衡点 = 手速 ÷ r —— 手快一倍就远一倍，没有天花板。\n'
+              + '第二幕四段各自的圆心/半径在 ?tune=stage 里调；这里改的是**默认模式**的底数。\n'
+              + '默认 r = 0 = 只有 ±89.5° 的数学夹子（和第一幕最终做法一致）。' },
+        { path: 'look.pitchUp', label: '向上半径', min: 0, max: 89, step: 0.5, fmt: 1, unit: '°', scale: D2R,
+          hint: '从圆心往上多少度开始被拽。定稿 ≈40°' },
+        { path: 'look.pitchDown', label: '向下半径', min: 0, max: 89, step: 0.5, fmt: 1, unit: '°', scale: D2R },
+        { path: 'look.yawLeft', label: '向左半径', min: 0, max: 180, step: 1, fmt: 0, unit: '°', scale: D2R },
+        { path: 'look.yawRight', label: '向右半径', min: 0, max: 180, step: 1, fmt: 0, unit: '°', scale: D2R },
+        { path: 'look.pullR', label: '回拽速率 r', min: 0, max: 40, step: 0.1, fmt: 1, unit: '1/s',
+          hint: '唯一的一个 r。0 = 不设阻力。第一幕原值是 1.4' },
+        { path: 'look.shapeP', label: '形状指数 p', min: 2, max: 16, step: 0.5, fmt: 1,
+          hint: '2 = 椭圆 / 4 = 圆角矩形 / ≥8 接近矩形' },
       ],
     },
     {
@@ -73,11 +78,12 @@ export function makeLookStatus(look, view, canvas) {
     const pxY = look.swayYaw * focal;
     const pxP = look.swayPitch * focal;
     const s = CONFIG.look.sway;
-    const c = CONFIG.look.pitchComfort;
-    const over = look.pitchTarget - c;
-    const sagLine = over > 1e-4
-      ? `<span class="warn">仰角超出舒适区 ${(over * DEG).toFixed(1)}°，回漂中 → ${(c * DEG).toFixed(0)}°</span>`
-      : `仰角在舒适区内（上限 ${(c * DEG).toFixed(0)}°）`;
+    const info = look.limitInfo ? look.limitInfo() : null;
+    const sagLine = info && info.pen > 1e-4
+      ? `<span class="warn">出界 ${info.pen.toFixed(1)}°，回拽 ${info.pull.toFixed(0)}°/s → 圆心 `
+        + `${info.center.yaw.toFixed(0)}° / ${info.center.pitch.toFixed(0)}°</span>`
+      : (info ? `在边界内（半径 上${info.radii.up.toFixed(0)}° 下${info.radii.down.toFixed(0)}° `
+        + `左${info.radii.left.toFixed(0)}° 右${info.radii.right.toFixed(0)}°）` : '边界：无');
     return [
       `yaw <b>${(look.yaw * DEG).toFixed(2)}°</b>  pitch <b>${(look.pitch * DEG).toFixed(2)}°</b>  fov <b>${view.fov.toFixed(1)}</b>`,
       sagLine,

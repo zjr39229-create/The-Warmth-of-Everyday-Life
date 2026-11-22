@@ -1,0 +1,32 @@
+{
+  "obj": "D:\\Users\\Lenovo\\GitHub\\The-Warmth-of-Everyday-Life\\scenes\\act2-noodles\\act2-runtime\\..\\act2-assets\\props\\powerbank_v2\\powerbank.obj",
+  "at": [
+    3.24,
+    0.7452,
+    -0.47
+  ],
+  "yaw": 44.5,
+  "rig": {
+    "version": "act2-look-v2",
+    "hash": "30bcb3bcf9269a424124c6225305e831c18969cea47baa7a93853152109e917e"
+  },
+  "points": 20345,
+  "spacing": 0.0015,
+  "env_L0": [
+    0.1802736527311019,
+    0.13884446584810675,
+    0.13204250136734846
+  ],
+  "irradiance_mean": [
+    0.053572568211277115,
+    0.04131804542977484,
+    0.03938072751966641
+  ],
+  "prop_p50": 0.4422843950616431,
+  "prop_p90": 0.6988057880877977,
+  "clip956": 0.0,
+  "env_diffuse": 0.85,
+  "base_scale": 0.94,
+  "ambient_mode": "local",
+  "highlight_knee": 0.0
+}

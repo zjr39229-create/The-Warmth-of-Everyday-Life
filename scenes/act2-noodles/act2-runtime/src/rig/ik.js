@@ -9,8 +9,10 @@ const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _pole = new THREE.Vector3();
+const _out = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
+const _fwd = new THREE.Vector3(0, -1, 0);
 
 /** 把 bone 的朝向转到「从它指向 to」的方向（绕自身枢轴，位置不动）。
  *  childName：用来量"当前朝向"的下游骨。 */
@@ -35,9 +37,13 @@ function aimAt(sk, boneName, childName, to) {
  * @param {THREE.Vector3} ankleTarget 模型空间的踝目标
  * @param {number} footPitch 脚掌俯仰（度，正 = 脚尖朝下）
  * @param {number} maxReach 可用腿长比例（0.98 起步；留一点余量防"锁死直腿"）
+ * @param {number} kneeOut 膝盖外张 0..1（0 = 原来的"膝朝前"；1 = 膝朝她自己那一侧的外侧）。
+ *   为什么用 0..1 的混合权重而不是角度：角度在"髋→踝"接近竖直时会翻面/跳变，
+ *   权重有界、拖到头也只是把膝的朝向掰到侧面，不会把腿甩出去。
+ *   踝目标不动，所以**脚的位置一点不变** —— 这正是要和"双脚外张"分开的那件事。
  * @returns {number} 实际够不到的差额（米，0 = 够得着）—— 上层拿它压骨盆
  */
-export function solveLeg(sk, side, ankleTarget, footPitch = 0, maxReach = 0.985) {
+export function solveLeg(sk, side, ankleTarget, footPitch = 0, maxReach = 0.985, kneeOut = 0) {
   const hipName = `UpperLeg.${side}`, kneeName = `LowerLeg.${side}`, footName = `Foot.${side}`;
   const hi = sk.bone(hipName), ki = sk.bone(kneeName), fi = sk.bone(footName);
   if (hi < 0 || ki < 0 || fi < 0) return 0;
@@ -65,9 +71,19 @@ export function solveLeg(sk, side, ankleTarget, footPitch = 0, maxReach = 0.985)
   if (_dir.lengthSq() < 1e-9) _dir.set(0, 0, -1);
   _dir.normalize();
   // 膝盖朝前：模型空间 −y 是前方；投影掉沿腿的分量
-  _pole.set(0, -1, 0).addScaledVector(_dir, -_dir.dot(new THREE.Vector3(0, -1, 0)));
+  _pole.copy(_fwd).addScaledVector(_dir, -_dir.dot(_fwd));
   if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, 1);
   _pole.normalize();
+  // 膝外张：把"膝朝前"朝**她自己那一侧的外侧**掰（模型 +x = 她的左手边）
+  const ko = Math.max(0, Math.min(1, Number(kneeOut) || 0));
+  if (ko > 0) {
+    _out.set(side === 'L' ? 1 : -1, 0, 0);
+    _out.addScaledVector(_dir, -_dir.dot(_out));
+    if (_out.lengthSq() > 1e-9) {
+      _out.normalize();
+      _pole.lerp(_out, ko).normalize();
+    }
+  }
 
   const K = H.clone().addScaledVector(_dir, a).addScaledVector(_pole, h);
   aimAt(sk, hipName, kneeName, K);
@@ -82,8 +98,15 @@ export function solveLeg(sk, side, ankleTarget, footPitch = 0, maxReach = 0.985)
   return over;
 }
 
-/** 手臂：把 Hand 钉到目标点（够不到就伸直）。 */
-export function solveArm(sk, side, handTarget, bend = 0.0) {
+/** 手臂：把 Hand 钉到目标点（够不到就伸直）。
+ *
+ *  @param {object} [opts] 肘的方位（不给 = 原来的"肘朝下外"）
+ *    opts.pole  模型空间的一个方向：肘会落在「肩→手 轴 + 这个方向 × 肘半径」那一侧。
+ *               用来做"手从身后绕过去"这种动作 —— 默认那套（往下往外）会让肘横在胸前，
+ *               看着像在摸对方的脸而不是绕到背后。见 motions/grandma.js 的 _patPole()。
+ *               传进来的向量会先投到 ⊥ 肩→手 轴的平面上（不要求它已经垂直于轴）。
+ */
+export function solveArm(sk, side, handTarget, bend = 0.0, opts = null) {
   const ua = `UpperArm.${side}`, la = `LowerArm.${side}`, hd = `Hand.${side}`;
   const ui = sk.bone(ua), li = sk.bone(la), hi = sk.bone(hd);
   if (ui < 0 || li < 0 || hi < 0) return 0;
@@ -97,10 +120,17 @@ export function solveArm(sk, side, handTarget, bend = 0.0) {
   const a = (L1 * L1 - L2 * L2 + dd * dd) / (2 * dd);
   const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
   _dir.copy(T).sub(S).normalize();
-  // 肘朝下外：模型空间 −z 是下
-  _pole.set(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)
-    .addScaledVector(_dir, -_dir.dot(new THREE.Vector3(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)));
-  if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, -1);
+  const poleIn = opts && opts.pole;
+  if (poleIn && poleIn.lengthSq() > 1e-12) {
+    // 调用方给的方向：只保留"垂直于轴"的那一部分
+    _pole.copy(poleIn).addScaledVector(_dir, -poleIn.dot(_dir));
+    if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, -1);
+  } else {
+    // 默认：肘朝下外（模型空间 −z 是下）
+    _pole.set(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)
+      .addScaledVector(_dir, -_dir.dot(new THREE.Vector3(0.5 * (side === 'L' ? 1 : -1), 0.15, -1)));
+    if (_pole.lengthSq() < 1e-9) _pole.set(0, 0, -1);
+  }
   _pole.normalize();
   const K = S.clone().addScaledVector(_dir, a).addScaledVector(_pole, h);
   aimAt(sk, ua, la, K);

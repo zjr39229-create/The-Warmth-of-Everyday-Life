@@ -1,22 +1,32 @@
 {
   "_comment": "音频清单。两种做法都支持：单曲背景=只留一条 bed(from 0)；分阶段=多条 bed 各自 from。文件没做好之前留空，引擎会静默跳过，不报错。",
+  "_cueComment": "cues 的 key 就是事件契约里的 cue 名（见 docs/EVENTS.md）。带 \"pending\": true 的条目不会去请求文件（控制台不刷 404）；把音频放进 ./audio/ 之后，把 pending 删掉就通了。",
+  "_bedComment": "beds 的 from = clarity 到多少开始出这一层（S0 0.05 / S1 0.40 / S2 0.72 / S3 1.00）。loopXfade = 循环接缝交叉淡化秒数（0 = 整段硬循环）。offset / dur = 只循环文件的 [offset, offset+dur) 这一段（dur 0 = 播到结尾）——素材尾巴上有导出残留时就靠它避开。",
+  "_qualityComment": "quality 是**播放侧**的质感链，文件一个字节都不动：lowpass 截止频率+级数（闷）/ crush 位深+干湿（颗粒噪点）/ flutter 慢速音量抖动（眩晕）。所有 [a,b] = clarity 0 → 1 线性插值（频率是等比插值）。?bedFx=0 整条旁路。",
   "master": 0.8,
+  "quality": {
+    "fade": 1.2,
+    "lowpass": { "freq": [800, 18000], "q": 0.8, "stages": 2 },
+    "crush": { "bits": [8.5, 16], "mix": [0.45, 0] },
+    "flutter": { "rate": 0.19, "depth": [0.12, 0] }
+  },
   "beds": [
-    { "id": "street",  "src": "./audio/street.ogg",  "loop": true, "gain": 0.45, "from": 0.0,  "fade": 1.2 },
-    { "id": "kitchen", "src": "./audio/kitchen.ogg", "loop": true, "gain": 0.40, "from": 0.33, "fade": 1.5 },
-    { "id": "voices",  "src": "./audio/voices.ogg",  "loop": true, "gain": 0.35, "from": 0.67, "fade": 1.8 },
-    { "id": "music",   "src": "./audio/music.ogg",   "loop": true, "gain": 0.30, "from": 1.0,  "fade": 2.2 }
+    { "id": "street",  "src": "./audio/bed_street_a.wav", "loop": true, "gain": 2.0, "from": 0.0,  "fade": 1.2, "loopXfade": 2.0, "offset": 0, "dur": 106.5 },
+    { "id": "kitchen", "src": "./audio/kitchen.ogg", "loop": true, "gain": 0.40, "from": 0.33, "fade": 1.5, "loopXfade": 1.5 },
+    { "id": "voices",  "src": "./audio/voices.ogg",  "loop": true, "gain": 0.35, "from": 0.67, "fade": 1.8, "loopXfade": 2.0 },
+    { "id": "music",   "src": "./audio/music.ogg",   "loop": true, "gain": 0.30, "from": 1.0,  "fade": 2.2, "loopXfade": 3.0 }
   ],
   "cues": {
     "focus:enter":  [{ "src": "./audio/ui_focus.ogg",  "gain": 0.25 }],
     "focus:exit":   [{ "src": "./audio/ui_blur.ogg",   "gain": 0.18 }],
-    "bite":         [
-      { "src": "./audio/bite_1.ogg", "gain": 0.9 },
-      { "src": "./audio/bite_2.ogg", "gain": 0.9 },
-      { "src": "./audio/bite_3.ogg", "gain": 0.9 }
-    ],
+    "bite":         [],
+    "_biteComment": "空数组：2026-11-21 起嗦面音效走 playWindow 窗口通道（CONFIG.eat.audio.takes，exempt 不被声音锁压），不再走这条一次性 cue。留这个 key 是为了契约表里的 cue:'bite' 仍然有名可查、且不会去请求不存在的 bite_*.ogg（以前每次启动 3 条 404）。",
     "clarity":      [{ "src": "./audio/clarity.ogg",   "gain": 0.5 }],
     "ending:begin": [{ "src": "./audio/steam_in.ogg",  "gain": 0.7 }],
-    "ending:done":  [{ "src": "./audio/steam_out.ogg", "gain": 0.6 }]
+    "ending:done":  [{ "src": "./audio/steam_out.ogg", "gain": 0.6 }],
+
+    "state:enter":      [{ "src": "./audio/state_in.ogg",  "gain": 0.45, "pending": true }],
+    "transition:unlock":[{ "src": "./audio/unlock.ogg",    "gain": 0.55, "pending": true }],
+    "steam:full":       [{ "src": "./audio/steam_full.ogg","gain": 0.50, "pending": true }]
   }
 }

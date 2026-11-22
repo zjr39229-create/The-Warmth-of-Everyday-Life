@@ -79,7 +79,7 @@ uniform sampler2D tWide;
 uniform sampler2D tMask;      // B：可交互物剪影（白 = 物件覆盖）
 uniform vec2 uMaskTexel;      // 1/mask 尺寸（物理像素）
 uniform float uOutline;       // 0 = 关；1 = 白 outline 开
-uniform float uFlash;         // 相机快门白闪（0..1）
+uniform float uFlash;         // 相机白闪与转场白场（0..1）
 uniform vec4 uPhoneRect;      // 手机屏幕矩形（uv 空间 x,y,w,h）
 uniform vec2 uDofTexel;       // 1/画面尺寸（物理像素）
 uniform float uDof;           // 0..1：相机页背景失焦强度（屏幕矩形内保持清晰）
@@ -249,10 +249,7 @@ void main(){
     c = mix(c, vec3(0.95, 0.92, 0.86), clamp(ol, 0.0, 1.0) * 0.55);
   }
 
-  // 4) 相机快门白闪（在曲线与 outline 之后，保证是"闪白"而不是被压暗）
-  c = mix(c, vec3(1.0), clamp(uFlash, 0.0, 1.0));
-
-  // 5) 纸感三件（全部默认 0，只有 URL 打开才生效；A/B 用 ?dither/?fiber/?warmShift）
+  // 4) 纸感三件（全部默认 0，只有 URL 打开才生效；A/B 用 ?dither/?fiber/?warmShift）
   //    抖动：白噪声，不用 Bayer 4×4 —— 我们的点云在暗部是大片低亮度，
   //    4×4 有序图案会显成规则网格（实测 ?dither=1 地面出现方格）。
   //    只在中暗部加：纯黑与亮部不动，banding 只发生在"平滑渐变的中间调"。
@@ -274,7 +271,7 @@ void main(){
     c = mix(c, warm, uWarmShift);
   }
 
-  // 6) 暗角（P0）：等值线是**恰好内接于屏幕的椭圆**，不是圆。
+  // 5) 暗角（P0）：等值线是**恰好内接于屏幕的椭圆**，不是圆。
   //    归一化尺子：屏幕四边中点 = 1.0，四角 = √2 ≈ 1.414。
   //    p = (uv - center) * 2 这一步就是把 0..1 的 uv 拉成 -1..1，
   //    于是 d=1 的椭圆正好穿过上下左右四条边的中点 —— 形状随宽高比自动伸缩，
@@ -293,7 +290,9 @@ void main(){
     c = c * (1.0 - v) + uVigTint * v;
   }
 
-  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+  // 6) 白闪和泛白最后合成，白场覆盖整张画面。
+  vec3 displayColor = clamp(c, 0.0, 1.0);
+  o = vec4(mix(displayColor, vec3(1.0), clamp(uFlash, 0.0, 1.0)), 1.0);
 }`;
 
 // 蒸汽合成：steamRT 里是 pre-multiplied alpha，直接 over 到场景 RT 上。
@@ -507,6 +506,8 @@ export class PostFX {
       }
       if (o.nearK !== undefined) d.params.nearK = o.nearK;
       if (o.farK !== undefined) d.params.farK = o.farK;
+      // 对焦点上的残留虚化（0..1 × maxCoc）：第二幕 S0 的"看不清"用它，默认 0 = 旧观感
+      if (o.base !== undefined) d.params.base = o.base;
     }
     return this;
   }
@@ -739,7 +740,7 @@ export class PostFX {
   /** 入场参数（黑场/模糊/色散）；由 main 入场状态机每帧写入 */
   setEntry(black, blur, chrom, rot, vig) { this._entry = { black, blur, chrom, rot, vig }; }
 
-  /** 相机快门白闪（0..1）；由 Stage.frame 每帧写入 */
+  /** 相机白闪与转场白场（0..1）；由 Stage.frame 每帧写入 */
   setFlash(v) { this._flash = v; }
 
   dispose() {

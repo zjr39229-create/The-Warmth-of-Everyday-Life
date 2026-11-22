@@ -6,10 +6,18 @@
 //   加通道   → CONFIG.world 加一行，stage.frame 自动应用
 import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
-import { on, emit, EVENTS } from './core/bus.js';
+// 情节交互层：只在 ?tune=interaction 时创建（见 STORY_MODE），不创建 = 现有行为一字不变。
+// 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
+import { StoryLayer } from './core/story.js';
+// "听完这段就有人走过来"：把聆听事件换算成一次进场时刻（街道让行的排点在 rig/traffic.js）。
+import { createWalkInCues } from './rig/walk-in.js';
+import { setEyeSource, setLookTargetSource, setInstanceSource } from './rig/eye.js';
+import { loadGaitPack } from './rig/gaitdb.js';
+import { setGaitForceOld } from './rig/motions/index.js';
+import { on, emit, EVENTS, setEventLogging, setEventStrict, contractTable, eventLogState } from './core/bus.js';
 import { View, Stage } from './gfx/stage.js';
-import { makeSteamMaterial } from './gfx/materials.js';
-import { Layout, basisFromYaw } from './scene/layout.js';
+import { makeSteamMaterial, SHADOW_U } from './gfx/materials.js';
+import { Layout } from './scene/layout.js';
 import { ProxyShadow } from './scene/proxy-shadow.js';
 import { GroundReflection } from './gfx/reflection.js';
 import { BinNoodles } from './scene/noodles.js';
@@ -17,14 +25,22 @@ import { Interactables } from './scene/interact.js';
 import { ChargeTimeline, makeChargeSparkle } from './scene/charge.js';
 import { CameraMode } from './scene/camera.js';
 import { EntryIntro } from './scene/entry.js';
-import { PaperBurst } from './scene/tissue.js';
-import { SaucerFx } from './scene/dish.js';
 import { Vehicle } from './scene/vehicle.js';
-import { DialogueLabel } from './scene/dialogue.js';
+import { makePlacementTools } from './scene/placement.js';
+import { makeNpcPlacement } from './scene/npc-place.js';
+import { makeChildRig } from './scene/child-rig.js';
+import {
+  registerTableInteractions, makeNpcTalk, registerChargeInteractions, runDialogueTest,
+} from './scene/interactions.js';
 import { LookController } from './scene/look.js';
+// 调参台的挂载点**不再是静态 import**：它也走 importFresh，这样 dev/ 下的文件改完
+// 普通刷新就是新版（原因见 dev/fresh-import.js 的头注释；以前这里漏了它，
+// 于是出现"新 schema + 旧接线"这种最难查的半更新状态）。
+import { importFresh } from './dev/fresh-import.js';
 // 碗的接触阴影/AO 已移到离线烘焙（tools/bake_props_lit.py 从碗点云实测底心/半径/高度），
 // 运行时不再用 shadow.js 的解析圆柱（那套会因手填坐标/无接触环而"影子和碗分离"）。
 import { Director, installDefaultSteps } from './play/director.js';
+import { eatSchedule, eatTakeFor } from './play/eat-timeline.js';
 import { runDemo } from './play/demo.js';
 import { createAudio } from './audio/index.js';
 import {
@@ -42,20 +58,132 @@ applyOverrides();
 
 const QS = new URLSearchParams(location.search);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
+// 情节交互层 = **默认行为**（2026-11-21 转正）。
+//   · 不带参数              → 情节层开。这是正片，也是外壳走的那条路
+//                             （外壳只透传白名单参数、从不带 ?story，所以只有把"无参数"改默认才生效）
+//   · `?tune=nointeraction` → 情节层关 = 旧版第二幕（吃三口 + 凝视）。看静物 / NPC 的干净起点
+//   · `?story=1` / `?story=0` → 显式开 / 显式关，优先级最高（自动验收、A/B 用）
+//   · `?tune=interaction` / `?tune=stage` / `?tune=bed` → 仍然开（历史写法，保留；
+//       stage 还要挂视角台，bed 要听真实的 S0→S3 分档，所以都不能关情节层）
+//   · 其它 `?tune=<子系统>`（place / pink / npcplace / charge / dof…）→ 情节层关：
+//       摆位台和出图要的是"没有闸门、没有 s0 暗角"的干净场景。
+//       要两者同时开，用 `?story=1&tune=npcplace`（story 那条分支优先）。
+// 不创建时本文件的所有新分支都是死代码，NPC / 光照 / 调参台继续按原样工作。
+const TUNE_PARAM = QS.get('tune');
+const STORY_MODE = QS.has('story') ? QS.get('story') !== '0'
+  : (!QS.has('tune') || TUNE_PARAM === 'interaction' || TUNE_PARAM === 'stage' || TUNE_PARAM === 'bed');
+
+// 聆听（2026-11-21）：正片里"什么时候能听"由情节层的闸门（core/listen-rules.js）决定；
+// **没有情节层的模式**（`?tune=<子系统>` / `?tune=nointeraction`）里也挂一份"只管聆听"的宿主
+// —— 同一张 listen 表、同一套播放 / 声音锁 / 推镜，只是不推进电量 / 状态 / 蒸汽。
+// 于是"走到小孩跟前按【聆 听】"在摆位、走路、出光这些模式里都能用（奶奶的进场就挂在这上面）。
+//   ?listen=0       关掉（只影响没有情节层的模式）
+//   ?listen=always  正片里也放开闸门（调试用：不用先充电、吃面就能听）
+const LISTEN_PARAM = QS.get('listen') || '';
+const LISTEN_OFF = LISTEN_PARAM === '0';
+const LISTEN_ALWAYS = LISTEN_PARAM === 'always';
+// 情节层依赖充电（"心力"只有充电宝这一个入口，且第一口面要求电量 ≥3%）。
+// 但 NPC 施工期间 CONFIG.charge.enabled 被关掉了 —— 这里只对情节模式强制打开，
+// 默认模式仍然完全听 CONFIG 的（关着就是关着）。
+if (STORY_MODE && CONFIG.charge && !CONFIG.charge.enabled) {
+  CONFIG.charge.enabled = true;
+  console.log('[story] 已强制打开 CONFIG.charge.enabled（情节层依赖充电）');
+}
+// 静物光照分解视图（P0 诊断台）：把四个分量拆开单独看，否则只能靠猜。
+//   ?litdbg=1 环境　2 直射　3 AO　4 阴影可见度　5 半球因子　6 桌面反弹
+if (QS.has('litdbg')) CONFIG.litProp.dbg = Math.max(0, Math.min(6, +QS.get('litdbg') || 0));
 const demoLines = [];
 // 资源缓存：默认开（Cache API，服务器发不发 Cache-Control 都生效）。
 // ?nocache=1 关掉 —— 改完 bin 又懒得清缓存时用。
 initCache({ disabled: QS.has('nocache') });
 
-// 音频：可用 ?mute=1 关掉；没有音频文件时自动静默
-const audio = createAudio({ disabled: QS.has('mute') });
-audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
+// 音频：可用 ?mute=1 关掉；没有音频文件时自动静默。
+// 接线是**表驱动**的（src/audio/index.js 读 core/bus.js 的 EVENT_CONTRACT.cue），
+// 所以"加一条交互音"不用改这里，也不改 audio/index.js。
+// 背景音两个 A/B 开关（2026-11-21）：
+//   ?bedFx=0     关掉"闷 / 噪点 / 抖动"整条质感链（听原声）
+//   ?bedXfade=0  关掉循环接缝的交叉淡化（整段硬循环）
+const audio = createAudio({
+  disabled: QS.has('mute'),
+  fx: QS.get('bedFx') !== '0',
+  xfade: QS.get('bedXfade') !== '0',
+});
+// ready = 清单加载完（4 条 bed 的 decode 也在里面）。?tune=bed 会等它 —— 背景音没到齐时
+// 面板上的滑块没有对象可写，先等齐再挂，省得满屏红色 ⚠。
+audio.ready = audio.load('./audio.json').catch(e => console.warn('[audio]', e.message));
+
+// 事件契约的调试开关（契约表在 core/bus.js，说明书在 docs/EVENTS.md）：
+//   ?events=log     每条总线事件打一行到控制台 —— 音频/转场同学查"这一刻该响什么"用这个
+//   ?events=strict  只做载荷校验、不打日志：未登记的事件名、缺字段、once 发了第二次都会 warn
+//   ?events=off     两个都关（默认就是关：emit 只多一次 Map 自增，行为与改前一致）
+if (QS.has('events')) {
+  const v = QS.get('events') || 'log';
+  const logging = v === 'log';
+  const strict = v === 'strict';
+  setEventLogging(logging);
+  setEventStrict(strict);
+  console.log(`[events] 日志 ${logging ? '开' : '关'}／严格校验 ${strict ? '开' : '关'}`
+    + `（契约 ${contractTable().length} 条；__act2.events.table() 看全部）`);
+}
+
+// 契约事件 → 外壳（详细说明见 docs/EVENTS.md）：
+//   ① window 上一律发 `act2-event`，detail = { type, payload } —— 外壳/调试器可以
+//      `iframe.contentWindow.addEventListener('act2-event', …)`，和现有的 'act2-focus' 一个套路；
+//   ② 在 iframe 里再 postMessage 一份 {v:1, type:'event', act:'act2', name, payload}，
+//      给"外壳不在同一个 window 上听"的情况（和 act2-transition-request 一致）。
+//   只转发 scope:'out' 的事件：内部节拍（eat:swap 之类）没必要惊动外壳。
+//   ?forward=0 关掉（外壳还不认识这些事件时用，行为与改前完全一致）。
+if (QS.get('forward') !== '0') {
+  for (const row of contractTable()) {
+    if (row.scope !== 'out') continue;
+    on(row.event, (payload) => forwardToShell(row.event, payload));
+  }
+}
+function forwardToShell(name, payload) {
+  try {
+    window.dispatchEvent(new CustomEvent('act2-event', { detail: { type: name, payload } }));
+  } catch (e) { /* 非浏览器环境 */ }
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ v: 1, type: 'event', act: 'act2', name, payload }, '*');
+    }
+  } catch (e) { /* 跨域被拒：不影响本幕 */ }
+}
 
 const view = new View(UP, EYE0, RIG.yaw);
+// 「转头看镜头」的注入点（见 rig/eye.js）：motion 不持有 view，只能从这里取当前眼位。
+// 给 getter 而不是快照 —— view.eye 每帧都在变（机位过渡、?tune=place 里挪眼睛）。
+setEyeSource(() => view.eye);
 // 出图调试：?eye=x,y,z 把眼位钉死在世界坐标（俯视图/正视定位用；正常流程不传）
 const EYE_OVERRIDE = QS.has('eye') ? V3(QS.get('eye').split(',').map(Number)) : null;
 const stage = new Stage(canvas);
 const layout = new Layout(stage, UP, emit);
+
+// 「望着场景里另一个人」的注入点（见 rig/eye.js）：按 id 取那具 NPC 的**头**在世界里的位置。
+// 为什么不留固定抬头角：黄袄姑娘发呆时要看煮面阿姨，阿姨一挪位/换人，写死的角度就废了。
+// 变换和 proxy-shadow / uBasis 完全一致：world = origin + r·x + (−f)·y + UP·z（模型空间 Z 上）。
+const _lookHead = new THREE.Vector3();
+const _lookRight = new THREE.Vector3();
+setLookTargetSource((id) => {
+  const r = layout.getRec(id);
+  const inst = r && r.instance;
+  if (!inst || !inst.sk) return null;
+  const hi = inst.sk.bone('Head');
+  if (hi < 0) return null;
+  const p = inst.sk.pos(hi, _lookHead);          // 模型空间（头骨根部）
+  _lookRight.crossVectors(UP, inst.fwd).normalize();
+  return {
+    x: inst.origin.x + _lookRight.x * p.x - inst.fwd.x * p.y + UP.x * p.z,
+    y: inst.origin.y + _lookRight.y * p.x - inst.fwd.y * p.y + UP.y * p.z,
+    z: inst.origin.z + _lookRight.z * p.x - inst.fwd.z * p.y + UP.z * p.z,
+  };
+});
+// 「和另一个人对上时间轴」的注入点（见 rig/eye.js / motions/seat.js 的 syncTo）：
+// 蓝袄小伙那三段必须和黄袄姑娘的周期严格同相，读的是**对方实例的 time**，不是各自从 0 数。
+setInstanceSource((id) => {
+  const r = layout.getRec(id);
+  return (r && r.instance) || null;
+});
 
 // 后期 / bloom 调试参数（A/B 用）：
 //   ?post=0            严格直出（关掉离屏与 bloom），用于"改前"对照
@@ -209,6 +337,7 @@ const HIDE_PROMPT = QS.get('prompt') === '0';
 
 const channels = {
   lean: 0,               // 0 = 常态姿态, 1 = 吃面弯腰
+  fovLean: 0,            // FOV 用的"慢半拍"跟随量（见 loop 里的 fovLagSec）
   steam: 0,              // 蒸汽强度
   drift: 1,              // 逐点漂浮的"开关/强度"（0 = 完全静止）
   driftScale: 1,         // ?drift= 的全局缩放（与 drift 分开，避免被姿态覆盖）
@@ -217,6 +346,9 @@ const channels = {
   // 调参台改一下，下一帧 applyUniforms 就读到新值，不需要重启。
   npc: CONFIG.npc,
   litProp: CONFIG.litProp,
+  // 会走的蒙皮 NPC 的"按位置实时算"的环境光（见 gfx/litfield.js / config.litLive）。
+  // 逐件开关在 props.json 的 litLive；这里传的是**对象引用**，调参台拖一下下一帧就变。
+  litLive: CONFIG.litLive,
   // 景深：dof 是参数（CONFIG.dof 的引用，面板改一下下一帧生效），
   // dofTarget 是"焦点跟谁"——默认碗，结尾凝视时换成灶口（见 startGaze）。
   // dofLock 是"对话/特写锁定"的那把锁（at 非空就完全接管焦点），见 dofFocusOn/Off。
@@ -281,16 +413,22 @@ const STEAM_POS = V3(CONFIG.refs.steam);
 // ---- 桌上一组东西的整体平移（桌子本身不动，见 boot）
 // 四件小物件 + 人眼位一起走同一个位移向量，所以它们彼此的相对关系、以及跟人的相对关系都不变。
 const SHIFT_IDS = ['B01', 'SAUCER', 'TISSUE', 'PHN', 'PWR'];
+// 可以单独再推一层的物件（?tune=shift 的"单个物件"组）。顺序无关紧要，但必须在 SHIFT_IDS 里，
+// 否则整组平移不会先把它写到基准位置，叠加就会错。
+const ITEM_SHIFT_IDS = ['PWR', 'PHN'];
+const _itemCur = new THREE.Vector3();
 const _shiftDirW = new THREE.Vector3();      // 桌宽方向
 const _shiftFwdW = new THREE.Vector3();      // 桌深方向
 const _shiftBase = new Map();                // id → 物件的基准 uOrigin
 const _shiftAtBase = new Map();              // id → 物件的基准 pr.at（PBR 手机/交互锚点读它）
 const _shiftBowlBase = new THREE.Vector3();  // 碗位基准（面条/交互锚点都挂在它上面）
 const _shiftCur = new THREE.Vector3();
+const _eyeCur = new THREE.Vector3();         // 眼位平移（和 _shiftCur 分开：up 只加在这一份上）
 
-/** along = 沿桌宽，across = 沿桌深（米）。幂等：每次都从基准位置重算，不会越拖越偏。
+/** along = 沿桌宽，across = 沿桌深（米），up = 沿世界 UP 抬降（米，只对眼位有效）。
+ *  幂等：每次都从基准位置重算，不会越拖越偏。
  *  props / eye 两个开关分开：desk 调"桌上的东西"，view 调"人眼位"，互不影响。 */
-function applyShift(along, across, what = 'both') {
+function applyShift(along, across, what = 'both', up = 0) {
   const d = _shiftCur.set(0, 0, 0)
     .addScaledVector(_shiftDirW, along)
     .addScaledVector(_shiftFwdW, across);
@@ -311,23 +449,46 @@ function applyShift(along, across, what = 'both') {
     }
     BOWL_POS.copy(_shiftBowlBase).add(d);
     if (noodles && noodles.setBowl) noodles.setBowl(BOWL_POS);   // 面/汤/料跟着碗走
+    // 单车物件微调（充电宝 / 手机）：在整组位移之上再叠一层。
+    // 必须放在"整组已写回基准 + d"之后，这样每次都是从基准重算 → 幂等，滑条不会越拖越偏。
+    for (const id of ITEM_SHIFT_IDS) {
+      const o = CONFIG.itemShift && CONFIG.itemShift[id];
+      if (!o) continue;
+      const r = layout.getRec ? layout.getRec(id) : null;
+      if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) continue;
+      const e = _itemCur.set(0, 0, 0)
+        .addScaledVector(_shiftDirW, o.along || 0)
+        .addScaledVector(_shiftFwdW, o.across || 0)
+        .addScaledVector(UP, o.up || 0);          // up 是竖直方向，不是世界 y
+      r.mat.uniforms.uOrigin.value.add(e);
+      if (r.pr && Array.isArray(r.pr.at)) {
+        r.pr.at[0] += e.x; r.pr.at[1] += e.y; r.pr.at[2] += e.z;
+      }
+    }
   }
-  if (what === 'both' || what === 'view') setEyeShift(d);
+  // 眼位：两条水平轴 + 竖直的 up。**只换眼睛、不换朝向** —— 拖它相当于人往前/后/左/右挪一下。
+  if (what === 'both' || what === 'view') {
+    setEyeShift(_eyeCur.copy(d).addScaledVector(UP, up || 0));
+  }
   refreshAnchors();
   return d;
 }
 
-/** 交互锚点在 register 时是 clone 的一份，拖滑条不会自己跟 —— 这里重新对一次。 */
+/** 交互锚点在 register 时是 clone 的一份，拖滑条不会自己跟 —— 这里重新对一次。
+ *  ⚠ 偏移量**只从 CONFIG.aim 取**（2026-11-22 之前这里又抄了一遍 0.09/0.07/0.03，
+ *    改了注册处忘了这里，锚点就会被拖回旧值 —— 准心偏高的 bug 有一半是这个）。 */
 function refreshAnchors() {
   if (!interact || !interact.get || !interact.get('bowl')) return;
+  const AIM = CONFIG.aim || {};
+  const dy = (k, fb) => (Number.isFinite(AIM[k]) ? AIM[k] : fb);
   const bump = (id, up) => {
     const r = layout.getRec(id);
     const it = interact.get(id);
     if (r && it && Array.isArray(r.pr.at)) it.anchor.copy(V3(r.pr.at)).addScaledVector(UP, up);
   };
-  interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, 0.09);
-  bump('tissue', 0.07);
-  bump('saucer', 0.03);
+  interact.get('bowl').anchor.copy(BOWL_POS).addScaledVector(UP, dy('bowl', 0.047));
+  bump('tissue', dy('tissue', 0.043));
+  bump('saucer', dy('saucer', 0.006));
   if (charge) {
     try {
       const c = charge.centers();
@@ -338,543 +499,93 @@ function refreshAnchors() {
   }
 }
 
-// ---------------------------------------------------------------- 可自由摆位的物件（?tune=seat / ?tune=pink）
-// 为什么不并进 applyShift：凳子不属于"桌面一组"，它要能被自由摆到空地上任何地方。
-// 但走的是同一套"改 uOrigin + 同步 pr.at"，所以静物的 OBB 影子会自动跟着走
-// （proxy-shadow 每帧用当前 uOrigin 变换缓存的本地 bbox）。
-//
-// ★ 两条轴是**场景自己的轴**（桌宽 / 桌深，yaw 44.5°），不是世界 x/z 投到地面：
-//  世界 X 投到地面那条轴和桌宽差 45°，拖"左右"会斜着走（2026-11-18 用户抓到）。
-//  这里直接复用 applyShift 用的 `_shiftDirW` / `_shiftFwdW`，全仓库只有一套"桌面轴"定义。
-//
-// 做成工厂：CONFIG 里加一段 { id, on, u, v, yaw } 就能再挂一件，
-// 不用把 pos/apply/info 那套抄一遍 —— 粉色凳子就是第二个实例。
-function makePlacement(key) {
-  const base = new THREE.Vector3();
-  const U = new THREE.Vector3();       // 桌宽方向（场景轴，不是世界 X）
-  const V = new THREE.Vector3();       // 桌深方向
-  let rec = null;
-  const cfg = () => CONFIG[key] || (CONFIG[key] = {});
-
-  /** 两条"桌面轴"。全仓库只有这一处定义。 */
-  function axes() {
-    if (_shiftDirW.lengthSq() > 0.5) {
-      U.copy(_shiftDirW).normalize();
-      V.copy(_shiftFwdW).normalize();
-    } else {
-      // 兜底：万一 applyShift 那段没跑（顺序变了），自己按 yaw 44.5° 重建一次
-      const Y = 44.5 * Math.PI / 180;
-      U.set(Math.sin(Y), 0, Math.cos(Y)).addScaledVector(UP, -U.dot(UP)).normalize().negate();
-      V.crossVectors(UP, U).negate().normalize();
-    }
-  }
-
-  /** 当前世界位置（面板读数 / 导出 / 座位锚点都用它） */
-  function pos(out = new THREE.Vector3()) {
-    const s = cfg();
-    return out.copy(base)
-      .addScaledVector(U, s.u || 0)
-      .addScaledVector(V, s.v || 0);
-  }
-
-  /** 换一件物件当目标：基准 = 它**当前**的 uOrigin。
-   *  不能拿 pr.at 当基准 —— 世界坐标烘死的物件（桌、路）at 是 [0,0,0]，
-   *  而它的几何本身就在世界坐标里，只有 uOrigin 才是"这件东西现在在哪"。 */
-  function retarget(r) {
-    if (!r || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) { rec = null; return false; }
-    rec = r;
-    axes();
-    base.copy(r.mat.uniforms.uOrigin.value);
-    return true;
-  }
-
-  function apply() {
-    const r = rec;
-    if (!r) return null;
-    const s = cfg();
-    const p = pos();
-    r.mat.uniforms.uOrigin.value.copy(p);
-    if (Array.isArray(r.pr.at)) { r.pr.at[0] = p.x; r.pr.at[1] = p.y; r.pr.at[2] = p.z; }
-    // 圆凳转不转看不出来，但将来换方凳/高凳就要用；顺手也把 uBasis 刷成同一套约定
-    const { r: rr, f } = basisFromYaw(s.yaw || 0, UP);
-    r.mat.uniforms.uBasis.value.set(rr.x, -f.x, UP.x,
-                                    rr.y, -f.y, UP.y,
-                                    rr.z, -f.z, UP.z);
-    // 显隐（只有写了 on 的物件才管）：收起时 OBB 影子跟着消失，因为 proxy-shadow 也看 pts.visible。
-    // 注意 pr.visible=false 会让 layout.applyClarity() 跳过它（不再重算 visible），
-    // 所以重新打开时必须自己把 pts.visible 点回来 —— 下面这一行就是干这个的。
-    if (s.on !== undefined) {
-      const on = s.on !== false;
-      r.pr.visible = on;
-      r.pts.visible = on;
-    }
-    return p;
-  }
-
-  /** 认位 + 把 CONFIG[key] 的偏移应用上去（boot 里调一次；之后面板改值走 apply()） */
-  function init() {
-    const s = cfg();
-    const r0 = layout.getRec ? layout.getRec(s.id) : null;
-    if (!retarget(r0)) return null;
-    return apply();
-  }
-
-  /** 面板读数：位置 / 沿桌宽·桌深的偏移 / 离地高度 / 到眼睛的距离 */
-  function info() {
-    const s = cfg();
-    const p = pos();
-    const eye = postureEye({ fwd: 0, drop: 0 });
-    return {
-      ok: !!rec,
-      id: s.id,
-      at: p.toArray(),
-      u: s.u || 0, v: s.v || 0,           // 相对基准的偏移（就是滑条上的值）
-      h: p.dot(UP) - (RIG.ground ? RIG.ground.d : -1.1194034432406412),
-      dist: p.distanceTo(eye),
-      on: s.on !== false,
-    };
-  }
-
-  return { pos, apply, init, info, retarget, axes, get rec() { return rec; } };
-}
-
-// 孩子那张米色凳子（?tune=seat）
-const _seat = makePlacement('stool');
-// 任意物件的摆位编辑（?tune=pink）—— 同一套数学，但"选哪件"由 CONFIG.pink.sel 决定
-const _edit = makeEditor('pink');
-
-const stoolPos = (out) => _seat.pos(out);
-const applyStool = () => _seat.apply();
-const initStool = () => _seat.init();
-const stoolInfo = () => _seat.info();
-
-/**
- * 物件摆位编辑器：比 makePlacement 多两件事 ——
- *   ① **能换目标**：CONFIG.<key>.sel 一变，就重新认基准（位置 / 朝向都以那件物件"现在"为准）；
- *   ② **能列清单**：面板的下拉框从这里拿"场景里所有可摆的静物"。
+/** ---------------------------------------------------------------- 可交互提示框的定位
  *
- * 为什么不做射线拾取：我们的点云没有面、也没有物体 id，pickScene 只能打到 scene 点云上。
- * 所以"拾取"= 把每件物件的**包围盒中心**投到屏幕，取离准星最近的那个。
- * 对这件工具够用，而且不用在渲染管线里加一层 id buffer。
+ * 2026-11-22（第二版，按导演口径改）：
+ *   "UI 可以跟随实际物体，但 ① 淡入淡出、缓慢移动 ② 大小和改之前差不多 ③ 统一放在交互物下方"
+ *
+ * 三条规则：
+ *   ① **位置跟物件，但慢慢追**：目标 = 物件屏幕外接框的**下沿** + 14 px（外接框来自
+ *      interact.screenBounds()，投影点云 bbox 的 8 个角），真正画出来的位置每帧朝目标做
+ *      指数插值（时间常数 0.22 s，帧率无关）—— 镜头一转，字是"飘"过去的，不是瞬移。
+ *      第一次出现 / 换了一件东西（目标跳 > 260 px）就直接到位，否则会从上一个物件飞过来。
+ *      隐藏时不做插值，所以下次出现是从正确位置淡进来，不会先闪一下老位置。
+ *   ② 淡入淡出交给 CSS（`#prompt` 的 opacity 过渡 0.55 s），这里只管位置。
+ *   ③ 统一放在物件**下方**（画面上偏下的那一半），横向夹在视口里、纵向不许掉出屏幕。
+ *      不用固定像素偏移：物件大小差太多（碗 104 px 高、料碟 24 px、充电宝 46 px）。
  */
-function makeEditor(key) {
-  const inner = makePlacement(key);
-  let sel = null;
-  const cfg = () => CONFIG[key] || (CONFIG[key] = {});
+const PROMPT_GAP = 14;         // 提示框与物件下沿之间的空隙（px）
+const PROMPT_EDGE = 10;        // 离视口左右边缘至少留多少 px
+const PROMPT_BOTTOM_SAFE = 64; // 底部给"点击画面锁定视角"那行留出的高度（px）
+const PROMPT_TAU = 0.22;       // 跟随的时间常数（秒）：越大越黏、越小越跟手
+const PROMPT_SNAP_PX = 260;    // 目标跳这么远（换了一件东西）就不插值，直接到位
+let promptW = 0, promptH = 0;  // 最近量到的框尺寸（只在换文案时量，别每帧强制布局）
+let promptText = '';
+let promptX = 0, promptY = 0;  // 当前**画出来**的位置（每帧朝目标插值）
+let promptShown = false;       // 上一帧可见吗（不可见时不做过渡）
 
-  /** 场景里"可摆"的物件：非蒙皮、不是 scene、不是多帧 clip 的从属帧、不是每帧被剧情驱动的（车）。
-   *
-   *  ⚠ 两个坑：
-   *   ① layout 里**每一件**道具都带 `clips`（单帧的也有一个 default clip），
-   *      只有多帧物件的"从属帧"才没有 —— 所以要留的是**有** clips 的那条记录。
-   *   ② 车（role=vehicle）的 uOrigin 每帧由 scene/vehicle.js 重写，在这里拖了也会被盖回去。 */
-  function list() {
-    const out = [];
-    for (const r of layout.items || []) {
-      if (!r || r.isRig || !r.pts || !r.mat || !r.mat.uniforms || !r.mat.uniforms.uOrigin) continue;
-      if (!r.pr || !r.pr.id || r.pr.id === 'scene') continue;
-      if (!r.clips) continue;                      // 从属帧：和它的大哥共用几何，别单独挪
-      if (r.pr.role === 'vehicle') continue;       // 每帧被 vehicle.js 驱动，拖不动
-      // 换桌之后 T01 本体是**藏起来的老桌备份**（默认走 T01_alt 的扫描桌）。
-      // 它的 pr.visible=false，挪了也一动不动 —— 留在清单里只会让人以为工具坏了。
-      // 注意别改成"按 pr.visible 过滤"：面板自己的"显示"开关也写这个字段，
-      // 真按它过滤，用户一收起某件物件，那件就再也选不回来了。
-      if (r.pr.id === 'T01' && layout.getRec('T01_alt')) continue;
-      out.push(r.pr.id);
-    }
-    return out;
-  }
+/** 把当前焦点件的提示框摆到它下方。@param {object} item interact 的焦点记录
+ *  @param {number} [dt] 本帧时长（秒）—— 缓动按它算，掉帧也不会变快 */
+function placePrompt(item, dt = 1 / 60) {
+  if (!item || !interact || !view) return;
+  const vp = { w: innerWidth, h: innerHeight };
+  const box = interact.screenBounds(item, view, vp);          // 物件在屏幕上的外接框
+  const a = interact.project(item.anchor, view, vp);          // 兜底 / 横向对中都用锚点
+  if (!a.visible) return;
+  const ok = !!(box && box.visible);
+  let top = (ok ? box.y1 : a.y) + PROMPT_GAP;                 // ← 物件**下方**
+  // 快掉出屏幕 / 压到底部那行提示就往上顶（物件很大、贴到画面下沿时会发生）
+  const maxTop = vp.h - promptH - PROMPT_BOTTOM_SAFE;
+  if (top > maxTop) top = Math.max(PROMPT_EDGE, maxTop);
+  const half = promptW * 0.5 + PROMPT_EDGE;
+  const left = Math.min(Math.max(a.x, half), Math.max(half, vp.w - half));
 
-  /** 认一个物件当目标：基准 = 它**当前**的 uOrigin，滑条归零，朝向取它当前的绝对 yaw */
-  function select(id, keepOn = false) {
-    const r = layout.getRec ? layout.getRec(id) : null;
-    const ok = !!inner.retarget(r);
-    sel = ok ? id : null;
-    const s = cfg();
-    s.sel = sel;
-    s.u = 0; s.v = 0;
-    s.yaw = (ok && r.pr && Number.isFinite(r.pr.yaw)) ? r.pr.yaw : 0;
-    if (!keepOn) s.on = true;                      // 换目标时别把它藏起来（boot 时不覆盖 CONFIG）
-    return ok;
-  }
-
-  /** 准星拾取：选"包围盒中心在屏幕上离准星最近"的那件 */
-  function pick() {
-    const W = canvas.width, H = canvas.height;
-    const focal = (H * 0.5) / Math.tan(view.fov * Math.PI / 360);
-    const { fwd, right, up } = view.basis();
-    const c = new THREE.Vector3();
-    let best = null, bestD = Infinity;
-    for (const id of list()) {
-      if (!propCenter(layout.getRec(id), c)) continue;
-      const q = c.clone().sub(view.eye);
-      const z = q.dot(fwd);
-      if (z <= 0.05) continue;
-      const sx = W * 0.5 + focal * q.dot(right) / z;
-      const sy = H * 0.5 - focal * q.dot(up) / z;
-      const d = Math.hypot(sx - W * 0.5, sy - H * 0.5);
-      if (d < bestD) { bestD = d; best = id; }
-    }
-    if (best && bestD < Math.min(W, H) * 0.45) { select(best); return best; }
-    return null;
-  }
-
-  function apply() {
-    const s = cfg();
-    if (s.sel && s.sel !== sel) select(s.sel);
-    return inner.apply();
-  }
-
-  function init() {
-    const s = cfg();
-    if (!select(s.sel || s.id, true)) return null;   // keepOn：别把 CONFIG 里的 on=false 覆盖掉
-    return apply();
-  }
-
-  function info() {
-    const s = cfg();
-    const i = inner.info();
-    const r = inner.rec;
-    const lt = !!(r && r.mat && r.mat.defines && 'LIT' in r.mat.defines);
-    return {
-      ...i,
-      sel: sel || s.sel,
-      id: sel || s.id,
-      on: s.on !== false,
-      yaw: s.yaw || 0,
-      lit: lt,
-      shadow: !!(r && r.pts && r.pts.userData && r.pts.userData.shadowReceive),
-      count: list().length,
-    };
-  }
-
-  return {
-    list, select, pick, apply, init, info,
-    pos: (out) => inner.pos(out),
-    get rec() { return inner.rec; },
-  };
-}
-
-/** 物件本地包围盒中心 → 世界坐标（每件只算一次）。给"准星拾取"和"对准选中"用。 */
-const _bbCache = new WeakMap();
-function propCenter(rec, out) {
-  if (!rec || !rec.pts) return null;
-  const g = rec.pts.geometry;
-  let bb = _bbCache.get(g);
-  if (!bb) {
-    const posA = g.getAttribute('position');
-    if (!posA || !posA.count) return null;
-    const a = posA.array;
-    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-    for (let i = 0; i < posA.count; i++) {
-      const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2];
-      if (x < x0) x0 = x; if (x > x1) x1 = x;
-      if (y < y0) y0 = y; if (y > y1) y1 = y;
-      if (z < z0) z0 = z; if (z > z1) z1 = z;
-    }
-    bb = { x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, z: (z0 + z1) * 0.5 };
-    _bbCache.set(g, bb);
-  }
-  const u = rec.mat.uniforms;
-  out.set(bb.x, bb.y, bb.z).applyMatrix3(u.uBasis.value).add(u.uOrigin.value);
-  return out;
-}
-
-const pinkPos = (out) => _edit.pos(out);
-const applyPink = () => _edit.apply();
-const initPink = () => _edit.init();
-const pinkInfo = () => _edit.info();
-
-/** 把镜头对准某件物件（瞄"面"的高度，不是地面）。
- *  boot 时调一次只是为了给个起点；真正好用的是面板上的 [对准…] 按钮 ——
- *  启动阶段入场/姿态还会覆盖一次 yaw/pitch，点按钮时那些已经结算完了，才真的钉得住。 */
-function aimAtPoint(p) {
-  if (!look || !look.set) return;
-  const e = postureEye({ fwd: 0, drop: 0 });
-  const d = p.clone().sub(e);
-  const len = Math.max(1e-6, d.length());
-  // ⚠ 俯仰必须按**世界 up** 投影算，不能直接用 d.y：世界是 Y 向下、而且 UP ≠ −Y（z 还有 −0.125），
-  //   用原始 y 分量会把高差算大一圈（实测 -43°，正确的是 -26°，凳子直接顶到画面边上去）。
-  const up = d.dot(UP);
-  look.set(Math.atan2(d.x - UP.x * up, d.z - UP.z * up),
-           Math.asin(Math.max(-1, Math.min(1, up / len))));
-}
-
-/** 对准凳子（凳面高度） */
-function aimAtStool() { aimAtPoint(stoolPos().addScaledVector(UP, 0.30)); }
-/** 对准"当前选中的那件物件"（瞄它的包围盒中心，不是地面点） */
-function aimAtPink() {
-  const c = new THREE.Vector3();
-  if (!propCenter(_edit.rec, c)) { aimAtPoint(pinkPos()); return; }
-  aimAtPoint(c);
-}
-
-// ---------------------------------------------------------------- 准星拾取（?pick=1 / ?tune=seat 下按 P）
-// 为什么需要它：scene.bin 是人眼重建的，同一块"黑粒子"没法靠"把凳子拖过去重叠"来定位 ——
-// 屏幕重叠只说明遮挡关系，定不了深度。这里直接做**反投影**：把准星对准那块、按 P，
-// 就把屏幕上那一点对应的场景点找出来，再把它周围一圈离地的点聚成盒子打出去。
-// 拿到盒子就能用 tools/squash_region.py 压平。
-let _pick = null;                 // 最近一次拾取的结果（面板会读它）
-
-/** 屏幕中心（或给定像素）拾取：找投影落在这个像素附近、且离眼睛最近的场景点。 */
-function pickScene(cx, cy, tolPx = 10) {
-  const rec = layout.getRec ? layout.getRec('scene') : null;
-  if (!rec || !rec.pts) return null;
-  const g = rec.pts.geometry;
-  const pos = g.getAttribute('position');
-  const n = pos.count;
-  const W = canvas.width, H = canvas.height;
-  const focal = (H * 0.5) / Math.tan(view.fov * Math.PI / 360);
-  const { fwd, right, up } = view.basis();
-  const ex = view.eye.x, ey = view.eye.y, ez = view.eye.z;
-  let best = -1, bestZ = Infinity, bx = 0, by = 0, bz = 0;
-  const arr = pos.array;
-  for (let i = 0; i < n; i++) {
-    const qx = arr[i * 3] - ex, qy = arr[i * 3 + 1] - ey, qz = arr[i * 3 + 2] - ez;
-    const z = qx * fwd.x + qy * fwd.y + qz * fwd.z;
-    if (z <= 0.05) continue;
-    const sx = W * 0.5 + focal * (qx * right.x + qy * right.y + qz * right.z) / z;
-    const sy = H * 0.5 - focal * (qx * up.x + qy * up.y + qz * up.z) / z;
-    if (Math.abs(sx - cx) > tolPx || Math.abs(sy - cy) > tolPx) continue;
-    if (z < bestZ) { bestZ = z; best = i; bx = arr[i * 3]; by = arr[i * 3 + 1]; bz = arr[i * 3 + 2]; }
-  }
-  if (best < 0) return null;
-  // 以命中点为中心，把 1.0 m 内、离地 >0.04 m 的点收成一个盒子
-  const gc = RIG.ground ? -RIG.ground.d : 1.1194034432406412;
-  const hh = (x, y, z) => x * UP.x + y * UP.y + z * UP.z + gc;
-  const eu = new THREE.Vector3(1, 0, 0).addScaledVector(UP, -UP.x).normalize();   // 仅用于比较（非场景轴）
-  const ev = new THREE.Vector3().crossVectors(UP, eu).normalize();
-  const bu = bx * eu.x + by * eu.y + bz * eu.z;
-  const bv = bx * ev.x + by * ev.y + bz * ev.z;
-  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, h0 = Infinity, h1 = -Infinity, cnt = 0;
-  for (let i = 0; i < n; i++) {
-    const x = arr[i * 3], y = arr[i * 3 + 1], z = arr[i * 3 + 2];
-    const pu = x * eu.x + y * eu.y + z * eu.z, pv = x * ev.x + y * ev.y + z * ev.z;
-    if ((pu - bu) * (pu - bu) + (pv - bv) * (pv - bv) > 1.0) continue;
-    const ph = hh(x, y, z);
-    if (ph < 0.04) continue;
-    cnt++;
-    if (pu < u0) u0 = pu; if (pu > u1) u1 = pu;
-    if (pv < v0) v0 = pv; if (pv > v1) v1 = pv;
-    if (ph < h0) h0 = ph; if (ph > h1) h1 = ph;
-  }
-  return {
-    hit: [+bx.toFixed(3), +by.toFixed(3), +bz.toFixed(3)],
-    hitH: +hh(bx, by, bz).toFixed(3),
-    dist: +bestZ.toFixed(2),
-    pts: cnt,
-    box: cnt ? [+u0.toFixed(2), +u1.toFixed(2), +v0.toFixed(2), +v1.toFixed(2), +h0.toFixed(2), +h1.toFixed(2)] : null,
-  };
-}
-
-function doPick() {
-  _pick = pickScene(canvas.width * 0.5, canvas.height * 0.5);
-  window.__lastPick = _pick;
-  if (_pick) {
-    console.log('[pick] 命中', _pick.hit, 'h=' + _pick.hitH, '距离', _pick.dist, 'm');
-    console.log('[pick] 周围 1 m 内离地点', _pick.pts, '盒子 u0,u1,v0,v1,h0,h1 =',
-                _pick.box && _pick.box.join(','));
+  if (!promptShown || Math.hypot(left - promptX, top - promptY) > PROMPT_SNAP_PX) {
+    promptX = left; promptY = top;                            // 第一次 / 换件：直接到位
   } else {
-    console.log('[pick] 准星没打到任何场景点');
+    const k = 1 - Math.exp(-Math.max(0, dt) / PROMPT_TAU);     // 帧率无关的指数缓动
+    promptX += (left - promptX) * k;
+    promptY += (top - promptY) * k;
   }
-  return _pick;
+  promptEl.style.left = `${promptX.toFixed(1)}px`;
+  promptEl.style.top = `${promptY.toFixed(1)}px`;
+  promptEl.style.transform = 'translate(-50%,0)';
 }
+
+// ---------------------------------------------------------------- 摆位工具（凳子 / 任意静物 / 准星拾取）
+// 数学、以及"为什么这么写"的坑，全在 scene/placement.js；这里只做注入。
+//   ・axes 是 getter：桌面两条轴由下面 applyShift 那段按桌子的朝算出来，现在还是零向量；
+//   ・getLook 也必须是 getter：look 是 const，且在本行之后才初始化，直接取值会踩 TDZ。
+// 两个实例（seat = 孩子那张米色凳 / edit = 任意静物）在工厂里建好，boot 之前不调用任何方法。
+const place = makePlacementTools({
+  layout, view, canvas,
+  getLook: () => look,
+  axes: () => ({ u: _shiftDirW, v: _shiftFwdW }),
+});
+// 蒙皮 NPC 的摆位（?tune=npcplace）：和静物走两条写入路径，见 scene/npc-place.js 的头注释。
+// look 用 getter 传：LookController 在装配完成之后才创建。
+const npcPlace = makeNpcPlacement({
+  layout, view,
+  look: () => look,
+  axes: () => ({ u: _shiftDirW, v: _shiftFwdW }),
+});
+const {
+  stoolPos, applyStool, initStool, stoolInfo,
+  pinkPos, applyPink, initPink, pinkInfo,
+  aimAtStool, aimAtPink, doPick,
+} = place;
+
 
 // ---------------------------------------------------------------- 幼童 NPC 的实时覆盖（?tune=child）
-// 为什么单独做一块：这个 NPC 是唯一一具"坐矮凳、脚悬空、体型只有成人一半"的角色，
-// 朝向、坐高、以及"他在这个暗位置够不够亮"三件事都只能靠眼睛定，靠数值推不出来。
-// 覆盖项全部写在 CONFIG.child 上，applyChild() 负责把它们写进材质 uniform / 骨架参数 / 影子倍率。
-const _childBase = { yaw: 0, amb: null, dir: 1, sheen: 0, gain: 1 };
-let _childRec = null;
+// 朝向 / 坐高 / 手 / 光值 / 影子倍率的全部实现都在 scene/child-rig.js（连同两条必须守住的约定）。
+// 这里只做注入：stoolPos 来自摆位工具，getLook 是 getter（look 是 const，初始化还在后面）。
+const child = makeChildRig({ layout, stoolPos, getLook: () => look });
+const {
+  rec: childRec, pelvis: childPelvis,
+  apply: applyChild, seatCheck: childSeatCheck,
+  elbow: childElbow, shadeProbe: childShadeProbe, aim: aimAtChild,
+} = child;
 
-function childRec() {
-  if (_childRec) return _childRec;
-  const r = layout.getRec ? layout.getRec(CONFIG.child.id) : null;
-  _childRec = (r && r.isRig) ? r : null;
-  return _childRec;
-}
-
-/** 凳子的座面高度 —— 直接从凳子自己的几何量（模型空间 z 的最大值），不手填。
- *  换一张凳子、或者凳子被重新烘过，"屁股坐多高"都会自动跟上。 */
-let _seatTop = null;
-function seatTop() {
-  if (_seatTop != null) return _seatTop;
-  const r = layout.getRec ? layout.getRec(CONFIG.stool.id) : null;
-  if (!r || !r.pts) return (_seatTop = 0.30);
-  const pos = r.pts.geometry.getAttribute('position');
-  let m = 0;
-  for (let i = 0; i < pos.count; i++) m = Math.max(m, pos.getZ(i));
-  return (_seatTop = m);
-}
-
-/** 当前朝向下的水平前向：模型 −y 是正面 → 世界 +f */
-function childFacing(out = new THREE.Vector3()) {
-  const a = CONFIG.child.yaw * Math.PI / 180;
-  out.set(Math.sin(a), 0, Math.cos(a));
-  return out.addScaledVector(UP, -out.dot(UP)).normalize();
-}
-
-/** 屁股（骨盆关节）的世界坐标 —— 面板靠它判断"到底有没有坐在凳子上" */
-function childPelvis(out = new THREE.Vector3()) {
-  const r = childRec();
-  if (!r) return out.set(0, 0, 0);
-  return r.rig.pos(r.rig.bone('Hips'), out);
-}
-
-/** 把 CONFIG.child 写进场景。
- *
- *  ★ 锚点是**屁股**，不是脚。骨架里骨盆在模型空间 (0, hipBack, seatH)，而模型原点在脚底 ——
- *    所以"改朝向 / 改脚的位置"如果只动 uBasis，转的就是**脚**那个点，屁股会绕圈跑。
- *    这里的做法反过来：先把骨盆钉在座面正上方，再由它反推模型原点（脚底）写回 at/origin。
- *    ⇒ 转朝向 = 绕屁股转；改脚 = 脚动、屁股不动。
- *
- *  幂等：每次都从凳心和座面重算，不会累积。 */
-function applyChild() {
-  const r = childRec();
-  if (!r) return null;
-  const c = CONFIG.child;
-  const u = r.mat.uniforms;
-
-  const top = seatTop();
-  const seatH = top + c.hipOffset;            // 骨盆离地高度 = 座面 + 屁股那层厚度
-  const f = childFacing();
-  const stool = stoolPos();                   // S02_D 的原点（地面点）
-  // 骨盆坐点：座面正上方。**式子里没有 f** —— 所以转朝向时屁股原地不动。
-  const pelvisWorld = stool.clone().addScaledVector(UP, seatH);
-  // 反推模型原点：world_pelvis = at − f·hipBack + UP·seatH
-  const at = pelvisWorld.clone().addScaledVector(f, c.hipBack).addScaledVector(UP, -seatH);
-  // 化简后 at = 凳心 + f·hipBack，是一个地面点；脚就落在它附近（高度由 ankleZ 定）
-
-  const inst = r.instance;
-  if (inst) { inst.baseOrigin.copy(at); inst.origin.copy(at); }
-  if (r.pr) r.pr.at = at.toArray();
-
-  // 朝向：uBasis 三列 = (r, −f, UP)，中列取负的原因见 layout.basisFromYaw
-  const { r: rr } = basisFromYaw(c.yaw, UP);
-  u.uBasis.value.set(rr.x, -f.x, UP.x,
-                     rr.y, -f.y, UP.y,
-                     rr.z, -f.z, UP.z);
-
-  // 坐姿：只喂"骨盆高度 + 脚在哪"，脚怎么弯由 IK 解 —— 这两项都不会挪屁股
-  const m = inst && inst.motion;
-  if (m && m.p) {
-    m.p.seatH = seatH;
-    m.p.hipBack = c.hipBack;
-    m.p.ankleZ = c.ankleZ;
-    // 手"没事干"时放哪（发呆 / 张望 / 另一只手在吃手）。同样只喂参数，位置由 IK 解。
-    m.p.restThigh = c.restThigh;
-    m.p.restThighUp = c.restThighUp;
-    m.p.restThighFwd = c.restThighFwd;
-    m.p.restThighSide = c.restThighSide;
-    m.p.elbowBend = c.elbowBend;   // 大臂↔小臂的夹角：IK 之后再折多少度
-  }
-
-  // 受光：NPC 的 shadowReceive=false，所以 stage 每帧**不会**覆盖这几个 uniform，
-  // 写一次就一直有效（静物那条路是每帧按 litProp 覆盖的，两者互不影响）。
-  u.uLitGain.value = c.litGain;
-  u.uLDir.value = c.dirK;
-  u.uLEnv.value.set(c.envAdd, c.envAdd, c.envAdd);
-  if (u.uLSheen) u.uLSheen.value = c.sheen;
-  // 影子：proxy-shadow 优先读 pr.shadowScale
-  if (r.pr) r.pr.shadowScale = c.shadowScale;
-  return r;
-}
-
-/** 屁股 ↔ 凳心的读数：水平距离应该**恒等于 0**（= 真的坐在上面），
- *  高度应该 = 座面 + 厚度。转朝向时这两个数都不该变。
- *  ⚠ 骨架 `rig.pos()` 给的是**模型空间**，必须过一遍 uBasis+uOrigin 才是世界坐标
- *    （直接拿模型坐标去减凳心会得到 5 m 这种离谱值）。 */
-function childSeatCheck() {
-  const r = childRec();
-  if (!r) return null;
-  const u = r.mat.uniforms;
-  const world = childPelvis().applyMatrix3(u.uBasis.value).add(u.uOrigin.value);
-  const d = world.clone().sub(stoolPos());
-  const up = d.dot(UP);
-  return {
-    horiz: +d.clone().addScaledVector(UP, -up).length().toFixed(4),
-    height: +up.toFixed(4),
-    seatTop: +seatTop().toFixed(3),
-    pelvis: world.toArray().map((v) => +v.toFixed(3)),
-  };
-}
-
-/** 肘角读数（度）：肩→肘 与 肘→腕 两根骨之间的夹角。180° = 完全伸直。
- *  为什么要读它：两骨 IK 的肘角**只能**由"肩到手的距离"决定，手放腿上时那个距离
- *  正好卡在臂展边缘，于是手臂被解成一条直线 —— 光看手臂粗细看不出"是不是伸直了"，
- *  有个数就能把 elbowBend 调到想要的角度。 */
-const _elA = new THREE.Vector3();
-const _elB = new THREE.Vector3();
-const _elC = new THREE.Vector3();
-const _elD = new THREE.Vector3();
-const _elE = new THREE.Vector3();
-function childElbow() {
-  const r = childRec();
-  if (!r) return null;
-  const sk = r.rig;
-  const out = {};
-  for (const side of ['L', 'R']) {
-    const ua = sk.bone(`UpperArm.${side}`), la = sk.bone(`LowerArm.${side}`), hd = sk.bone(`Hand.${side}`);
-    if (ua < 0 || la < 0 || hd < 0) { out[side] = null; continue; }
-    sk.pos(ua, _elA); sk.pos(la, _elB); sk.pos(hd, _elC);
-    const a = _elD.copy(_elA).sub(_elB).normalize();   // 肘 → 肩
-    const b = _elE.copy(_elC).sub(_elB).normalize();   // 肘 → 腕
-    out[side] = +(Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI).toFixed(1);
-  }
-  return out;
-}
-
-/** 光影读数：用材质里**当前**那组 uniform 手算三个朝向的亮度，给出明暗比。
- *  这不是从屏幕取色（点云没有 readback），而是同一个 litShade 公式在 CPU 上的复算。
- *  为什么不只看"总亮度"：他面朝镜头、光从头顶来，正面几乎吃不到方向光 ——
- *  只看平均亮度会以为"还行"，实际是「顶亮脸黑」的剪影。 */
-const _cpA = new THREE.Vector3();
-const _cpB = new THREE.Vector3();
-const _cpN = new THREE.Vector3();
-const _cpD = new THREE.Vector3();   // ⚠ 必须和 _cpN 分开：lum() 里要 copy 光方向，
-                                    //   共用会把传进来的法线覆盖掉（顶面读数曾因此翻倍）。
-function childShadeProbe() {
-  const r = childRec();
-  if (!r) return null;
-  const u = r.mat.uniforms;
-  const amb = u.uLAmb.value, keyC = u.uLKeyC.value, keyD = u.uLKeyD.value;
-  const sgnC = u.uLSgnC.value, sgnD = u.uLSgnD.value, env = u.uLEnv.value;
-  const keyI = u.uLKeyI.value, sgnI = u.uLSgnI.value, dirK = u.uLDir.value, gain = u.uLitGain.value;
-  const yaw = CONFIG.child.yaw * Math.PI / 180;
-  _cpA.set(Math.sin(yaw), 0, Math.cos(yaw)).addScaledVector(UP, -_cpA.dot(UP)).normalize();  // 正面
-  _cpB.crossVectors(UP, _cpA).normalize();                                                   // 侧面
-  const lum = (n) => {
-    const lam = Math.max(0, n.dot(_cpD.copy(keyD).negate()));
-    const top = Math.max(0, n.dot(_cpD.copy(sgnD).negate()));
-    const R = env.x + dirK * (amb.x + keyC.x * lam * keyI + sgnC.x * top * sgnI);
-    const G = env.y + dirK * (amb.y + keyC.y * lam * keyI + sgnC.y * top * sgnI);
-    const B = env.z + dirK * (amb.z + keyC.z * lam * keyI + sgnC.z * top * sgnI);
-    return (0.2126 * R + 0.7152 * G + 0.0722 * B) * gain;
-  };
-  const front = lum(_cpA);
-  const top = lum(_cpN.copy(UP));
-  const side = (lum(_cpB) + lum(_cpB.negate())) * 0.5;
-  return {
-    front: +front.toFixed(3), top: +top.toFixed(3), side: +side.toFixed(3),
-    // 脸 vs 侧：判断"脸是不是在阴影里"最直接的一对数（两者都是竖直面）
-    faceSide: +(front / Math.max(side, 1e-4)).toFixed(2),
-    // 脸 vs 顶：判断"是不是只剩剪影"
-    faceTop: +(front / Math.max(top, 1e-4)).toFixed(2),
-  };
-}
-
-/** 把镜头对准孩子（瞄准胸口，不是脚底） */
-function aimAtChild() {
-  const r = childRec();
-  if (!r || !look || !look.set) return;
-  const c = r.instance.origin.clone().addScaledVector(UP, 0.55);
-  const e = postureEye({ fwd: 0, drop: 0 });
-  const d = c.sub(e);
-  const len = Math.max(1e-6, d.length());
-  const up = d.dot(UP);
-  look.set(Math.atan2(d.x - UP.x * up, d.z - UP.z * up),
-           Math.asin(Math.max(-1, Math.min(1, up / len))));
-}
 
 let noodles = null;
 let steamPts = null;
@@ -886,14 +597,13 @@ let intro = null;          // 入场状态机（§5.1）
 let paperBurst = null;     // 抽纸的纸屑反馈
 let saucerFx = null;       // 料碟撒料的飞行/落料
 let vehicle = null;        // 后街车辆
-let dialogueLabel = null;  // NPC 台词（世界锚点）
+// NPC 台词 + 锚点跟随便利对象（handle 见 scene/interactions.js 的 makeNpcTalk）
+let talk = null;
 let proxyShadow = null;    // 代理阴影：骨头胶囊 → 场景点压暗（见 scene/proxy-shadow.js）
 let reflection = null;     // 地面湿反射：运行时 envmap 查表（见 gfx/reflection.js）
-// 会动的 NPC：交互锚点每帧跟着 rig 实例的原点走。注册时给的 anchor 会被 interact.register
-// clone 一份冻住 —— 走路 NPC 走出 10 m 后焦点锥还留在出生点，于是"看着空地也亮白框、
-// 看着人反而不亮"。这里存 { rec, item, dy }，由 loop() 每帧重算。
-const NPC_FOLLOW = [];
-const _npcAnchor = new THREE.Vector3();
+let story = null;          // 情节交互层（正片 = 完整；其它模式见 listenHost）
+let listenHost = null;     // "只管聆听"的同款宿主（!STORY_MODE 时创建，见 LISTEN_OFF）
+let walkInCues = null;     // "听完这段就有人走过来"的排点层（见 rig/walk-in.js）
 
 // ---------------------------------------------------------------- 演出
 const director = new Director({
@@ -915,6 +625,8 @@ installDefaultSteps(director);
 const eatSteps = () => {
   const M = CONFIG.mood, K = M.keys;
   const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));   // 这是第几口
+  // 时间点全部从 play/eat-timeline.js 推（三口音效长度不同，不能再手写减法对表）
+  const sch = eatSchedule(CONFIG.eat, eatTakeFor(CONFIG.eat.audio.takes, n));
   const midKey = `b${n}mid`;
   const postKey = `b${n}post`;
   // 一口吃完后要落到的"下一口之前"：最后一口落到 steamIn（等凝视那一刻）
@@ -928,11 +640,15 @@ const eatSteps = () => {
       { type: 'ramp', channel: 'lean', to: 1, dur: CONFIG.eat.in, ease },
       { type: 'mood', to: midKey, ease },
     ] },
-    { type: 'wait', dur: CONFIG.eat.swap - CONFIG.eat.in },
+    // ★ 镜头到位（lean=1）的这一刻：嗦面音效从这里起、料从这里开始消失。
+    //   导演口径："运镜得运到位、到达碗边了，才能够播放吃面的音效，不然就错位了。"
+    { type: 'emit', name: 'eat:arrive' },
+    { type: 'wait', dur: sch.swapAt - sch.arriveAt },
     { type: 'emit', name: 'eat:swap' },
-    { type: 'wait', dur: CONFIG.eat.end - CONFIG.eat.swap },
+    { type: 'wait', dur: sch.doneAt - sch.swapAt },
     { type: 'emit', name: 'eat:done' },
-    { type: 'wait', dur: CONFIG.eat.hold - CONFIG.eat.end },
+    // 嗦完（arrive + particleSec）开始回正；咀嚼/吧唧就落在这 1.3 s 里
+    { type: 'wait', dur: Math.max(0, sch.outStart - sch.doneAt) },
     // 回落后：比吃面中暗一点，但正好是下一口的起点
     { type: 'parallel', dur: CONFIG.eat.out, steps: [
       { type: 'ramp', channel: 'lean', to: 0, dur: CONFIG.eat.out, ease },
@@ -946,6 +662,31 @@ const eatSteps = () => {
   return steps;
 };
 
+// ★ 一口面的"到点"动作：镜头刚到位（0.6 s）—— 嗦面音效 + 料开始消失。
+// 为什么不在 startEat 里做：startEat 是"点了"，这一条是"低头到位"，
+// 两者差 0.6 s，音效早起会听起来像"还没低头就嗦上了"（导演 2026-11-21）。
+on('eat:arrive', () => {
+  const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));
+  const take = eatTakeFor(CONFIG.eat.audio.takes, n);
+  // ?eatFx=0：关掉全部"播放侧修音"（软压缩 + 滤波）做 A/B；?eatFade=1.5：淡入淡出整体乘一个系数，
+  // 用来现场对"够不够柔和"—— 都不用改数据表。
+  const fxOn = QS.get('eatFx') !== '0';
+  const fadeMul = QS.has('eatFade') ? Math.max(0.1, Math.min(4, +QS.get('eatFade') || 1)) : 1;
+  // 嗦面音效：走**和聆听同一条通道** —— playWindow + exempt（直连 master，不被声音锁压）
+  if (take && audio) {
+    audio.playWindow({
+      src: take.src, from: take.from, dur: take.dur, gain: take.gain,
+      fadeIn: (take.fadeIn || 0) * fadeMul, fadeOut: (take.fadeOut || 0) * fadeMul,
+      fadeShape: take.fadeShape || 'linear',   // 'cos' = 起收没有折角（消"硬切"）
+      tame: fxOn ? (take.tame || null) : null, // 只看播放的软压缩（压"太炸"的那几下，文件不动）
+      filter: fxOn ? (take.filter || null) : null,   // 播放侧频率整形（压一点高频，文件不动）
+      exempt: true,
+    }).then((h) => { state.eatAudio = h; }).catch(() => {});
+  }
+  // 料消失的总时长 = 嗦面那一段（CONFIG.eat.particleSec，三口统一 3 s）
+  if (saucerFx) saucerFx.eatAway(performance.now(), CONFIG.eat.particleSec);
+});
+
 on('eat:swap', () => { if (noodles) noodles.setState(noodles.state + 1); });
 on('eat:done', () => {
   state.bites++;
@@ -957,7 +698,13 @@ on('eat:done', () => {
 // 不能直接在 eat:done 里开新序列：director 是单序列的，eat 的前倾还没回位。
 on('eat:free', () => {
   state.busy = false;
-  if (advancePhase('eat:free') === 'steam' && interact) interact.setEnabled('steam', true);
+  if (story) story.onBiteEnd();          // 情节层：推进状态 / 起蒸汽台阶 / 记口末时刻
+  // 阶段推进要**无条件**执行（mood / 蒸汽 / 旧版凝视都看它），副作用先拿到手。
+  const phaseNow = advancePhase('eat:free');
+  // 【凝视】只属于旧版（无情节层）：一开，灶口就出白框，一点就推镜转场。
+  // 情节层里 2→3 幕换成了【拿起手机】（STORY.gates 的 transition 闸门在 60% 时点亮），
+  // 所以这里必须让位，否则闸门不管它（gates 里已经没有 steam 这一项）会一直亮着。
+  if (!story && phaseNow === 'steam' && interact) interact.setEnabled('steam', true);
 });
 on(EVENTS.ENDING_BEGIN, () => { advancePhase('ending:begin'); });
 
@@ -998,38 +745,7 @@ function applyWorld() {
   }
 }
 
-// ---------------------------------------------------------------- 数据归一化
-/** NPC 台词归一：string / string[] / {lines, gapMs, angle, anchorDy, once} 三种写法都认。
- *  返回 null 表示"这个 NPC 不说话"（不进 interact 注册表）。 */
-function normalizeNpcLine(v) {
-  if (!v) return null;
-  const D = { angle: 12, anchorDy: 1.25, gapMs: 0, once: false };
-  if (typeof v === 'string') return v ? { ...D, lines: [v] } : null;
-  if (Array.isArray(v)) {
-    const lines = v.filter(x => typeof x === 'string' && x);
-    return lines.length ? { ...D, lines } : null;
-  }
-  if (typeof v === 'object') {
-    const lines = Array.isArray(v.lines) ? v.lines.filter(x => typeof x === 'string' && x)
-      : (typeof v.line === 'string' && v.line ? [v.line] : []);
-    if (!lines.length) return null;
-    return {
-      lines,
-      angle: v.angle ?? D.angle,
-      anchorDy: v.anchorDy ?? D.anchorDy,
-      gapMs: v.gapMs ?? D.gapMs,
-      once: v.once ?? D.once,
-    };
-  }
-  return null;
-}
 
-/** NPC 交互锚点：会走的 NPC 用 rig 实例的**当前**原点，否则退回 props 里的 at。
- *  dy 是沿 UP 抬多高（1.25 ≈ 头部）。写进 out 以免每帧 new。 */
-function npcAnchor(rec, dy, out = new THREE.Vector3()) {
-  const o = (rec.instance && rec.instance.origin) || V3(rec.pr.at);
-  return out.copy(o).addScaledVector(UP, dy);
-}
 
 // ---------------------------------------------------------------- 输入
 // 视角：标准 FPS 逻辑——点一下画面锁定指针，之后鼠标动多少就转多少。
@@ -1042,37 +758,50 @@ const look = new LookController(view, CONFIG.look, RIG.yaw, CONFIG.startPitch * 
 let FOV_OVERRIDE = 0;                        // ?phoneClose 等调试机位用（0 = 用姿态 FOV）
 let CLOSE_PHONE = null;                      // ?phoneClose=1 时把眼位抬到手机上方俯视
 let drag = false, px = 0, py = 0;
+let dragDistance = 0;
 let skipMove = false;                        // 刚锁定指针时浏览器会甩一个大 delta，丢掉它
 
 const locked = () => document.pointerLockElement === canvas;
 
 function lookBy(dx, dy) {
-  if (state.busy || state.ending) return;
+  if (state.busy || state.ending || camera?.frozen) return;
   // 灵敏度按 FOV 缩放：吃面收窄到 42° 时同步放慢，避免"碗看起来在抖"。
   look.look(dx, dy, view.fov / CONFIG.fov);
 }
 
 canvas.addEventListener('click', () => {
-  const hadFocus = !!(interact && interact.focus);
   if (!locked()) {
-    const r = canvas.requestPointerLock?.();
-    if (r && r.catch) r.catch(() => {});          // 新版 Chrome 返回 Promise
-    // 第一下点击：既锁指针，也触发已经聚焦的物件（避免"点了没反应"）
-    if (hadFocus) onClickActivate();
-    return;
+    const wasDrag = dragDistance > 4;
+    dragDistance = 0;
+    if (wasDrag) return;
+    // 相机页会清掉普通焦点，直接把短按交给快门。
+    if (!camera?.active) {
+      try {
+        const request = canvas.requestPointerLock?.();
+        request?.catch(() => {});
+      } catch { /* 仍可拖动转视角 */ }
+    }
   }
   onClickActivate();
 });
-canvas.addEventListener('mousedown', e => { drag = true; px = e.clientX; py = e.clientY; });
-addEventListener('mouseup', () => { drag = false; });
+canvas.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  drag = true;
+  dragDistance = 0;
+  px = e.clientX;
+  py = e.clientY;
+});
+addEventListener('mouseup', e => { if (e.button === 0) drag = false; });
 addEventListener('mousemove', e => {
   if (locked()) {
     if (skipMove) { skipMove = false; return; }
     lookBy(e.movementX || 0, e.movementY || 0);
     return;
   }
-  if (!drag || state.busy || state.ending) return;
-  lookBy(e.clientX - px, e.clientY - py);
+  if (!drag || state.busy || state.ending || camera?.frozen) return;
+  const dx = e.clientX - px, dy = e.clientY - py;
+  dragDistance += Math.hypot(dx, dy);
+  lookBy(dx, dy);
   px = e.clientX; py = e.clientY;
 });
 document.addEventListener('pointerlockchange', () => {
@@ -1084,7 +813,7 @@ document.addEventListener('pointerlockerror', () => {
   const el = document.getElementById('lock');
   if (el) el.textContent = '浏览器拒绝了指针锁定　·　按住鼠标左键拖动也能转视角';
 });
-// X1：交互一律鼠标左键（不再有 E 键）。未锁指针时第一下点击只锁指针。
+// 左键单击触发当前交互，或在相机页按快门。
 function onClickActivate() {
   if (state.busy || state.ending) return;
   if (camera && camera.active) { camera.shutter(performance.now()); return; }
@@ -1109,13 +838,40 @@ function startEat() {
   promptEl.classList.remove('on');
   state.focus = null;
   if (interact) interact.clearFocus();
+  // 这一口的时间表（低头 0.6 → 起声 → 嗦完回正 → 放开手）；三口的音效长度不同
+  const n = Math.max(1, Math.min(CONFIG.eat.bites, state.bites + 1));
+  const take = eatTakeFor(CONFIG.eat.audio.takes, n);
+  const sch = eatSchedule(CONFIG.eat, take);
+  const total = sch.freeAt;                       // 这一口"到手"的总时长
+  if (story) story.onBiteStart(total);            // 情节层：吃满系数 / 状态渐变都按真实时长走
+  // 声音锁：压到 max(回正结束, 最后一段声音结束)，到点自动松（引用计数，不和聆听互相踩）
+  const A = CONFIG.eat.audio;
+  const duckHost = story || listenHost;
+  if (duckHost && typeof duckHost.duckHold === 'function') {
+    duckHost.duckHold('eat', sch.duckUntil, {      // 从"点击"算起，duckUntil 与它同一根轴
+      to: A.duckTo, inSec: A.duckInSec, outSec: A.duckOutSec,
+      shell: A.shell, shellFadeSec: A.shellFadeSec,
+    });
+  }
+  // 料消失与音效都挪到 eat:arrive（镜头到位那一刻），见下面的 on('eat:arrive')
   director.play(eatSteps());
 }
 
 // ---------------------------------------------------------------- 启动
 async function boot() {
+  // 真人步态片段包（tools/retarget_cmu_act2.py 的产物）：走路 NPC 的姿势来源。  // 必须在 layout.load 之前 —— 建人的时候 createMotion 就要读它。
+  // 读不到不报错：gait.js 会停在 rest 姿势（不动，但整幕照常跑）。
+  await loadGaitPack('./data/clips/index.json');
+  setGaitForceOld(QS.get('gait') === 'old');   // A/B：?gait=old 把 gait 全打回正弦步态
   // 并发取 bin（默认 6），并把字节写进本地缓存 —— 见 core/assetcache.js
   await layout.load('./props.json', { concurrency: CONFIG.net.concurrency });
+
+  // ?pause=always|never|<0..1>："路过停顿"的触发覆盖（正常是每趟按 (id,轮次) 确定性掷骰）。
+  // 出图/验收要"这趟一定停"或"一定不停"，就别去改 props。
+  if (QS.has('pause')) {
+    const pv = QS.get('pause');
+    for (const r of layout.items) if (r.isRig && r.instance) r.instance.pauseOverride = pv;
+  }
 
   // ---------------------------------------------------------- 桌上一组东西的整体平移
   // 桌子本身不动；只挪「碗 / 纸巾 / 手机 / 充电宝」+ 人眼位，四件东西彼此、以及跟眼位
@@ -1138,7 +894,8 @@ async function boot() {
     const qa = QS.has('shiftAlong') ? +QS.get('shiftAlong') : CONFIG.propShift.along;
     const qc = QS.has('shiftAcross') ? +QS.get('shiftAcross') : CONFIG.propShift.across;
     applyShift(Number.isFinite(qa) ? qa : 0, Number.isFinite(qc) ? qc : 0, 'props');
-    applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
+    applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view',
+             CONFIG.eyeShift.up || 0);
   }
   // ---------------------------------------------------------- 孩子那张凳子（S02_D）
   // 位置 = 原来被删掉的拼桌中心；?tune=seat 可实时拖动，?seatU/?seatV/?seatYaw 直接钉值出图。
@@ -1175,19 +932,62 @@ async function boot() {
     }
   }
   // ---------------------------------------------------------- 幼童 NPC（child_01）
-  // 默认值就是出厂值，所以这里调不调都一样；?tune=child 打开后才真正用得上。
+  // 默认值就是出厂值，所以这里调不调都一样；?tune=child 打开后才能真正用得上。
   {
     if (applyChild()) {
       const s = childShadeProbe();
       console.log(`[child] yaw ${CONFIG.child.yaw}°  光影 正/顶/侧 ${s.front}/${s.top}/${s.side}  对比 ${s.contrast}:1`);
     } else {
-      console.warn(`[child] props.json 里没有 ${CONFIG.child.id}`);
+      // 这句话以前写的是"props.json 里没有 child_01" —— 其实绝大多数情况是**在 props 里、
+      // 但那一件的 bin 没载进来**（layout 单件失败会留占位）。把失败列表一起打出来，省得查错方向。
+      const failed = (layout.failed || []).map((f) => f.id);
+      console.warn(`[child] ${CONFIG.child.id} 没能用上`
+        + `（props 里${layout.getRec(CONFIG.child.id) ? '有' : '没有'}这件；layout 失败：${failed.join('、') || '无'}）`
+        + '　—— 他身上的【聆 听】也会跟着没有');
     }
+  }
+  // 桌面反弹光（"真光源"）：位置 = T01 的世界包围盒中心（桌子是世界坐标烘死的，没有 uBasis）。
+  // 强度不在这里定死 —— stage.applyUniforms 每帧乘 mood.bright，吃面提亮时反弹一起变强。
+  const t01pts = layout.get('T01');       // layout.get 返回的是 Points 本身，不是 rec
+  if (t01pts && t01pts.geometry) {
+    const bb = new THREE.Box3().setFromBufferAttribute(t01pts.geometry.getAttribute('position'));
+    const bc = bb.getCenter(new THREE.Vector3());
+    const B = CONFIG.litProp.bounce || {};
+    stage.bounce = {
+      pos: [bc.x, bc.y, bc.z],
+      colour: B.colour || [1.0, 0.97, 0.90],
+      gain: B.on === false ? 0 : (B.gain ?? 0.55),
+      falloff: B.falloff ?? 1.6,
+    };
+    console.log('[bounce] table', bc.toArray().map((v) => +v.toFixed(2)), 'gain', stage.bounce.gain);
   }
   // 代理阴影：每帧按骨骼位置生成胶囊，场景点被挡住 sign 光时压暗。
   //   ?pshadow=0 关（干净 A/B）　?pshadow=2 诊断视图（遮挡率画成品红）
   proxyShadow = new ProxyShadow(CONFIG.shadow);
   if (QS.get('pshadow') === '0') proxyShadow.setEnabled(false);
+  // 点溅射阴影图（P3）：静物用自己的点集沿光线投影 —— 影子是物件自己的形状。
+  // 没有 float RT 支持的机器静默回退到 OBB 盒子投影（那条还在，只是默认让位）。
+  //   ?smap=0 关掉回退盒子　?obb=1 强制盒子（A/B 用）
+  if (CONFIG.shadow.map && CONFIG.shadow.map.enabled !== false && QS.get('smap') !== '0') {
+    const { SplatShadowMap, splatShadowSupported } = await import('./gfx/shadowmap.js');
+    if (splatShadowSupported(stage.renderer)) {
+      const smap = new SplatShadowMap(stage.renderer, CONFIG.shadow.map);
+      const casterRecs = layout.items
+        .filter((r) => !r.isRig && r.pts && r.pr && r.pr.shadow !== 0
+                    && r.pts.userData && r.pts.userData.shadowReceive
+                    && r.pr.id !== 'scene' && r.pts.geometry
+                    && r.pr.role !== 'vehicle')      // 车在街对面，投进来只会把包围球撑大
+        .map((r) => ({ pts: r.pts, mat: r.mat, id: r.pr.id }));
+      smap.setCasters(casterRecs);
+      stage.shadowMap = smap;
+      SHADOW_U.uShObbOn.value = 0;         // 盒子投影退场（?obb=1 可以把它叫回来做 A/B）
+      console.log('[shadowmap] casters', casterRecs.length, casterRecs.map((c) => c.id).join(','),
+                  JSON.stringify(smap.stats()));
+    } else {
+      console.warn('[shadowmap] 这台机器没有 float 颜色附件，回退 OBB 盒子投影');
+    }
+  }
+  if (QS.get('obb') === '1') SHADOW_U.uShObbOn.value = 1;
   if (QS.get('pshadow') === '2') proxyShadow.setDebug(true);
   // P2 地面接触阴影（老版本：加载时把静物 OBB 投进 scene 点色）**已退役**。
   // 退役原因有两条：
@@ -1201,11 +1001,13 @@ async function boot() {
   reflection = new GroundReflection(CONFIG.refl);
   if (QS.get('refl') === '2') reflection.setDebug(true);
   // ① PBR 手机（默认启用；?pbrOff=1 用于对照/排障，届时手机位置为空）
+  // 手机显隐的唯一权威是 props.json 的 pr.visible（charge 时间线会把它打开），
+  // 这里不再顺手改 pts.visible —— 那样会在 PBR 载入/失败的瞬间把手机吃掉。
   window.__phnRec = layout.getRec('PHN');
   window.__timings = window.__timings || {};
   window.__timings.ready = performance.now();
-  // PBR 默认启用时才隐藏点云；pbrOff 时点云手机保留作为回退
-  if (!QS.has('pbrOff') && window.__phnRec) window.__phnRec.pts.visible = false;
+  // 注意：这里**不要**因为"PBR 启用"而隐藏点云手机。
+  // PBR 网格在主管线里画不出来（见下面 loop 里那段注释），隐藏点云 = 桌面上彻底没有手机。
   if (!QS.has('pbrOff')) {
     // 懒加载：场景就绪后再载 3MB GLB，避免拖慢入场；freeze 取证时同步加载
     const loadPbr = async () => {
@@ -1257,10 +1059,8 @@ async function boot() {
         root.position.copy(phn ? V3(phn.pr.at) : new THREE.Vector3(3.24, 0.729, -0.472));
         root.userData.phoneRoot = true;
         stage.scene.add(root);
-        if (phn) {
-          phn.pts.visible = false;
-          window.__phnRec = phn;
-        }
+        // 只记下引用，**不动点云手机的显隐**（那由 props.visible + charge 时间线说了算）
+        if (phn) window.__phnRec = phn;
         window.__pbrPhone = root;
         window.__timings.pbrLoaded = performance.now();
         console.log('[pbrPhone] loaded', root.children.length, 'in', Math.round(performance.now() - t0), 'ms');
@@ -1419,78 +1219,17 @@ async function boot() {
     // addTable(new THREE.Vector3(0.8, -0.55, 4.4));
   }
 
-  // NPC 对话数据（短句，一句一个；外壳用 act2-focus 的 label 走宋体字幕）
-  let npcLines = {};
-  try {
-    npcLines = await (await fetch('./data/npc_dialogue.json')).json();
-  } catch (e) { console.warn('[npc] dialogue load failed', e); }
-  // ---------------------------------------------------------------- B：可交互物注册表
-  // 只登记「能聚焦/能触发」的东西；动作通过 onActivate 回调，注册表本身不碰状态机。
-  // 光球/外壳用 window.__interact.anchors() 取落点、highlight(id,on) 点亮。
-  interact = new Interactables();
-  interact.register({
-    id: 'bowl',
-    points: layout.get('B01'),                                  // 碗点云 → 画白 outline
-    anchor: BOWL_POS.clone().addScaledVector(UP, 0.09),         // 碗沿中心
-    angle: CONFIG.eat.promptAngle,
-    label: '吃 面',
-    onActivate: () => { if (state.bites < CONFIG.eat.bites && !state.busy) startEat(); },
-  });
-  interact.register({
-    id: 'steam',
-    points: [],                                                 // 蒸汽是特效，不进 outline
-    anchor: STEAM_POS.clone().addScaledVector(UP, 0.55),        // 灶口蒸汽柱中部
-    angle: CONFIG.gaze.steamAngle,
-    label: '凝 视',
-    enabled: false,
-    onActivate: () => { if (state.phase === 'steam' && !state.ending) startGaze(); },
-  });
-  // D：抽纸盒（点一下抽一张，最多 3 次；纸屑上抛 + 白 outline + 宋体提示）
-  const tisRec = layout.getRec('TISSUE');
-  if (tisRec) {
-    paperBurst = new PaperBurst();
-    stage.add(paperBurst.pts, 'prop');
-    let pulls = 0;
-    window.__tissuePulls = 0;
-    interact.register({
-      id: 'tissue',
-      points: tisRec.pts,
-      anchor: V3(tisRec.pr.at).addScaledVector(UP, 0.07),
-      angle: 8,
-      label: '抽 纸',
-      onActivate: () => {
-        if (pulls >= 3) return;
-        pulls++;
-        window.__tissuePulls = pulls;
-        paperBurst.pull(performance.now(), V3(tisRec.pr.at).addScaledVector(UP, 0.055));
-        if (pulls >= 3) interact.setEnabled('tissue', false);
-      },
-    });
-  }
 
-  // E：料碟（点一下，辣椒/葱花粒子飞进碗里，碗内料永久增加）
-  const sauRec = layout.getRec('SAUCER');
-  if (sauRec) {
-    saucerFx = new SaucerFx();
-    stage.add(saucerFx.fly, 'prop');
-    stage.add(saucerFx.persist, 'prop');
-    window.__saucerUses = 0;
-    let uses = 0;
-    interact.register({
-      id: 'saucer',
-      points: sauRec.pts,
-      anchor: V3(sauRec.pr.at).addScaledVector(UP, 0.03),
-      angle: 8,
-      label: '加 料',
-      onActivate: () => {
-        if (uses >= 5) return;
-        uses++;
-        window.__saucerUses = uses;
-        saucerFx.sprinkle(performance.now(),
-          V3(sauRec.pr.at).addScaledVector(UP, 0.020),
-          BOWL_POS.clone().addScaledVector(UP, 0.055));
-      },
+  // ---------------------------------------------------------------- B：可交互物注册表
+  // 碗 / 蒸汽 / 纸巾 / 料碟 的注册在 scene/interactions.js；
+  // 这里只把状态机和几个锚点注进去，返回的纸屑/撒料特效交给 loop 逐帧驱动。
+  interact = new Interactables(CONFIG.interaction || {});
+  {
+    const fx = registerTableInteractions({
+      interact, layout, stage, state, startEat, startGaze, BOWL_POS, STEAM_POS,
     });
+    paperBurst = fx.paperBurst;
+    saucerFx = fx.saucerFx;
   }
 
   // F：后街车辆（15–25s 一辆，偶尔驶过；头尾灯是夜景唯一强光点）
@@ -1530,6 +1269,13 @@ async function boot() {
       to: path0.to,
       dur: path0.dur,
       forceNow: QS.has('vehicleNow'),
+      // 车声：走本幕自己的引擎（和聆听同一个 playWindow），不走外壳那条被丢弃的 postMessage。
+      // 眼位用 getter —— 吃面/聆听时 view.eye 会动，"正后方"要按当下的眼位算。
+      audio,
+      audioCfg: QS.get('vehAudio') === '0'
+        ? { ...CONFIG.vehicleAudio, enabled: false }
+        : CONFIG.vehicleAudio,
+      getEye: () => view.eye,
     });
     stage.add(vehicle.pts, 'prop');
     stage.add(vehicle.shadow, 'prop');
@@ -1539,63 +1285,43 @@ async function boot() {
   }
 
   // G：NPC 对话（每个 NPC 一句；焦点只亮最近一个，不长期满屏 outline）
-  // 台词数据两种写法都支持（见 data/npc_dialogue.json）：
-  //   旧：  "npc_sit_01": "你先吃，我不急。"
-  //   新：  "npc_sit_01": { "lines": ["…", "…"], "gapMs": 2600, "angle": 12, "anchorDy": 1.25, "once": false }
-  // 注册逻辑不认具体 NPC 名字，只认 id 前缀与数据形状 → 加 NPC 不用改这里。
-  dialogueLabel = new DialogueLabel();
-  {
-    const registered = new Set();
-    for (const rec of layout.items) {
-      const id = rec.pr && rec.pr.id;
-      if (!id || !id.startsWith('npc_') || registered.has(id) || !rec.pts) continue;
-      registered.add(id);
-      const spec = normalizeNpcLine(npcLines[id]);
-      if (!spec) continue;
-      let spent = false;
-      // 锚点给一份初值就行，之后每帧由 loop() 按 rig 实例原点重算（见 npcAnchor）。
-      // 不能再把 V3(rec.pr.at) 当成"这个 NPC 在哪"——走路 NPC 的原点每帧都在动。
-      const anchorBase = npcAnchor(rec, spec.anchorDy);
-      const it = interact.register({
-        id,
-        points: rec.pts,
-        anchor: anchorBase,
-        angle: spec.angle,
-        label: '',   // U23：NPC 不要可交互提示大字（用户明确说多余）
-        silent: true, // ③ 不发 act2-focus，避免外壳把 id 当调试标签画出来（npc_walk_01）
-        onActivate: () => {
-          if (spec.once && spent) return;
-          spent = true;
-          // X2：世界锚点台词（淡入上飘 + 鼠标离开停留 1s 再淡出）
-          // 锚点在触发这一刻才算：台词要跟着人，不能飘在出生点
-          const sayAt = npcAnchor(rec, spec.anchorDy - 0.10);
-          if (dialogueLabel) dialogueLabel.say(spec.lines, sayAt, performance.now(), spec.gapMs);
-        },
-      });
-      NPC_FOLLOW.push({ rec, item: it, dy: spec.anchorDy });
-    }
-  }
+  // 台词读取、注册条件、锚点跟随全在 scene/interactions.js 的 makeNpcTalk 里
+  // （含"不再要求 id 以 npc_ 开头"的来龙去脉）。这里只建实例 + 交给 loop 驱动。
+  talk = makeNpcTalk({ interact, layout });
+  await talk.load();
+  talk.registerAll();
+  // 调试句柄：__talk.label.say(['一句话'], __act2.layout.getRec('child_01').instance.origin.clone())
+  // 手动试台词 / 查 talk.followers 有几个锚点在跟人走。
+  window.__talk = talk;
 
   window.__interact = interact;                                 // 外壳/光球读写入口
   if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);   // 出图调试
 
   // ---------------------------------------------------------------- C：充电宝 / 手机时间线
-  // 独立状态机（不进 director）：点击 → 手机接上 → 右移 → 等真实 2 分钟 → 白色粒子高光。
+  // 独立状态机（不进 director）：点击 → 六个节拍的编排（升起/倾斜/就位/转回/落桌/下倒）
+  //   → 等真实 2 分钟 → 白色粒子高光。编排本身在 scene/charge-choreo.js，这里只接线。
+  // ⚠ 默认仍是停用（CONFIG.charge.enabled = false）：手机和充电宝就是桌面上两件普通静物。
+  //   打开的三条路：① CONFIG.charge.enabled = true；② 情节模式（main 顶部会强制打开）；
+  //                 ③ 加 ?charge=1（出图/验收用，不动 config）。
   const pwrRec = layout.getRec('PWR');
   const phnRec = layout.getRec('PHN');
-  if (pwrRec && phnRec) {
-    const { r } = basisFromYaw(pwrRec.pr.yaw, UP);
-    const slideDir = r.clone().multiplyScalar(-1);              // 屏幕右 ≈ 桌面 -r
+  // ?charge=1 临时打开充电（不动 config，出图/验收用）
+  const chargeOn = QS.has('charge') ? QS.get('charge') !== '0'
+    : !!(CONFIG.charge && CONFIG.charge.enabled);
+  if (pwrRec && phnRec && chargeOn) {
     const chargeSec = QS.has('chargeSec') ? Math.max(0, +QS.get('chargeSec')) : 120;
     sparkle = makeChargeSparkle(pwrRec);
     stage.add(sparkle, 'prop');
     charge = new ChargeTimeline({
       chargeMs: chargeSec * 1000,
       up: UP,
-      slideDir,
-      slideDist: 0.085,                                       // 右移到桌侧（约 8.5 cm，屏幕上 ~80px）
+      // 编排配方：CONFIG.chargeChoreo 的**引用**（调参台拖滑条下一帧生效，不用重建）
+      choreo: CONFIG.chargeChoreo,
       onReady: () => {
-        interact.setEnabled('phone', true);
+        // 旧版（无情节层）：充完电就能拿手机 —— 相机页是"第三批功能"，随便玩。
+        // 情节层：手机是**2→3 幕的出口**，只在电量 60% 时由闸门点亮。
+        // 这里不能抢：闸门每帧都会把 enabled 重算一遍，抢了只会闪一帧。
+        if (!story) interact.setEnabled('phone', true);
         // 出图调试：到点后按 ?highlight=<id> 强制点亮（boot 时 phone 还没 enable，会被 no-op）
         if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);
         // 到点：两者亮起白色粒子高光（sparkle 已在时间线里 visible=true）
@@ -1603,34 +1329,24 @@ async function boot() {
       },
     });
     charge.bind({ power: pwrRec, phone: phnRec, sparkle });
-    interact.register({
-      id: 'powerbank',
-      points: pwrRec.pts,
-      anchor: charge.centers().power,
-      angle: 10,
-      label: '充 电',
-      onActivate: () => {
-        if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
-      },
-    });
-    interact.register({
-      id: 'phone',
-      points: phnRec.pts,
-      anchor: charge.centers().phone,
-      angle: 10,
-      label: '拿 起 手 机',
-      enabled: false,
-      onActivate: () => {
-        window.dispatchEvent(new CustomEvent('act2-phone-pickup', { detail: { id: 'phone' } }));
-        if (camera) camera.enter(performance.now());
-      },
-    });
+    window.__chargeDefaults = { ...CONFIG.chargeChoreo };   // 调参台[复位配方]用
+    const m = charge.choreo ? charge.choreo.metrics() : null;
+    if (m) {
+      console.log(`[charge] 编排 ${m.totalSec}s · 升起 ${(m.riseH * 1000).toFixed(1)}mm · `
+        + `倾斜 ${m.tiltDeg}°（想要 ${m.tiltDegWant}°${m.tiltCapped ? '，被升起预算收小' : ''}）· `
+        + `最后下倒 ${m.tipDeg}° · 远端落地 ${(m.farEdgeH * 1000).toFixed(2)}mm`);
+    }
     if (QS.has('chargeAuto')) {
       setTimeout(() => {
         if (charge.start(performance.now())) interact.setEnabled('powerbank', false);
       }, 300);
     }
   }
+  // C 的两个交互（充电宝 / 手机）也归交互模块统一注册 —— 见 scene/interactions.js。
+  // 手机那个 register 在充电块**外面**（两者开关独立），所以调用点放在这里。
+  registerChargeInteractions({
+    interact, charge, getCamera: () => camera, QS, pwrRec, phnRec, chargeOn,
+  });
 
   // 第三批：相机页转场（手机在 C 的 props 里；取景 RT/屏幕 quad 在 CameraMode 内）
   if (phnRec) {
@@ -1673,6 +1389,11 @@ async function boot() {
   // ?smooth=0.2 试更重的阻尼 —— 手感对比不用改代码。
   if (QS.has('smooth')) look.smoothTime = +QS.get('smooth');
   if (QS.has('lean')) channels.lean = +QS.get('lean');      // ?lean=1 锁在吃面姿态，出图用
+  // ?fovLag=N：吃面时 FOV 比身体慢半拍的时间常数（0 = 和身体同步，旧行为）。
+  // 导演口径"身体先动、镜头跟上"；A/B 时 ?fovLag=0 就能回到改前那一下的"急"。
+  if (QS.has('fovLag')) CONFIG.posture.fovLagSec = Math.max(0, +QS.get('fovLag') || 0);
+  // ?pin=0/1：临时把"焦点钉死"权重钉住（排障/出图用；正片里由 STORY 每帧写）
+  if (QS.has('pin')) CONFIG.dof.pin = Math.min(1, Math.max(0, +QS.get('pin') || 0));
   // ?gaze=1 直接跳到结尾（跳过三口），用来单独验证推镜与白屏
   // ?clip=npc_boss:look_up —— 调试：boot 后播一次指定 clip。
   // 单次 clip（loop:false）播完会按 props.json 的 onEnd 自动切回；用于验证动作与过渡。
@@ -1691,17 +1412,7 @@ async function boot() {
 
   // ?dlgTest=npc_stand_01 —— 调试：给该 NPC 播三条示例台词（验证多行机制）。
   // 只往 DOM 里塞 .dlgline，不读不改 npc_dialogue.json，所以不会污染内容。
-  if (QS.has('dlgTest') && dialogueLabel) {
-    const cid = QS.get('dlgTest') || 'npc_stand_01';
-    const rec = layout.getRec(cid);
-    if (rec) {
-      setTimeout(() => {
-        dialogueLabel.say(['测试台词一', '测试台词二', '测试台词三'],
-          V3(rec.pr.at).addScaledVector(UP, 1.15), performance.now(), 0);
-        console.log('[dlgTest] said 3 lines for', cid);
-      }, 800);
-    }
-  }
+  if (QS.has('dlgTest')) runDialogueTest({ talk, layout, QS });
 
   if (QS.has('gaze')) {
     setTimeout(() => {
@@ -1729,7 +1440,8 @@ async function boot() {
   // 相机页出图/联调：?camera=1 直接进取景；?cameraShot=1 进相机后自动按快门
   if (QS.has('camera')) {
     if (interact) interact.setEnabled('phone', true);
-    if (phnRec && !window.__pbrPhone) phnRec.pts.visible = true;   // 仅 PBR 不可用时才回退点云
+    // 相机页需要看得见手机：pr.visible 也要一起打开（多帧分支按它重算，只改 pts 会被盖回去）
+    if (phnRec) { phnRec.pr.visible = true; phnRec.pts.visible = true; }
     if (camera) camera.enter(performance.now());
     if (QS.has('cameraShot')) {
       setTimeout(() => { if (camera) camera.shutter(performance.now()); }, 1600);
@@ -1752,271 +1464,35 @@ async function boot() {
       if (s !== null && pts.material.uniforms.uSizeMul) pts.material.uniforms.uSizeMul.value = s;
     }
   }
-  // ?tune=npc：NPC 点阵质感调参台（点径 / 颗粒噪声 / 漂浮 / 运动散射 / 残影）。
-  // schema 在 dev/npc-tune.js，面板本体仍是 dev/tuner.js —— 加一条就是加一行数据。
-  if (QS.get('tune') === 'npc') {
-    const [{ openTuner }, N] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/npc-tune.js'),
-    ]);
-    window.__npcTuner = openTuner(CONFIG, N.NPC_SCHEMA, {
-      title: 'NPC 点阵 / 残影',
-      status: N.makeNpcStatus(layout),
-    });
-  }
-  // ?tune=shift：桌上一组东西 + 眼位的整体平移（滑条实时生效）。
-  if (QS.get('tune') === 'shift') {
-    const [{ openTuner }, S] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/shift-tune.js'),
-    ]);
-    window.__shiftTuner = openTuner(CONFIG, S.SHIFT_SCHEMA, {
-      title: 'SHIFT 桌子这一组',
-      onChange: (path) => {
-        // 两组滑条各自只动自己那一半：拖"视角"不会带着碗跑，反之亦然。
-        if (!path || path === '*' || path.startsWith('eyeShift')) {
-          applyShift(CONFIG.eyeShift.along || 0, CONFIG.eyeShift.across || 0, 'view');
-        }
-        if (!path || path === '*' || path.startsWith('propShift')) {
-          applyShift(CONFIG.propShift.along || 0, CONFIG.propShift.across || 0, 'props');
-        }
-      },
-    });
-  }
   // ?pick=1：只开准星拾取（不开面板）。按 P 把准星对着的场景点打出来。
   if (QS.get('pick') === '1') {
     window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
   }
-  // ?tune=seat：孩子那张米色凳子的**摆位调参台**（平面位置 + 朝向）。
-  // schema 在 dev/seat-tune.js；改完 [复制 JSON]，里面的 stool.at 抄回 props.json 的 S02_D。
-  if (QS.get('tune') === 'seat') {
-    // 开台时把镜头对准凳子 —— 默认机位是低头看碗的，凳子正好在画外，
-    // 不给一个"起点"的话用户第一眼找不到可以拖的东西。
-    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtStool();
-    const [{ openTuner }, S] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/seat-tune.js'),
-    ]);
-    window.__seatTuner = openTuner(CONFIG, S.SEAT_SCHEMA, {
-      title: 'SEAT 孩子凳子',
-      status: S.makeSeatStatus(stoolInfo),
-      onChange: () => { applyStool(); },
-      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
-      decorate: (out) => {
-        if (out.stool) out.stool.at = stoolPos().toArray().map((v) => +v.toFixed(4));
-        if (_pick) out.pick = _pick;          // 最近一次准星拾取（给"压平这块"用）
-      },
-      footerButtons: [
-        { label: '对准凳子', fn: () => aimAtStool() },
-        { label: '拾取准星 P', fn: () => doPick() },
-        { label: '回到拼桌原位', fn: () => { CONFIG.stool.u = 0; CONFIG.stool.v = 0; applyStool(); } },
-      ],
-    });
-    window.addEventListener('keydown', (e) => { if (e.key === 'p' || e.key === 'P') doPick(); });
+  // 调参台共用场景的实时配置，只在相应的调试入口加载。
+  const wantsTuners = QS.has('tune') || QS.has('mood') || QS.get('mhud') === 'child'
+    || ['check', 'legs'].includes(QS.get('gait'));
+  if (wantsTuners) {
+    try {
+      const { mountTuners } = await importFresh(new URL('./dev/mount-tuners.js', import.meta.url).href);
+      await mountTuners({
+        CONFIG, QS, layout, look, view, canvas, channels, stage,
+        proxyShadow, reflection, vehicle, audio,
+        pushDof, pushVig, dofFocusOn, dofFocusOff, postureEye,
+        applyShift, stoolPos, stoolInfo, applyStool, aimAtStool, doPick, getPick: () => place.lastPick,
+        pinkPos, pinkInfo, applyPink, aimAtPink,
+        // 摆位改动后，用当前位置更新注册时复制的交互锚点。
+        refreshAnchors,
+        editList: () => place.edit.list(), editPick: () => place.edit.pick(),
+        childRec, childSeatCheck, childElbow, childShadeProbe, applyChild, aimAtChild,
+        vehPathFromConfig,
+        npcPlace,
+        setSwayOn: (v) => { swayOn = v; },
+      });
+    } catch (e) {
+      console.warn('[tune] 调参台加载失败', e);
+    }
   }
-  // ?tune=pink：**任意静物**的摆位调参台（选中哪件 → 位置 u/v 沿桌面两轴 / 绝对朝向 / 显示收起）。
-  // 名字保留 pink 是因为它最早是给粉色凳子做的；现在它是"场景里所有静物的位置工具"。
-  // schema 在 dev/place-tune.js；改完 [复制 JSON]，把 pink.at 抄回 props.json 里那条的 at。
-  if (QS.get('tune') === 'pink' || QS.get('tune') === 'place') {
-    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtPink();
-    const [{ openTuner }, P] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/place-tune.js'),
-    ]);
-    window.__pinkTuner = openTuner(CONFIG, P.makePlaceSchema(() => _edit.list()), {
-      title: 'PLACE 物件摆位',
-      status: P.makePlaceStatus(pinkInfo),
-      onChange: () => { applyPink(); },
-      // 导出时把"算出来的世界坐标"一起带上 —— 复制出去就能直接贴进 props.json
-      decorate: (out) => {
-        if (out.pink) out.pink.at = pinkPos().toArray().map((v) => +v.toFixed(4));
-      },
-      footerButtons: [
-        { label: '对准选中', fn: () => aimAtPink() },
-        { label: '拾取准星 P', fn: () => { if (_edit.pick()) applyPink(); } },
-        { label: '归零 u/v', fn: () => { CONFIG.pink.u = 0; CONFIG.pink.v = 0; applyPink(); } },
-      ],
-    });
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'p' || e.key === 'P') { if (_edit.pick()) applyPink(); }
-    });
-  }
-  // ?mhud=child：只挂「他现在到底在演什么」的实时标识，不带动参数的面板。
-  // ?tune=child 会自动带上它 —— 调朝向 / 光的时候本来就得同时看见动作状态。
-  // 为什么不复用 ?hud=：`?hud=0` 已经用来隐藏画面上那层信息 HUD 了，同名两个含义会打架。
-  let childHud = null;
-  if (QS.get('mhud') === 'child' || QS.get('tune') === 'child') {
-    if (!QS.has('yaw') && !QS.has('pitch') && look && look.set) aimAtChild();
-    const M = await import('./dev/motion-hud.js');
-    childHud = M.openMotionHud({
-      rec: childRec,
-      view,
-      // 变体中文名由坐姿 motion 定，HUD 不猜；这里只覆盖孩子身上真会演到的那三种
-      labels: { idle: '发呆', finger: '吃手指', gaze: '四处张望' },
-      avoidRight: QS.get('tune') === 'child' ? 330 : 0,
-    });
-    window.__childHud = childHud;
-  }
-  // ?tune=child：幼童 NPC 的调参台（朝向 / 坐姿 / 光影对比 / 影子倍率）。
-  // schema 在 dev/child-tune.js；改完 [复制 JSON]，把 yawAbs 与光值抄回 props.json 的 child_01。
-  if (QS.get('tune') === 'child') {
-    const [{ openTuner }, C] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/child-tune.js'),
-    ]);
-    window.__childTuner = openTuner(CONFIG, C.CHILD_SCHEMA, {
-      title: 'CHILD 幼童',
-      status: C.makeChildStatus(childShadeProbe, () => {
-        const r = childRec();
-        if (!r) return null;
-        const e = postureEye({ fwd: 0, drop: 0 });
-        return { dist: r.instance.origin.distanceTo(e), seat: childSeatCheck(), elbow: childElbow() };
-      }, childHud ? () => childHud.state : null),
-      onChange: () => { applyChild(); },
-      decorate: (out) => {
-        if (out.child) out.child.yawAbs = +CONFIG.child.yaw.toFixed(1);
-      },
-      footerButtons: [
-        { label: '对准孩子', fn: () => aimAtChild() },
-        { label: '动作标识 开/关', fn: () => { if (childHud) childHud.toggle(); } },
-        { label: 'A/B 关影子', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
-      ],
-    });
-    aimAtChild();
-  }
-  // ?tune=lit：静物受光调参台（整体亮度 / 环境光 / 方向项，全局倍率，实时生效）。
-  // schema 在 dev/lit-tune.js；调完 [复制 JSON] 贴回 config.js 的 litProp 段。
-  if (QS.get('tune') === 'lit') {
-    const [{ openTuner }, LT] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/lit-tune.js'),
-    ]);
-    window.__litTuner = openTuner(CONFIG, LT.LIT_SCHEMA, {
-      title: 'LIT 静物受光',
-      status: LT.makeLitStatus(layout),
-    });
-  }
-  // ?tune=refl：地面湿反射调参台（增益 / 上限 / 贴地高度 / 距离 / 湿度）。
-  // schema 在 dev/refl-tune.js；改完 [复制 JSON] 贴回 config.js 的 refl 段。
-  if (QS.get('tune') === 'refl') {
-    const [{ openTuner }, R] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/refl-tune.js'),
-    ]);
-    window.__reflTuner = openTuner(CONFIG, R.REFL_SCHEMA, {
-      title: 'REFL 地面湿反射',
-      status: R.makeReflStatus(reflection),
-      onChange: () => { if (reflection) reflection.apply(); },
-      footerButtons: [
-        { label: 'A/B 关掉反射', fn: () => { if (reflection) reflection.setEnabled(!reflection.enabled); } },
-      ],
-    });
-  }
-  // ?tune=shadow：代理阴影调参台（强度 / 最小亮度差 / 贴地暗区 / 软边）。
-  // schema 在 dev/shadow-tune.js；改完 [复制 JSON] 贴回 config.js 的 shadow 段。
-  // 面板上还有两个"看"的按钮：诊断视图（遮挡率画成品红）、A/B 关掉阴影。
-  if (QS.get('tune') === 'shadow') {
-    const [{ openTuner }, S] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/shadow-tune.js'),
-    ]);
-    window.__shadowTuner = openTuner(CONFIG, S.SHADOW_SCHEMA, {
-      title: 'SHADOW 代理阴影',
-      status: S.makeShadowStatus(proxyShadow),
-      onChange: () => { if (proxyShadow) proxyShadow.apply(); },
-      footerButtons: [
-        { label: '诊断视图 开/关', fn: () => { if (proxyShadow) proxyShadow.setDebug(!proxyShadow.cfg.debug); } },
-        { label: 'A/B 关掉阴影', fn: () => { if (proxyShadow) proxyShadow.setEnabled(!proxyShadow.enabled); } },
-      ],
-    });
-  }
-  // ?tune=veh：校车起点调参台（起点后延 / 横移 / 车速）。
-  // 终点 B(5,-7) 焊死，速度默认不变 —— 起点往后拉只会让路径变长、车更早出现。
-  // 滑条改的是 CONFIG.vehicle，onChange 里立刻重算路径并喂给车辆（跑着的这一趟也生效）。
-  if (QS.get('tune') === 'veh') {
-    const [{ openTuner }, V] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/veh-tune.js'),
-    ]);
-    window.__vehTuner = openTuner(CONFIG, V.VEH_SCHEMA, {
-      title: 'VEH 校车起点',
-      status: V.makeVehStatus(vehPathFromConfig),
-      onChange: () => { if (vehicle) vehicle.setPath(vehPathFromConfig()); },
-      footerButtons: [
-        { label: '立刻重开一趟', fn: () => { if (vehicle) { vehicle.t0 = null; vehicle.next = 0; } } },
-      ],
-    });
-  }
-  // ?tune=dof：景深调参台（焦点策略 / 虚化强度 / bloom）。
-  // schema 在 dev/dof-tune.js；改完 [复制 JSON] 贴回 config.js 的 dof 段。
-  if (QS.get('tune') === 'dof') {
-    const [{ openTuner }, S] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/dof-tune.js'),
-    ]);
-    window.__dofTuner = openTuner(CONFIG, S.DOF_SCHEMA, {
-      title: 'DOF 景深',
-      status: S.makeDofStatus(stage.post),
-      onChange: () => pushDof(),
-      footerButtons: [
-        { label: 'A/B 关/开景深', fn: () => { CONFIG.dof.enabled = !CONFIG.dof.enabled; pushDof(); } },
-        { label: '切焦点模式', fn: () => {
-          const order = ['auto', 'bowl', 'fixed'];
-          CONFIG.dof.mode = order[(order.indexOf(CONFIG.dof.mode) + 1) % order.length];
-          pushDof();
-        } },
-        // 锁定效果的现场演示：锁到灶口（6 m 外），桌上一片立刻就虚了
-        { label: '试锁灶口', fn: () => { dofFocusOn('demo', CONFIG.refs.steam); } },
-        { label: '解除锁定', fn: () => { dofFocusOff(); } },
-      ],
-    });
-  }
-  // ?tune=vig：暗角调参台（半径 / 强度 / 中心 / 暖黑）。
-  // schema 在 dev/vig-tune.js；改完 [复制 JSON] 贴回 config.js 的 vig 段。
-  if (QS.get('tune') === 'vig') {
-    const [{ openTuner }, S] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/vig-tune.js'),
-    ]);
-    window.__vigTuner = openTuner(CONFIG, S.VIG_SCHEMA, {
-      title: 'VIG 暗角',
-      status: S.makeVigStatus(),
-      onChange: () => pushVig(),
-      footerButtons: [
-        { label: 'A/B 关/开暗角', fn: () => { CONFIG.vig.on = !CONFIG.vig.on; pushVig(); } },
-        { label: '回正中', fn: () => { CONFIG.vig.centerX = 0.5; CONFIG.vig.centerY = 0.5; pushVig(); } },
-        // 把"压掉多少"本身画出来：白 = 压满，黑 = 不动 —— 一眼看出椭圆贴没贴边
-        { label: '形状可视化', fn: () => {
-          const on = !stage.post.matComposite.uniforms.uVigDbg.value;
-          stage.post.setVigDebug(!!on);
-        } },
-      ],
-    });
-  }
-  // ?tune=1：镜头调参台（平滑 / 俯仰极限 / 静止晃动全部可调，改完 [复制 JSON] 贴回来即可落盘）。
-  // schema 在 dev/look-tune.js，面板本体在 dev/tuner.js —— 两者都是数据驱动，
-  // 以后要给别的子系统做调参台，复用 openTuner 即可，不用改这里。
-  if (QS.has('tune') && !['npc', 'shadow', 'refl', 'lit', 'shift', 'seat', 'pink', 'place', 'child', 'dof', 'vig', 'veh'].includes(QS.get('tune'))) {
-    const [{ openTuner }, { LOOK_SCHEMA, makeLookStatus }] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/look-tune.js'),
-    ]);
-    window.__tuner = openTuner(CONFIG, LOOK_SCHEMA, {
-      title: 'LOOK 镜头',
-      status: makeLookStatus(look, view, canvas),
-      onChange: (path) => {
-        // 调参台改的就是 CONFIG，这里只需要把派生状态同步过来
-        if (path === '*' || path === 'look.sway.enabled') swayOn = CONFIG.look.sway.enabled !== false;
-      },
-    });
-  }
-  // ?mood=1：亮度 / 温暖程度调参台。
-  // 关键帧在 CONFIG.mood.keys（第一口前中后 / 第二口 / 第三口 / 蒸汽转场起终），
-  // 过渡仍然是 director 的 smoothstep，面板只改锚点。
-  if (QS.has('mood')) {
-    const [{ openTuner }, M] = await Promise.all([
-      import('./dev/tuner.js'), import('./dev/mood-tune.js'),
-    ]);
-    const live = M.makeLiveState(channels);
-    const ref = { current: null };
-    window.__moodLive = live;
-    ref.current = openTuner(CONFIG, M.makeMoodSchema(live), {
-      title: 'MOOD 亮度 / 温暖',
-      status: M.makeMoodStatus(channels, live),
-      onChange: () => M.applyLive(channels, live),
-      footerButtons: M.makePreviewButtons(channels, live, ref),   // 11 个关键帧预览，挂在面板最底部
-    });
-    window.__moodTuner = ref.current;
-    M.applyLive(channels, live);
-  }
+
   // ?litTest=1：路线 A 的双轨验收探针 —— 桌上并排两个一样的盒子：
   //   左 16 字节/点（颜色在 CPU 按 rig 烘死，走现有烘焙材质）
   //   右 20 字节/点（反照率 + 八面体法线，走运行时受光材质）
@@ -2088,17 +1564,82 @@ async function boot() {
     total: solid.reduce((s, p) => s + p.geometry.getAttribute('position').count, 0),
   };
   window.__stats = stats;
+  // 情节交互层：所有依赖都就位了（交互表 / 充电时间线 / 台词 / 相机）才创建。
+  //   · 正片（STORY_MODE）         → 完整情节层（电量 / 状态 / 闸门 / 蒸汽 / 聆听）
+  //   · 没有情节层的模式（!STORY_MODE）→ **只管聆听**的同一个类（listenOnly）：
+  //     聆听项照样注册、照样播、照样压环境音和推镜，但不推进电量 / 状态 / 蒸汽。
+  //     以前这些模式里连【聆 听】都没有，于是"奶奶什么时候进来"根本没法在现场触发。
+  if (STORY_MODE || !LISTEN_OFF) {
+    const storyCtx = {
+      story: CONFIG.story.data,
+      state, channels, view, look, config: CONFIG, stage, interact, layout, charge, audio,
+      up: UP.toArray(),
+      V3,
+      // 调试直达：?storyState=2&battery=30 —— 四段出图 / 自动走查用，默认 0（不影响正常启动）
+      startState: QS.has('storyState') ? +QS.get('storyState') : 0,
+      startBattery: QS.has('battery') ? +QS.get('battery') : NaN,
+      // ?biteLight=0：关掉"吃面前后的明暗过渡"（A/B 对照用）
+      biteLightOff: QS.get('biteLight') === '0',
+      // ?listenDbg=1：聆听开关一变就在控制台报"为什么亮/为什么灭"
+      listenDbg: QS.has('listenDbg'),
+      // ?listen=always：正片里也放开聆听的叙事闸门（其余照常）
+      listenAlways: LISTEN_ALWAYS,
+      // ?duck=0：关掉聆听时的"声音锁"（A/B 对照用）
+      duckEnabled: QS.get('duck') !== '0',
+      dofOn: (id, at, opts) => dofFocusOn(id, at, opts),
+      dofOff: (id) => dofFocusOff(id),
+      getSaucerUses: () => window.__saucerUses || 0,
+      getTissueUses: () => window.__tissueUses || 0,   // 抽纸也加电量（2026-11-22，每张 +0.2%）
+      introActive: () => !!(intro && intro.active),
+      emit: (name, payload) => emit(name, payload),
+    };
+    if (STORY_MODE) {
+      story = new StoryLayer(storyCtx);
+      console.log('[story] 情节交互层已启用（正片 / ?tune=interaction）');
+    } else {
+      listenHost = new StoryLayer({ ...storyCtx, listenOnly: true });
+      console.log('[listen] 聆听宿主已挂上（本模式没有情节层，只开聆听）');
+    }
+  }
+  // 谁"听完某段就走进来"：数据写在 props.json 的 motion.cue（现在只有奶奶 ← child-1）。
+  // 这层只算**出发时刻**（街道让行），怎么走进来由那具 NPC 自己的 motion 负责。
+  if (layout) {
+    walkInCues = createWalkInCues({ layout, up: UP.toArray(), on });
+    window.__walkIn = walkInCues;
+  }
   // 外壳/光球调试入口（只读为主）：interact 在 boot 早段创建，这里拿到同一个实例
   window.__act2 = {
     view, state, stage, channels,          // channels：亮度/暖度/蒸汽等实时通道（调试面板读它）
+    get story() { return story; },          // 正片时的情节层（info() 看电量/状态/闸门）
+    // 聆听宿主：正片 = story 本身；其它模式 = 只管聆听的那一份。
+    //   __act2.listen.listenInfo()      每个槽此刻能不能点 + 为什么
+    //   __act2.listen.interact.activateById('listen:child-1')   直接触发（绕过聚焦）
+    get listen() { return story || listenHost; },
+    // "听完这段谁走过来"：__act2.walkIn.info() 看排点；.start({slot:'child-1',dur:6}) 手动演一遍
+    get walkIn() { return walkInCues; },
     get layout() { return layout; },          // 蒙皮 NPC 调试：__act2.layout.items.filter(x=>x.isRig)
     get interact() { return interact; },
+    // 音频引擎（调试/验收用）：__act2.audio.duckNow 看声音锁目标，.playWindow({...}) 手试一段窗口
+    get audio() { return audio; },
     get charge() { return charge; },
     get camera() { return camera; },
     get intro() { return intro; },
     startIntro: () => { if (intro) intro.start(); },
     startEat,
     get look() { return look; },
+    // 事件契约（给音频 / 外壳 / 转场同学）：
+    //   __act2.events.table()     全部事件 + 载荷字段 + 挂的 cue（和 docs/EVENTS.md 同源）
+    //   __act2.events.counts()    本页各事件已发次数（查"某条到底发了没有"）
+    //   __act2.events.log(false)  关掉 ?events=log 的刷屏
+    events: {
+      table: contractTable,
+      state: eventLogState,
+      counts: () => eventLogState().counts,
+      log: (v = true) => setEventLogging(v),
+      strict: (v = true) => setEventStrict(v),
+    },
+    // 桌面两件特效（加料 / 抽纸）：出图与自动验收要读到相位（t0/busy），只读暴露
+    get fx() { return { paperBurst, saucerFx }; },
     get shadow() { return proxyShadow; },      // 代理阴影调试：__act2.shadow.setEnabled(false)
     // 幼童（?tune=child）：__act2.child.apply() / .probe() / .aim()
     child: {
@@ -2117,7 +1658,7 @@ async function boot() {
       pos: () => stoolPos().toArray(),
       aim: () => aimAtStool(),
       pick: () => doPick(),
-      get lastPick() { return _pick; },
+      get lastPick() { return place.lastPick; },
       set: (u, v, yaw) => {
         if (Number.isFinite(u)) CONFIG.stool.u = u;
         if (Number.isFinite(v)) CONFIG.stool.v = v;
@@ -2130,12 +1671,12 @@ async function boot() {
     pink: {
       get cfg() { return CONFIG.pink; },
       info: () => pinkInfo(),
-      list: () => _edit.list(),
-      select: (id) => { const ok = _edit.select(id); applyPink(); return ok && pinkInfo(); },
-      pick: () => { const id = _edit.pick(); applyPink(); return id; },
+      list: () => place.edit.list(),
+      select: (id) => { const ok = place.edit.select(id); applyPink(); return ok && pinkInfo(); },
+      pick: () => { const id = place.edit.pick(); applyPink(); return id; },
       pos: () => pinkPos().toArray(),
       aim: () => aimAtPink(),
-      get rec() { return _edit.rec; },
+      get rec() { return place.edit.rec; },
       show: (on) => { CONFIG.pink.on = on !== false; return applyPink() && pinkInfo(); },
       set: (u, v, yaw) => {
         if (Number.isFinite(u)) CONFIG.pink.u = u;
@@ -2151,12 +1692,13 @@ async function boot() {
     dofLock: (id, at, gain) => dofFocusOn(id, at, { gain }),
     dofUnlock: (id) => dofFocusOff(id),
     // 平移（?tune=shift）：__act2.shift(along, across, 'props'|'view'|'both')
-    shift: (along = 0, across = 0, what = 'both') => applyShift(along, across, what),
+    shift: (along = 0, across = 0, what = 'both', up = 0) => applyShift(along, across, what, up),
     // 调试：模拟一次鼠标输入，按 fps 步进到 98% 到位，返回耗时。
     // 不依赖 rAF，headless 也能量化"平滑有多重"（S2 验收用）。
     lookProbe: (dx = 500, fps = 60) => {
       const y0 = look.yaw, p0 = look.pitch, yt0 = look.yawTarget;
       look.look(dx, 0, 1);
+      look.applyInputNow();           // 探针量的是"弹簧有多重"，所以输入 1:1 落位、不走回拽
       const target = look.yawTarget;
       const total = Math.abs(target - yt0);
       let n = 0;
@@ -2191,10 +1733,21 @@ async function boot() {
   // 到这里：几何体齐了、shader 编译过了、消息监听也挂好了 —— 才揭开加载遮罩。
   // 遮罩后面是"预热后清成黑场"的画布，所以揭开时看到的就是黑的（不会被全亮帧闪一下）。
   document.getElementById('load').style.display = 'none';
+  // 车声提前解码：6 MB 的 wav 首次要走 fetch+decode ≈1.2 s —— 不预热的话，
+  // 第一趟会比"车在用户正后方"晚 1.2 s 才响（第二趟走缓存只差 0.02 s，实测）。
+  // 放在遮罩揭开之后：不拖慢首屏，而入场还有 5.6 s，够它解码完。
+  if (CONFIG.vehicleAudio && CONFIG.vehicleAudio.enabled && QS.get('vehAudio') !== '0' && !QS.has('mute')) {
+    audio.preloadWindow(CONFIG.vehicleAudio.src);
+  }
+  // 嗦面音效同理，而且更急：第一口面在入场 10 s 后就能点，2.6 MB + 3.1 MB 两个文件
+  // 首次 fetch+decode 要 1 s 上下 —— 不预热的话第一口的"嗦"会晚起，直接错位。
+  if (!QS.has('mute') && CONFIG.eat.audio && Array.isArray(CONFIG.eat.audio.takes)) {
+    for (const t of CONFIG.eat.audio.takes) if (t.src) audio.preloadWindow(t.src);
+  }
   emit(EVENTS.READY);
   // 蒙皮调参台：只在 ?rig=debug 时懒加载（正常播放零开销）
   if (QS.get('rig') === 'debug') {
-    import('./dev/panel.js')
+    importFresh(new URL('./dev/panel.js', import.meta.url).href)
       .then((m) => m.openRigPanel(layout, view))
       .catch((e) => console.warn('[rig] panel 加载失败', e));
   }
@@ -2292,14 +1845,26 @@ function loop(now) {
   // 时间停在 0，drift/呼吸都不动 → A/B 对比图逐像素稳定
   const dt = FREEZE ? 0 : Math.min(0.05, (now - last) / 1000) * SPEED;
   last = now;
+  if (camera?.frozen) {
+    // 保留拍摄时的场景和视角，继续推进声音与相机转场。
+    (story || listenHost)?.update(dt);
+    audio.tick(dt);
+    stage.frame(view, channels, state.time);
+    return;
+  }
   state.time += dt;
 
   director.update(dt);
+  // 情节交互层（正片）或"只管聆听"的宿主（其它模式）：推进时钟 + 把参数下发到各子系统。
+  // 必须在 director 之后 —— 亮度三通道要盖掉旧 mood 关键帧；look 参数要赶在 look.update 之前。
+  if (story) { story.update(dt); story.apply(); }
+  else if (listenHost) { listenHost.update(dt); listenHost.apply(); }
   audio.tick(dt);
   if (noodles) noodles.update(dt);
 
   // 吃完之后，灶口自己冒汽（常驻强度，带一点呼吸），一直等玩家来看
-  if (state.phase === 'steam' && !state.ending) {
+  // 情节层接管时蒸汽由 STORY.steam 三档驱动，这里让位（否则两处一起写）
+  if (!story && state.phase === 'steam' && !state.ending) {
     const tgt = CONFIG.gaze.steamIdle * (1 + CONFIG.gaze.breathe * Math.sin(state.time * 0.9));
     channels.steam += (tgt - channels.steam) * Math.min(1, dt * CONFIG.gaze.idleLerp);
   }
@@ -2317,7 +1882,18 @@ function loop(now) {
       && !FREEZE && swayOn;
     look.update(dt, { sway: couldSway });
     view.eye.copy(postureEye(A)).lerp(postureEye(B), l);
-    view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * l);
+    // FOV 比身体**慢半拍**（2026-11-22，导演："身体先动、镜头跟上"）。
+    // 一阶跟随：channels.fovLean 每帧追 lean，τ = CONFIG.posture.fovLagSec（默认 0.22 s）。
+    // 效果：身体 0.6 s 到位，FOV 还要再花 ~0.4 s 追上 → 那 8° 的收窄被摊薄，
+    // 峰值角速度从 20 °/s 掉下来，"进"那一下不再显得急。0 = 和 lean 完全同步（旧行为）。
+    const fovLag = Math.max(0, CONFIG.posture.fovLagSec || 0);
+    if (fovLag <= 0) channels.fovLean = l;
+    else channels.fovLean += (l - channels.fovLean) * (1 - Math.exp(-dt / fovLag));
+    view.fov = FOV_OVERRIDE || (A.fov + (B.fov - A.fov) * channels.fovLean);
+    // 情节层：yaw 限制 + 聆听时的轻微拉近。
+    // 必须压在这一帧的 eye/fov 之后 —— 否则姿态会把它盖掉。
+    if (story) story.postLook();
+    else if (listenHost) listenHost.postLook();
   }
   if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
   // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）
@@ -2344,6 +1920,9 @@ function loop(now) {
   if (saucerFx) saucerFx.update(performance.now(), view);
   if (vehicle) vehicle.update(performance.now());
   // PBR 手机：位姿跟随点云手机动画（拿起/翻转/相机页仍走原 CameraMode）
+  // ⚠ 这里**不要再把点云手机压回 false**：PBR 网格在主管线里画不出来（stage.camera 只为了
+  //   three 能渲染而存在，从未跟 view 同步；而且点云写的是线性深度、网格写的是透视深度，
+  //   两者共用一张深度缓冲，网格会被桌子整片遮住）。所以桌面/充电时看得见的是点云手机。
   if (window.__pbrPhone && window.__phnRec) {
     const u = window.__phnRec.mat.uniforms;
     const m3 = u.uBasis.value;
@@ -2356,10 +1935,8 @@ function loop(now) {
     window.__pbrPhone.position.copy(u.uOrigin.value);
     window.__pbrPhone.quaternion.setFromRotationMatrix(m4);
     window.__pbrPhone.visible = true;
-    // 任何流程（拿起/相机页/充电）都不得再把点云手机显示出来
-    window.__phnRec.pts.visible = false;
   }
-  if (dialogueLabel) dialogueLabel.update(performance.now(), view);
+  if (talk) talk.update(performance.now(), view);
 
   // 入场状态机：黑场 / 模糊 / 色散（真实后处理，不是 CSS 蒙版）
   const introOn = !!(intro && intro.active);
@@ -2386,14 +1963,26 @@ function loop(now) {
       const ih = interact.get('phone'); if (ih) ih.anchor.copy(c.phone);
     }
     // 会动的 NPC：锚点跟着 rig 实例的原点走（和上面 charge 同步左右声道锚点是同一个道理）
-    for (const nf of NPC_FOLLOW) nf.item.anchor.copy(npcAnchor(nf.rec, nf.dy, _npcAnchor));
-    interact.update(view, { w: innerWidth, h: innerHeight });
+    if (talk) talk.updateAnchors();
+    interact.update(view, { w: innerWidth, h: innerHeight }, performance.now());
     const f = (state.busy || state.ending) ? null : interact.focus;
     if (!HIDE_PROMPT) {
       // U23：label 为空（NPC）时不显示提示框；NPC 靠 outline 微亮作为"可点"的暗示
       const show = !!(f && f.label);
+      if (show) {
+        if (f.label !== promptText) {          // 换文案才量尺寸（offsetWidth 会强制布局）
+          promptText = f.label;
+          promptEl.textContent = f.label;
+          promptW = promptEl.offsetWidth;
+          promptH = promptEl.offsetHeight;
+        }
+        placePrompt(f, dt);                    // 贴在物件下方，缓慢跟随
+      } else {
+        promptText = '';
+        promptEl.textContent = '';
+      }
       promptEl.classList.toggle('on', show);
-      promptEl.textContent = show ? f.label : '';
+      promptShown = show;
     }
     state.focus = f ? f.id : null;
     stage.outlineItems = (f || interact.highlights.size) ? interact.outlineItems() : [];
@@ -2416,6 +2005,7 @@ function loop(now) {
   if (acc > 0.4) {
     const st = window.__stats || {};
     hud.textContent = `${(frames/acc).toFixed(0)} fps　吃面 ${state.bites}/${CONFIG.eat.bites}　`
+      + (story ? `电量 ${story.info().battery.toFixed(0)}%　状态 ${story.info().state}　` : '')
       + `世界 恒亮(${WORLD_KEY} exp ${WORLD.exposure})　FOV ${view.fov.toFixed(0)}°`
       + `　Bloom ${stage.post.enabled ? stage.post.strength.toFixed(2) : 'off'}`
       + `　Rolloff ${stage.post.rolloff ? 'on' : 'off'}　曲线 ${stage.post.params.curve.toFixed(2)}`

@@ -16,6 +16,36 @@
     "spacing": 0.018
   },
   "instances": {
+      "npc_leqian_01": {
+        "spacing": 0.009,
+        "height": 1.65,
+        "lightAt": "8.5,1.48427,-2.4",
+        "neutral": "rig/neutral_apose.json",
+        "vcLinear2srgb": true,
+        "_note": "乐谦（蓝条纹衬衫，1.65 m）。GLB 不在仓库里：E:\\Grade2\\竞赛\\零杯\\leqian_character_work\\delivery\\leqian\\leqian_final.glb。⚠ 三个必带参数已经写在本条里（bake_rig 会自动读）：neutral=neutral_apose（GLB 本来就是 A-pose，套成人 neutral 会把胳膊再转 74° 折进身体）、height 1.65（GLB 原始只有 0.977 单位，不是米）、vcLinear2srgb（背面 85k 顶点只有 COLOR_0 且是**线性**，不转会暗 2 倍）。多 primitive 已支持（正面贴图 41k + 背面顶点色 85k）。顺带：三条 CMU 走路基线是按它调的 —— 腿长 0.6538（walker 0.7643）⇒ stride 0.82；左右腿差 1.4 mm ⇒ pelvisTilt 必须 0。"
+      },
+      "npc_blackblue_01": {
+        "spacing": 0.009,
+        "height": 1.70,
+        "lightAt": "8.5,1.48427,-2.4",
+        "neutral": "rig/neutral_apose.json",
+        "vcLinear2srgb": true,
+        "_note": "黑蓝外套（1.70 m）。GLB：E:\\Grade2\\竞赛\\零杯\\black_blue_jacket_character_work\\delivery\\black_blue_poseable_v004.glb。单 primitive、单张 2048² 贴图、无 COLOR_0。腿长 0.6783 ⇒ stride 0.85；踝高 0.0969（比 walker 的 0.1074 低 1 cm，walk.js 的 ankleZ 必须跟着改，否则脚会陷进地里）。Toe.L/R 是空骨（0 权重），做不了脚趾滚动。"
+      },
+    "npc_noodle_cook": {
+      "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\noodle_cook\\npc_noodle_cook.glb",
+      "attach": [
+        {
+          "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\noodle_cook\\noodle_cook_ladle.glb",
+          "_note": "长柄汤匙 2,372 顶点 / 100% 绑 Hand.R / 与阿姨同一原点同一绑定姿势 → 并进同一个 bin，运行时不分家。勺子在柜台线以下看不见，可接受。"
+        }
+      ],
+      "spacing": 0.01,
+      "baseScale": 0.76,
+      "occlusion": 0.12,
+      "cutBelow": 0,
+      "_note": "煮面阿姨（接老板的位）。cutBelow 必须 0：她的绑定姿势手在 z≈0.89，切到 1.12 会把**手和小臂一起切掉**（老板当年就是这么切的，所以他没有手）。柜台遮挡改由运行时的 cutBelowModel=1.12 做 —— 那个是**蒙皮之后**按姿势切的，手抬到 1.31 时不会被切。⚠ 必须带 --neutral data/rig/neutral_noodle_cook.json（空表{}）；用默认的 neutral.json 会把已经 A-pose 的手臂再转 74°，直接穿进身体。间距按 3.9 m 视距取 0.01（27,480 点）。"
+    },
     "npc_sit_01": {
       "glb": "..\\act2-assets\\m1_npc_vehicle\\npc\\human_shirt_v001\\human_shirt_v001.glb",
       "clip": "sit",
@@ -205,6 +235,31 @@
           "_how": "bake_npc.py --only npc_boss --clip look_up --frames <上列> --prefix lu --apply"
         }
       }
+    },
+    "npc_zhou": {
+      "spacing": 0.01,
+      "height": 1.68,
+      "legStretch": {
+        "k": 1.12,
+        "band": [
+          0.37,
+          0.51
+        ]
+      },
+      "_note": "灰外套小伙（周）。GLB 在仓库外：E:/Grade2/竞赛/零杯/zhou_character_work/delivery/act2_zhou/zhou_act2_color0_v001.glb，所以本条不写 glb —— bake_rig.py 只用这里的 spacing / height / legStretch，glb 走 --glb 传绝对路径。间距按 3.5~4 m 视距取 0.01（≈8,300 点）。★ legStretch：交付模型的髋/身高 = 46.7%（卫衣小伙 51%），腿偏短、读成「壮实」；k=1.12 只沿 z 拉腿 —— 脚底不动、37%..51% 身高那段用 smoothstep 收口（正好藏在衣摆下面）、躯干整体上移 4.4%，骨头的 z 跟着同一个映射走（ibm 由 Mn 反算，中立姿势逐点不变）。height 是拉完再量再缩，所以落盘就是 1.68 m（≈ 髋 0.822 / 踝 0.100）。⚠ 必须带 --neutral 随附的 neutral_rest.json（空表）。"
+    },
+    "npc_orange_coat": {
+      "spacing": 0.01,
+      "height": 1.6,
+      "neutral": "rig/neutral_apose.json",
+      "vcLinear2srgb": true,
+      "_note": "橙袄姑娘（1.60 m / 20 骨 / 受光轨 / 10 mm = 23,920 点）。GLB 在仓库外：E:/Grade2/竞赛/零杯/orange_coat_character_work/delivery/act2_orange_coat/orange_coat_act2_color0_v001.glb，所以本条不写 glb —— bake_rig.py 只用这里的 spacing / height / neutral / vcLinear2srgb，glb 走 --glb 传绝对路径。三件必带（全在本条里，bake_rig 只认 --id 和 --glb）：height=1.6 —— GLB 天生就是 1.600 m（不像乐谦 0.977 / 奶奶 0.9806 那种「单位不是米」的坑），写死一遍是防以后重新导出换单位；neutral=rig/neutral_apose.json（空表）—— GLB 自己就是低 A-pose（上臂离竖直 23°），套成人 neutral.json 会把手臂再转 74° 折进身体；vcLinear2srgb —— COLOR_0 是**线性** u16 VEC4，不转会整体暗 2 倍（和乐谦背面、黑蓝外套同一类坑）。⚠ 交付 GLB 里还躺着一个 42 顶点 icosphere（叫「棱角球」，原点处、2 m 直径、无材质）：bake_rig 只取带 skin 的那一张网格，不会带进来 —— 我用同一套参数（--spacing 0.01 --lit）重烘过，产物与交付件 SHA-256 逐字节一致。⚠ 只出 --lit 轨（20 B：反照率 + 八面体法线，运行时受光），不出 16 B 烘色轨。"
+    },
+    "npc_grandma": {
+      "spacing": 0.011,
+      "height": 1.65,
+      "neutral": "rig/neutral_apose.json",
+      "_note": "奶奶（1.65 m / 22 骨 / 受光轨）。三件必带，全写在本条里（bake_rig 只认 --id 和 --glb）：height=1.65 —— GLB 原始单位只有 0.9806（Tripo 原样，和乐谦同一类坑），不写就是 98 cm 的奶奶；neutral=rig/neutral_apose.json（空表）—— GLB 自己就是 A-pose（上臂离竖直 17.5°），套成人 neutral.json 会把手臂再转 74° 折进身体；spacing=0.011 —— 按 2.5 m 视距档（她既走路又坐在桌边，比 walker 的近、比阿姨的远），约 18k 点。GLB 无 COLOR_0，颜色来自内嵌 2048² JPEG，bake_rig 的 _mat_texture 走 mip2 采样（和阿姨同一条通道）。⚠ 现在是 ambientMode=sum（全局环境光）；位置定稿后建议补 lightAt 再烘一次（local SH 才是 NPC 融进环境的根，见 _why_local_ambient）。"
     }
   }
 }

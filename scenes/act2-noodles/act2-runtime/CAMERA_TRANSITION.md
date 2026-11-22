@@ -25,6 +25,11 @@
 - 快门双入口幂等：`state!=='camera'` 时 `shutter()` 直接返回 false（事件/直调同帧只生效一次）；
 - E 键在 iframe 内由 act2 自己接（外壳不转发 E）；外壳点快门按钮 dispatch `act2-shutter`；
 - 手机屏幕 quad 已经能显示真实取景（同一场景第二次渲染），拿起/翻转有 0.9s 过渡；白闪 160ms 衰减；
+- **取景基是右手系 `right = fwd × up`**（2026-11-22 修"拿起手机后世界左右颠倒"）：
+  手机 `uBasis` 的第 0 列是手机自身的局部 +x，屏幕朝观众时指向观众**左侧**，直接当 `uRight` 会让
+  phoneRT 里的照片左右镜像（连带 `act2-shot` 交给第三幕的 JPEG 也是反的）。判据收在
+  `src/scene/viewfinder-basis.js`，quad 的 `uFlipX` 按姿态现算，`test/viewfinder-basis.test.mjs` 钉死；
+  排障：`__act2.camera.viewfinderInfo(__act2.view).handedness` 必须是 **+1**；
 - 真实流程截图：`shots/camera/cam-realflow.png`（C ready → activate phone → camera）；
   外壳取景框对齐模拟图：`shots/camera/cam-realflow-ui-sim.png`（frame = screenRect）。
 

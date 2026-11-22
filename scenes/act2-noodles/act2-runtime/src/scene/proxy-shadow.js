@@ -60,7 +60,8 @@ export class ProxyShadow {
     const d = RIG.sign.direction;
     SHADOW_U.uShDir.value.set(-d[0], -d[1], -d[2]).normalize();
     this._skip = new Set([...(this.cfg.skip || []), ...DEFAULT_SKIP]);
-    this._warned = false;
+    this._warnedKeys = new Set();    // 预算溢出告警的"只响一次"台账（见 _warnOnce）
+    this._overflow = { npc: [], obb: [] };   // 上一帧因为超预算而被丢掉的物件 id（stats 用）
     this.apply();
   }
 
@@ -88,6 +89,13 @@ export class ProxyShadow {
   }
   _applyStatic() { this.apply(); }
 
+  /** 超出预算时的告警：**每种原因只响一次**，之后静默（否则每帧刷屏，反而没人看）。 */
+  _warnOnce(key, msg) {
+    if (this._warnedKeys.has(key)) return;
+    this._warnedKeys.add(key);
+    console.warn('[shadow] ' + msg);
+  }
+
   /** ?pshadow=2 诊断视图：遮挡率画成品红（不影响其它任何东西） */
   setDebug(on) { this.cfg.debug = !!on; SHADOW_U.uShDebug.value = on ? 1 : 0; }
 
@@ -114,10 +122,13 @@ export class ProxyShadow {
       strength: SHADOW_U.uShStrength.value,
       minDelta: SHADOW_U.uShMinDelta.value,
       pool: [SHADOW_U.uShPoolOn.value, SHADOW_U.uShPoolR.value, SHADOW_U.uShPoolH.value],
+      // 上一帧因为超预算被丢掉的物件：任何一项非空 = 场景已经"少影子"了，该抬宏或减物件
+      dropped: { npc: this._overflow.npc.slice(), obb: this._overflow.obb.slice() },
+      budget: { npc: MAX_SH_NPC, caps: SHADOW_STRIDE * MAX_SH_NPC, obb: MAX_SH_OBB },
     };
   }
 
-  _index(skel) {
+  _index(skel, pr) {
     let list = this._bones.get(skel);
     if (list) return list;
     list = [];
@@ -127,9 +138,17 @@ export class ProxyShadow {
       const ib = c.child ? skel.bone(c.child) : ia;
       list.push({ ia, ib: ib < 0 ? ia : ib, r: c.r ?? 0.08 });
     }
-    if (list.length > SHADOW_STRIDE && !this._warned) {
-      this._warned = true;
-      console.warn(`[shadow] CONFIG.shadow.bones 有 ${list.length} 根，超过每具 ${SHADOW_STRIDE} 个槽，多的会被丢掉`);
+    // 手里那件大东西（撑伞的伞面）：绑一根骨 + 一个模型空间偏移，做成"球"（A==B）。
+    // 不加这个的话，1 m 宽的伞面在地上一片暗都没有 —— 只有人的窄影。
+    const disc = pr && pr.shadowDisc;
+    if (disc && disc.bone) {
+      const bi = skel.bone(disc.bone);
+      if (bi >= 0) {
+        list.push({ ia: bi, ib: bi, r: disc.r ?? 0.5, off: disc.at || null });
+      }
+    }
+    if (list.length > SHADOW_STRIDE) {
+      this._warnOnce('bones', `CONFIG.shadow.bones 有 ${list.length} 项，超过每具 ${SHADOW_STRIDE} 个槽，多的会被丢掉`);
     }
     this._bones.set(skel, list);
     return list;
@@ -173,6 +192,15 @@ export class ProxyShadow {
       if (x < x0) x0 = x; if (x > x1) x1 = x;
       if (y < y0) y0 = y; if (y > y1) y1 = y;
       if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    // ★ 空几何（资产没加载出来 / bin 是 0 字节）会留下 min=+∞、max=−∞，
+    //   往下算 (x0+x1)*0.5 就是 NaN。NaN 一旦写进 uShObbC 的**第 0 个元素**，
+    //   three 上传 vec4[] 时会抛 `firstElem.toArray is not a function`，
+    //   而那个异常发生在渲染里 ⇒ 整页黑屏、每帧都抛（2026-11-19 用户遇到的真凶）。
+    //   这里直接退化成一个边长 0.2 m 的小盒子，别让非有限值流出去。
+    if (!(n > 0) || !Number.isFinite(x0 + y0 + z0 + x1 + y1 + z1)) {
+      this._warnOnce('bbox', '有物件的点云是空的（资产没加载出来？），影子按 0.2 m 小盒兜底');
+      x0 = y0 = z0 = -0.1; x1 = y1 = z1 = 0.1;
     }
     b = { x0, y0, z0, x1, y1, z1 };
     this._box.set(pts.geometry, b);
@@ -232,11 +260,37 @@ export class ProxyShadow {
     return Math.min(SCALE_MAX, Math.max(SCALE_MIN, raw));
   }
 
-  /** 把一条"接触暗斑"写进 uniform：中心（水平）、半径、落脚平面高度 */
+  /** 把一条"接触暗斑"写进 uniform：中心（水平）、半径、落脚平面高度。
+   *  非有限值不许进 uniform —— 见 _sanitize() 的注释（会让 three 抛异常、整页黑屏）。 */
   _pushPool(nPool, cx, cy, cz, r, baseH) {
     const C = SHADOW_U.uShPoolC.value;
+    if (!Number.isFinite(cx + cy + cz + r + baseH)) {
+      this._warnOnce('pool', '接触暗斑出现非有限值，已按 0 处理');
+      cx = cy = cz = r = baseH = 0;
+    }
     SHADOW_U.uShPoolB.value[nPool] = baseH;
     C[nPool * 4] = cx; C[nPool * 4 + 1] = cy; C[nPool * 4 + 2] = cz; C[nPool * 4 + 3] = r;
+  }
+
+  /** 兜底：three 上传 `vec4 uShA[72]` 这种数组 uniform 时，只看 `value[0]` 是不是数字；
+   *  一旦是 NaN/Infinity 就退化成"当作对象数组"去调 `firstElem.toArray` ⇒
+   *  `TypeError: firstElem.toArray is not a function`，而且是在渲染里抛的，
+   *  于是**每一帧都抛、整页黑屏**（2026-11-19 用户遇到的就是这个）。
+   *  所以这里在交给 three 之前把非有限值清掉：代价是这一帧少一块影子，比崩掉强得多。 */
+  _sanitize() {
+    const checks = [
+      ['uShA', SHADOW_U.uShA.value], ['uShB', SHADOW_U.uShB.value],
+      ['uShNpcC', SHADOW_U.uShNpcC.value], ['uShPoolC', SHADOW_U.uShPoolC.value],
+      ['uShObbC', SHADOW_U.uShObbC.value], ['uShObbH', SHADOW_U.uShObbH.value],
+      ['uShObbX', SHADOW_U.uShObbX.value], ['uShObbY', SHADOW_U.uShObbY.value],
+      ['uShObbZ', SHADOW_U.uShObbZ.value],
+    ];
+    for (const [name, arr] of checks) {
+      if (!Number.isFinite(arr[0])) {
+        arr.fill(0);
+        this._warnOnce('sanitize:' + name, `阴影数组 ${name}[0] 不是有限数，已清零（这一帧少一块影子）`);
+      }
+    }
   }
 
   /**
@@ -247,6 +301,7 @@ export class ProxyShadow {
     if (!this.enabled) {
       SHADOW_U.uShN.value = 0; SHADOW_U.uShNpcN.value = 0; SHADOW_U.uShPoolN.value = 0;
       SHADOW_U.uShObbN.value = 0;
+      this._sanitize();          // 关掉的时候也不能把上一次的 NaN 留在 uniform 里
       this._ks = [];
       return 0;
     }
@@ -282,9 +337,28 @@ export class ProxyShadow {
 
     let nNpc = 0, nCaps = 0, nPool = 0, nObb = 0;
     const ks = [];        // 这一帧每具的 k，顺序和写入 uShNpcC 的顺序一致（stats 用）
+
+    // 预算溢出：先算清楚"本来该投几具 / 几件"，再决定要不要喊。
+    // 以前这里是静默 break —— 多出来的那个物件会**无声地没有影子**，排查起来极费劲。
+    const overNpc = cand.slice(capNpc).map((r) => String(r.pr.id));
+    this._overflow.npc = overNpc;
+    if (overNpc.length) {
+      this._warnOnce('npc', `NPC 影子上限 ${capNpc} 具，超出的被跳过：${overNpc.join(', ')}（调 CONFIG.shadow.maxNpc 或 MAX_SH_NPC）`);
+    }
+    let overObb = [];
+    if (propsOn) {
+      const eligible = [];
+      for (const rec of recs) if (this._wantProp(rec)) eligible.push(rec);
+      if (eligible.length > MAX_SH_OBB) {
+        overObb = eligible.slice(MAX_SH_OBB).map((r) => String(r.pr.id));
+        this._warnOnce('obb', `静物投影上限 ${MAX_SH_OBB} 件，超出的被跳过：${overObb.join(', ')}（调大 MAX_SH_OBB）`);
+      }
+    }
+    this._overflow.obb = overObb;
+
     for (const rec of cand) {
       if (nNpc >= capNpc) break;
-      const list = this._index(rec.rig);
+      const list = this._index(rec.rig, rec.pr);
       if (!list.length) continue;
       const k = this._scale(rec);
       const u = rec.mat.uniforms;
@@ -298,10 +372,24 @@ export class ProxyShadow {
       for (const c of list) {
         if (cnt >= SHADOW_STRIDE) break;
         rec.rig.pos(c.ia, _a); rec.rig.pos(c.ib, _b);
+        // 手里物件的偏移（伞面的球心 = 手的位置 + 模型空间偏移）
+        if (c.off) {
+          _a.x += c.off[0]; _a.y += c.off[1]; _a.z += c.off[2];
+          _b.x += c.off[0]; _b.y += c.off[1]; _b.z += c.off[2];
+        }
         _wa.copy(_a).applyMatrix3(basis).add(origin);
         _wb.copy(_b).applyMatrix3(basis).add(origin);
         const r = c.r * k;                 // 体型缩放只作用在半径上；k=1 时 r ≡ c.r（乘 1 精确）
         const o = (base + cnt) * 4;
+        // 骨头位置理论上一定有限，但蒙皮矩阵一旦出一个 NaN 就会顺着流进 uniform。
+        // 宁可这根胶囊没影子，也不要让 NaN 传到 three 的 uniform 上传里（那一抛就是黑屏）。
+        if (!Number.isFinite(_wa.x + _wa.y + _wa.z + _wb.x + _wb.y + _wb.z + r)) {
+          this._warnOnce('cap', '某个骨头胶囊出现非有限值，已跳过');
+          A[o] = A[o + 1] = A[o + 2] = A[o + 3] = 0;
+          B[o] = B[o + 1] = B[o + 2] = B[o + 3] = 0;
+          cnt++;
+          continue;
+        }
         A[o] = _wa.x; A[o + 1] = _wa.y; A[o + 2] = _wa.z; A[o + 3] = r * fade;
         B[o] = _wb.x; B[o + 1] = _wb.y; B[o + 2] = _wb.z; B[o + 3] = 0;
         if (_wa.x < minX) minX = _wa.x; if (_wa.x > maxX) maxX = _wa.x;
@@ -374,6 +462,11 @@ export class ProxyShadow {
         if (bottomH < -0.5 || bottomH > 2.0) continue;
 
         const o = nObb * 3;
+        // 同一个理由：非有限值不许进 uniform（uShObbC[0] 是 NaN 就会整页黑屏）。
+        if (!Number.isFinite(_wa.x + _wa.y + _wa.z + hx + hy + hz + bottomH)) {
+          this._warnOnce('obb-nan', '某个静物的投影体出现非有限值，已跳过（物件本身不受影响）');
+          continue;
+        }
         Xo[o] = e3[0]; Xo[o + 1] = e3[1]; Xo[o + 2] = e3[2];
         Yo[o] = e3[3]; Yo[o + 1] = e3[4]; Yo[o + 2] = e3[5];
         Zo[o] = e3[6]; Zo[o + 1] = e3[7]; Zo[o + 2] = e3[8];
@@ -392,6 +485,7 @@ export class ProxyShadow {
     SHADOW_U.uShPoolN.value = nPool;
     SHADOW_U.uShPoolH.value = poolH;
     SHADOW_U.uShObbN.value = nObb;
+    this._sanitize();
     this._ks = ks;
     return nCaps;
   }

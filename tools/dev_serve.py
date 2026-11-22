@@ -16,12 +16,26 @@
     python tools/dev_serve.py                 # 0.0.0.0:8000，根目录 = 仓库根
     python tools/dev_serve.py --port 8137 --bind 127.0.0.1
     python tools/dev_serve.py --root . --quiet
+    python tools/dev_serve.py --clear-cache   # 见下方"清缓存"
 
 说明：
   · 只发 `Cache-Control: no-store, must-revalidate` + `Pragma: no-cache`；
     不删 Last-Modified（无害，浏览器拿到 no-store 就不会拿它当新鲜度依据）。
-  · 多线程：第二幕首屏是 183 个并发请求，单线程会把冷启动拖成串行。
+  · 多线程：第二幕首屏是 183 个并发请求，单线程会把冷启动拖成串行，
+    表现就是"main.js 载入失败：Failed to fetch dynamically imported module"。
+  · 发一个 `X-Dev-Serve` 标记头：启动脚本靠它判断端口上是不是**这个**服务器，
+    而不是"谁在这端口上答了个 200"——答 200 的也可能是别人起的旧服务器。
   · 只管开发预览，不要拿去当生产服务器（无 gzip、无 TLS、无鉴权）。
+
+清缓存（--clear-cache）：
+  服务器被中断 / 端口被别人抢走时，浏览器可能留下**半截的磁盘缓存**，
+  之后每次加载都报 `net::ERR_CACHE_READ_FAILURE`，且 no-store 也救不回来
+  （Chrome 先读旧条目，读失败就整条资源失败，根本不回头发请求）。
+  `Clear-Site-Data: "cache"` 能清掉本源的 HTTP 缓存——但 Chrome 实现是
+  "把整个磁盘缓存线性遍历一遍"，缓存大时会卡导航，所以**只对带 `?fresh=1`
+  的 HTML 响应发**：首次打开（启动脚本会带）清一次，之后 F5 不再走这条路。
+  注意只清 HTTP 缓存；Cache API（点云那 38 MB，assetcache.js）属于
+  `"storage"` 指令，不受影响，不会被清掉。
 """
 
 from __future__ import annotations
@@ -53,12 +67,29 @@ class NoStoreHandler(SimpleHTTPRequestHandler):
 
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, **EXTRA_TYPES}
 
+    # 由 main() 按 --clear-cache 覆盖（类属性，省得每个请求都从 server 上捞）
+    clear_cache_on_html = False
+
     def end_headers(self) -> None:
+        # 启动脚本用它认人：端口上答 200 的不一定是"我们的"服务器
+        self.send_header("X-Dev-Serve", "act2/1")
         # 放在 end_headers 里而不是 send_head 里：404 / 目录列表 / 304 也一并带上，
         # 免得漏一个分支就又成"改了不生效"的现场。
         self.send_header("Cache-Control", "no-store, must-revalidate")
         self.send_header("Pragma", "no-cache")
+        if self._should_clear_cache():
+            # 值必须带引号，这是规范要求的语法
+            self.send_header("Clear-Site-Data", '"cache"')
         super().end_headers()
+
+    def _should_clear_cache(self) -> bool:
+        """只在 `?fresh=1` 的 HTML 文档上清：每次清都要遍历整个磁盘缓存，很贵。"""
+        if not type(self).clear_cache_on_html:
+            return False
+        if "fresh=1" not in self.path:
+            return False
+        ext = os.path.splitext(self.path.split("?", 1)[0])[1].lower()
+        return ext in ("", ".html", ".htm")
 
     def log_message(self, fmt: str, *args) -> None:
         if not self.server.quiet:  # type: ignore[attr-defined]
@@ -72,12 +103,16 @@ def main() -> int:
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--root", default=repo_root, help="站点根目录（默认 = 仓库根）")
     ap.add_argument("--quiet", action="store_true", help="不打印每个请求")
+    ap.add_argument("--clear-cache", action="store_true",
+                    help="带 ?fresh=1 的 HTML 响应加 Clear-Site-Data: \"cache\"（清本站 HTTP 缓存）")
     args = ap.parse_args()
 
     root = os.path.abspath(args.root)
     if not os.path.isdir(root):
         print(f"根目录不存在：{root}", file=sys.stderr)
         return 2
+
+    NoStoreHandler.clear_cache_on_html = args.clear_cache
 
     handler = functools.partial(NoStoreHandler, directory=root)
     httpd = ThreadingHTTPServer((args.bind, args.port), handler)
@@ -87,6 +122,8 @@ def main() -> int:
     shown = "127.0.0.1" if args.bind in ("0.0.0.0", "::") else args.bind
     print(f"serving {root}")
     print(f"  -> http://{shown}:{args.port}/  (Cache-Control: no-store)")
+    if args.clear_cache:
+        print('  -> Clear-Site-Data: "cache" on HTML requests carrying ?fresh=1')
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

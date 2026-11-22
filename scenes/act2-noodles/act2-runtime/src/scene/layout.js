@@ -11,6 +11,7 @@ import { makePointMaterial, makeSkinnedPointMaterial, makeFillMaterial, makeLitP
 import { Skeleton } from '../rig/skeleton.js';
 import { RigInstance } from '../rig/instance.js';
 import { GhostTrail } from '../rig/ghost.js';
+import { makeHandProp } from './handprop.js';
 import { createMotion } from '../rig/motions/index.js';
 import {
   loadBin, fetchJSON, makePool, flushCache, setAssetVersion, formatCacheLine, loadAssetSizes,
@@ -21,23 +22,34 @@ export const SCHEMA_VERSION = 2;
 const MAX_FILL = 8;
 
 /** bin → BufferGeometry。
- *  两种记录长度：
- *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 现有全部资产（烘焙色）
- *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ 2 字节对齐   ← lit:'runtime' 的资产（反照率）
+ *  三种记录长度：
+ *    16 字节  xyz f32×3 | rgb u8×3 + size u8                 ← 烘焙色资产
+ *    20 字节  上面 16 字节 + nrm u8×2（八面体）+ rough u8 + metal u8   ← lit:'runtime'
+ *    20 字节（AO 版）  同上，但第 18 字节是 rough6|metal2、第 19 字节是 ao u8
+ *                        —— 不涨字节，靠 props.json 的 "ao": 1 区分
  *  第 17/18 字节是八面体压缩的法线；着色器里展开成单位向量。8 bit 的八面体精度约 0.5°，
  *  对漫反射足够，换来的是比 float×3 省 10 字节/点。
- *  两种长度**可以共存**：同一个场景里既有烘焙道具也有实时光物件，各走各的材质。 */
+ *  **三种长度可以共存**：同一场景里既有烘焙道具、也有实时光物件，各走各的材质。
+ *
+ *  第 21 字节（AO）由 tools/bake_ao.py 离线烘：受光轨的 bin 存的是反照率，
+ *  AO 不能烘进反照率（会被所有光再乘一遍），只能单独一个通道、在着色器里只乘到环境项。 */
 export function geometryFromBin(buf, opts = {}) {
   const lit = !!opts.lit;
+  const ao = lit && !!opts.ao;
+  // 两种 20 B 布局，靠 props.json 的 "ao": 1 区分：
+  //   普通 20 B：… nrm u8×2 | rough u8 | metal u8
+  //   AO   20 B：… nrm u8×2 | rough6<<2|metal2 | ao u8      ← tools/bake_ao.py
+  // 字节数一样，所以 stride 只由 lit 决定，老 bin 一个字节都不用改。
   const stride = lit ? 20 : 16;
   const n = Math.floor(buf.byteLength / stride);
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
   const pos = new Float32Array(n * 3);
   const pack = new Uint8Array(n * 4);
   const nrm = lit ? new Uint8Array(n * 2) : null;
-  // pad 两字节不是废料：x = roughness, y = metalness（0 = 未设置）。
+  // 两个 pad 字节不是废料：x = roughness, y = metalness（0 = 未设置）。
   // 老 bin 是 0，着色器见到 0 就走原来的常量路径，所以历史资产不受影响。
   const rm = lit ? new Uint8Array(n * 2) : null;
+  const aoBuf = ao ? new Uint8Array(n) : null;
   for (let i = 0; i < n; i++) {
     const o = i * stride;
     pos[i*3  ] = dv.getFloat32(o, true);
@@ -47,7 +59,16 @@ export function geometryFromBin(buf, opts = {}) {
     pack[i*4+2] = u8[o+14]; pack[i*4+3] = u8[o+15];
     if (lit) {
       nrm[i*2] = u8[o+16]; nrm[i*2+1] = u8[o+17];
-      rm[i*2] = u8[o+18]; rm[i*2+1] = u8[o+19];
+      if (ao) {
+        // 20 B 的 AO 布局：第 18 字节是 rough6|metal2，第 19 字节是 AO。
+        // 这里就地把它们展开成 aRM 的两个归一化分量，着色器那边完全不用改。
+        const packed = u8[o+18];
+        rm[i*2] = ((packed >> 2) / 63) * 255;
+        rm[i*2+1] = ((packed & 3) / 3) * 255;
+        aoBuf[i] = u8[o+19];
+      } else {
+        rm[i*2] = u8[o+18]; rm[i*2+1] = u8[o+19];
+      }
     }
   }
   const g = new THREE.BufferGeometry();
@@ -56,6 +77,7 @@ export function geometryFromBin(buf, opts = {}) {
   if (lit) {
     g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
     g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2, true));
+    if (ao) g.setAttribute('aAO', new THREE.BufferAttribute(aoBuf, 1, true));
   }
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
   return g;
@@ -218,6 +240,7 @@ export class Layout {
   /** @param {(name:string, payload?:any)=>void} [emit] 事件出口（clip:end 等）；不传则静默 */
   constructor(stage, up, emit) {
     this.stage = stage; this.up = up; this.items = []; this.data = null;
+    this.failed = [];          // 载入失败的物件 [{ id, error }]（不渲染，但保留占位记录）
     this.emit = typeof emit === 'function' ? emit : () => {};
     this.schemaVersion = 1;
     this.clarity = 1;
@@ -272,6 +295,14 @@ export class Layout {
 
     // ② 建：仍按原顺序 await —— 请求已经在飞，这里是"边到边建"，
     //    内存里最多压着 concurrency 份字节，不会把 46 MB 全收完才开始解析。
+    //
+    //    ⚠ 单件失败**不再炸掉整场**（2026-11-20）：一个蒙皮 NPC 的 bin 没烘出来、
+    //    或者正好在烘（线上复现过：data/rig/npc_blackblue_01.bin 404，整页黑屏 +
+    //    "载入失败"），不该让第二幕直接打不开。这里给它留一个占位记录
+    //    （pts=null，和 props.pending 完全一样：不渲染、但 getRec() 仍查得到），
+    //    然后继续建下一件。缺哪个文件照样喊到控制台，藏不住。
+    //    唯一的例外是 scene（房间本身）—— 没有它就没有场景可言，仍然致命。
+    const retry = [];
     for (const pr of all) {
       if (pr._scene) {
         const rec = await this.add(pr, this._bufs);
@@ -279,14 +310,105 @@ export class Layout {
         this.scenePoints = rec.pts.geometry.getAttribute('position').count;
         continue;
       }
-      await this.add(pr, this._bufs);
+      try {
+        await this.add(pr, this._bufs);
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        this.failed.push({ id: pr.id, error: msg });
+        this.items.push({ pr, pts: null, failed: true });
+        console.warn(`[layout] 物件「${pr.id}」没到（先占位，等会儿重试一次）：${msg}`);
+        retry.push(pr);
+      }
+    }
+    // ②b 失败的重试一次（2026-11-21）：
+    //    "一次网络抖动"和"这个 bin 真的没烘"在当场是分不清的，但它们**后果差得远** ——
+    //    单件失败不只是少画一个人：挂在他身上的交互（比如孩子那条【聆 听】）也一起没了，
+    //    而且没有任何补救路径（交互项只在开机登记一次）。所以这里再取一遍字节：
+    //    成功就把占位换成真物件，仍然失败才真的放弃（那时才打 error）。
+    if (retry.length) await this._retryFailed(retry);
+    if (this.failed.length) {
+      console.warn(`[layout] 共 ${this.failed.length} 件物件载入失败（已重试）：`
+        + this.failed.map((f) => f.id).join('、')
+        + '　—— 蒙皮 NPC 缺 bin/rig/skin 时跑 tools/bake_rig.py 重烘一次即可');
     }
     for (const pr of this.data.pending || []) this.items.push({ pr, pts: null });  // 占位，不渲染
+    this.resolvePathEvents();
 
     // ③ 等写缓存落盘再返回：否则"立刻再进一次"可能刚好缺最后几个文件
     await flushCache();
     const ms = t0 ? Math.round(performance.now() - t0) : 0;
     console.log(`[load] ${url} ${ms} ms · 并发 ${this.concurrency} · ${this._bufs.size} 个 bin · ${formatCacheLine()}`);
+    return this;
+  }
+
+  /** 单件失败后的重试：重新取字节 → 重建 → 把占位记录**原地**换掉。
+   *
+   *  为什么值得重试一次：单件失败通常只是**一次网络抖动**（或者有人正好在重烘那个 bin），
+   *  但后果不成比例 —— 那一具不只是少画：挂在他身上的交互也没了。
+   *  典型事故（2026-11-21）：child_01 的 bin 一次 404 → 小孩**和**他的【聆 听】一起消失，
+   *  而且交互项只在开机登记一次，之后再没有补救路径，界面也不提示。
+   *
+   *  ⚠ 记录要**原地**换回占位那条的位置：`items` 的顺序是场景的一部分
+   *  （groundshadow 的遍历、帧动画的帧序都对它敏感），把人挪到队尾会让顺序悄悄变。
+   *  @param {Array} list 失败的 props（按 props.json 顺序）
+   *  @returns {Promise<{ok:string[], bad:string[]}>} */
+  async _retryFailed(list) {
+    const ok = [], bad = [];
+    for (const pr of list) {
+      const at = this.items.findIndex((r) => r.pr === pr && r.pts == null);
+      const before = this.items.length;
+      try {
+        // 重新取一次字节：缓存层会按尺寸台账判毒，坏的条目它自己会丢掉重下
+        const urls = pr.rig ? [pr.bin, pr.skin] : clipSpecs(pr).flatMap((s) => s.bins);
+        const bufs = new Map();
+        await Promise.all(urls.filter(Boolean).map(async (u) => { bufs.set(u, await loadBin(u)); }));
+        await this.add(pr, bufs);
+        const added = this.items.splice(before);        // 这一次新建出来的记录
+        if (at >= 0) this.items.splice(at, 1, ...added); // 占位那条原地换掉
+        else this.items.push(...added);
+        this.failed = this.failed.filter((f) => f.id !== pr.id);
+        ok.push(pr.id);
+        console.log(`[layout] 物件「${pr.id}」重试成功（第一次是偶发失败）`);
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        this.items.splice(before);                     // 丢掉半成品，占位保留
+        this.failed = this.failed.filter((f) => f.id !== pr.id);   // 别让同一件在列表里出现两次
+        this.failed.push({ id: pr.id, error: msg, attempts: 2 });
+        console.error(`[layout] 物件「${pr.id}」重试仍然失败，放弃（试了 2 次）：${msg}`);
+        bad.push(pr.id);
+      }
+    }
+    return { ok, bad };
+  }
+
+  /** 把"路过某具 NPC 时停一下"（`motion.pause.near`）解析成**沿路距离**。
+   *
+   *  为什么要单独一趟：走路 NPC 建出来的时候，被路过的那具（灰衣小哥）可能还没建
+   *  （props 的顺序就是建人的顺序）。所以全部建完之后再统一算一遍。
+   *  算出来的 `pause.at`（米）会写回**内存里的 pr**，不落盘 —— 想改停点就改 near 或直接写 at。
+   *  投影用这具自己的 `instance.fwd`（世界前向，已投到 ⊥UP 平面），和走路的位移方向同一个源。 */
+  resolvePathEvents() {
+    const up = this.up;
+    for (const r of this.items) {
+      const pc = r && r.pr && r.pr.motion && r.pr.motion.pause;
+      if (!pc || !r.instance) continue;
+      if (!(pc.at > 0) && pc.near) {
+        const t = this.items.find((x) => x && x.pr && x.pr.id === pc.near);
+        const at = t && t.pr && t.pr.at;
+        if (!Array.isArray(at)) {
+          console.warn(`[layout] ${r.pr.id} 的 pause.near="${pc.near}" 找不到那一具，路过停顿失效`);
+          continue;
+        }
+        const d = new THREE.Vector3().fromArray(at).sub(r.instance.baseOrigin);
+        const along = d.dot(r.instance.fwd);
+        const perp = d.clone().addScaledVector(r.instance.fwd, -along);
+        perp.addScaledVector(up, -perp.dot(up));
+        // offset：停在目标**之前**多少米（默认 0 = 正好停在它旁边）
+        pc.at = +(along - (Number(pc.offset) || 0)).toFixed(3);
+        pc.lateral = +perp.length().toFixed(3);
+        console.log(`[layout] ${r.pr.id} 路过停顿点 ${pc.at} m（距 ${pc.near} 侧向 ${pc.lateral} m）`);
+      }
+    }
     return this;
   }
 
@@ -326,13 +448,48 @@ export class Layout {
   /** 蒙皮 NPC：一份点云 + 一份权重 + 一份骨架，取代原来的 N 帧 bin。
    *  props 里写： "rig": "./data/rig/x.rig.json", "bin": "...x.bin", "skin": "...x.skin.bin"
    *  其余（at / yaw / dotPx / drift / role）与普通道具完全一样。 */
+  /**
+   * 「坐在某件静物上」的 NPC：把 at 从**那件静物**推出来，椅子一动人就跟着动。
+   *
+   * props 里写 `"seat": { "id": "S02_E", "back": 0.28, "side": 0 }`：
+   *   back = 凳心 → 模型原点（脚底）**沿他自己的朝前方向**多远（米；调大 = 往桌前挪、屁股坐前沿）
+   *   side = 再沿他自己的 +x（模型右手边）偏多少（米，可省，默认 0）
+   *   两条轴都由 basisFromYaw 给出，本来就投在 ⊥ UP 的平面上 —— 所以无论怎么偏，
+   *   f·UP ≡ 0、r·UP ≡ 0，凳子 h=0 人就还在 h=0，不用解"贴地"。
+   *
+   * 为什么要有这两个数而不是直接写 at：凳子和人是**一对**，谁被拖动都该带着另一个走；
+   * 写死 at 就只能靠人记得两边各改一次（已经错过一次）。
+   *
+   * 找不到那件静物 / 没给 id → 什么都不做，退回 props 里写的 at（改错 id 不会把人扔到原点）。
+   * 为什么放在 addRig 里而不是 boot：props 是按顺序建的，凳子在 NPC 前面，这里一定能查到。
+   */
+  _applySeatRef(pr) {
+    const s = pr.seat;
+    if (!s || !s.id) return pr;
+    const c = this.getRec(s.id);
+    const cat = c && c.pr && c.pr.at;
+    if (!Array.isArray(cat)) {
+      console.warn(`[layout] ${pr.id} 的 seat.id=${s.id} 找不到（或它还没被建出来），沿用 props 里的 at`);
+      return pr;
+    }
+    const back = Number.isFinite(s.back) ? s.back : 0.28;
+    const side = Number.isFinite(s.side) ? s.side : 0;
+    const { r, f } = basisFromYaw(pr.yaw || 0, this.up);
+    pr.at = [cat[0] + f.x * back + r.x * side,
+             cat[1] + f.y * back + r.y * side,
+             cat[2] + f.z * back + r.z * side];
+    pr.seatAt = cat.slice();        // 记下是哪把椅子推出来的，调参台/排查时能对账
+    return pr;
+  }
+
   async addRig(pr, bufs) {
+    this._applySeatRef(pr);           // 「坐在某把椅子上」的先由椅子定 at（见这个方法的注释）
     const get = (u) => (bufs && bufs.has(u) ? bufs.get(u) : loadBin(u));
     const [buf, skinBuf, rigRes] = await Promise.all([get(pr.bin), get(pr.skin), fetchJSON(pr.rig)]);
     const rigJson = rigRes.data;
 
     const lit = pr.lit === 'runtime';
-    const g = geometryFromBin(buf, { lit });
+    const g = geometryFromBin(buf, { lit, ao: pr.ao });
     const n = g.getAttribute('position').count;
     const src = new Uint8Array(skinBuf);
     const joints = new Uint8Array(n * 4);
@@ -351,7 +508,7 @@ export class Layout {
 
     const skel = new Skeleton(rigJson);
     const mat = lit
-      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen })
+      ? makeLitSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })
       : makeSkinnedPointMaterial(skel.tex, { drift: CONFIG.drift });
     if (pr.dotRatio) mat.uniforms.uDotRatio.value = pr.dotRatio;
     // 柜台遮挡：模型空间低于 cutBelowModel 的点不画（老板的长勺下半截要"伸到柜台后面"）
@@ -373,9 +530,25 @@ export class Layout {
       // 只有蒙皮 NPC 吃 CONFIG.npc 那组"颗粒质感"参数（点径 / 颗粒噪声 / 运动散射）；
       // 静态道具的刚硬是对的美学，不能跟着变软。
       isNpc: true,
+      // 暗面提亮的**逐件覆盖**（props.json 里那条写 "ambLift": {...}）。
+      // 不写 = undefined = 用 CONFIG.npc.ambLift 的全局默认（见 stage.applyUniforms）。
+      ambLift: pr.ambLift,
       scatter: 0,
       role: pr.role || 'npc',
       shadowReceive: false,          // NPC 不吃投影（自阴影是另一件事，先不做）
+      // ---- 位置驱动的实时环境光（2026-11-21，见 gfx/litfield.js）----
+      // litCfg：参数对象。props 写 true = 直接引用 CONFIG.litLive（**同一个对象**，
+      //         所以调参台拖默认值这一具立刻跟着变）；写对象 = 用 Object.create 挂在它上面，
+      //         逐件覆盖的键是 own property，没写的键仍然读得到全局默认（也是实时）。
+      //         不写 = null = 完全不开，材质保持建好时那份静态 uLEnv（老 NPC 零变化）。
+      // litAnchor：**同一个 Vector3**（= inst.origin）。instance 每帧更新它，stage 直接读，
+      //         不用回调、不用拷贝 —— 位置和光照永远同一帧。
+      // litEnv0：建材质时的静态值，litCfg.on=false 时回退用（A/B 对照）。
+      litCfg: (!pr.litLive) ? null
+        : (pr.litLive === true) ? CONFIG.litLive
+          : Object.assign(Object.create(CONFIG.litLive), pr.litLive),
+      litAnchor: null,               // 建出 instance 之后填成 inst.origin（见下面）
+      litEnv0: (pr.litLive && lit) ? mat.uniforms.uLEnv.value.clone() : null,
     };
     this.stage.add(pts, pts.userData.role);
 
@@ -394,6 +567,12 @@ export class Layout {
     }
 
     const inst = new RigInstance(skel, pr, f);   // f = 世界前向（basisFromYaw，已投到 UP 平面）
+    // 位置驱动环境光的锚点：**同一个 Vector3**，instance 每帧改它，stage 直接读。
+    // 补点层是上面那份 userData 的浅拷贝，所以这几层要单独补一次（引用同一个 origin）。
+    if (pts.userData.litCfg) {
+      pts.userData.litAnchor = inst.origin;
+      for (const fp of fills) fp.userData.litAnchor = inst.origin;
+    }
     if (pr.motion) inst.setMotion(createMotion(pr.motion.name, pr.motion.params || {}));
     // 残影：环形缓冲里存的是"这个人过去某几帧的骨骼矩阵 + 原点"。
     // 静止的人速度是 0，残影会自动不显示（见 ghost.js 的 update）。
@@ -402,6 +581,12 @@ export class Layout {
     const trail = new GhostTrail({ geometry: g, skel, inst, id: pr.id, up: this.up, liveMat: mat });
     this.stage.add(trail.object, 'npc');
     const rec = { pr, pts, mat, rig: skel, instance: inst, isRig: true, trail, fills };
+    // 手里的小挂件（手机等）：props.json 的 "handProp" 一开就建一个独立 Points，
+    // 每帧跟着指定的那根骨走（见 scene/handprop.js 的头注释）。
+    if (pr.handProp) {
+      rec.handProp = makeHandProp({ ...pr.handProp, id: pr.id });
+      this.stage.add(rec.handProp.points, 'prop');
+    }
     this.items.push(rec);
     return rec;
   }
@@ -422,10 +607,10 @@ export class Layout {
         const buf = pr.buffer
           || (bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url));
         const lit = pr.lit === 'runtime';
-        const g = geometryFromBin(buf, { lit });
+        const g = geometryFromBin(buf, { lit, ao: pr.ao });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
-          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen })
+          ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })
           : makePointMaterial({ drift: CONFIG.drift });
         if (pr.kind === 'scene') m.userData.isScene = true;   // L2：只有场景接受地面光池
         if (pr.dotRatio) m.uniforms.uDotRatio.value = pr.dotRatio;
@@ -487,9 +672,59 @@ export class Layout {
     const advance = nowMs > 0;                       // nowMs=0 只做可见性（boot 初始化）
     for (const it of this.items) {
       if (it.isRig) {                                // 蒙皮 NPC：姿势由 motion 决定
+        // ★ 2026-11-21：**一具 NPC 的 motion 抛异常，不许把整个主循环带走**。
+        //   起因：改 gait.js 的采样结构时漏了一个局部变量（`i0 is not defined`），
+        //   每帧从 updateFrames 抛出去 → 整个画面停在那，别人的探针读数全部作废。
+        //   motion 是"每个人一份"的，写错一个不该停掉整幕。这里兜住：
+        //   打一次完整报错、之后闭嘴，连续 3 次失败就把这具停用（场景其余照常）。
+        if (it._rigBroken) continue;
+        try {
         it.instance.update(nowMs, frozen);
         it.mat.uniforms.uOrigin.value.copy(it.instance.origin);
+        // ★ 2026-11-21：**朝向每帧刷**。以前 uBasis 只在建材质时写一次，等于"运行时不能转身"；
+        //   奶奶走完要转过来面向小孩拍背（不转身左手够不到），所以这一行是那次改动的前提。
+        //   fwd 没变时算出来的矩阵与建材质时逐字节相同，对别的 NPC 零影响。
+        {
+          const f = it.instance.fwd, u = this.up;
+          const rx = u.y * f.z - u.z * f.y;
+          const ry = u.z * f.x - u.x * f.z;
+          const rz = u.x * f.y - u.y * f.x;
+          const rl = Math.hypot(rx, ry, rz) || 1;
+          // 和建材质时那句 .set(r.x, −f.x, up.x, r.y, …) 完全同构（Matrix3.set 按行给参数）
+          it.mat.uniforms.uBasis.value.set(
+            rx / rl, -f.x, u.x,
+            ry / rl, -f.y, u.y,
+            rz / rl, -f.z, u.z);
+        }
         it.pts.userData.fade = it.instance.fade;
+        // ★ 2026-11-21：蒙皮 NPC 的 uFade 必须在这里**直接写**。
+        //   stage.frame() 只刷它自己台账里的 Points，rig 的点云不在那份台账里 →
+        //   uFade 永远是 1，于是"淡出"只改了逻辑值、人还直挺挺站在出生点（用户报的"罚站"）。
+        //   写一次就够：补点层与描边 mask 都是**共享同一个 uniforms 对象**（见 makeFillMaterial /
+        //   OutlinePass 的注释），所以这几层一起淡，不用逐个遍历。
+        if (it.mat.uniforms.uFade) it.mat.uniforms.uFade.value = it.instance.fade;
+        // ★★ 2026-11-21 第二层保险：fade=0 的 NPC **从绘制列表里拿掉**。
+        //   着色器里那条逐点丢弃已经改成 `>=`（uFade=0 一个点都不留），但"没上场"是
+        //   二值状态、不是过渡 —— 没必要为了"看不见"每帧提交 8 层 × 1.5 万点。
+        //   这一条同时保证：将来谁再动 fade 的数学，也不可能在出生点漏下几颗点。
+        // ⚠ 这里必须同时看 **pr.visible**：`applyClarity` 对 `visible: false` 的物件是
+        //   `continue`（显隐交给剧情状态机），所以它的 `wantVisible` 一直是 undefined；
+        //   只看 wantVisible 的话，被停用的旧 boss 会被这道门**重新点亮**（用户 2026-11-21
+        //   报的"又看见老版煮面 boss 的重影"就是它）。每帧读 pr.visible 也顺带让运行时
+        //   改 pr.visible 的代码（charge.js 那类）立刻生效。
+        const visRig = it.instance.fade > 0.002
+          && it.pr.visible !== false
+          && it.pts.userData.wantVisible !== false;
+        it.pts.visible = visRig;
+
+        // 手里的小挂件：位置/朝向直接从"这一帧的手骨"取，权重由 motion 给
+        // （loiter 掏手机时 phoneW 从 0 淡到 1；别的 motion 没有这个字段，就恒为 1）。
+        if (it.handProp) {
+          const mo = it.instance.motion;
+          const w = mo && typeof mo.phoneW === 'number' ? mo.phoneW : 1;
+          it.handProp.update(it.rig, it.mat.uniforms.uBasis.value,
+                             it.mat.uniforms.uOrigin.value, w * (it.instance.fade ?? 1));
+        }
 
         // 运动散射 + 残影：都由"这个人走得多快"驱动。
         // 速度来自 motion（走路 1.2 m/s，坐/搅锅是 0），再乘本体淡入淡出：
@@ -511,9 +746,13 @@ export class Layout {
           const f = it.fills[li];
           const on = li < nLayer && it.pts.visible !== false;
           f.visible = on;
-          if (!on) continue;
+          // ★ 2026-11-21：userData.fade 必须**每一层都写**，包括这一帧不显示的那些。
+          //   补点层的 material.uniforms 和本体是**共享同一个对象**（makeFillMaterial 浅拷贝），
+          //   所以 stage.applyUniforms 遍历到任何一层都会把 uFade 覆写一次；被 `continue` 跳过的
+          //   那几层 userData.fade 停在旧值 1，最后一个写的人赢 —— 于是"淡出"失效、人站原地罚站。
           f.userData.fade = it.instance.fade;
           f.userData.scatter = it.pts.userData.scatter;
+          if (!on) continue;
           f.material.uniforms.uViewPush.value = (fc.dist ?? 0.05) * (li + 1) / Math.max(1, nLayer);
           f.material.uniforms.uFillJitter.value = (fc.jitter ?? 0.012) * (li % 2 ? -1 : 1);
         }
@@ -522,6 +761,18 @@ export class Layout {
           if (!frozen) it.trail.capture(t);     // 记下"此刻站在哪"，粒子出生后就不再跟随
           it.trail.update(t, frozen ? 0 : strength);
         }
+        } catch (e) {
+          // 见上面那段：声音只出一次，连挂 3 帧才停用
+          it._rigErr = (it._rigErr || 0) + 1;
+          if (it._rigErr === 1) {
+            console.error(`[layout] ${it.pr && it.pr.id} 的 motion 更新失败（场景其余照常跑）：`, e);
+          } else if (it._rigErr === 3) {
+            it._rigBroken = true;
+            console.error(`[layout] ${it.pr && it.pr.id} 连续 3 帧更新失败，已停用这一具（不影响其它 NPC）`);
+          }
+          continue;
+        }
+        it._rigErr = 0;
         continue;
       }
       if (!it.clips) continue;                       // 只有 owner 带 clips
@@ -635,7 +886,7 @@ export class Layout {
     for (const id of want) this.hidden.add(id);
     for (const it of this.items) {
       if (!it.pts) continue;
-      if (want.has(it.pr && it.pr.id)) it.pts.visible = false;
+      if (want.has(it.pr && it.pr.id)) { it.pts.visible = false; it.pts.userData.wantVisible = false; }
     }
     return [...this.hidden];
   }
@@ -657,9 +908,13 @@ export class Layout {
         continue;
       }
       if (it.pr.visible === false) continue;      // 显隐交给剧情状态机（C 的手机）
-      if (this.hidden.has(it.pr && it.pr.id)) { it.pts.visible = false; continue; }  // ?hide 优先
+      if (this.hidden.has(it.pr && it.pr.id)) { it.pts.visible = false; it.pts.userData.wantVisible = false; continue; }  // ?hide 优先
       const th = it.pr.visibleFromClarity ?? 0;
-      it.pts.visible = c + 1e-6 >= th;
+      // wantVisible = "这一层**该不该**由可见性系统点亮"；真正画不画还要 AND 上 fade
+      // （蒙皮 NPC 没上场时 fade=0，见 updateFrames 里那道门）。分开存的原因：
+      // 世界清晰度一变这里就会重写 visible，如果它同时管 fade，两边会互相打架。
+      it.pts.userData.wantVisible = c + 1e-6 >= th;
+      it.pts.visible = it.pts.userData.wantVisible;
     }
   }
 }
