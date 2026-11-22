@@ -10,6 +10,8 @@ import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift 
 import { LOOK, applyLookTuning } from './core/look-tuning.js';
 // 点击跳过（2026-11-22）：第二次点击作为保险位，直接跳过当前等待
 import { skip, SkipHint, drainTimeline } from './scene/skip.js';
+// 手持物理相机（2026-11-22）：第一幕那套身体弹簧/两段臂/滚转/手持噪声的移植版
+import { HandheldCamera } from './scene/camera-physics.js';
 // 情节交互层：只在 ?tune=interaction 时创建（见 STORY_MODE），不创建 = 现有行为一字不变。
 // 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
 import { StoryLayer } from './core/story.js';
@@ -63,6 +65,18 @@ applyOverrides();
 const QS = new URLSearchParams(location.search);
 // 观感参数集中层：先灌默认值，再吃 URL 覆盖（?fstop/?focal/?sizeProp/?grain/...）
 const LOOKCFG = applyLookTuning(CONFIG, QS);
+
+// —— 手持物理相机：?camphys=0 一键回退旧观感（A/B）——
+const CAMPHYS = QS.get('camphys') !== '0';
+const camPhys = new HandheldCamera();
+const camImpulses = [];
+const kickCam = (kind) => { if (CAMPHYS) camImpulses.push({ kind }); };
+addEventListener('act2-entry-done', () => kickCam('sit'));
+addEventListener('act2-shot', () => kickCam('shot'));
+addEventListener('act2-whiteout', () => kickCam('whiteout'));
+addEventListener('act2-camera-exit', () => kickCam('title'));
+on('eat:arrive', () => kickCam('eat'));
+on('eat:free', () => kickCam('eatDone'));
 // 白边/白斑排查用的光照隔离开关（?rim=0 ?sheenK=0 ?specK=0 ?env= ?ao= ?bounce= ?hemiUp= ?hemiDown=）
 if (CONFIG.litProp) {
   const LP = CONFIG.litProp;
@@ -1991,6 +2005,18 @@ function loop(now) {
     // 必须压在这一帧的 eye/fov 之后 —— 否则姿态会把它盖掉。
     if (story) story.postLook();
     else if (listenHost) listenHost.postLook();
+    // 手持物理相机：把已算好的理想眼位变成\"人拿着相机跟过去\"的眼位/朝向（不动 lean/FOV）
+    if (CAMPHYS && !FREEZE && !(camera && camera.active)) {
+      const phys = camPhys.update(dt, {
+        eyeTarget: view.eye, yaw: view.yaw, lean: l,
+        breathing: state.busy ? 0.45 : 1,
+        impulse: camImpulses,
+        enabled: true,
+      });
+      view.eye.copy(phys.eye);
+      view.pitch += phys.pitchOffset;
+      view.yaw += phys.yawOffset;
+    }
   }
   if (EYE_OVERRIDE && !state.ending) view.eye.copy(EYE_OVERRIDE);   // ?eye= 钉死眼位
   // ?phoneClose=1：眼位抬到手机正上方俯视（给跨幕一致性审计拍特写）
