@@ -168,6 +168,7 @@ const state = {
   busy: false, // 转场 / 演示进行中
   entered: false,
   demoBusy: false,
+  ended: false, // 全剧结束态（仅 endShow 置 true；snapshot/验收读数需要初值）
 };
 const entries = new Map();
 const logs = [];
