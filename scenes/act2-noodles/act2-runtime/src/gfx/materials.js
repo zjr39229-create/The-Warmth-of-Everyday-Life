@@ -587,6 +587,9 @@ void main(){
     vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
     vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
     float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
+    // 亮反照率抑制 sheen（与 litShade 内 matteK 同义；此处是另一函数作用域，必须本地重算）
+    float albLumS = dot(aPacked.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float matteK = mix(0.22, 1.0, 1.0 - smoothstep(0.55, 0.90, albLumS));
     float shW = uLSheen * uSheenK * matteK * (0.55 + 0.30 * pow(1.0 - ndvS, 3.0));
     // 逐点材质（bin 的 pad 两字节）：x = roughness, y = metalness。
     // **0 表示"未设置"** —— 老 bin 全为 0，走上面这个沿用至今的风格化常量，
