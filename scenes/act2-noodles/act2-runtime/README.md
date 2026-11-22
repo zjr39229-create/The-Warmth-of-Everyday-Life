@@ -988,9 +988,8 @@ A 加权下 20–50 Hz 本来就在 **−96 dB**（"能量占比"不是"听感�
   启动日志会打每条 bed 的时长和总占用。
 
 **音量台（MIX）**：`src/dev/mix-console.js` —— 挂不挂**只有一个开关**：
-`core/config.js` 里的 `dev.mixConsole`（现在是 **`false`** = 已从默认界面摘掉；想再调就改回 `true`，
-或者 URL 加 `?mix=1`，都不用动 `main.js`）。
-URL 还可以反向临时关掉：`?mix=0`；`?hud=0`（出图 / 验收）默认也不开。层级是"先总后分"：
+`core/config.js` 里的 `dev.mixConsole`（现在是 **`true`** = 默认挂；摘掉时改 `false`，别删 `main.js` 的挂载代码）。
+URL 也可以双向临时覆盖：`?mix=1` 强制开、`?mix=0` 强制关；`?hud=0`（出图 / 验收）默认不开。层级是"先总后分"：
 
 - **总控**（`CONFIG.mix`，直接作用于**全部**声音）：
   `master` 总音量（乘在引擎 master 上，1 = 现状）、
