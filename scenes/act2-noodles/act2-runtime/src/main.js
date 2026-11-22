@@ -122,12 +122,16 @@ function updateBattBadges(show, level, focusId, ready) {
   for (const id of ['phone', 'powerbank']) {
     const el = battEls[id]; if (!el) continue;
     if (!show) { el.style.opacity = '0'; continue; }
-    let a = null;
-    try { a = interact && interact.anchors ? interact.anchors().find((x) => x.id === id) : null; } catch (e) { a = null; }
-    if (!a || !a.screenPos) { el.style.opacity = '0'; continue; }
-    const sb = a.screenBox;
-    el.style.left = `${a.screenPos.x}px`;
-    el.style.top = `${sb ? sb.y0 : a.screenPos.y}px`;
+    // 注意：不能用 interact.anchors()——它只返回 enabled 的项。
+    // 充电时充电宝已禁用、手机要到 60% 才启用，所以旧实现永远拿不到锚点。
+    let it = null, sp = null, sb = null;
+    try {
+      it = interact && interact.get ? interact.get(id) : null;
+      if (it) { sp = interact.project(it.anchor); sb = interact.screenBounds(it); }
+    } catch (e) { it = null; }
+    if (!it || !sp || !sp.visible) { el.style.opacity = '0'; continue; }
+    el.style.left = `${sp.x}px`;
+    el.style.top = `${sb && sb.y0 ? sb.y0 : sp.y}px`;
     el.style.opacity = '1';
     el.classList.toggle('hover', !ready && focusId === id);
     el.classList.toggle('ready', !!ready);
@@ -2197,6 +2201,10 @@ function loop(now) {
       promptShown = show;
     }
     state.focus = f ? f.id : null;
+    // 充满后：先把手机/充电宝挂上 highlight（必须在 outlineItems 之前，本帧 outline 就亮）
+    if (charge && charge.state === 'ready') {
+      try { interact.highlight('phone', true); interact.highlight('powerbank', true); } catch (e) {}
+    }
     stage.outlineItems = (f || interact.highlights.size) ? interact.outlineItems() : [];
   // outline 平滑：鼠标移入/移出不再一帧跳变；半径可 ?outlineRad= 调
   const wantOl = (f || interact.highlights.size) ? 1 : 0;
