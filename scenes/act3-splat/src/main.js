@@ -7,7 +7,7 @@
 import { makeGL, FBO, program, uniforms, fullscreenTriVAO, drawFullscreen, unbind } from './gfx/gl.js';
 import { Camera, horizontalFwd } from './core/camera.js';
 import { CAM, LOOK, GFX, TIME, DEBUG, EASE, META, PHONE, PHOTO } from './core/params.js';
-import { Tweens, damp, clamp, clamp01, lerp } from './core/tween.js';
+import { Tweens, damp, clamp, clamp01, lerp, cssBezierEase } from './core/tween.js';
 import { emit, on, AUDIO } from './core/bus.js';
 import * as msg from './core/msg.js';
 import { PointCloud, decodePoints } from './gfx/points.js';
@@ -18,6 +18,7 @@ import { AvenueLight, SUN } from './scene/avenue-light.js';
 import { loadAvenue } from './scene/load-avenue.js';
 import { Bubbles } from './ui/bubbles.js';
 import { ReplyBar } from './ui/input.js';
+import { ReplyCapsule } from './ui/capsule.js';
 import { Title } from './ui/avenue.js';
 import { Hud } from './ui/hud.js';
 import { TEXT, makeAnchors, bezier } from './play/act3.js';
@@ -62,12 +63,19 @@ const ch = {
   bubbleOp: 1.0,
   parYaw: 0,
   parPitch: 0,
+  // 持机微晃 / 标题呼吸的**振幅包络**（0..1）：状态切换时阻尼渐入渐出。
+  // 直接按 phase 开关会让 sin(t) 的当前值在切换帧整体接上去 ——
+  // notice→messages 那一帧等于给相机 0.1° 的 yaw/pitch 瞬移，进入标题那一帧等于 9mm 的
+  // 相机位置瞬移；两者都会让画面（包括手机和屏外胶囊）整体"跳一下"。
+  swayAmt: 0,
+  breathAmt: 0,
   phoneDrop: 0,
   phoneDissolve: 0,
 };
 
 const tweens = new Tweens();
-let gl, caps, triVAO, post, sky, shafts, sceneCloud, phone, phoneScreen, bubbles, replybar, titleUi, hud;
+let gl, caps, triVAO, post, sky, shafts, sceneCloud, phone, phoneScreen, bubbles, replybar, capsule, titleUi, hud;
+let replyInput = null;   // 真实 <input id="reply">（胶囊/屏内文字的唯一真相；避免每帧 getElementById）
 // 真模型机身（GLB）：唯一路径。null 只有两种合法情况：?phone=0（不显示机身）或 GLB 加载失败
 // （失败时 fail loud，见 boot()；机身不再有第二套画法）。
 let phone3d = null;
@@ -111,6 +119,8 @@ function makePoseStub(cam, opts = {}) {
     loaded: false,
     drop: 0, dissolve: 0, shake: 0,
     visible: false,
+    /** 轻震请求（真机身由 phone3d 做包络；替身只记数，保证调用点不用分支） */
+    buzz(v = 1) { this.shake = v; },
     center() {
       const { fwd, up } = cam.basis();
       const p = cam.pos;
@@ -162,45 +172,20 @@ const WIN_SWITCH = {
   curFade: 0.75,
 };
 
-// 3 键盘上浮：时长/曲线与屏内键盘（含胶囊展开）同一支 —— screen.js 的 UI_ANIM 是唯一参数源。
-const KB_MOTION = { dur: UI_ANIM.kb / 1000, ease: UI_ANIM.ease, liftM: 0.009 };
+// 3 键盘上浮：时长/曲线与屏内键盘（含外部回复胶囊）同一支 —— screen.js 的 UI_ANIM 是唯一参数源。
+//
+// ⚠️ liftM 为什么是 0.024 而不是 0.009：胶囊的纵向位置是用户定死的公式
+//      cy = (手机机身投影下边缘 + 视口底) / 2
+//    而 1280×720 下机身下边缘只到 y≈706（离窗口底 13.85px），58px 高的胶囊按这个
+//    中点会横跨 684…742 —— 既压住屏幕下沿、又有 22px 溢出窗口（实测，见
+//    .tmp/act3-print/capsule3/report.json 的 outsidePhone / rect）。
+//    反解"胶囊整块可见 + 不压屏幕"需要 phoneBottom ≤ H − h − 2×margin = 720−58−12 = 650，
+//    即手机还得再抬 ~56px ≈ 14.5mm —— 所以键盘弹起时上浮量取 24mm（比原来的 9mm 多 15mm）。
+//    上浮本身是用户要的"手机微微上台"，曲线仍是同一条 UI_ANIM，不产生跳位。
+const KB_MOTION = { dur: UI_ANIM.kb / 1000, ease: UI_ANIM.ease, liftM: 0.024 };
 
-/** 与 CSS cubic-bezier 同解的求值器（牛顿迭代 + 二分兜底） */
-const cubicBezier = (x1, y1, x2, y2) => {
-  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
-  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
-  const sx = (t) => ((ax * t + bx) * t + cx) * t;
-  const sy = (t) => ((ay * t + by) * t + cy) * t;
-  const dx = (t) => (3 * ax * t + 2 * bx) * t + cx;
-  return (x) => {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    let t = x;
-    for (let i = 0; i < 8; i++) {
-      const e = sx(t) - x;
-      if (Math.abs(e) < 1e-5) return sy(t);
-      const d = dx(t);
-      if (Math.abs(d) < 1e-6) break;
-      t -= e / d;
-    }
-    let lo = 0, hi = 1;
-    t = x;
-    for (let i = 0; i < 24; i++) {
-      const v = sx(t);
-      if (Math.abs(v - x) < 1e-5) break;
-      if (v < x) lo = t; else hi = t;
-      t = (lo + hi) / 2;
-    }
-    return sy(t);
-  };
-};
-const EASE_KB = (() => {
-  const m = /cubic-bezier\(([^)]+)\)/.exec(KB_MOTION.ease || '');
-  if (!m) return EASE.outCubic;
-  const p = m[1].split(',').map(Number);
-  if (p.length !== 4 || p.some((v) => !Number.isFinite(v))) return EASE.outCubic;
-  return cubicBezier(p[0], p[1], p[2], p[3]);
-})();
+/** 与 CSS cubic-bezier 同解（core/tween.js 唯一实现；胶囊与键盘共用同一条 --kb-ease） */
+const EASE_KB = cssBezierEase(KB_MOTION.ease);
 
 // 3 呼吸/键盘/切应用的运动状态（每帧由 updatePhoneMotion / updateAppSwitch 求值）
 const motion = {
@@ -437,6 +422,10 @@ function resetPhoneMotion() {
     phone3d.kbLift = 0;
     phone3d.kick = 0;
     phone3d.breathOn = false;
+    // 轻震也归零（重播）：否则旧包络会带进新一轮的第一帧
+    phone3d.shake = 0;
+    phone3d.shakeAmp = 0;
+    if (phone3d._buzz) { phone3d._buzz.amp = 0; phone3d._buzz.w1 = 0; phone3d._buzz.w2 = 0; }
   }
   resetAppWindows();
 }
@@ -496,12 +485,16 @@ function startShow() {
   ch.bubbleOp = 1;
   ch.parYaw = 0;
   ch.parPitch = 0;
+  ch.swayAmt = 0;
+  ch.breathAmt = 0;
   ch.phoneDrop = 0;
   ch.phoneDissolve = 0;
   phone.drop = 0;
   phone.dissolve = 0;
+  phone.shake = 0;
   phone.visible = true;
   resetPhoneMotion();
+  if (capsule) capsule.reset();
   tweens.clear();
   tweens.add(ch, 'bright', 1.0, 0.5, EASE.outCubic);
   emit(AUDIO.ENTER, {});
@@ -509,7 +502,7 @@ function startShow() {
   schedule(0.85 + TIME.enter, () => {
     state.phase = 'notice';
     phoneScreen.notice.hidden = false;
-    phone.shake = 0.65;
+    phone.buzz(0.65);
     emit(AUDIO.BUZZ, {});
     if (state.auto) schedule(state.t + 0.45, openChat);
   });
@@ -533,7 +526,7 @@ function showBubble1() {
 }
 function showBubble2() {
   if (phoneScreen) phoneScreen.chatShow(b2, true);
-  phone.shake = 1.0;
+  phone.buzz(1.0);
   emit(AUDIO.BUZZ, {});
   emit(AUDIO.BUBBLE, { index: 2 });
 }
@@ -544,6 +537,8 @@ function showReply() {
   replybar.show();
   // 3：键盘弹起 → 整机随同一支曲线自然上浮（setKeyboard 内部同步机身目标）
   setKeyboard(true);
+  // 外部提示胶囊：与键盘弹起 / 手机上浮**同一时刻、同一条曲线**（UI_ANIM.animMs + --kb-ease）
+  if (capsule) capsule.show(state.t);
   if (phoneScreen) phoneScreen.setKeyboardText('');
 }
 
@@ -554,6 +549,8 @@ function doSend(text) {
   replybar.hide();
   // 3：回车发送 = 键盘收起 → 整机按同一支曲线下降回标准位置（之后点击才 drop 下沉）
   setKeyboard(false);
+  // 外部胶囊：同一条曲线反向收缩 + 淡出
+  if (capsule) capsule.hide(state.t);
   // 我发的图片消息（第二幕照片）+ 文字，进聊天流
   const photoMsg = phoneScreen ? phoneScreen.chatAddPhoto(phoneScreen.chatPhotoUrl) : null;
   const mine = phoneScreen
@@ -583,7 +580,7 @@ function showFriendReply() {
   if (!dots && phoneScreen) { dots = phoneScreen.chatAdd({ typing: true }); phoneScreen.chatShow(dots, true); }
   if (phoneScreen) phoneScreen.chatSetText(dots, TEXT.friend3);
   else bubbles.setText(dots, TEXT.friend3);
-  phone.shake = 0.85;
+  phone.buzz(0.85);
   emit(AUDIO.BUZZ, {});
   emit(AUDIO.BUBBLE, { index: 3 });
 }
@@ -702,13 +699,15 @@ function updateCamera(dt) {
     ch.parYaw = damp(ch.parYaw, 0, 5, dt);
     ch.parPitch = damp(ch.parPitch, 0, 5, dt);
   }
-  // 持机微晃（只有低头阶段）
+  // 持机微晃（只有低头阶段）：**振幅用 damp 渐入渐出**，切换帧不把 sin(t) 的当前值整体接上
   const phoneish = ['entering', 'messages', 'typing', 'sent', 'tap'].includes(state.phase);
-  const swayYaw = phoneish ? Math.sin(state.t * 0.43) * 0.10 : 0;
-  const swayPitch = phoneish ? Math.sin(state.t * 0.61 + 1.2) * 0.14 : 0;
+  ch.swayAmt = damp(ch.swayAmt, phoneish ? 1 : 0, 4.0, dt);
+  ch.breathAmt = damp(ch.breathAmt, state.phase === 'title' ? 1 : 0, 2.5, dt);
+  const swayYaw = Math.sin(state.t * 0.43) * 0.10 * ch.swayAmt;
+  const swayPitch = Math.sin(state.t * 0.61 + 1.2) * 0.14 * ch.swayAmt;
   setCamera();
   camera.eyeTransition(META.pos[1], CAM.eyeH, state.t);   // 0.6s 拾起→站起（?eyeh=0 自动跳过）
-  const breathing = state.phase === 'title' ? Math.sin(state.t * 0.45) * 0.009 : 0;
+  const breathing = Math.sin(state.t * 0.45) * 0.009 * ch.breathAmt;
   camera.pos = [entryPos[0] - ch.parYaw * 0.024 + breathing, camera.pos[1], entryPos[2]];
   camera.yaw += swayYaw;
   camera.pitch += swayPitch;
@@ -724,13 +723,16 @@ function syncScreen() {
   const [W, H] = state.css;
   if (!phone3d || !phone3d.loaded) { phoneScreen.hide(); return; }
   phoneScreen.updateFromWorldCorners(camera, W, H, phone3d.screenCorners());
+  // 机身投影下边缘（CSS px）：外部胶囊的"手机下边缘"。来自投影 → 相机/持机微晃自动跟随。
+  const pb = phone3d.bodyBottomPx ? phone3d.bodyBottomPx(camera, W, H) : null;
+  phoneScreen.phoneBottomPx = pb == null ? null : pb;
 }
 
 function updateDOM() {
   const [W, H] = state.css;
   // 手机屏内键盘：文字与输入框同步（物理键盘 / IME / 屏幕点按同一真相）
   if (phoneScreen && state.phase === 'typing') {
-    phoneScreen.setKeyboardText($('reply').value);
+    phoneScreen.setKeyboardText(replyInput ? replyInput.value : '');
   }
   if (phoneScreen) {
     // 溶解一开始就淡出屏幕 DOM（否则会读成"半透明卡片"，盖住粒子散开）
@@ -745,6 +747,15 @@ function updateDOM() {
     }
   }
   if (bubbles) bubbles.update(W, H, state.t, ch.bubbleOp);   // 已不使用（消息在手机屏内）
+  // 外部回复胶囊：位置每帧现算 —— cx = W / 2（水平居中）、
+  // cy = (手机机身投影下边缘 + H) / 2（手机下边缘与窗口下边缘的中点）。
+  // 两个输入都来自投影（syncScreen 写下的 phoneBottomPx + 视口尺寸），没有写死的屏幕坐标。
+  // 动画进度按 state.t 求值 → advanceTo() 可以精确复现任意中途帧。
+  if (capsule) {
+    if (state.phase === 'typing') capsule.setText(replyInput.value);
+    const pb = phoneScreen && phoneScreen.visible ? phoneScreen.phoneBottomPx : null;
+    capsule.update(state.t, pb == null ? null : { W, H, phoneBottom: pb });
+  }
   if (state.phase === 'title') titleUi.update(camera, W, H, state.t);
   if (titleUi && titleUi.frostShapes) titleUi.frostShapes(post.frost);
   else post.frost.clear();
@@ -1049,21 +1060,27 @@ async function boot() {
   b1 = phoneScreen.chatAdd({ text: TEXT.friend1 });
   b2 = phoneScreen.chatAdd({ text: TEXT.friend2 });
 
+  replyInput = $('reply');
   replybar = new ReplyBar({
     el: $('replybar'),
-    input: $('reply'),
+    input: replyInput,
     hintEl: $('replyHint'),
     camera,
     onSend: doSend,
   });
   replybar.setAnchor(anchors.reply);
-  // 输入 UI 已经整体搬进手机屏（.screen-composer 的胶囊 + 屏内键盘），屏幕外那条
-  // `#replybar` 只保留"真实 <input>"的作用（IME / 物理键盘的事件源），**不能再显示**。
-  // 以前没人给它加 .kb-hidden：replybar.show() 后它会以 left:0/top:0 贴在视口左上角，
-  // 看起来就是"输入胶囊跑到了画面左上"，而且它与屏内胶囊是两套位置两套动画。
+  // 屏外那条 `#replybar` 只保留"真 <input> 的作用"（IME / 物理键盘的事件源），**永远不显示**：
+  // 可见的输入 UI 有两件 —— 手机**屏内**的原版 QQ 输入行 + 手机**屏外**的提示胶囊（#capsule）。
+  // 旧实现忘了这层：replybar.show() 后它以 left:0/top:0 贴在视口左上角，看起来像"胶囊跑到左上"。
   $('replybar').classList.add('kb-hidden');
   $('replyHint').textContent = TEXT.hint;
   $('reply').placeholder = TEXT.replyPlaceholder;
+
+  // 外部回复胶囊：手机**正下方**的可输入浮层（位置每帧由 updateDOM 按投影算）
+  capsule = new ReplyCapsule({
+    el: $('capsule'),
+    onTap: () => replybar.focus(),   // 点胶囊 = 聚焦真实 <input>（与 replybar 同一行为）
+  });
 
   hud = new Hud($('hud'));
   document.body.classList.toggle('hud', DEBUG.hud);
@@ -1100,10 +1117,16 @@ async function boot() {
   window.addEventListener('resize', () => resize());
 }
 
-function advanceTo(target) {
+/**
+ * 快进到任意时刻（确定性：只按 dt 累积 state.t，不读墙钟）。
+ * @param {number} target 目标时间（秒）
+ * @param {number} [dt=1/60] 步长；验收要落在"某事件后 60ms"这类精确时刻时可以传更小的 dt
+ */
+function advanceTo(target, dt = 1 / 60) {
   let guard = 0;
+  const stepDt = Math.max(1e-4, dt);
   while (state.t < target && guard++ < 60 * 120) {
-    step(1 / 60);
+    step(stepDt);
   }
   renderFrame();
 }
@@ -1224,6 +1247,16 @@ window.__act3 = {
     };
   },
   get winLayers() { return winLayers; },
+  get capsule() { return capsule; },
+  /** 外部回复胶囊的验收面：矩形 / 宽度 / 中心 / 与手机下边缘的距离 / 与公式的残差 */
+  capsuleProbe() {
+    if (!capsule) return null;
+    const out = capsule.probe();
+    const q = phoneScreen && phoneScreen.quadPx;
+    out.screenQuad = q ? q.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]) : null;
+    out.anim = { animMs: UI_ANIM.animMs, ease: UI_ANIM.ease, widthFrom: 0.50 * 0.26, wFrac: 0.5 };
+    return out;
+  },
   messages: () => msg.messages(),
   ready: () => state.ready,
 };

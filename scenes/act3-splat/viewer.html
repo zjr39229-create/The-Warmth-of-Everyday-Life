@@ -28,6 +28,15 @@
     <div class="reply-hint" id="replyHint">回车发送</div>
   </div>
   <div id="tapHint">点击放下手机</div>
+  <!-- 外部回复胶囊：手机**正下方**的可输入浮层（位置每帧由 src/ui/capsule.js 按
+       "手机机身投影下边缘 与 窗口下边缘 的中点" 算出；宽度 = 0.5 × 视口宽并水平居中）。
+       里面**没有箭头、没有引线、没有提示文案** —— 只有光标和已输入的文字。 -->
+  <div id="capsule" aria-hidden="true">
+    <div class="cap-body" role="textbox" aria-label="回复林小雨">
+      <span class="cap-caret" aria-hidden="true"></span>
+      <span class="cap-text"></span>
+    </div>
+  </div>
   <div id="echo" hidden></div>
   <div id="coda" hidden>
     <svg id="strings" aria-hidden="true"></svg>

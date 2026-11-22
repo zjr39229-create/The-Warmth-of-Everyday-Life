@@ -50,15 +50,19 @@ export const LOGIC = { w: 412, h: 892 };
 export const ZONES = { bar: 34, head: 46, composer: 100, ime: 290, safe: 37 };
 
 /**
- * 屏内 UI 动效的唯一参数源（构造时写进 #screen 的 CSS 变量，styles.css 只读变量）：
- * 键盘升降 / 聊天区让位 / 输入胶囊展开收缩 / 占位文字渐显，全部同一条时长与缓动，
- * 这样 2d 的"键盘弹起"不再是一刀切，而是四个部件一起插值。单位：ms / 逻辑 px。
+ * UI 动效的唯一参数源（构造时把时长/缓动写进 #screen 的 CSS 变量，styles.css 只读变量）：
+ * 屏内只剩键盘升降 / 聊天区让位（"键盘弹起"不再是 display 一刀切）。
+ *
+ * ⚠️ 屏内输入行是**原版 QQ UI**：普通输入框 + 蓝色发送键，没有展开/收缩、没有逐字占位。
+ * 曾经那套"输入胶囊 150→297 展开 + 占位逐字渐显"是误解 —— 用户要的胶囊是**手机外部**的
+ * 世界锚定提示浮层（src/ui/capsule.js）。这里保留的 `animMs` / `ease` 就是给外部胶囊复用的
+ * 同一支时间曲线（它按 state.t 求值，见 capsule.js），所以屏内键盘和屏外胶囊同进同出。
+ * 单位：ms。
  */
 export const UI_ANIM = {
-  kb: 260,
-  ease: 'cubic-bezier(.22,.61,.36,1)',
-  capClosed: 150, // 收起：居中的小胶囊（发送键占位隐藏，保证展开时两边对称）
-  capOpen: 297,   // 展开 = 412 - 2*12(row padding) - 10(gap) - 81(发送键)
+  kb: 260,        // 屏内键盘升降
+  animMs: 260,    // 外部回复胶囊：出现（展开）/消失（反向收缩）同一支
+  ease: 'cubic-bezier(.22,.61,.36,1)', // = CSS 变量 --kb-ease
 };
 
 // ---------------------------------------------------------------- 线性图标
@@ -119,8 +123,9 @@ const SB = {
     '</svg>',
 };
 
-/** 占位提示逐字拆成 <i>：展开时按 --i 依次渐显（CSS transition-delay），JS 不逐帧写 style */
-const phHTML = (text) => [...text].map((ch, i) => `<i style="--i:${i}">${ch}</i>`).join('');
+// 屏内输入框占位文字（**不做逐字渐显** —— 原版 QQ 的输入框就是一行静态占位）。
+// 旧实现把占位拆成 <i> 序列做"逐字渐显"，那是"屏内胶囊"误解的一部分，已撤回。
+const PH = '直接打字回复…';
 
 // ---------------------------------------------------------------- 键盘布局
 // 参考图实测：10 / 9 / 9 / 6 四行；键帽 37×45，横向间隙 3，行距 13。
@@ -226,7 +231,7 @@ export class PhoneScreen {
         <div class="composer-row">
           <div class="composer-input">
             <div class="composer-text kb-text" id="kbText"></div>
-            <div class="composer-ph" id="composerPh" aria-hidden="true">${phHTML('直接打字回复…')}</div>
+            <div class="composer-ph" id="composerPh" aria-hidden="true">${PH}</div>
           </div>
           <div class="composer-send" data-k="send">发送</div>
         </div>
@@ -279,8 +284,10 @@ export class PhoneScreen {
     // 动画参数只在这里落一次：CSS 用 var(--kb-dur)/var(--kb-ease) 读，探针读同一份值
     this.el.style.setProperty('--kb-dur', UI_ANIM.kb + 'ms');
     this.el.style.setProperty('--kb-ease', UI_ANIM.ease);
-    this.el.style.setProperty('--cap-w-closed', UI_ANIM.capClosed + 'px');
-    this.el.style.setProperty('--cap-w-open', UI_ANIM.capOpen + 'px');
+    // 外部提示胶囊（src/ui/capsule.js）的四角来源：每帧把投影后的屏幕四角（CSS px）写在这里。
+    // 胶囊的位置/缩放/角度全部由它算，**不写死屏幕坐标**。
+    this.quadPx = null;   // [[x,y] ×4]：TL / TR / BR / BL
+    this.quadScale = 0;   // px per 逻辑 px（= 投影后屏幕高 / LOGIC.h）
     this.el.__screen = this; // 调试/验收句柄（驱动 showKeyboard / 读状态），不参与演出逻辑
     this.chatEl = this.el.querySelector('#screenChat');
     this._kbText = '';
@@ -343,9 +350,10 @@ export class PhoneScreen {
 
   /**
    * 手机屏幕内键盘：显隐 / 已输入文字 / 按键按下反馈。
-   * 显隐只切一个 kb-on 类：键盘上滑、聊天区让位、输入胶囊展开/收缩、占位文字渐显
-   * 全部由 styles.css 的 transition 用同一条曲线插值（`--kb-dur` / `--kb-ease`），
-   * 这里不做任何逐帧写 style 的动画，也不存在"一刀切"的 display 切换。
+   * 显隐只切一个 kb-on 类：键盘上滑、聊天区让位由 styles.css 的 transition 用同一条曲线
+   * 插值（`--kb-dur` / `--kb-ease`），这里不做逐帧写 style 的动画，也不存在 display 一刀切。
+   * ⚠️ 屏内输入行本身**没有**展开/收缩（原版 QQ UI）；屏外的提示胶囊由 src/ui/capsule.js
+   * 用同一支 `UI_ANIM.animMs` / `--kb-ease` 按 state.t 求值，所以两者同进同出。
    */
   showKeyboard(on) {
     const next = !!on;
@@ -359,9 +367,12 @@ export class PhoneScreen {
     if (!next) this.setKeyboardText('');
   }
 
-  /** 键盘/胶囊动效参数（验收探针与 reporting 读这一份，避免和 CSS 各写一套） */
+  /** 动效参数（验收探针与 reporting 读这一份，避免和 CSS 各写一套） */
   get kbAnim() {
-    return { duration: UI_ANIM.kb, easing: UI_ANIM.ease, capClosed: UI_ANIM.capClosed, capOpen: UI_ANIM.capOpen };
+    return {
+      duration: UI_ANIM.kb, easing: UI_ANIM.ease,
+      capsuleMs: UI_ANIM.animMs,
+    };
   }
 
   setKeyboardText(t) {
@@ -613,6 +624,10 @@ export class PhoneScreen {
     this.el.style.filter = `brightness(${this.brightness.toFixed(3)})`;
     this.el.style.opacity = String(this.opacity);
     this.visible = true;
+    // 外部提示胶囊的数据源：投影后的四角（CSS px）+ 每逻辑 px 的像素数。
+    // 胶囊不读"屏幕的 CSS 位置"，只读这四个角 —— 相机/持机微晃都自动跟着走。
+    this.quadPx = dst;
+    this.quadScale = Math.hypot(dst[3][0] - dst[0][0], dst[3][1] - dst[0][1]) / LOGIC.h;
     // 反光随视角轻微变化（不用真的 PBR，够看）
     const g = Math.max(0, 1 - Math.abs(camera.yaw) * 0.0);
     this.glare.style.opacity = String(0.75 + 0.25 * g);
@@ -623,6 +638,8 @@ export class PhoneScreen {
     if (this.el.style.display !== 'none') this.el.style.display = 'none';
     if (this.bodyEl) this.bodyEl.style.display = 'none';
     this.visible = false;
+    this.quadPx = null;
+    this.quadScale = 0;
   }
 
   /** 粒子溶解时淡出机身实体层（0=完全露出点云粒子，1=实体） */

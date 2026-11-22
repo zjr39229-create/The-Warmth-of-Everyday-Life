@@ -8,6 +8,8 @@ export const TEXT = {
   replyPlaceholder: '直接打字回复…',
   hint: '回车发送',
   tap: '点击放下手机',
+  // 手机**屏外**提示胶囊的文案（屏内输入框用它自己的 placeholder，两者互不替换）
+  capsuleHint: '点这里回她一句',
 };
 
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];

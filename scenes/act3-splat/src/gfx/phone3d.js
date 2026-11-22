@@ -56,9 +56,26 @@ export const MOTION = {
   breathRoll: 0.0011,                   // 绕屏幕法线的滚转（rad ≈0.063°）
   breathW: 2.1,                          // 弹簧角频率（rad/s，临界阻尼）
   breathZeta: 1.0,
-  kbLiftM: 0.009,                        // 键盘弹起时整机上浮 9 mm
+  // 键盘弹起时整机上浮。**24mm 而不是 9mm**：外部回复胶囊的纵向公式是
+  // cy = (机身投影下边缘 + 视口底)/2，1280×720 下机身下边缘原本只到 y≈706
+  // （离窗口底 13.85px），58px 高的胶囊会横跨 684…742 —— 压屏幕且溢出窗口 22px。
+  // 反解"胶囊整块可见 + 在手机外面"需要机身下边缘 ≤ H − h − 2·margin = 650，
+  // 即再抬 ~56px ≈ 14.5mm。曲线仍是 UI_ANIM，不产生跳位（见 capsule3/report.json）。
+  kbLiftM: 0.024,
   kickM: 0.0022,                         // 切应用时机身被"顶"一下的上浮（m）
   kickTilt: 0.010,                       // 切应用时的低头/抬头量（rad）
+  // ---- 轻震（buzz）------------------------------------------------------------
+  // 旧实现是 `phone.shake = 1.0` 直接跳变，位移按 sin(shake*90) 求值 → 注入那一帧
+  // 位移从 0 一步跨到 2.6–5.4 mm（60fps 下等于 10–20 px 的瞬移），这就是用户看到的
+  // "消息到达时手机跳一下"。现在拆成「振幅包络 ramp + 低频双正弦」：
+  //   · 45 ms 内 smoothstep 起振 → 位置 C0 连续（注入帧位移 ≈0）；
+  //   · 7.9 / 11.3 Hz 两个分量（60fps 下每周期 5–7 帧，不再混叠成瞬移）；
+  //   · 峰值位移 1.6 mm、滚转 0.02°、俯仰 0.014° —— 读起来是"嗡一下"，不是"跳一下"。
+  buzzM: 0.0016,
+  buzzAttack: 0.045,
+  buzzDecay: 2.0,
+  buzzHz: [7.9, 11.3],
+  buzzTilt: 0.00035,
 };
 
 const MM = 0.001;
@@ -96,7 +113,11 @@ export class Phone3D {
     // 与点云版同名同义的状态（main.js / 外壳协议 / __act3.phone 都读这几个）
     this.drop = 0;      // 0..1 放下（下沉 + 前倾）
     this.dissolve = 0;  // 本版不散粒子（保留字段，main 的溶解淡出逻辑照旧生效）
-    this.shake = 0;     // 轻震（buzz）
+    this.shake = 0;     // 轻震请求振幅 0..1（buzz() 写入；实际位移见 shakeAmp）
+    this.shakeT0 = -1e9; // 本次振动的起点（内部时钟秒）
+    this.shakeAmp = 0;   // 本帧合成振幅（= 请求 × 起振包络），探针读它
+    this._buzzT0 = -1e9;
+    this._buzz = { amp: 0, w1: 0, w2: 0 };
     this.visible = true;
 
     // 3 手持运动（全部由主循环时间参数驱动；不写 CSS 动画，advanceTo 可确定性复现）
@@ -518,7 +539,7 @@ export class Phone3D {
     const time = Number.isFinite(tArg) ? tArg : (this.time + Math.max(0, dt));
     this.time = time;
     this._updateHandheld(dt);
-    this.shake = Math.max(0, this.shake - dt * 2.2);
+    this._updateBuzz(dt);
     // 独立上下文的尺寸跟视口（CSS 层负责拉伸，drawingBuffer 跟 dpr）
     const cw = Math.max(2, Math.round(css[0]));
     const chh = Math.max(2, Math.round(css[1]));
@@ -534,26 +555,29 @@ export class Phone3D {
     const { up, fwd } = cam.basis();
     const dropM = this.drop * 0.20;   // 放下的下沉量（m）
     const backM = this.drop * 0.055;  // 同时往后收，读起来像"放到桌上"
-    const shake = Math.sin(this.shake * 90) * 0.35 + Math.sin(this.shake * 37) * 0.65;
-    // 3：手持合成（呼吸 + 键盘上浮 + 切应用反冲），全部沿相机基向量
+    // 3：手持合成（呼吸 + 键盘上浮 + 切应用反冲 + 轻震），全部沿相机基向量 / 屏幕基向量
     const br = this.breath;
-    const upOff = br.y + MOTION.kbLiftM * this.kbLift + MOTION.kickM * this.kick;
-    const sideOff = br.x;
-    const cx = c[0] - up[0] * dropM + fwd[0] * backM + x[0] * (this.shake * shake * 0.004 + sideOff) + up[0] * upOff;
-    const cy = c[1] - up[1] * dropM + fwd[1] * backM + x[1] * (this.shake * shake * 0.004 + sideOff) + up[1] * upOff;
-    const cz = c[2] - up[2] * dropM + fwd[2] * backM + x[2] * (this.shake * shake * 0.004 + sideOff) + up[2] * upOff;
-    // 3：滚转（绕屏幕法线）—— 呼吸的横向分量带一点手抖的 roll
-    const cr = Math.cos(br.roll), sr = Math.sin(br.roll);
+    const bz = this._buzz;           // { amp, w1, w2 } 本帧的振动分量（已含起振包络）
+    const upOff = br.y + MOTION.kbLiftM * this.kbLift + MOTION.kickM * this.kick
+      - MOTION.buzzM * 0.45 * bz.amp * bz.w2;
+    const sideOff = br.x + MOTION.buzzM * 0.72 * bz.amp * bz.w1;
+    const cx = c[0] - up[0] * dropM + fwd[0] * backM + x[0] * sideOff + up[0] * upOff;
+    const cy = c[1] - up[1] * dropM + fwd[1] * backM + x[1] * sideOff + up[1] * upOff;
+    const cz = c[2] - up[2] * dropM + fwd[2] * backM + x[2] * sideOff + up[2] * upOff;
+    // 3：滚转（绕屏幕法线）—— 呼吸的横向分量带一点手抖的 roll，轻震再叠一点点
+    const roll = br.roll + MOTION.buzzTilt * bz.amp * bz.w1;
+    const cr = Math.cos(roll), sr = Math.sin(roll);
     const xr = [x[0] * cr - y[0] * sr, x[1] * cr - y[1] * sr, x[2] * cr - y[2] * sr];
     const yr = [y[0] * cr + x[0] * sr, y[1] * cr + x[1] * sr, y[2] * cr + x[2] * sr];
-    // 前倾：绕 x 轴把顶部向观察者翻；键盘上浮时轻微仰起（−），切应用时轻微点头（+）
-    const t = this.drop * 0.42 - 0.008 * this.kbLift + MOTION.kickTilt * this.kick;
+    // 前倾：绕 x 轴把顶部向观察者翻；键盘上浮时轻微仰起（−），切应用时轻微点头（+），轻震时抖一下
+    const t = this.drop * 0.42 - 0.008 * this.kbLift + MOTION.kickTilt * this.kick
+      + MOTION.buzzTilt * 0.7 * bz.amp * bz.w2;
     const ct = Math.cos(t), st = Math.sin(t);
     const y2 = [yr[0] * ct + n[0] * st, yr[1] * ct + n[1] * st, yr[2] * ct + n[2] * st];
     const n2 = [n[0] * ct - yr[0] * st, n[1] * ct - yr[1] * st, n[2] * ct - yr[2] * st];
     this.motion.dx = sideOff;
     this.motion.dy = upOff;
-    this.motion.roll = br.roll;
+    this.motion.roll = roll;
     this.motion.dropPitch = t;
 
     // 与点云版同构的 model（列主序，米）
@@ -604,6 +628,33 @@ export class Phone3D {
     br.roll += br.vr * d;
   }
 
+  /**
+   * 轻震请求（消息到达 / 通知）。**只写振幅与起点，不直接写姿态** ——
+   * 位移由 _updateBuzz 用 45 ms 起振包络求值，所以注入那一帧的位移 ≈ 0（C0 连续）。
+   * 旧实现（`phone.shake = 1.0` + sin(shake*90)）会让单帧位移跳到 2.6–5.4 mm。
+   */
+  buzz(v = 1) {
+    const a = clamp(v, 0, 1);
+    if (a <= 0) return;
+    this.shake = a;
+    this.shakeT0 = this.time;
+    this._buzzT0 = this.time;
+  }
+
+  /** 起振包络 + 低频双正弦（7.9 / 11.3 Hz）→ 本帧的振动分量 */
+  _updateBuzz(dt) {
+    this.shake = Math.max(0, this.shake - Math.max(0, dt) * MOTION.buzzDecay);
+    const age = Math.max(0, this.time - (this._buzzT0 ?? -1e9));
+    const q = clamp(age / MOTION.buzzAttack, 0, 1);
+    const env = q * q * (3 - 2 * q);          // smoothstep 起振：age=0 时 0，45 ms 到 1
+    const amp = this.shake * env;
+    this.shakeAmp = amp;
+    const tau = Math.PI * 2;
+    this._buzz.amp = amp;
+    this._buzz.w1 = Math.sin(age * tau * MOTION.buzzHz[0]);
+    this._buzz.w2 = Math.sin(age * tau * MOTION.buzzHz[1] + 1.1);
+  }
+
   _syncCamera(cam, css) {
     const { right, up, fwd } = cam.basis();
     const c3 = this.camera3;
@@ -642,6 +693,30 @@ export class Phone3D {
       ]);
     }
     return out;
+  }
+
+  /**
+   * 机身在屏幕上的**下边缘**（CSS px）：bbox 八角投影后取最大 y。
+   * 外部回复胶囊用它算"手机下边缘与窗口下边缘的中点" —— 世界锚定，不写死屏幕坐标。
+   * @returns {number|null}
+   */
+  bodyBottomPx(cam, W, H) {
+    if (!this.bbox) return null;
+    const { min, max } = this.bbox;
+    const m = this.root.matrix.elements;
+    let best = null;
+    for (const [sx, sy, sz] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 1, 1]]) {
+      const lx = sx ? max[0] : min[0], ly = sy ? max[1] : min[1], lz = sz ? max[2] : min[2];
+      const p = [
+        m[0] * lx + m[4] * ly + m[8] * lz + m[12],
+        m[1] * lx + m[5] * ly + m[9] * lz + m[13],
+        m[2] * lx + m[6] * ly + m[10] * lz + m[14],
+      ];
+      const pr = cam.project(p, W, H);
+      if (pr.behind) continue;
+      if (best == null || pr.y > best) best = pr.y;
+    }
+    return best;
   }
 
   /** 2a 验收面：显示面尺寸/前表面/圆角半径/四角（局部 mm + 世界 m），供探针与统计读 */
@@ -740,6 +815,14 @@ export class Phone3D {
       },
       kb: { lift: +this.kbLift.toFixed(4), liftM: +(MOTION.kbLiftM * this.kbLift).toFixed(5) },
       kick: +this.kick.toFixed(4),
+      // 轻震：请求振幅 / 本帧合成振幅（含 45 ms 起振包络）/ 峰值位移（mm）
+      buzz: {
+        req: +this.shake.toFixed(4),
+        amp: +this.shakeAmp.toFixed(4),
+        peakMm: +(MOTION.buzzM * 1000).toFixed(3),
+        attackMs: +(MOTION.buzzAttack * 1000).toFixed(1),
+        hz: MOTION.buzzHz.slice(),
+      },
       time: +this.time.toFixed(3),
       canvas: this._shrunk ? (this._lastDraw || [2, 2]) : [this.canvas.width, this.canvas.height],
     };

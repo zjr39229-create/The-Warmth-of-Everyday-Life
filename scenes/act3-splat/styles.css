@@ -156,6 +156,57 @@ body.touch { cursor: default; }
 #replybar.on .reply-hint { opacity: 1; }
 #replybar.done .reply-hint { opacity: 0; transition-delay: 0s; }
 
+/* ==================================================================
+   外部回复胶囊（世界锚定 DOM 浮层）— 手机**正下方**的一条可输入毛玻璃胶囊
+   ------------------------------------------------------------------
+   位置 / 尺寸：每帧由 src/ui/capsule.js 现算，全部来自"视口 + 手机机身投影"：
+     w  = 0.5 × 视口宽 × 展开进度          cx = W / 2（水平居中）
+     cy = (phoneBottom + H) / 2 + 收起下沉  transform = translate3d(cx,cy,0) translate(-50%,-50%)
+   没有一处写死的屏幕坐标；相机推拉 / 持机呼吸时它跟着手机下边缘走。
+   这里只管静态形（毛玻璃 / 圆角 / 光标 / 字），**不写 transition** ——
+   动画的单一真相在 JS（按 state.t 求值，与屏内键盘同一条 --kb-ease）。
+   里面**没有箭头、没有引线、没有提示文案**，只有光标和已输入的文字。
+   ================================================================== */
+#capsule {
+  position: absolute; left: 0; top: 0; z-index: 6;
+  width: 640px; height: 58px;          /* 占位值；真实尺寸每帧由 JS 写 inline */
+  opacity: 0; visibility: hidden; pointer-events: none;
+  will-change: transform, opacity, width, height;
+  font-family: var(--handset);
+}
+#capsule.on { visibility: visible; }
+#capsule.hit { pointer-events: auto; cursor: text; }
+/* 本体：透明毛玻璃 —— 透得出后面的夜市，又有玻璃边缘高光，不抢手机屏 */
+#capsule .cap-body {
+  position: relative; box-sizing: border-box;
+  width: 100%; height: 100%;
+  border-radius: 999px;
+  display: flex; align-items: center;
+  padding: 0 30px; overflow: hidden;
+  background: rgba(255, 252, 246, .13);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .34) inset,
+              0 1px 0 rgba(255, 255, 255, .55) inset,
+              0 14px 40px rgba(10, 6, 2, .34);
+  color: #fff8ef;
+  white-space: nowrap;
+}
+#capsule .cap-text {
+  order: 1; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-size: 21px; line-height: 1; letter-spacing: .02em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .45);
+}
+/* 光标：始终在（"这里能打字"），聚焦时正常闪 */
+#capsule .cap-caret {
+  order: 2; flex: 0 0 auto; width: 2px; height: 26px; border-radius: 1px;
+  margin-left: 3px;
+  background: #fff3e2;
+  box-shadow: 0 0 8px rgba(255, 240, 214, .85);
+  animation: capCaret 1.06s steps(1) infinite;
+}
+@keyframes capCaret { 0%, 49% { opacity: 1 } 50%, 100% { opacity: .12 } }
+
 /* ---------------- 点击放下手机提示 ---------------- */
 #tapHint {
   position: absolute; left: 24%; bottom: 8.5%; transform: translate(-50%, 8px); z-index: 5;
@@ -247,7 +298,6 @@ body.hud #hud { display: block; }
   --qq-text: #f0eff4; --qq-dim: #6f737c; --qq-key: #5d5f62;
   /* 动效参数兜底：screen.js 的 UI_ANIM 会以内联变量覆盖（唯一参数源在 JS） */
   --kb-dur: 260ms; --kb-ease: cubic-bezier(.22,.61,.36,1);
-  --cap-w-closed: 150px; --cap-w-open: 297px;
   background: var(--qq-bg); border-radius: 20px;
 }
 /* ---- 状态栏（0 → 34）：左 = 时间 + 通知角标 + 更多；右 = 速率 / 5G / 双卡信号 / 电量 ---- */
@@ -423,40 +473,26 @@ body.hud #hud { display: block; }
   display: flex; align-items: center; justify-content: center; gap: 10px;
   height: 53px; padding: 5px 12px 0; box-sizing: border-box;
 }
-/* 输入胶囊（3 的主件）：收起 = 居中小胶囊 + 微沉；展开 = 满宽。
-   宽度走 transition；行内 justify-content:center + 发送键固定 81px 的位，
-   让胶囊在两种状态下都**居中**，于是宽度变化是"从正中央往两侧"对称展开。
-   回车发送 = kb-on 摘掉，同一条曲线反向收缩；没有任何逐帧写 style。 */
+/* 输入行 = **原版 QQ UI**：普通输入框（占满剩余宽度）+ 蓝色发送键。
+   ⚠️ 这里曾经有一套"输入胶囊 150 → 297 展开 / 从中心向两侧长 / 占位逐字渐显"的动画，
+   那是把用户要的"胶囊"误当成屏内元素 —— 已撤回（宽度恒定、无过渡、占位是静态一行字）。
+   用户要的胶囊是**手机外部、手机正下方**那条可输入浮层（见上方的 #capsule）。 */
 #screen .composer-input {
-  position: relative; flex: 0 0 auto;
-  width: var(--cap-w-closed); height: 48px; border-radius: 24px;
+  position: relative; flex: 1 1 auto; min-width: 0;
+  height: 48px; border-radius: 24px;
   background: var(--qq-bub); display: flex; align-items: center;
   padding: 0 18px; box-sizing: border-box; overflow: hidden;
-  transform: translateY(3px);
-  transition: width var(--kb-dur) var(--kb-ease), transform var(--kb-dur) var(--kb-ease);
-  will-change: width, transform;
 }
-#screen.kb-on .composer-input { width: var(--cap-w-open); transform: none; }
 #screen .composer-text { font-size: 15px; line-height: 1.3; color: var(--qq-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #screen .composer-text::after {
   content: ""; display: inline-block; width: 1.5px; height: 18px; margin-left: 2px;
   vertical-align: -4px; background: #12b7f5; animation: kbCaret 1.05s steps(1) infinite;
 }
 #screen .composer-text:empty::after { content: none; }
-/* 占位提示：逐字拆成 <i>（screen.js 写 --i）。静止/收起时照常显示，
-   键盘弹起时重放一次逐字渐显（keyframes 从 0 起跳，延迟 14ms/字，总时长仍落在 kb 窗口内）。 */
+/* 占位提示：一行静态灰字，跟原版一样。有字时让位（.has 由 setKeyboardText 切）。 */
 #screen .composer-ph {
   position: absolute; left: 18px; top: 50%; transform: translateY(-50%);
-  display: flex; font-size: 15px; color: #7c828c; pointer-events: none; white-space: nowrap;
-}
-#screen .composer-ph i { font-style: normal; opacity: 1; transform: none; }
-#screen.kb-on .composer-ph i {
-  animation: phIn .17s var(--kb-ease) both;
-  animation-delay: calc(var(--i, 0) * 14ms);
-}
-@keyframes phIn {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: none; }
+  font-size: 15px; color: #7c828c; pointer-events: none; white-space: nowrap;
 }
 #screen .composer-text.has ~ .composer-ph { opacity: 0; }
 #screen .composer-send {
@@ -464,13 +500,9 @@ body.hud #hud { display: block; }
   background: #12b7f5; color: #fff; font-size: 15px; letter-spacing: .02em;
   display: grid; place-items: center; opacity: .35;
   pointer-events: auto; cursor: pointer;
-  transform: scale(.92);
-  transition: opacity .18s ease, background .1s ease, transform var(--kb-dur) var(--kb-ease);
+  transition: opacity .18s ease, background .1s ease;
 }
-#screen.kb-on .composer-send { transform: none; }
 #screen .composer-send.ready { opacity: 1; }
-/* 收起时发送键只在展开动画里出场：占位保留 81px（保证胶囊两边对称），视觉隐藏且不可点 */
-#screen:not(.kb-on) .composer-send { opacity: 0; pointer-events: none; }
 #screen .composer-send.down { background: #4cc6fb; }
 #screen .composer-ico {
   display: flex; align-items: center; justify-content: space-between;
