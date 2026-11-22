@@ -1,8 +1,8 @@
-// e2e-trip：1% + 走进楼梯 → trip 1.5–1.9s → transition 消息（embedded iframe 语义）
+// e2e-trip：1% + 走进楼梯 → trip 3.2–4.15s → 黑场保持 BLACK_HOLD_SEC(5s) → transition 消息（embedded iframe 语义）
 //
 // 判据（ACT1-DESIGN-v2 §11 A7/A8；recon 05 §3.1/§6.2#6-9；ACT1-REWRITE-CONTRACTS §8/§11-4）：
 //   · 反向用例：1% 前进楼梯不触发；1% 后站着不动不触发（ED-06）
-//   · 1% + 走进任意楼梯 → trip 触发一次；全程 1.5–1.9s
+//   · 1% + 走进任意楼梯 → trip 触发一次；trip 电影段 3.2–4.15s，之后黑场保持 5s 再交接（75s 重定时后口径）
 //   · trip 结束发出 `{type:'transition', act:'act1', payload:{to:'black', duration:1800(归一化), hold:1200, next:'act2'}}`
 //   · 只发一次（幂等）；黑场画面截图为证
 //
@@ -199,7 +199,7 @@ try {
   check(trig.ok, '1% + 走进楼梯 → trip 触发（narrative.state=3）', `路径=${numbers.triggerPath || 'direct'} 耗时 ${trig.ms}ms / ${JSON.stringify(stair2.q || {})}`);
   if (trig.ok) {
     const tripInfo = await frame.evaluate(() => { try { const T = window.__TEST; return T.trip && T.trip.snapshot ? T.trip.snapshot() : null; } catch (e) { return null; } });
-    numbers.tripSnapshot = tripInfo ? { preset: tripInfo.preset, total: tripInfo.total, cutT: tripInfo.cutT, state: tripInfo.state, t: tripInfo.t } : null;
+    numbers.tripSnapshot = tripInfo ? { preset: tripInfo.preset, total: tripInfo.total, cutT: tripInfo.cutT, state: tripInfo.state, t: tripInfo.t, blackHoldSec: tripInfo.blackHoldSec } : null;
     if (tripInfo && Number.isFinite(tripInfo.total)) {
       check(tripInfo.total >= TRIP_LO && tripInfo.total <= TRIP_HI, 'trip 时间轴 total ∈ 3.2–4.0s（优化8 新时长）', `${tripInfo.total}s preset=${tripInfo.preset}`);
     }
@@ -233,13 +233,18 @@ try {
         ? msg.at - (clock.tripStart + clock.offset)
         : null;
       numbers.tripDurationMs = durMs == null ? null : +durMs.toFixed(1);
-      // 语义（A8）：trip 电影段 1.5–1.9s（已由 snapshot.total 直判），黑场 ≤0.9s，
-      // 之后才发 postMessage → 这里断言 "trip 结束 → 消息" 的尾巴 ≤0.9s（含测量/调度余量）
+      // 语义（75s 重定时后口径）：trip 电影段 3.2–4.15s（由 snapshot.total 直判），
+      // 之后黑场保持 BLACK_HOLD_SEC（trip.js 现为 5.0s）再发 postMessage。
+      // 这里断言 "trip 结束 → 消息" 的尾巴 ≈ 黑场保持时长（±1.5s 容测量/调度误差）。
+      const holdSec = numbers.tripSnapshot && Number.isFinite(numbers.tripSnapshot.blackHoldSec)
+        ? numbers.tripSnapshot.blackHoldSec : 5;
+      const holdMs = holdSec * 1000;
       const tailMs = numbers.tripSnapshot && Number.isFinite(numbers.tripSnapshot.total) && durMs != null
         ? durMs - numbers.tripSnapshot.total * 1000 : null;
       numbers.tripTailMs = tailMs == null ? null : +tailMs.toFixed(1);
-      check(tailMs != null && tailMs >= -100 && tailMs <= 950,
-        'trip 结束后黑场 ≤0.9s 即发 transition（尾巴）', tailMs == null ? '无法测得' : `tail=${numbers.tripTailMs}ms（trip=${numbers.tripDurationMs}ms）`);
+      check(tailMs != null && tailMs >= holdMs - 1500 && tailMs <= holdMs + 1500,
+        `trip 结束后黑场保持 ${holdSec}s 再发 transition（尾巴≈${holdMs}ms）`,
+        tailMs == null ? '无法测得' : `tail=${numbers.tripTailMs}ms（hold=${holdMs}ms / trip=${numbers.tripDurationMs}ms）`);
 
       const d = msg.data || {};
       const p = d.payload || {};
