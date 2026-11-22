@@ -42,16 +42,30 @@ export function geometryFromBin(buf, opts = {}) {
   // 字节数一样，所以 stride 只由 lit 决定，老 bin 一个字节都不用改。
   const stride = lit ? 20 : 16;
   const n = Math.floor(buf.byteLength / stride);
+  // 抽稀（2026-11-22）：静物点云过细 → 按比例丢点，配合更大点径得到"更大更稀疏"的统一画风。
+  // 确定性哈希选点（可复现），不用等距 stride（会出规则纹）。
+  const keep = Math.max(0, Math.min(1, opts.keep === undefined ? 1 : +opts.keep));
+  let idx = null, m = n;
+  if (keep < 0.999 && n > 0) {
+    idx = new Int32Array(n); m = 0;
+    for (let i = 0; i < n; i++) {
+      const h = ((i * 2654435761) >>> 0) % 1000;
+      if (h < keep * 1000) idx[m++] = i;
+    }
+    idx = idx.subarray(0, m);
+  }
+  const cleanChroma = !!opts.cleanChroma;
+  const cleanK = opts.cleanK === undefined ? 0.6 : +opts.cleanK;
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
-  const pos = new Float32Array(n * 3);
-  const pack = new Uint8Array(n * 4);
-  const nrm = lit ? new Uint8Array(n * 2) : null;
+  const pos = new Float32Array(m * 3);
+  const pack = new Uint8Array(m * 4);
+  const nrm = lit ? new Uint8Array(m * 2) : null;
   // 两个 pad 字节不是废料：x = roughness, y = metalness（0 = 未设置）。
   // 老 bin 是 0，着色器见到 0 就走原来的常量路径，所以历史资产不受影响。
-  const rm = lit ? new Uint8Array(n * 2) : null;
-  const aoBuf = ao ? new Uint8Array(n) : null;
-  for (let i = 0; i < n; i++) {
-    const o = i * stride;
+  const rm = lit ? new Uint8Array(m * 2) : null;
+  const aoBuf = ao ? new Uint8Array(m) : null;
+  for (let i = 0; i < m; i++) {
+    const o = (idx ? idx[i] : i) * stride;
     pos[i*3  ] = dv.getFloat32(o, true);
     pos[i*3+1] = dv.getFloat32(o+4, true);
     pos[i*3+2] = dv.getFloat32(o+8, true);
@@ -78,6 +92,20 @@ export function geometryFromBin(buf, opts = {}) {
     g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
     g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2, true));
     if (ao) g.setAttribute('aAO', new THREE.BufferAttribute(aoBuf, 1, true));
+  }
+  // 高亮降色度：烘焙/扫描色的色度在亮边缘常有绿-品红伪影（压缩色度上采样），
+  // 只对"亮到一定程度"的点把颜色往自身亮度拉，压掉彩边、不破坏整体色相。
+  if (cleanChroma) {
+    for (let i = 0; i < m; i++) {
+      const o = i * 4;
+      const r = pack[o], g2 = pack[o+1], b = pack[o+2];
+      const lum = 0.2126*r + 0.7152*g2 + 0.0722*b;
+      if (lum < 140) continue;
+      const t = Math.min(1, (lum - 140) / 100) * cleanK;
+      pack[o]   = Math.round(r + (lum - r) * t);
+      pack[o+1] = Math.round(g2 + (lum - g2) * t);
+      pack[o+2] = Math.round(b + (lum - b) * t);
+    }
   }
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
   return g;
@@ -607,7 +635,11 @@ export class Layout {
         const buf = pr.buffer
           || (bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url));
         const lit = pr.lit === 'runtime';
-        const g = geometryFromBin(buf, { lit, ao: pr.ao });
+        // 静物（非 scene、非 NPC）：按 propKeep 抽稀；scene/NPC 保持原密度
+        const propKeep = (!pr.rig && pr.kind !== 'scene' && CONFIG.particles)
+          ? (CONFIG.particles.propKeep ?? 1) : 1;
+        const cleanChroma = pr.kind !== 'scene';
+        const g = geometryFromBin(buf, { lit, ao: pr.ao, keep: propKeep, cleanChroma, cleanK: (CONFIG.particles && CONFIG.particles.chromaClean) ?? 0.6 });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
           ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })

@@ -425,13 +425,37 @@ export class PhoneScreen {
     return el;
   }
 
+  /**
+   * 聊天流「只从上往下追加」的滚动策略（与 styles.css 的 .screen-chat 顶部对齐配套）。
+   *
+   * QQ 的方向是：已有消息原地不动，新消息出现在最后一条**下方**。所以追加后**默认不滚**：
+   * 每次 `scrollTop = scrollHeight` 会把整段往上顶，读起来就是"最新一条从最下面被推进来"，
+   * 与真实行为相反。只有内容真的超过可视高度、最新一条被裁掉时，才把**容器**（不是整页）
+   * 滚到刚好看得见它，且只滚差额，不动已有气泡的视觉位置（能不动就不动）。
+   *
+   * 用 offsetTop 而不是 getBoundingClientRect：.screen-chat 是 absolute 定位（=offsetParent），
+   * 偏移量是布局 px，不受单应 matrix3d 缩放/手机呼吸的影响。
+   */
+  _chatReveal(el) {
+    const box = this.chatEl;
+    if (!box) return;
+    const over = box.scrollHeight - box.clientHeight;
+    if (over <= 0) { if (box.scrollTop !== 0) box.scrollTop = 0; return; }
+    if (!el) return;
+    const top = el.offsetTop;
+    const bottom = top + el.offsetHeight + 8; // 底部留 8px（与 padding-bottom 同量级）
+    const shownBottom = box.scrollTop + box.clientHeight;
+    if (bottom > shownBottom) box.scrollTop = Math.min(bottom - box.clientHeight, over);
+    else if (top < box.scrollTop) box.scrollTop = Math.max(0, top - 4);
+  }
+
   chatAdd({ text = '', mine = false, typing = false } = {}) {
     const el = this._makeRow({ mine, typing });
     const t = el.querySelector('.cb-text');
     if (typing) t.innerHTML = '<i></i><i></i><i></i>';
     else t.textContent = text;
     this.chatEl.appendChild(el);
-    this.chatEl.scrollTop = this.chatEl.scrollHeight;
+    this._chatReveal(el);
     return el;
   }
 
@@ -444,14 +468,14 @@ export class PhoneScreen {
     el.querySelector('.cb-body').appendChild(im);
     this.chatEl.appendChild(el);
     this.el.classList.add('chat-on');
-    this.chatEl.scrollTop = this.chatEl.scrollHeight;
+    this._chatReveal(el);
     return el;
   }
 
   chatShow(el, on = true) {
     if (!el) return;
     el.classList.toggle('on', !!on);
-    if (on) this.chatEl.scrollTop = this.chatEl.scrollHeight;
+    if (on) this._chatReveal(el);
   }
 
   chatSetText(el, text) {
@@ -461,7 +485,8 @@ export class PhoneScreen {
     if (t) t.textContent = text;
     else el.textContent = text;
     el.classList.add('on');
-    this.chatEl.scrollTop = this.chatEl.scrollHeight;
+    // 打点气泡换成朋友回复：同一个元素、同一个位置（顶部锚定），只换内容高度。
+    this._chatReveal(el);
   }
 
   chatHideAll() {

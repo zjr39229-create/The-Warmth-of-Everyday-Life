@@ -85,18 +85,23 @@ export const GFX = {
   scale: qf('scale', 1.0), // 渲染倍率（%），调试用
   dprMax: Math.min(window.devicePixelRatio || 1, qf('dprMax', 1.5)),
   dofOn: qb('dof', true),
-  // ── 景深（2026-11 重做，模型推导见 gfx/post.js 顶部）─────────────────────────
-  // CoC 直径(px) = 画面高 × dofStrength × |z - F| / z    （z→∞ 收敛到 画面高×dofStrength）
+  // ── 景深（2026-11 重做 + 第二轮收光圈，模型推导见 gfx/post.js 顶部）────────────
+  // CoC 直径(px) = 画面高 × A(F) × |z - F| / z    （z→∞ 收敛到 画面高×A(F)）
   // 半径(px)     = 0.5 × min(直径, 画面高 × dofMaxCoc)
-  // 1280×720 实测：对焦手机 0.30m → 背景 3.6–9.0px（柔和、可辨认）；
-  //                对焦街景 8.5m   → 手机 21.6px（封顶，明显虚化）、8.5m 处 0px、240m 处 8.8px。
-  // dofStrength 就是旧参数名，语义从"薄透镜 S"改成"远场 CoC 直径占画面高的比例"（同样的 0.0092
-  // 现在表示更小的光圈）；dofMaxCoc 只拦近场，不再影响远场。
+  //
+  // 第二轮（用户反馈"抬头后太猛，只想近景模糊、中央/远处干净"）：只收远端光圈 + 近场上限。
+  // 1280×720 目标（对焦街景 F=8.50m）：
+  //   0.30m 手机 14.8px（明显虚，12–16px 区间）、1.00m 4.1px、1.50m 2.5px、2.00m 1.8px、
+  //   3.00m 0.99px、5.00m 0.38px、20m 0.31px、240m 0.52px → **3m 以外恒 ≤1px**（干净）。
+  // 对焦手机 F=0.30m 的一侧不变：背景恒 8.7–9.0px（柔和但可辨认，结构保留率 57%）。
+  // dofStrength = 近端光圈（远场 CoC 直径占画面高的比例）；dofMaxCoc 只拦近场、不影响远场。
   dofStrength: qf('dofStrength', 0.0125),
-  // 对焦拉到街景时收小光圈：远场 CoC 直径 720p 下从 9px 收到 1.4px，
-  // log(对焦距离) 上平滑插值（两端导数为 0，落定后不再变虚）→ 抬头后街景是真清晰的。
-  dofStrengthFar: qf('dofStrengthFar', 0.0020),
-  dofMaxCoc: qf('dofMaxCoc', 0.030),
+  // 远端光圈：0.0125 → 0.00075（比上一轮 0.0020 再收 2.67×）。抬头后 3m 从 2.64px → 0.99px。
+  // log(对焦距离) 上 smoothstep 插值（两端导数为 0，落定后不再变虚）。
+  dofStrengthFar: qf('dofStrengthFar', 0.00075),
+  // 近场 CoC 上限：0.030 → 0.0222（720p 下 21.6px → 16.0px）。只拦近场：抬头时手机算出
+  // 14.8px（本身未封顶），这层夹子保证"更近的东西（<0.2m）"不会把前景糊死。
+  dofMaxCoc: qf('dofMaxCoc', 0.0222),
   dofScale: qf('dofScale', 1.0), // 半径总倍率（对比用；=0 等价于 ?dof=0）
   postOn: qb('post', true),
   sceneOn: qb('scene', true), // ?scene=0 只画手机（调机身边框用）

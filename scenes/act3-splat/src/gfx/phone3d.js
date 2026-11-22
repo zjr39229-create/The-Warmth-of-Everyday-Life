@@ -221,12 +221,37 @@ export class Phone3D {
   }
 
   // ---------------------------------------------------------------- 载入
-  /** @param {string} url GLB 地址（http 下相对 viewer.html；file:// 不支持 fetch，会走点云兜底） */
+  /**
+   * @param {string} url GLB 地址。两种形态：
+   *   · `./assets/k100.glb`（http/外壳）：普通 fetch；
+   *   · `data:model/gltf-binary;base64,…`（离线包 tools/build-local.mjs 内联）：**不走 fetch**，
+   *     直接 atob 出字节 —— file:// 下 fetch 任何本地文件都会被 CORS 拦掉，这就是
+   *     "双击打开只剩一层粒子"的根因。内联后离线入口也能拿到真模型。
+   */
   async load(url) {
     const t0 = performance.now();
-    const res = await fetch(url, { cache: 'force-cache' });
-    if (!res.ok) throw new Error(`GLB fetch ${res.status} ${url}`);
-    const buf = await res.arrayBuffer();
+    let buf;
+    if (/^data:/i.test(url)) {
+      const comma = url.indexOf(',');
+      const head = url.slice(0, comma);
+      const body = url.slice(comma + 1);
+      if (!/;base64/i.test(head)) throw new Error('内联 GLB 不是 base64 data URL');
+      const bin = atob(body);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      buf = bytes.buffer;
+    } else {
+      let res;
+      try {
+        res = await fetch(url, { cache: 'force-cache' });
+      } catch (e) {
+        throw new Error(`GLB fetch 失败（${url}）：${e && (e.message || e)}` +
+          (location.protocol === 'file:' ? ' —— file:// 不允许 fetch 本地文件，请用 HTTP/外壳入口，或用离线包（内联 GLB）' : ''));
+      }
+      if (!res.ok) throw new Error(`GLB fetch ${res.status} ${url}`);
+      buf = await res.arrayBuffer();
+    }
+    if (!buf || !buf.byteLength) throw new Error('GLB 为空：' + url);
     const loader = new GLTFLoader();
     const gltf = await new Promise((resolve, reject) => {
       try {

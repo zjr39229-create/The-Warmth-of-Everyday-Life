@@ -17,12 +17,17 @@ void main(){ vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 // 景深（2026-11 重做，替换下面 LEGACY_* 两段）
 //
 // 模型：薄透镜的差焦光锥在像面上的直径只跟"离焦量 / 物距"有关 ——
-//     直径(占画面高) = dofStrength * |z - F| / z          (z→∞ 收敛到 dofStrength)
+//     直径(占画面高) = A(F) * |z - F| / z          (z→∞ 收敛到 A(F))
 //     半径(占画面高) = 0.5 * min(直径, dofMaxCoc)
 // 旧式多除了一个 F：S*|z-F|/(z*max(F,0.1))。于是对焦 0.30m 时远场被放大 1/0.3≈3.3 倍
 // （背景 21px→ 直接糊死），对焦 8.5m 时又被压到 1/8.5（背景几乎不动）——这是①的根因。
-// 新式端点无极值：0.30m 对焦时远场直径恒为 9px 左右（柔和但可辨认）；8.5m 对焦时
-// 手机侧靠 dofMaxCoc 封顶在 21.6px（明显虚化），街景本身 0–3px。两端都在合理上限内。
+// A(F) 在 log 距离 [0.30, 8.5] 上 smoothstep：对焦手机 = 浅景深（远场 9px），抬头看街 = 深景深。
+//
+// 2026-11 第二轮（用户反馈"抬头后太猛"）：只收远端光圈，让中远景回到干净、近景仍有虚化。
+//   远端光圈 0.0020 → 0.00075，近场上限 0.030 → 0.0222（720p：21.6px → 16px）。
+//   抬头后 F=8.5m：3m 0.99px（上一轮 2.64）、5m 0.38、240m 0.52 → 3m 以外 ≤1px；
+//   0.3m 手机 14.8px（上一轮 21.6）、1m 4.1px、1.5m 2.5px → 近景 2–8px 的虚化仍在。
+//   手持 F=0.30m 侧不变：背景 8.7–9.0px（柔和可辨认，结构保留率 57%）。
 //
 // 管线（全在 1/2 分辨率上，5 个 pass）：
 //   ① PACK  全分辨率 → 半分辨率：4-tap 盒式下采样 + 由深度算出**带符号 CoC 半径**写进 a
@@ -588,7 +593,7 @@ export class Post {
     } else {
       this.focusSm += (focusTarget - this.focusSm) * (1 - Math.exp(-dt * 18));
     }
-    const maxCocT = Math.max(0.004, extra.maxCoc ?? gfx.dofMaxCoc ?? 0.03);
+    const maxCocT = Math.max(0.004, extra.maxCoc ?? gfx.dofMaxCoc ?? 0.0222);
     if (this.maxCocSm === null || Math.abs(maxCocT - this.maxCocSm) > 0.004) this.maxCocSm = maxCocT;
     else this.maxCocSm += (maxCocT - this.maxCocSm) * (1 - Math.exp(-dt * 18));
     const dofStrength = Math.max(0, extra.dofStrength ?? gfx.dofStrength ?? 0.0125);

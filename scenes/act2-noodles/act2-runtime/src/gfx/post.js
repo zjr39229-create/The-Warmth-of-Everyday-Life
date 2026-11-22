@@ -275,7 +275,7 @@ void main(){
   }
 
   // 4.5) 完整后处理栈：径向色散 → 色彩分级 → 胶片颗粒（全部可关，默认轻量）
-  if (uCA > 0.001) {
+  if (uCA > 0.001 && uEntryChrom < 0.01) {
     vec2 rel = vUv - vec2(0.5);
     float rr = dot(rel, rel);
     vec2 off = rel * rr * uCA * 0.010;

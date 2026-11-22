@@ -63,6 +63,18 @@ applyOverrides();
 const QS = new URLSearchParams(location.search);
 // 观感参数集中层：先灌默认值，再吃 URL 覆盖（?fstop/?focal/?sizeProp/?grain/...）
 const LOOKCFG = applyLookTuning(CONFIG, QS);
+// 白边/白斑排查用的光照隔离开关（?rim=0 ?sheenK=0 ?specK=0 ?env= ?ao= ?bounce= ?hemiUp= ?hemiDown=）
+if (CONFIG.litProp) {
+  const LP = CONFIG.litProp;
+  if (QS.has('rim')) LP.rim = +QS.get('rim');
+  if (QS.has('sheenK')) LP.sheenK = +QS.get('sheenK');
+  if (QS.has('specK')) LP.specK = +QS.get('specK');
+  if (QS.has('env')) LP.env = +QS.get('env');
+  if (QS.has('ao')) LP.ao = +QS.get('ao');
+  if (QS.has('bounce')) LP.bounce.gain = +QS.get('bounce');
+  if (QS.has('hemiUp')) LP.hemi.up = +QS.get('hemiUp');
+  if (QS.has('hemiDown')) LP.hemi.down = +QS.get('hemiDown');
+}
 
 // —— 点击跳过：两次点击内触发（第一次不跳，第二次直接跳），并接管提示条 ——
 const skipHint = new SkipHint({ registry: skip, label: '再点一次跳过' });
@@ -2033,7 +2045,8 @@ function loop(now) {
   const introOn = !!(intro && intro.active);
   if (intro) {
     const fx = intro.update(performance.now(), view);
-    stage.post.setEntry(fx.black, fx.blur, fx.chrom, fx.rot, fx.vig);
+    // 开场紫闪：入场自带色散再压 55%（用户 2026-11-22：紫时长已短但仍有一瞬间）
+  stage.post.setEntry(fx.black, fx.blur, (fx.chrom || 0) * 0.45, fx.rot, fx.vig);
   } else {
     stage.post.setEntry(0, 0, 0);
   }

@@ -39,10 +39,12 @@ export const LOOK = {
   particles: {
     baseSizeMul: 1.1,   // 点径全局倍率（原 uSizeMul 默认值）
     sceneSizeMul: 1.0,  // 场景点径倍率（背景不动它）
-    propSizeMul: 1.35,  // 静物点径倍率：现在太"精细"，放大一点读得出是什么
+    propSizeMul: 1.65,  // 静物点径倍率："更大"（配合 propKeep 抽稀成"更稀疏"）
+    propKeep: 0.80,     // 静物点云保留比例（0.8 = 丢 20% 点，更稀疏；?propKeep= 可调）
+    chromaClean: 0.60,  // 非场景点云高亮降色度（0 = 关；治亮边缘绿/品红边）
     npcSizeMul: 1.0,    // NPC 点径倍率（CONFIG.npc.dotPx 仍是上限）
     sceneDotMul: 1.0,   // 逐件 dotPx 上限再乘一个角色倍率
-    propDotMul: 1.15,
+    propDotMul: 1.00,
     npcDotMul: 1.0,
     sceneDrift: 1.0,    // 场景漂移强度（相对 CONFIG.drift.amp）
     propDrift: 0.55,    // 静物漂移强度：按导演"所有东西都参与粒子流动"给一个可调比例
@@ -59,7 +61,7 @@ export const LOOK = {
   // 这里补的是"更完整的一层"：颗粒、色散、色彩分级（对比/饱和/色温）。
   post: {
     grain: 0.020,      // 胶片颗粒（0 = 关；0.02 很轻）
-    ca: 0.10,          // 径向色散（0 = 关；只作用在画面边缘；有 DOF 时从虚化图取色）
+    ca: 0.08,          // 径向色散（0 = 关；只作用在画面边缘；入场眩晕阶段自动关）
     grade: 0.35,       // 色彩分级总强度（0 = 退回原观感）
     contrast: 1.06,    // 对比度（1 = 不动）
     saturation: 1.05,  // 饱和度（1 = 不动）
@@ -119,6 +121,8 @@ export function applyLookTuning(CONFIG, QS) {
   P.sceneDotMul = num(QS, 'dotScene', P.sceneDotMul);
   P.propDotMul = num(QS, 'dotProp', P.propDotMul);
   P.npcDotMul = num(QS, 'dotNpc', P.npcDotMul);
+  P.propKeep = Math.max(0.05, Math.min(1, num(QS, 'propKeep', P.propKeep)));
+  P.chromaClean = Math.max(0, Math.min(1, num(QS, 'chromaClean', P.chromaClean)));
   P.sceneDrift = num(QS, 'sceneDrift', P.sceneDrift);
   P.propDrift = num(QS, 'propDrift', P.propDrift);
   P.npcDrift = num(QS, 'npcDrift', P.npcDrift);
