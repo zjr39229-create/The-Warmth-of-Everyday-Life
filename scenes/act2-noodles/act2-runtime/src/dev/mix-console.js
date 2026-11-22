@@ -126,7 +126,7 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
 
   // 0) 总控
   add('master', {
-    key: 'mix.master', label: '总音量', min: 0, max: 1.5, step: 0.01, fmt: 2,
+    key: 'mix.master', label: '总音量', min: 0, max: 2.5, step: 0.01, fmt: 2,
     get: () => num(MIX.master, 1),
     set: (v) => { MIX.master = v; if (audio.applyMix) audio.applyMix(); },
     hint: '小：整幕偏轻，得把系统音量推满 ｜ 大：糊成一团，还容易削',
@@ -187,7 +187,7 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
     const sub = i === 0 ? '第 1 口（最密，压低过）' : (i === 1 ? '第 2 口' : '第 3 口（"舒服的基准"）');
     if (i === 0) add('eat', { sub });
     add('eat', {
-      key: `eat.gain.${i}`, label: `${i + 1} 音量`, min: 0, max: 1, step: 0.01, fmt: 2, play: i,
+      key: `eat.gain.${i}`, label: `${i + 1} 音量`, min: 0, max: 1.5, step: 0.01, fmt: 2, play: i,
       get: () => num(t.gain, 0.3), set: (v) => { t.gain = v; },
       hint: i === 0 ? '小：第一口没咬上 ｜ 大：比后面几口还响（现在故意压过）'
         : (i === 1 ? '小：第二口断层 ｜ 大：盖过第三口' : '小：最后一口没劲 ｜ 大：扎；它是基准，动它要三思'),
@@ -221,7 +221,9 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
   slots.forEach((sl, i) => {
     add('listen', { sub: SLOT_NAME[sl.id] || sl.id });
     add('listen', {
-      key: `listen.gain.${i}`, label: '音量', min: 0, max: 2.5, step: 0.01, fmt: 2, play: i,
+      // 上限 5.0：2026-11-22 导演按"外放比耳机轻"把四段成人对白推到 2.5（原来上限就是 2.5，顶住了），
+      // 所以把这几条的**量程**放宽到 5.0 —— 注意 master 0.8 × 这里的值才是最终增益，别和上面的总音量一起拉满。
+      key: `listen.gain.${i}`, label: '音量', min: 0, max: 5, step: 0.01, fmt: 2, play: i,
       get: () => num(sl.audio && sl.audio.gain, 1),
       set: (v) => { if (sl.audio) sl.audio.gain = v; },
       hint: SLOT_HINT[sl.id] || '小：听不清 ｜ 大：比别的段响',
