@@ -243,24 +243,7 @@ void main(){
   // 3) 可交互物白色粗轮廓（2026-11-22 用户：不要 1px 绿线，要"模型外圈一层白色的自己"）
   //    做法：mask 以 12 方向 × 3 半径外扩取 max，去掉物体内部（mask 为 1 处），
   //    剩下的是有厚度的白色光晕；不做 sin 闪烁（用户嫌丑）。
-  if (uOutline > 0.5) {
-    float m = texture(tMask, vUv).r;
-    float dil = 0.0;
-    for (int i = 0; i < 12; i++) {
-      float a = float(i) * 0.5235988; // 30°
-      vec2 dir = vec2(cos(a), sin(a));
-      for (int j = 1; j <= 3; j++) {
-        vec2 o = dir * uMaskTexel * (uOutlineRad * float(j) / 3.0);
-        dil = max(dil, texture(tMask, vUv + o).r);
-      }
-    }
-    // 只取"轮廓外扩"部分：dil 有、物体本体没有；平滑一下形成厚度渐变
-    float ring = smoothstep(0.05, 0.55, dil - m);
-    // 内部也淡淡填一点，避免点云稀疏导致的虚线感
-    float fill = smoothstep(0.15, 0.9, dil) * 0.25;
-    float ol = clamp(ring + fill * (1.0 - m), 0.0, 1.0);
-    c = mix(c, vec3(1.0), ol * 0.90);
-  }
+
 
   // 4) 纸感三件（全部默认 0，只有 URL 打开才生效；A/B 用 ?dither/?fiber/?warmShift）
   //    抖动：白噪声，不用 Bayer 4×4 —— 我们的点云在暗部是大片低亮度，
@@ -307,6 +290,22 @@ void main(){
     float gn = fract(sin(dot(gl_FragCoord.xy + vec2(uTime * 37.0, uTime * 17.0), vec2(12.9898, 78.233))) * 43758.5453);
     float gl = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c += (gn - 0.5) * uGrain * 0.10 * (1.0 - smoothstep(0.75, 1.0, gl));
+  }
+
+  if (uOutline > 0.5) {
+    float m = texture(tMask, vUv).r;
+    float dil = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 0.5235988; // 30°
+      vec2 dir = vec2(cos(a), sin(a));
+      for (int j = 1; j <= 3; j++) {
+        vec2 o = dir * uMaskTexel * (uOutlineRad * float(j) / 3.0);
+        dil = max(dil, texture(tMask, vUv + o).r);
+      }
+    }
+    // 实心纯白环：dil-m 只要有一点就快速拉满（旧版薄环只叠几%白，透出草地绿）
+    float ol = smoothstep(0.0, 0.18, dil - m);
+    c = mix(c, vec3(1.0), ol);
   }
 
   // 5) 暗角（P0）：等值线是**恰好内接于屏幕的椭圆**，不是圆。
