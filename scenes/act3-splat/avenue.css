@@ -1,11 +1,8 @@
 body.white-hold::after{content:"";position:fixed;inset:0;background:white;z-index:19;pointer-events:auto}
 #screen:not(.chat-on) .photo-main{display:block!important;object-fit:contain;background:#141415}
-#screen:not(.chat-on) :is(.screen-head,.screen-chat){visibility:hidden}
-#screen.chat-on .screen-chat{justify-content:flex-start;gap:8px;padding:16px 4px}
+#screen:not(.chat-on) :is(.screen-head,.screen-chat,.screen-composer,.screen-ime){visibility:hidden}
 #screen .chat-bubble:not(.on){display:none}
-#screen .chat-bubble.on{animation:arrive .32s ease-out;font-size:13px}
-@keyframes arrive{from{opacity:0;transform:translateY(5px)}}
-#screen .notice{position:absolute;inset:28px 9px auto;z-index:12;text-align:left;padding:10px 12px;border-radius:14px;border:1px solid #ffffffab;background:#faf9f3ed;color:#282826;backdrop-filter:blur(10px);pointer-events:auto;cursor:pointer;font:13px/1.45 system-ui}
+#screen .notice{position:absolute;inset:46px 9px auto;z-index:12;text-align:left;padding:10px 12px;border-radius:14px;border:1px solid #ffffffab;background:#faf9f3ed;color:#282826;backdrop-filter:blur(10px);pointer-events:auto;cursor:pointer;font:13px/1.45 system-ui}
 .notice small,.notice strong{display:block}.notice small{color:#696965;font-size:10px;letter-spacing:.1em}
 #replybar{left:50%;top:auto;bottom:max(12px,3vh);transform:translateX(-50%);visibility:hidden;text-align:center}
 #replybar.on{visibility:visible}

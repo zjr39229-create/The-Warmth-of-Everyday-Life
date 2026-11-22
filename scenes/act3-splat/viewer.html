@@ -7,9 +7,21 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./styles.css">
 <link rel="stylesheet" href="./avenue.css">
+<!-- three（第一幕那份，不是 vendored）：GLTFLoader 内部是裸 'three' 说明符，
+     http 直跑时靠这张 importmap 指到与 src/gfx/phone3d.js 相对导入**同一个 URL**（同一个实例）。
+     file:// 模式由 esbuild 打成 viewer-local.js，本表不参与。 -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "../act1-phone/act1-scene/node_modules/three/build/three.module.js"
+  }
+}
+</script>
 </head>
 <body class="white-hold">
 <canvas id="c"></canvas>
+<!-- 手机机身（真模型 GLB）：独立 WebGL 上下文，层序插在主画布(z0) 与 #ui(z10) 之间 -->
+<canvas id="phone" aria-hidden="true"></canvas>
 
 <!-- 场景内 DOM 覆盖层：气泡 / 输入 / 标题（都在外壳 wash 之下、canvas 之上） -->
 <div id="ui">

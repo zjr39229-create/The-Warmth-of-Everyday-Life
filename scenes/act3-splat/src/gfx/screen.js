@@ -39,8 +39,103 @@ const applyMat4 = (m, v) => [
   m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14],
 ];
 
+/**
+ * 屏内逻辑画布：412 × 892（与参考图 1200×2670 同比例，2.913×）。
+ * 所有屏内尺寸一律按这套逻辑像素写，matrix3d 缩放到实际屏幕像素；
+ * 必须与 `scene/phone.js` 的 SCREEN 物理尺寸（68.7 × 148.8 mm）同比例，
+ * 否则单应会把内容拉扁（cssH 由 cssW × h/w 反算）。
+ */
+export const LOGIC = { w: 412, h: 892 };
+/** 参考图实测的纵向分区（逻辑 px）：状态栏 / 头部 / 消息 / 输入行 / 图标行 / 输入法工具栏 / 键盘 / 安全区 */
+export const ZONES = { bar: 34, head: 46, composer: 100, ime: 290, safe: 37 };
+
+// ---------------------------------------------------------------- 线性图标
+// 1.7px 描边、currentColor，与 act1 QQ 的图标语言一致；全部内联，不引资源。
+const svg = (body, box = 24) =>
+  `<svg viewBox="0 0 ${box} ${box}" fill="none" stroke="currentColor" stroke-width="1.7" ` +
+  `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+const ICO = {
+  back: svg('<path d="M14.8 5 7.6 12l7.2 7"/>'),
+  help: svg('<circle cx="12" cy="12" r="8.6"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.7"/><circle cx="12" cy="17" r=".85" fill="currentColor" stroke="none"/>'),
+  headset: svg('<path d="M4.8 14.4v-2.2a7.2 7.2 0 0 1 14.4 0v2.2"/><rect x="2.9" y="12.4" width="3.6" height="5.6" rx="1.7"/><rect x="17.5" y="12.4" width="3.6" height="5.6" rx="1.7"/>'),
+  menu: svg('<path d="M4 7.4h16M4 12h16M4 16.6h16"/>'),
+  mic: svg('<rect x="9.2" y="3.4" width="5.6" height="10.2" rx="2.8"/><path d="M6.4 11.4a5.6 5.6 0 0 0 11.2 0M12 17v3.4"/>'),
+  image: svg('<rect x="3.6" y="5" width="16.8" height="14" rx="3"/><circle cx="8.6" cy="10" r="1.5"/><path d="m4.6 16.4 4.6-4.2 3.4 3.1 2.7-2.4 4.1 3.6"/>'),
+  camera: svg('<path d="M4.2 8.4h3.1l1.3-2h6.8l1.3 2h3.1v9.4a1.8 1.8 0 0 1-1.8 1.8H6a1.8 1.8 0 0 1-1.8-1.8z"/><circle cx="12" cy="13" r="3.2"/>'),
+  wave: svg('<path d="M4 12h1.6M7 8.6v6.8M10 5.8v12.4M13 8v8M16 9.6v4.8M19 11.2v1.6"/>'),
+  smile: svg('<circle cx="12" cy="12" r="8.4"/><path d="M8.9 14.2c.8 1.1 1.9 1.7 3.1 1.7s2.3-.6 3.1-1.7M9.4 9.6h.01M14.6 9.6h.01"/>'),
+  plus: svg('<path d="M12 4.6v14.8M4.6 12h14.8"/>'),
+  grid: svg('<rect x="4.2" y="4.2" width="6.2" height="6.2" rx="2"/><rect x="13.6" y="4.2" width="6.2" height="6.2" rx="2"/><rect x="4.2" y="13.6" width="6.2" height="6.2" rx="2"/><rect x="13.6" y="13.6" width="6.2" height="6.2" rx="2"/>'),
+  down: svg('<path d="m6.6 9.8 5.4 5.2 5.4-5.2"/>'),
+  shift: svg('<path d="M12 4.4 4.4 12.2h3.9v6.2h7.4v-6.2h3.9z"/>'),
+  del: svg('<path d="M9.4 4.8h7.2a3.2 3.2 0 0 1 3.2 3.2v8a3.2 3.2 0 0 1-3.2 3.2H9.4L3.6 12z"/><path d="m9.8 9.6 4.8 4.8M14.6 9.6l-4.8 4.8"/>'),
+  enter: svg('<path d="M19 5v7a3 3 0 0 1-3 3H6.4"/><path d="m10.4 11.4-4.2 3.6 4.2 3.6"/>'),
+};
+const WAVEBAR = '<span class="wavebar"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span>';
+
+// ---------------------------------------------------------------- 键盘布局
+// 参考图实测：10 / 9 / 9 / 6 四行；键帽 37×45，横向间隙 3，行距 13。
+// data-k 的键会走 onKey（写回真实 <input id="reply">，main.js 那条链路）；
+// data-mod 的键（shift / 123 / 中英 / 换行）只改屏内视觉状态，不写输入框。
+const LETTER = (rows) => rows.map(([k, hint]) => ({ k, t: k.toUpperCase(), hint }));
+
+const LAYOUT = {
+  abc: [
+    LETTER([['q', '1'], ['w', '2'], ['e', '3'], ['r', '4'], ['t', '5'], ['y', '6'], ['u', '7'], ['i', '8'], ['o', '9'], ['p', '0']]),
+    LETTER([['a', '-'], ['s', '/'], ['d', ':'], ['f', ';'], ['g', '('], ['h', ')'], ['j', '~'], ['k', '"'], ['l', "'"]]),
+    [{ mod: 'shift', cls: 'shift', ico: ICO.shift }]
+      .concat(LETTER([['z', '@'], ['x', '#'], ['c', '$'], ['v', '%'], ['b', '&'], ['n', '*'], ['m', '?']]))
+      .concat([{ k: 'backspace', cls: 'del', ico: ICO.del }]),
+    [
+      { mod: 'num', t: '符号' }, { mod: 'num', t: '123' },
+      { k: ',', t: '，' }, { k: 'space', cls: 'space', html: WAVEBAR },
+      { mod: 'lang', html: '<span class="kb-lang"><b>中</b><u>英</u></span>' },
+      { mod: 'enter', html: ICO.enter },
+    ],
+  ],
+  num: [
+    '1234567890'.split('').map((c) => ({ k: c, t: c })),
+    '@#$%&*()-+'.split('').map((c) => ({ k: c, t: c })),
+    [{ mod: 'shift', cls: 'shift', ico: ICO.shift }]
+      .concat('，。？！：；“'.split('').map((c) => ({ k: c, t: c })))
+      .concat([{ k: 'backspace', cls: 'del', ico: ICO.del }]),
+    [
+      { mod: 'num', t: 'ABC' }, { mod: 'num', t: '123', cls: 'on' },
+      { k: ',', t: '，' }, { k: 'space', cls: 'space', html: WAVEBAR },
+      { mod: 'lang', html: '<span class="kb-lang"><b>中</b><u>英</u></span>' },
+      { mod: 'enter', html: ICO.enter },
+    ],
+  ],
+};
+
+function keyHTML(k) {
+  const cls = ['key'];
+  if (k.k && k.k.length > 1) cls.push('w-' + k.k);
+  if (k.mod) cls.push('mod');
+  if (k.cls) cls.push(k.cls);
+  const attr = k.k ? ` data-k="${k.k}"` : k.mod ? ` data-mod="${k.mod}"` : '';
+  // 图标键（shift/退格/换行）不显示提示；字符键可带上方小号提示（参考图的数字 / 符号行）
+  const out =
+    (k.ico ? '' : (k.hint ? `<em>${k.hint}</em>` : '')) +
+    (k.ico || k.html || (k.t ? `<span class="t">${k.t}</span>` : ''));
+  return `<i class="${cls.join(' ')}"${attr}>${out}</i>`;
+}
+
+function rowsHTML(layer) {
+  return LAYOUT[layer]
+    .map((row) => `<div class="kb-row">${row.map(keyHTML).join('')}</div>`)
+    .join('');
+}
+
+// 参考图时间戳（08:33 / 08:49）的落点：第 1 条气泡前、我发的照片前
+const STAMP_AT = { 0: '08:33', 2: '08:49' };
+
 export class PhoneScreen {
-  constructor(parent, { w = 0.0722, h = 0.1567, cssW = 280 } = {}) {
+  // 物理尺寸默认值 = 真机屏幕面（GLB `GEO-screen-preview` 实测 72.73 × 157.49 mm）。
+  // 旧的 68.7 × 148.8 比真机小 5.5%，贴上去会露边框，已删除。
+  // `body:false` = 机身由真模型（gfx/phone3d.js）画，不再需要 CSS 实体层。
+  constructor(parent, { w = 0.07273, h = 0.15749, cssW = LOGIC.w, body = true } = {}) {
     this.w = w;
     this.h = h;
     this.cssW = cssW;
@@ -52,54 +147,125 @@ export class PhoneScreen {
       <img id="screenPhotoGlow" class="photo-glow" src="./media/photo-placeholder.jpg" alt="" aria-hidden="true">
       <div class="photo-vignette"></div>
       <div class="photo-grain"></div>
-      <div class="screen-bar"><span id="screenTime">16:42</span><span>5G&nbsp;&nbsp;▮</span></div>
+      <div class="screen-bar"><span id="screenTime">16:42</span><span class="sb-right">5G&nbsp;&nbsp;▮▮▮</span></div>
       <button class="notice" hidden><small>消息　·　刚刚</small><strong>林小雨</strong>晚上吃夜宵来不来？</button>
-      <div class="screen-head" id="screenHead">林小雨</div>
+      <div class="screen-head" id="screenHead">
+        <i class="sh-back">${ICO.back}</i>
+        <b class="sh-badge">3</b>
+        <span class="sh-title">林小雨</span>
+        <i class="sh-help">${ICO.help}</i>
+        <span class="sh-tools"><i class="sh-ico">${ICO.headset}</i><i class="sh-ico">${ICO.menu}</i></span>
+      </div>
       <div class="screen-caption" id="screenCaption"></div>
       <div class="screen-glare"></div>
-      <div class="screen-chat" id="screenChat"></div>
-      <div class="screen-kb" id="screenKb">
-        <div class="kb-text" id="kbText"></div>
-        <div class="kb-rows">
-          <div class="kb-row"><i data-k="q">Q</i><i data-k="w">W</i><i data-k="e">E</i><i data-k="r">R</i><i data-k="t">T</i><i data-k="y">Y</i><i data-k="u">U</i><i data-k="i">I</i><i data-k="o">O</i><i data-k="p">P</i></div>
-          <div class="kb-row"><i data-k="a">A</i><i data-k="s">S</i><i data-k="d">D</i><i data-k="f">F</i><i data-k="g">G</i><i data-k="h">H</i><i data-k="j">J</i><i data-k="k">K</i><i data-k="l">L</i></div>
-          <div class="kb-row"><i data-k="backspace" class="wide2">⌫</i><i data-k="z">Z</i><i data-k="x">X</i><i data-k="c">C</i><i data-k="v">V</i><i data-k="b">B</i><i data-k="n">N</i><i data-k="m">M</i><i data-k="send" class="wide2 send">发送</i></div>
-          <div class="kb-row"><i data-k="space" class="wide6">空格</i></div>
+      <div class="screen-chat" id="screenChat">
+        <div class="chat-sys">对方撤回了一条消息<b></b></div>
+      </div>
+      <div class="screen-composer">
+        <div class="composer-row">
+          <div class="composer-input">
+            <div class="composer-text kb-text" id="kbText"></div>
+            <div class="composer-ph">直接打字回复…</div>
+          </div>
+          <div class="composer-send" data-k="send">发送</div>
+        </div>
+        <div class="composer-ico">
+          <i class="ico">${ICO.mic}</i><i class="ico">${ICO.image}</i><i class="ico">${ICO.camera}</i>
+          <i class="ico">${ICO.wave}</i><i class="ico">${ICO.smile}</i><i class="ico">${ICO.plus}</i>
         </div>
       </div>
+      <div class="screen-ime" id="screenKb">
+        <div class="ime-bar">
+          <i class="ime-grid">${ICO.grid}</i>
+          <span class="ime-say"><i class="ime-mic">${ICO.mic}</i>点击说话</span>
+          <i class="ime-down">${ICO.down}</i>
+        </div>
+        <div class="kb-rows">${rowsHTML('abc')}</div>
+      </div>
+      <div class="screen-home"></div>
     `;
     this.el.style.width = this.cssW + 'px';
     this.el.style.height = this.cssH + 'px';
-    // 机身实体层（CSS 圆角矩形，压在屏幕下面）：给手机一个"连续平滑的外轮廓"，
+    // 机身实体层（CSS 圆角矩形，压在屏幕下面）：给点云机身一个"连续平滑的外轮廓"，
     // 盖住点云机身的齿状边缘；粒子溶解时随 dissolve 淡出，让粒子露出来。
+    // 真模型（GLB）模式下不建这一层（否则会在真机身外面多贴一块灰板）。
+    this.hasBody = !!body;
     this.bodyW = this.cssW * 1.077;
     this.bodyH = this.cssH * 1.022;
-    this.bodyEl = document.createElement('div');
-    this.bodyEl.className = 'phone-body';
-    this.bodyEl.style.width = this.bodyW + 'px';
-    this.bodyEl.style.height = this.bodyH + 'px';
+    this.bodyEl = null;
     this.bodyOpacity = 1;
-    parent.appendChild(this.bodyEl);
+    if (this.hasBody) {
+      this.bodyEl = document.createElement('div');
+      this.bodyEl.className = 'phone-body';
+      this.bodyEl.style.width = this.bodyW + 'px';
+      this.bodyEl.style.height = this.bodyH + 'px';
+      parent.appendChild(this.bodyEl);
+    }
     parent.appendChild(this.el);
     this.img = this.el.querySelector('#screenPhoto');
     this.imgGlow = this.el.querySelector('#screenPhotoGlow');
     this.caption = this.el.querySelector('#screenCaption');
     this.glare = this.el.querySelector('.screen-glare');
     this.kb = this.el.querySelector('#screenKb');
+    this.kbRows = this.el.querySelector('.kb-rows');
     this.kbText = this.el.querySelector('#kbText');
+    this.sendBtn = this.el.querySelector('.composer-send');
     this.chatEl = this.el.querySelector('#screenChat');
-    this.kb.onpointerdown = (e) => {
+    this.layer = 'abc';
+    this.shift = false;
+    // 屏内键盘点按：只有 data-k 的键写回真输入框（onKey 由 main.js 挂），
+    // data-mod 的键只切屏内状态（shift 大小写 / 123 层 / 中英），不碰输入框。
+    const onDown = (e) => {
+      const modEl = e.target.closest('[data-mod]');
       const keyEl = e.target.closest('[data-k]');
-      if (!keyEl) return;
-      e.preventDefault();
-      this.flashKey(keyEl.dataset.k);
-      if (this.onKey) this.onKey(keyEl.dataset.k);
+      if (!modEl && !keyEl) return;
+      e.preventDefault(); // 保住焦点：否则 mousedown 默认行为会把焦点从 <input> 移走
+      if (modEl) { this._onMod(modEl.dataset.mod); return; }
+      const k = keyEl.dataset.k;
+      this.flashKey(k);
+      // shift 只影响"送出去的那个字符"（data-k 仍是小写，物理键盘点灯照旧）；
+      // 打出一个大写后自动复位，与真机一致。onKey 的契约没变：还是"要插入的一个字符"。
+      if (this.shift && k.length === 1 && k >= 'a' && k <= 'z') {
+        if (this.onKey) this.onKey(k.toUpperCase());
+        this._setShift(false);
+        return;
+      }
+      if (this.onKey) this.onKey(k);
     };
+    this.kb.onpointerdown = onDown;
+    this.el.querySelector('.composer-send').onpointerdown = onDown;
     this.brightness = 1;
     this.opacity = 1;
     this.visible = false;
     this.grade = true; // 相机成像处理（对比度/暗角/颗粒/高光晕）；?photoGrade=0 关
     this.chatPhotoUrl = './media/photo-placeholder.jpg';
+    this._msgCount = 0;
+  }
+
+  _setShift(on) {
+    this.shift = !!on;
+    this.kb.classList.toggle('shift-on', this.shift);
+  }
+
+  /** 屏内修饰键：只改视觉状态，不写输入框 */
+  _onMod(mod) {
+    if (mod === 'shift') {
+      this._setShift(!this.shift);
+      this.flashEl(this.kb.querySelector('[data-mod="shift"]'));
+      return;
+    }
+    if (mod === 'num') {
+      this.layer = this.layer === 'abc' ? 'num' : 'abc';
+      this.kbRows.innerHTML = rowsHTML(this.layer);
+      this.kb.classList.toggle('layer-num', this.layer === 'num');
+      return;
+    }
+    if (mod === 'lang') {
+      this.kb.classList.toggle('lang-cn');
+      this.flashEl(this.kb.querySelector('[data-mod="lang"]'));
+      return;
+    }
+    this.flashEl(this.kb.querySelector('[data-mod="' + mod + '"]'));
   }
 
   /** 手机屏幕内键盘：显隐 / 已输入文字 / 按键按下反馈 */
@@ -110,11 +276,21 @@ export class PhoneScreen {
   }
 
   setKeyboardText(t) {
-    if (!this.kbText) return;
     const v = String(t || '');
-    this.kbText.textContent = v;
-    this.kbText.classList.toggle('has', v.length > 0);
-    this.kbText.dataset.len = String(v.length);
+    if (this.kbText) {
+      this.kbText.textContent = v;
+      this.kbText.classList.toggle('has', v.length > 0);
+      this.kbText.dataset.len = String(v.length);
+    }
+    // 有字 → 发送键从禁用态（#12b7f5 @35%）变成实色
+    if (this.sendBtn) this.sendBtn.classList.toggle('ready', v.trim().length > 0);
+  }
+
+  flashEl(el) {
+    if (!el) return;
+    el.classList.add('down');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('down'), 110);
   }
 
   flashKey(k) {
@@ -123,19 +299,36 @@ export class PhoneScreen {
     const els = this.el.querySelectorAll('[data-k]');
     for (const el of els) {
       if (el.dataset.k !== key) continue;
-      el.classList.add('down');
-      clearTimeout(el._t);
-      el._t = setTimeout(() => el.classList.remove('down'), 110);
+      this.flashEl(el);
       return;
     }
   }
 
-  /* ---------- 屏内聊天（消息在手机屏幕里，不是浮在画面空气里） ---------- */
-  chatAdd({ text = '', mine = false, typing = false } = {}) {
+  /* ---------- 屏内聊天（消息在手机屏幕里，不是浮在画面空气里） ----------
+   * DOM 结构（样式全在 styles.css 的 #screen .chat-* 段）：
+   *   .chat-bubble[.mine][.typing][.photo]
+   *     .cb-time              居中时间戳（只在参考图那两个落点出现）
+   *     .cb-row
+   *       .cb-ava             头像位（我方在右）
+   *       .cb-body > .cb-text 气泡本体
+   * 顺序仍由 appendChild 决定（main.js 的 chatAdd 调用顺序 = 到达顺序）。
+   */
+  _makeRow({ mine = false, typing = false, photo = false } = {}) {
     const el = document.createElement('div');
-    el.className = 'chat-bubble' + (mine ? ' mine' : '') + (typing ? ' typing' : '');
-    if (typing) el.innerHTML = '<i></i><i></i><i></i>';
-    else el.textContent = text;
+    el.className = 'chat-bubble' + (mine ? ' mine' : '') + (typing ? ' typing' : '') + (photo ? ' photo' : '');
+    const time = STAMP_AT[this._msgCount];
+    el.innerHTML =
+      (time ? `<div class="cb-time">${time}</div>` : '') +
+      '<div class="cb-row"><div class="cb-ava"></div><div class="cb-body"><span class="cb-text"></span></div></div>';
+    this._msgCount++;
+    return el;
+  }
+
+  chatAdd({ text = '', mine = false, typing = false } = {}) {
+    const el = this._makeRow({ mine, typing });
+    const t = el.querySelector('.cb-text');
+    if (typing) t.innerHTML = '<i></i><i></i><i></i>';
+    else t.textContent = text;
     this.chatEl.appendChild(el);
     this.chatEl.scrollTop = this.chatEl.scrollHeight;
     return el;
@@ -143,12 +336,11 @@ export class PhoneScreen {
 
   /** 图片消息（第二幕照片作为"我刚发的照片"出现在聊天流里，而不是整屏壁纸） */
   chatAddPhoto(url, { mine = true } = {}) {
-    const el = document.createElement('div');
-    el.className = 'chat-bubble photo' + (mine ? ' mine' : '');
+    const el = this._makeRow({ mine, photo: true });
     const im = document.createElement('img');
     im.alt = '照片';
     im.src = url || this.chatPhotoUrl || './media/photo-placeholder.jpg';
-    el.appendChild(im);
+    el.querySelector('.cb-body').appendChild(im);
     this.chatEl.appendChild(el);
     this.el.classList.add('chat-on');
     this.chatEl.scrollTop = this.chatEl.scrollHeight;
@@ -164,7 +356,9 @@ export class PhoneScreen {
   chatSetText(el, text) {
     if (!el) return;
     el.classList.remove('typing');
-    el.textContent = text;
+    const t = el.querySelector('.cb-text');
+    if (t) t.textContent = text;
+    else el.textContent = text;
     el.classList.add('on');
     this.chatEl.scrollTop = this.chatEl.scrollHeight;
   }
@@ -213,6 +407,7 @@ export class PhoneScreen {
   }
 
   /**
+   * 点云机身路径：四角由 model 矩阵 × 逻辑矩形算出。
    * @param {import('../core/camera.js').Camera} camera
    * @param {number} W CSS 宽 @param {number} H CSS 高
    * @param {Float32Array} model 手机本地 → 世界 4×4（列主序）
@@ -221,32 +416,53 @@ export class PhoneScreen {
   update(camera, W, H, model) {
     const hw = this.w / 2, hh = this.h / 2;
     const local = [[-hw, hh, 0.0006], [hw, hh, 0.0006], [hw, -hh, 0.0006], [-hw, -hh, 0.0006]];
-    const bw = 0.074, bh = 0.152;   // 机身世界尺寸（与 phone.js BODY 一致）
-    const bLocal = [[-bw / 2, bh / 2, 0.0002], [bw / 2, bh / 2, 0.0002], [bw / 2, -bh / 2, 0.0002], [-bw / 2, -bh / 2, 0.0002]];
+    const corners = local.map((v) => applyMat4(model, v));
+    let bodyCorners = null;
+    if (this.bodyEl) {
+      const bw = 0.074, bh = 0.152;   // 机身世界尺寸（与 phone.js BODY 一致）
+      const bLocal = [[-bw / 2, bh / 2, 0.0002], [bw / 2, bh / 2, 0.0002], [bw / 2, -bh / 2, 0.0002], [-bw / 2, -bh / 2, 0.0002]];
+      bodyCorners = bLocal.map((v) => applyMat4(model, v));
+    }
+    return this.updateFromWorldCorners(camera, W, H, corners, bodyCorners);
+  }
+
+  /**
+   * 真模型路径 / 唯一的数据入口：**世界坐标**的屏幕四角（TL/TR/BR/BL，米）。
+   * 四角由 main.js 从 GLB 的 `screen_area`（z=+4.325mm）取：局部 (±36.365, ±78.745, 0) mm → 世界。
+   * @param {import('../core/camera.js').Camera} camera
+   * @param {number} W @param {number} H
+   * @param {number[][]} corners 世界四角（米）
+   * @param {number[][]|null} [bodyCorners] 机身四角（仅点云兜底用；GLB 模式传 null）
+   * @returns {boolean} 是否可见
+   */
+  updateFromWorldCorners(camera, W, H, corners, bodyCorners = null) {
     const dst = [];
-    const bdst = [];
-    for (const v of local) {
-      const p = applyMat4(model, v);
+    for (const p of corners) {
       const pr = camera.project(p, W, H);
       if (pr.behind) { this.hide(); return false; }
       dst.push([pr.x, pr.y]);
     }
-    for (const v of bLocal) {
-      const p = applyMat4(model, v);
-      const pr = camera.project(p, W, H);
-      if (pr.behind) { this.hide(); return false; }
-      bdst.push([pr.x, pr.y]);
+    let Hb = null;
+    if (this.bodyEl && bodyCorners) {
+      const bdst = [];
+      for (const p of bodyCorners) {
+        const pr = camera.project(p, W, H);
+        if (pr.behind) { this.hide(); return false; }
+        bdst.push([pr.x, pr.y]);
+      }
+      Hb = solveHomography(this.bodyW, this.bodyH, bdst);
     }
     const Hm = solveHomography(this.cssW, this.cssH, dst);
-    const Hb = solveHomography(this.bodyW, this.bodyH, bdst);
-    if (!Hm || !Hb) { this.hide(); return false; }
-    this.bodyEl.style.display = '';
-    this.bodyEl.style.transform =
-      `matrix3d(${Hb[0]},${Hb[3]},0,${Hb[6]},` +
-      `${Hb[1]},${Hb[4]},0,${Hb[7]},` +
-      `0,0,1,0,` +
-      `${Hb[2]},${Hb[5]},0,1)`;
-    this.bodyEl.style.opacity = String(Math.max(0, Math.min(1, this.bodyOpacity)));
+    if (!Hm || (this.bodyEl && !Hb)) { this.hide(); return false; }
+    if (Hb) {
+      this.bodyEl.style.display = '';
+      this.bodyEl.style.transform =
+        `matrix3d(${Hb[0]},${Hb[3]},0,${Hb[6]},` +
+        `${Hb[1]},${Hb[4]},0,${Hb[7]},` +
+        `0,0,1,0,` +
+        `${Hb[2]},${Hb[5]},0,1)`;
+      this.bodyEl.style.opacity = String(Math.max(0, Math.min(1, this.bodyOpacity)));
+    }
     this.el.style.display = '';
     this.el.style.transform =
       `matrix3d(${Hm[0]},${Hm[3]},0,${Hm[6]},` +

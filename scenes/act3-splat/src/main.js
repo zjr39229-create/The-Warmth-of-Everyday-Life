@@ -65,6 +65,7 @@ const ch = {
 
 const tweens = new Tweens();
 let gl, caps, triVAO, post, sky, shafts, sceneCloud, phone, phoneScreen, bubbles, replybar, titleUi, hud;
+let phone3d = null;   // 真模型机身（GLB）；null = 点云兜底
 let camera, pendingPhoto, pendingActivation = false;
 let running = false;
 let rafId = 0;
@@ -319,7 +320,8 @@ function step(dt) {
   // 粒子散开期间把对焦拉回近处：否则 DOF 会把散开的点糊成一块半透明卡片
   runEvents();
   updateCamera(d);
-  phone.update(d, state.t);
+  // 点云版签名是 update(dt, time)、真模型版是 update(dt, camera, css)；两者都不读多余实参
+  phone.update(d, camera, state.css);
   updateOrb();
   // 自动演出（截图 / --autoplay）：替玩家打字与点击
   if (state.auto) {
@@ -355,6 +357,19 @@ function updateCamera(dt) {
   camera.pitch += swayPitch;
 }
 
+/**
+ * 屏幕四角的两条数据来源（只有一个是真的）：
+ *   · 真模型：GLB `screen_area` 的四角（z=+4.325mm，±36.365/±78.745 mm）→ 世界 → 投影；
+ *   · 点云兜底：phone.model × 逻辑矩形。
+ * 两种情况都只喂 `gfx/screen.js` 的单应，屏幕内容仍是 DOM（412×892 逻辑像素）。
+ */
+function syncScreen() {
+  if (!phoneScreen) return;
+  const [W, H] = state.css;
+  if (phone3d && phone3d.loaded) phoneScreen.updateFromWorldCorners(camera, W, H, phone3d.screenCorners());
+  else phoneScreen.update(camera, W, H, phone.model);
+}
+
 function updateDOM() {
   const [W, H] = state.css;
   // 手机屏内键盘：文字与输入框同步（物理键盘 / IME / 屏幕点按同一真相）
@@ -369,8 +384,8 @@ function updateDOM() {
     else {
       phoneScreen.brightness = Math.min(1.18, ch.bright * 1.10);
       phoneScreen.opacity = ch.screenOp;
-      phoneScreen.update(camera, W, H, phone.model);
-      phoneScreen.setBodyOpacity(Math.max(0, 1 - phone.dissolve * 5.5));
+      syncScreen();
+      if (phoneScreen.setBodyOpacity) phoneScreen.setBodyOpacity(Math.max(0, 1 - phone.dissolve * 5.5));
     }
   }
   if (bubbles) bubbles.update(W, H, state.t, ch.bubbleOp);   // 已不使用（消息在手机屏内）
@@ -409,8 +424,9 @@ function renderFrame() {
     drift: 1.0, wind: 1.5, pokes,
   };
   if (GFX.sceneOn) sceneCloud.draw(pass);
-  // 手机点云：道具不吃鼠标扰动（贴在手里，被推会散成一片）
-  if (GFX.phoneOn && phone.visible !== false) phone.draw({ ...pass, pokes: null });
+  // 手机点云（仅兜底路径）：道具不吃鼠标扰动（贴在手里，被推会散成一片）。
+  // 真模型不在这条管线里画（独立 canvas，见 renderFrame 末尾的 phone3d.render）。
+  if (!phone3d && GFX.phoneOn && phone.visible !== false) phone.draw({ ...pass, pokes: null });
 
   if (postOn && LOOK.raysOn && shafts) raysTex = shafts.render(camera,W,H,post.rt.depthTex,LOOK.rayAmount);
   // 后期合成到画布
@@ -428,6 +444,25 @@ function renderFrame() {
     raysTex,
     raysAmount: raysTex ? 1.0 : 0,
   });
+
+  // 手机真模型：独立 WebGL 上下文画在自己的 canvas 上（z=5，压在后期成片之上）。
+  // 场景 DOF/bloom 拍不到它 → 虚化与压暗走 CSS filter（与第一幕 screen.js 的 blur 同思路）。
+  if (phone3d) {
+    if (GFX.phoneOn && phone.visible !== false) {
+      const defocus = Math.abs(ch.focus - phone3d.dist);          // 焦点离手机多远（m）
+      phone3d.setLook({
+        // ch.bright 是整场明度（入场 0.62→1.0）；放下时它会掉到 0.18，机身不能跟着全黑，
+        // 给一个 0.55 的地板，让"沉下去 + 虚化"仍然看得见机身轮廓。
+        bright: Math.max(ch.bright, 0.55),
+        saturate: postOn ? LOOK.saturation : 1,
+        blur: defocus * 2.6 + phone3d.drop * 3.4,                 // 放下 / 抬头后明显虚化
+        opacity: 1 - phone3d.drop * 0.55,                         // 1.05s 后 visible=false，再彻底撤掉
+      });
+      phone3d.render(postOn ? ch.exposure : 1.0);
+    } else {
+      phone3d.hideCanvas();
+    }
+  }
 }
 
 function loop(now) {
@@ -585,8 +620,26 @@ async function boot() {
   sceneCloud = new PointCloud(gl, { buffer: dec.buffer, count: dec.count });
   state.assetBytes = buf.byteLength;
 
-  phone = new Phone(gl, camera, { dist: PHONE.dist, low: PHONE.low, tilt: PHONE.tilt, style: PHONE.style, dim: PHONE.dim, density: PHONE.density, rimSize: PHONE.rimSize, rimGain: PHONE.rimGain });
-  phoneScreen = new PhoneScreen(elUi, { w: SCREEN.w, h: SCREEN.h });
+  // 机身：优先真模型（同一份 k100.glb + 独立 #phone canvas）。载入失败才回退点云。
+  // 动态 import 是故意的：three 拉不进来时必须能兜底到点云，而不是让整个主模块加载失败。
+  let screenDims = { w: SCREEN.w, h: SCREEN.h };
+  if (GFX.phoneOn) {
+    try {
+      const mod = await import('./gfx/phone3d.js');
+      phone3d = new mod.Phone3D($('phone'), { camera, dist: PHONE.dist, low: PHONE.low, tilt: 0.32 });
+      await phone3d.load('./assets/k100.glb');
+      // 屏幕常量冻结：物理 72.73 × 157.49 mm（GLB 的 GEO-screen-preview），逻辑 412×892
+      screenDims = { w: mod.SCREEN_M.w, h: mod.SCREEN_M.h };
+    } catch (e) {
+      console.warn('[act3] 真模型不可用，回退点云机身：', e && (e.message || e));
+      phone3d = null;
+    }
+  }
+  phone = phone3d || new Phone(gl, camera, { dist: PHONE.dist, low: PHONE.low, tilt: PHONE.tilt, style: PHONE.style, dim: PHONE.dim, density: PHONE.density, rimSize: PHONE.rimSize, rimGain: PHONE.rimGain });
+  // 真模型模式不要 CSS 机身实体层（.phone-body 会在真机身外面多贴一块灰板）
+  phoneScreen = new PhoneScreen(elUi, phone3d
+    ? { w: screenDims.w, h: screenDims.h, cssW: 412, body: false }
+    : { w: screenDims.w, h: screenDims.h });
   phoneScreen.setGrade(PHOTO.grade);
   phoneScreen.notice = phoneScreen.el.querySelector('.notice');
   phoneScreen.notice.onclick = openChat;
@@ -611,7 +664,7 @@ async function boot() {
     else if (e.key === 'Backspace') phoneScreen.flashKey('backspace');
     else if (e.key === 'Enter') phoneScreen.flashKey('send');
   });
-  phoneScreen.update(camera, state.css[0], state.css[1], phone.model);
+  syncScreen();
 
   anchors = makeAnchors(phone);
   // 消息必须在手机屏幕里（聊天界面），不再用画面级世界气泡
@@ -727,6 +780,7 @@ window.__act3 = {
   get anchors() { return anchors; },
   get params() { return { CAM, LOOK, GFX, TIME }; },
   get phone() { return phone; },
+  get phone3d() { return phone3d; },
   skip: () => skipWaits(),
   advanceTo,
   render: renderFrame,
@@ -746,6 +800,8 @@ window.__act3 = {
     renderFrame();
   },
   phoneExtent() {
+    // 真模型：包围盒 8 角 + 屏幕四角（世界 → 投影）；点云：逐点投影（老路径）
+    if (phone3d && phone3d.loaded) return phone3d.extent(camera, state.css[0], state.css[1]);
     const f32 = new Float32Array(phone.raw);
     const W = state.css[0], H = state.css[1];
     let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
@@ -768,6 +824,7 @@ window.__act3 = {
   },
   phoneOutliers(limit = 8) {
     // 找出投影 x 落在屏幕左缘以左超过 18px 的点，打印其本地坐标/尺寸码，定位"轮廓外散点"
+    if (phone3d && phone3d.loaded) return { hits: 0, sample: [], note: 'glb 机身无点云散点' };
     const f32 = new Float32Array(phone.raw);
     const u8 = new Uint8Array(phone.raw);
     const W = state.css[0], H = state.css[1];
@@ -791,6 +848,7 @@ window.__act3 = {
     return { hits: out.length, sample: out };
   },
   phoneStats() {
+    if (phone3d && phone3d.loaded) return phone3d.stats();
     return phone.stats(camera, state.size[1], { dpr: state.dpr, sizeMul: phone.style === 'shaded' ? 1.0 : 1.12 });
   },
   messages: () => msg.messages(),

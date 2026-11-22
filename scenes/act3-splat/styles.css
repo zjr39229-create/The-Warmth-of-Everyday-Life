@@ -12,6 +12,16 @@ body.touch { cursor: default; }
 
 #c { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; }
 
+/* 手机机身（GLB 真模型，独立 canvas + 独立 WebGL 上下文）：
+ * 夹在主画布(z0) 与 #ui(z10) 之间，和第一幕的层序一致（外壳 wash/orb/ring 在 z30+ 之上）。
+ * 场景后期（DOF/bloom）拍不到这个 canvas，虚化与压暗只能走本层的 filter
+ * （gfx/phone3d.js 的 setLook：blur 随"放下进度 + 焦点距离"渐入）。 */
+#phone {
+  position: fixed; inset: 0; display: block;
+  width: 100vw; height: 100vh;
+  pointer-events: none; z-index: 5;
+}
+
 #ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; overflow: hidden; }
 
 /* ---------------- 手机屏幕（单应贴合层） ---------------- */
@@ -222,76 +232,221 @@ body.hud #hud { display: block; }
 
 
 
-/* ---------------- 手机屏幕内键盘（打字回复） ---------------- */
-#screen .screen-kb {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 41%;
-  padding: 8px 6px 10px; display: none; flex-direction: column; justify-content: flex-end; gap: 6px;
-  background: linear-gradient(180deg, rgba(18,16,16,0) 0%, rgba(18,16,16,.55) 22%, rgba(16,14,14,.90) 100%);
-  z-index: 8; pointer-events: auto;
+/* ==================================================================
+   屏内 QQ 聊天 + 26 键输入法（参考图逐项实测：412×892 逻辑像素）
+   分区：状态栏 34 / 头部 46 / 消息 80→(755|465) / 输入行 53 / 图标行 47 /
+        输入法工具栏 56 / 键盘 234 / 安全区 37
+   颜色：底 #0F0F11 · 头部 #0E0D12 · 两侧气泡同色 #252628 · 输入胶囊 #252628 ·
+        发送键 #12b7f5 @35%（有字转实色）· 图标行 #1B1C1E ·
+        工具栏/键盘 #222 · 键帽 #5D5F62
+   尺寸一律写逻辑 px（#screen 的 width/height 由 screen.js 按 LOGIC 设），
+   缩放交给 matrix3d；will-change:transform 让浏览器按最终比例栅格化，小字不糊。
+   ================================================================== */
+#screen {
+  --qq-bg: #0f0f11; --qq-head: #0e0d12; --qq-bub: #252628;
+  --qq-text: #f0eff4; --qq-dim: #6f737c; --qq-key: #5d5f62;
+  background: var(--qq-bg); border-radius: 20px;
 }
-#screen.kb-on .screen-kb { display: flex; }
-#screen .kb-text {
-  min-height: 26px; margin: 0 4px 2px; padding: 4px 8px; border-radius: 6px;
-  background: rgba(255,255,255,.10); color: #f4efe6; font-size: 13px; line-height: 1.35;
-  text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+/* ---- 状态栏（0 → 34） ---- */
+#screen .screen-bar {
+  height: 34px; padding: 0 18px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; letter-spacing: .02em; color: #f4f4f7;
+  text-shadow: none; background: none;
 }
-#screen .kb-text::after { content: "|"; opacity: .8; animation: kbCaret 1.05s steps(1) infinite; }
-#screen .kb-rows { display: flex; flex-direction: column; gap: 4px; }
-#screen .kb-row { display: flex; gap: 3px; justify-content: center; }
-#screen .kb-row i {
-  flex: 1 1 0; max-width: 26px; height: 24px; display: flex; align-items: center; justify-content: center;
-  border-radius: 4px; background: rgba(255,255,255,.14); color: #efe9dd; font-size: 10px;
-  font-style: normal; transition: background .08s, color .08s;
+#screen .screen-bar .sb-right { letter-spacing: .06em; color: #d9dbe2; }
+/* ---- 聊天头部（34 → 80） ---- */
+#screen .screen-head {
+  position: absolute; left: 0; right: 0; top: 34px; height: 46px; z-index: 7;
+  display: flex; align-items: center; gap: 9px; padding: 0 14px; box-sizing: border-box;
+  background: var(--qq-head); border-bottom: 0;
+  color: var(--qq-text); font-size: 14px; letter-spacing: 0;
 }
-#screen .kb-row i.wide2 { max-width: 44px; font-size: 9px; }
-#screen .kb-row i.wide6 { max-width: none; flex: 5 1 0; }
-#screen .kb-row i.send { background: rgba(255,190,120,.32); color: #fff4e2; }
-#screen .kb-row i.down { background: rgba(255,240,210,.58); color: #2a2018; }
-@keyframes kbCaret { 0%, 49% { opacity: .8; } 50%, 100% { opacity: 0; } }
+#screen .screen-head i { font-style: normal; display: grid; place-items: center; }
+#screen .sh-back { width: 22px; height: 22px; color: #f0eff4; }
+#screen .sh-back svg { width: 22px; height: 22px; }
+#screen .sh-badge {
+  min-width: 19px; height: 19px; padding: 0 5px; box-sizing: border-box;
+  border-radius: 10px; background: #2a2b30; color: #cfd2da;
+  font-size: 11px; font-weight: 400; display: grid; place-items: center;
+}
+#screen .sh-title { flex: 1 1 auto; min-width: 0; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#screen .sh-help { width: 17px; height: 17px; color: #83878f; }
+#screen .sh-help svg { width: 17px; height: 17px; }
+#screen .sh-tools { display: flex; align-items: center; gap: 16px; color: #eceef3; }
+#screen .sh-tools .sh-ico { width: 22px; height: 22px; }
+#screen .sh-tools svg { width: 22px; height: 22px; }
 
-/* 屏内键盘开启时，隐藏屏幕外的输入条（input 仍可聚焦，真实键盘可用） */
-#replybar.kb-hidden { opacity: 0 !important; pointer-events: none; transition: opacity .18s ease; }
-
-/* ---------------- 手机屏内聊天（消息在屏幕里） ---------------- */
+/* ---- 消息区：80 → 底部（无键盘 137 / 有键盘 427） ---- */
 #screen .screen-chat {
-  position: absolute; left: 7px; right: 7px; top: 30px; bottom: 8px; z-index: 6;
-  display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; overflow: hidden;
-  pointer-events: none; transition: bottom .22s ease;
+  position: absolute; left: 0; right: 0; top: 80px; bottom: 137px; z-index: 6;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  gap: 9px; padding: 4px 0 8px; overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: none; pointer-events: none; transition: bottom .22s ease;
 }
-#screen.kb-on .screen-chat { bottom: 42%; }
+#screen .screen-chat::-webkit-scrollbar { display: none; }
+#screen.kb-on .screen-chat { bottom: 427px; }
+
+/* 系统行（居中灰字）：撤回 / 提示 */
+#screen .chat-sys {
+  align-self: center; display: flex; align-items: center; gap: 7px;
+  font-size: 11.5px; color: var(--qq-dim); letter-spacing: .02em; margin: 2px 0 4px;
+}
+#screen .chat-sys b { position: relative; width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px #4c4f57; }
+#screen .chat-sys b::before, #screen .chat-sys b::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 1px;
+  background: #4c4f57; transform: translate(-50%, -50%) rotate(45deg);
+}
+#screen .chat-sys b::after { transform: translate(-50%, -50%) rotate(-45deg); }
+
+/* 一条消息 = 时间戳 + [头像位 | 气泡]；我方整行镜像（头像位在右） */
 #screen .chat-bubble {
-  max-width: 84%; font-size: 11px; line-height: 1.4; padding: 4px 8px; border-radius: 9px;
-  background: rgba(255,255,255,.94); color: #2b241d; align-self: flex-start;
-  opacity: 0; transform: translateY(5px); transition: opacity .22s ease, transform .22s ease;
-  box-shadow: 0 1px 3px rgba(0,0,0,.18); white-space: normal; word-break: break-word;
+  width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5px;
+  opacity: 0; transform: translateY(6px); transition: opacity .22s ease, transform .22s ease;
+  will-change: opacity, transform;
 }
 #screen .chat-bubble.on { opacity: 1; transform: none; }
-#screen .chat-bubble.mine { align-self: flex-end; background: #ffd9a5; color: #3a2a18; }
-#screen .chat-bubble.typing { display: flex; gap: 3px; align-items: center; padding: 6px 9px; }
-#screen .chat-bubble.typing i { width: 4px; height: 4px; border-radius: 50%; background: #8a7f72; animation: chatDot 1s infinite; }
-#screen .chat-bubble.typing i:nth-child(2) { animation-delay: .15s; }
-#screen .chat-bubble.typing i:nth-child(3) { animation-delay: .3s; }
-@keyframes chatDot { 0%,60%,100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
+#screen .cb-time { text-align: center; font-size: 11.5px; color: var(--qq-dim); letter-spacing: .06em; }
+#screen .cb-row { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; }
+#screen .chat-bubble.mine .cb-row { flex-direction: row-reverse; }
+#screen .cb-ava {
+  flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; overflow: hidden;
+  background-color: #23242a;
+  background-image: radial-gradient(rgba(255,255,255,.26) 1px, transparent 1.3px);
+  background-size: 4px 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.07);
+}
+/* 我方头像位：参考图那张草地照片的绿调（纯 CSS，不引资源） */
+#screen .chat-bubble.mine .cb-ava {
+  background-image: radial-gradient(circle at 34% 26%, #9dc067 0%, #5b8a3a 46%, #2d4a1d 100%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.10);
+}
+#screen .cb-body {
+  max-width: 74%; padding: 9px 13px; border-radius: 12px;
+  background: var(--qq-bub); color: var(--qq-text);
+  font-size: 15px; line-height: 1.45; letter-spacing: .01em;
+  word-break: break-word; white-space: normal;
+}
+#screen .chat-bubble:not(.mine) .cb-body { border-top-left-radius: 5px; }
+#screen .chat-bubble.mine .cb-body { border-top-right-radius: 5px; }
+/* 打点 */
+#screen .chat-bubble.typing .cb-text { display: flex; align-items: center; gap: 4px; height: 15px; }
+#screen .chat-bubble.typing .cb-text i { width: 5px; height: 5px; border-radius: 50%; background: #9aa0aa; animation: chatDot 1s infinite; }
+#screen .chat-bubble.typing .cb-text i:nth-child(2) { animation-delay: .15s; }
+#screen .chat-bubble.typing .cb-text i:nth-child(3) { animation-delay: .3s; }
+@keyframes chatDot {
+  0%, 60%, 100% { opacity: .32; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+/* 图片消息（第二幕照片）：固定 3:4 缩略图，竖拍照片不会把聊天撑满 */
+#screen .chat-bubble.photo .cb-body { width: 168px; max-width: 46%; padding: 3px; background: var(--qq-bub); border-radius: 12px; }
+#screen .chat-bubble.photo .cb-body img {
+  position: relative; inset: auto; display: block;
+  width: 100%; height: auto; max-height: 224px; object-fit: cover; border-radius: 9px;
+}
 
-/* 屏内键盘开启时，屏幕外输入条视觉上完全消失（保留可聚焦，物理键盘/IME 仍可用） */
-#replybar.kb-hidden { opacity: 0 !important; pointer-events: none; clip-path: inset(50%); }
+/* ---- 输入区：胶囊 + 发送 + 6 个图标（465 → 565） ---- */
+#screen .screen-composer {
+  position: absolute; left: 0; right: 0; bottom: 37px; height: 100px; z-index: 5;
+  background: var(--qq-bg); pointer-events: none; transition: bottom .22s ease;
+}
+#screen.kb-on .screen-composer { bottom: 327px; }
+#screen .composer-row { display: flex; align-items: center; gap: 10px; height: 53px; padding: 5px 12px 0; box-sizing: border-box; }
+#screen .composer-input {
+  position: relative; flex: 1 1 auto; height: 48px; border-radius: 24px;
+  background: var(--qq-bub); display: flex; align-items: center;
+  padding: 0 18px; box-sizing: border-box; overflow: hidden;
+}
+#screen .composer-text { font-size: 15px; line-height: 1.3; color: var(--qq-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#screen .composer-text::after {
+  content: ""; display: inline-block; width: 1.5px; height: 18px; margin-left: 2px;
+  vertical-align: -4px; background: #12b7f5; animation: kbCaret 1.05s steps(1) infinite;
+}
+#screen .composer-text:empty::after { content: none; }
+#screen .composer-ph {
+  position: absolute; left: 18px; top: 50%; transform: translateY(-50%);
+  font-size: 15px; color: #7c828c; pointer-events: none; transition: opacity .16s ease;
+}
+#screen .composer-text.has ~ .composer-ph { opacity: 0; }
+#screen .composer-send {
+  flex: 0 0 auto; width: 81px; height: 44px; border-radius: 10px;
+  background: #12b7f5; color: #fff; font-size: 15px; letter-spacing: .02em;
+  display: grid; place-items: center; opacity: .35;
+  pointer-events: auto; cursor: pointer; transition: opacity .18s ease, background .1s ease;
+}
+#screen .composer-send.ready { opacity: 1; }
+#screen .composer-send.down { background: #4cc6fb; }
+#screen .composer-ico {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 47px; padding: 0 24px; box-sizing: border-box; background: #1b1c1e;
+}
+#screen .composer-ico .ico { width: 26px; height: 26px; color: #e8e9ee; display: grid; place-items: center; }
+#screen .composer-ico svg { width: 25px; height: 25px; }
+
+/* ---- 输入法：工具栏 56 + 26 键 234，底部留 37 安全区 ---- */
+#screen .screen-ime {
+  position: absolute; left: 0; right: 0; bottom: 37px; height: 290px; z-index: 8;
+  display: none; flex-direction: column; background: #222; pointer-events: auto;
+}
+#screen.kb-on .screen-ime { display: flex; }
+#screen .ime-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 56px; padding: 0 12px; box-sizing: border-box; }
+#screen .ime-bar i { font-style: normal; display: grid; place-items: center; }
+#screen .ime-grid, #screen .ime-down { width: 34px; height: 34px; border-radius: 50%; background: #2e2e30; color: #d3d5db; }
+#screen .ime-grid { border-radius: 10px; }
+#screen .ime-grid svg { width: 19px; height: 19px; }
+#screen .ime-down svg { width: 20px; height: 20px; }
+#screen .ime-say {
+  flex: 0 1 56%; height: 38px; border-radius: 19px; background: #2e2e30; color: #c9ccd3;
+  display: flex; align-items: center; gap: 8px; padding: 0 16px; box-sizing: border-box;
+  font-size: 14px; letter-spacing: .02em;
+}
+#screen .ime-say .ime-mic { width: 18px; height: 18px; color: #c9ccd3; }
+#screen .ime-say svg { width: 18px; height: 18px; }
+#screen .kb-rows { display: flex; flex-direction: column; gap: 13px; padding: 4px 7.5px 11px; }
+#screen .kb-row { display: flex; gap: 3px; justify-content: center; align-items: center; }
+#screen .kb-row i.key {
+  flex: 0 0 auto; width: 37px; height: 45px; border-radius: 7px;
+  background: var(--qq-key); color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-style: normal; font-size: 18px; line-height: 1; gap: 2px;
+  transition: background .07s ease, color .07s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+#screen .kb-row i.key em { font-style: normal; font-size: 9px; line-height: 1; color: rgba(255,255,255,.74); }
+#screen .kb-row i.key svg { width: 20px; height: 20px; }
+#screen .kb-row i.key .t { display: block; }
+#screen .kb-row i.shift svg { fill: currentColor; stroke: none; width: 21px; height: 21px; }
+#screen .kb-row i.w-shift, #screen .kb-row i.w-backspace { width: 55px; }
+#screen .kb-row i.w-backspace svg { width: 22px; height: 22px; }
+#screen .kb-row i.mod, #screen .kb-row i.w-enter { font-size: 15px; }
+#screen .kb-row i.space { flex: 1 1 auto; width: auto; max-width: 143px; }
+#screen .kb-row i.w-enter svg { width: 21px; height: 21px; }
+#screen .kb-lang { display: flex; flex-direction: column; align-items: center; line-height: 1; gap: 1px; }
+#screen .kb-lang b { font-weight: 400; font-size: 13px; }
+#screen .kb-lang u { text-decoration: none; font-size: 10px; color: rgba(255,255,255,.72); }
+/* 空格键里的声波 */
+#screen .wavebar { display: flex; align-items: center; justify-content: center; gap: 2px; height: 18px; }
+#screen .wavebar u { display: block; width: 2px; height: 7px; border-radius: 1px; background: rgba(255,255,255,.92); text-decoration: none; }
+#screen .wavebar u:nth-child(2), #screen .wavebar u:nth-child(8) { height: 10px; }
+#screen .wavebar u:nth-child(3), #screen .wavebar u:nth-child(7) { height: 14px; }
+#screen .wavebar u:nth-child(4), #screen .wavebar u:nth-child(6) { height: 18px; }
+#screen .wavebar u:nth-child(5) { height: 11px; }
+/* 按下 / 修饰键激活 */
+#screen .kb-row i.key.down { background: #e9eaec; color: #1b1c1e; }
+#screen .kb-row i.key.down em, #screen .kb-row i.key.down u { color: rgba(27,28,30,.68); }
+#screen .shift-on .kb-row i.shift { background: #e9eaec; color: #1b1c1e; }
+#screen .lang-cn .kb-row i.mod[data-mod="lang"] { background: #e9eaec; color: #1b1c1e; }
+/* 底部 home indicator（安全区里，37） */
+#screen .screen-home {
+  position: absolute; left: 50%; bottom: 9px; width: 148px; height: 4px; margin-left: -74px;
+  border-radius: 2px; background: rgba(255,255,255,.7); z-index: 9; pointer-events: none;
+}
+
+/* 屏内键盘开启时，隐藏屏幕外的输入条（input 仍可聚焦，真实键盘可用） */
+#replybar.kb-hidden { opacity: 0 !important; pointer-events: none; transition: opacity .18s ease; clip-path: inset(50%); }
 
 /* ---------------- 手机聊天界面（深底；第二幕照片=聊天里的图片消息） ---------------- */
-#screen { background: #111114; }
 #screen .photo-main, #screen .photo-glow, #screen .photo-vignette, #screen .photo-grain, #screen .screen-glare { display: none !important; }
-#screen .screen-bar { color: #efe9df; }
-#screen .screen-head {
-  position: absolute; top: 21px; left: 0; right: 0; height: 25px; z-index: 7;
-  display: flex; align-items: center; justify-content: center;
-  color: #efe9df; font-size: 11px; letter-spacing: .12em;
-  border-bottom: 1px solid rgba(255,255,255,.08);
-}
 #screen .screen-caption { display: none; }
-#screen .screen-chat { top: 50px; }
-#screen .chat-bubble { background: #26272c; color: #ece8df; }
-#screen .chat-bubble.mine { background: #4a6c58; color: #f2f5ee; }
-#screen .chat-bubble.photo { width: 46%; padding: 3px; background: rgba(255,255,255,.10); border-radius: 10px; }
-#screen .chat-bubble.photo img { position: relative !important; inset: auto !important; display: block; width: 100% !important; height: auto !important; object-fit: contain; border-radius: 7px; }
 
 /* ---------------- 手机机身实体层（连续平滑轮廓，盖住点云齿状边缘） ---------------- */
 .phone-body {

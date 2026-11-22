@@ -4,10 +4,10 @@ import { stat, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const out = path.resolve(root, '../../.tmp/act3-print/frost-final-look');
 await mkdir(out, { recursive: true });
-const { chromium } = createRequire(new URL('../../act1-phone/act1-scene/package.json', import.meta.url))('playwright-core');
+const { chromium } = createRequire(new URL('../../../act1-phone/act1-scene/package.json', import.meta.url))('playwright-core');
 const server = createServer(async (req, res) => {
   const file = path.resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);
   try { const info = await stat(file); res.writeHead(200, { 'Content-Length': info.size, 'Content-Type': ({ '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' }) [path.extname(file)] || 'application/octet-stream' }); createReadStream(file).pipe(res); }

@@ -36,6 +36,21 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 810 } });
 page.setDefaultTimeout(45000);
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
+// 等到至少 n 个新渲染帧（替代墙钟 sleep；speed=0 时 rAF 仍在跑）
+const settle = async (n = 2) => {
+  const from = await page.evaluate(() => window.__act3.state.frames);
+  await page.waitForFunction(([f, k]) => window.__act3.state.frames >= f + k, [from, n], { polling: 16, timeout: 20000 });
+};
+// 遮罩图集是否真的画上了（debug mode 1 的红遮罩像素数）
+const redPatchPixels = url => page.evaluate(async (u) => {
+  const im = new Image(); im.src = u; await im.decode();
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+  const d = x.getImageData(0, 0, im.width, im.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+  return n;
+}, url);
 try {
   await page.goto('http://127.0.0.1:' + server.address().port + '/viewer.html?preload=1&scale=0.85&cards=0');
   await page.waitForFunction(() => window.__act3?.ready() || document.querySelector('#err').textContent, {}, { polling: 100 });
@@ -56,7 +71,12 @@ try {
   await page.evaluate(() => { window.__act3.params.TIME.speed = 1; });
   await seek(20);
   await page.evaluate(() => { window.__act3.params.TIME.speed = 0; });
-  await page.waitForTimeout(500);
+  // 遮罩是 async Image 光栅化后才画进图集的；advanceTo 是同步循环，图片加载不进来，
+  // 图集可能先被写成空白槽（且之后 rebuild 标志为 false 不会重画）。
+  // 必须等 loaded 再让下一次 quad 位移把图集重画一遍。旧版 waitForTimeout(500) 会假红。
+  await page.waitForFunction(() => window.__frostMaskState?.loaded === true, null, { timeout: 30000 });
+  await page.evaluate(() => { window.__act3.params.TIME.speed = 1; window.__act3.advanceTo(window.__act3.state.t + 0.2); window.__act3.params.TIME.speed = 0; });
+  await settle(2);
 
   // 只做 visibility 隐藏：任何 display:none 都会改变 #inscription 的排版，
   // 让墨迹整体上移 → 掩盖真实的竖直错位（旧版门禁就是这么“绿”的）。
@@ -72,7 +92,7 @@ try {
       if (!st) { st = document.createElement('style'); st.id = 'probe-paint'; document.head.append(st); }
       st.textContent = '#inscription svg text{fill:' + c + '!important}';
     }, color);
-    await page.waitForTimeout(90);
+    await settle(2);
     return (await page.screenshot()).toString('base64');
   };
   const debugShot = mode => page.evaluate(m => {
@@ -99,8 +119,15 @@ try {
     const t0 = await page.evaluate(() => window.__act3.state.t);
     await seek(t0 + 1.8);
     await page.evaluate(() => { window.__act3.params.TIME.speed = 0; });
-    await page.waitForTimeout(120);
-    const red = await debugShot(1);
+    await settle(2);
+    let red = await debugShot(1);
+    // 图集万一还是空槽（image 未就绪/没脏），再给一次位移重画的机会
+    for (let retry = 0; retry < 3 && (await redPatchPixels(red)) === 0; retry++) {
+      await page.mouse.move(mx + 3 + retry, my + 3 + retry);
+      await page.evaluate(() => { window.__act3.params.TIME.speed = 1; window.__act3.advanceTo(window.__act3.state.t + 0.5); window.__act3.params.TIME.speed = 0; });
+      await settle(2);
+      red = await debugShot(1);
+    }
     const white = await paint('#ffffff');
     const black = await paint('#000000');
     await page.evaluate(() => { const s = document.querySelector('#probe-paint'); if (s) s.textContent = ''; });
@@ -109,7 +136,7 @@ try {
   }
   // ---- 证据图：遮罩（红）叠加在真实画面 + 白字上，错位会立刻显成红边 ----
   await page.evaluate(() => document.querySelector('#probe-hide')?.remove());
-  await page.waitForTimeout(120);
+  await settle(2);
   const pageShot = (await page.screenshot()).toString('base64');
   const redForProof = await debugShot(1);
   const proofUrl = await page.evaluate(async ([shot64, red64]) => {
@@ -134,8 +161,12 @@ try {
   });
 
   // ---- D. 毛玻璃开/关（bloom 污染回归）----
-  const onUrl = await page.evaluate(() => window.__act3.snapshot());
-  const offUrl = await page.evaluate(() => { window.__postDebug.frost.clear(); return window.__act3.snapshot(); });
+  // DOF 的 bokeh 采样按 post.frame 逐帧旋转（post.js: uFrame），两次 snapshot 若各自
+  // 用不同 frame，全画面会有 ~0.9/255 的差异，把 outsideMean 顶到 2.7（假红）。
+  // 把两次渲染的 frame 钉在同一个值上，剩下的差异才真的来自毛玻璃。
+  const pinnedFrame = await page.evaluate(() => window.__postDebug.frame);
+  const onUrl = await page.evaluate(f => { window.__postDebug.frame = f; return window.__act3.snapshot(); }, pinnedFrame);
+  const offUrl = await page.evaluate(f => { window.__postDebug.frost.clear(); window.__postDebug.frame = f; return window.__act3.snapshot(); }, pinnedFrame);
 
   const data = await page.evaluate(async ({ samples, onUrl, offUrl, uvShot, uvMeta }) => {
     const load = async b64 => {

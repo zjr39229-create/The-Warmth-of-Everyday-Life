@@ -12,7 +12,7 @@ const require = createRequire('E:/Integration/scenes/act1-phone/act1-scene/packa
 const { chromium } = require('playwright-core');
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(HERE, '..', '_work', 'shots');
+const OUT = path.join(HERE, '..', '..', '_work', 'shots');
 fs.mkdirSync(OUT, { recursive: true });
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const BASE = process.env.ACT3_URL || 'http://127.0.0.1:8123/scenes/act3-splat/viewer.html';
