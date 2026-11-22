@@ -2211,10 +2211,16 @@ function loop(now) {
   }
   // 电池 billboard：充上电之后常驻（story.battery > 2），手机/充电宝两个锚点
   // 显示时机：充上电之后（充电中/充满后）常驻；不按电量数字判断（初始 21% 会误显示）
-  if (charge && (charge.active || charge.state === 'ready' || charge.state === 'done')) _battEver = true;
+  // 状态机：idle → play → charging → ready；一接上电（play/charging）就显示，充满后继续显示，
+  // 拿手机（camera.active = 拔电）后消失。
+  if (charge && (charge.state === 'play' || charge.state === 'charging' || charge.state === 'ready')) _battEver = true;
   const battLvl = Math.max(0, Math.min(1, (story && Number.isFinite(story.battery) ? story.battery : 21) / 100));
   const battOn = _battEver && !(camera && camera.active);
   updateBattBadges(battOn, battLvl, f ? f.id : null, !!(story && story.battery >= 60));
+  // 充满后手机/充电宝的白色 outline 每帧强制保持（story 的闸门重算会清掉 highlight）
+  if (charge && charge.state === 'ready' && interact) {
+    try { interact.highlight('phone', true); interact.highlight('powerbank', true); } catch (e) {}
+  }
     // 外壳字幕层：焦点变化事件（宋体文案由外壳渲染；本场景的 #prompt 只是兜底）
     const fid = f ? f.id : null;
     if (fid !== window.__lastFocusId) {
