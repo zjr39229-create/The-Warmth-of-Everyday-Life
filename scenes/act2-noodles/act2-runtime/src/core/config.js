@@ -353,6 +353,16 @@ export const CONFIG = {
     fade: 1.1,
   },
 
+  // ---------------------------------------------------------------- 开发期开关
+  // **调参台要不要默认挂在界面上 —— 就这一个是开关**（从默认模式摘掉时只把 true 改成 false，
+  // 别去删 main.js 里的挂载代码）。URL 还能临时覆盖，两种方向都可以：
+  //   ?mix=1 → 强制开（哪怕下面写了 false）
+  //   ?mix=0 → 强制关
+  //   ?hud=0（出图 / 验收）→ 默认不开（但 ?mix=1 仍然能顶开）
+  dev: {
+    mixConsole: true,     // true = 默认挂；展示前改 false
+  },
+
   // 逐点漂浮（"墨迹微漂"）：移植自参考实现 site/src/core/ParticleField.js 的 uIdle。
   //   参考：pos += drift * uIdle，uIdle = 0.012 + 0.006*sin(t*0.4)，全体粒子都有；
   //         相位 = seed*31 + t*hz + pos.<轴>*spatial —— **带空间项**，相邻点相位接近，

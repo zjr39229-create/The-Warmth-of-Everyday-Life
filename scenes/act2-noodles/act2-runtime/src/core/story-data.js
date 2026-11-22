@@ -443,9 +443,9 @@ export const STORY = {
         //   11.0 s 落在台词（10.00–10.58 s，峰值 −21.9 dB）收完之后的余音里
         //         （10.85–11.00 s 已降到 −46 ~ −48 dB）→ 出 0.35 s 刚好把最后一口余音收干净，
         //         再长就吃到 10.50–10.58 s 那句最响的话（0.5 s 斜坡会压到 −36 dB 的内容），所以不能过半秒。
-        // ↓ 这一条也有同一种"嗡嗡"（11 Hz 带比台词高 1.8 dB，10–11 s 那一下最集中），同样挂 60 Hz 高通。
-      audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 2.2, fadeIn: 0.25, fadeOut: 0.35,
-        filter: { type: 'highpass', freq: 60, q: 0.7 } },
+        // ↓ 原来这里挂过一级 60 Hz 高通，2026-11-22 复测后摘掉：A 加权下 20–50 Hz 本来就在
+        //   −96 dB，这一级对 A 加权总电平只有 −0.00 dB（"能量占比"不是"听感占比"），等于没接。
+      audio: { src: './audio/listen_auntie_2_a.wav', from: 1.0, dur: 10.0, gain: 2.2, fadeIn: 0.25, fadeOut: 0.35 },
         note: '煮面阿姨 第 2 段（S3 起，且第 1 段已听完、隔 10 s；原声 1–11 s）' },
       { id: 'pair-1', entity: 'pair', round: 1, minState: 's2', npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze',
@@ -458,11 +458,10 @@ export const STORY = {
         // 切口（实测，20 ms 分辨率）：起手就是内容（首 20 ms RMS −35.6 dB，首样本 −0.0079），
         //   硬起有 −42 dBFS 的阶跃 → 0.2 s 淡入；结尾被截在话中间（末样本 +0.048 = −26.3 dBFS，
         //   6.96–7.00 s 还有一次 −30.7 dB 的爆发）→ 0.35 s 淡出（0.25 s 会让最后 40 ms 掉得太陡）。
-        // ↓ 这一条有"嗡嗡"：素材 70% 的能量在 50 Hz 以下、最强峰 11 Hz（和台词一样响），
-      //   11 Hz 人耳听不见，小喇叭只会被推得乱响。播放侧挂一级 60 Hz 高通（12 dB/oct、Q 0.7 = 最平），
-      //   11 Hz 掉约 29 dB，而人声基频 85 Hz 只掉 2.5 dB —— 文件一个字节不动。
-      audio: { src: './audio/listen_pair_1_a.wav', from: 0, dur: 7.0, gain: 1.4, fadeIn: 0.2, fadeOut: 0.35,
-        filter: { type: 'highpass', freq: 60, q: 0.7 } },
+        // ↓ 这一条原来也挂了一级 60 Hz 高通（当初按"70% 能量在 50 Hz 以下、峰在 11 Hz"判的）。
+        //   2026-11-22 复测：20–50 Hz 在 A 加权下是 −96 dB，真链路渲染里那一级让总电平只变
+        //   −0.00 dB —— 白挂，已摘掉。滤波能力本身还在（playWindow 支持、吃面那三口在用）。
+      audio: { src: './audio/listen_pair_1_a.wav', from: 0, dur: 7.0, gain: 1.4, fadeIn: 0.2, fadeOut: 0.35 },
         note: '黄袄姑娘 + 蓝袄小伙 = 一个整体，第 1 段；**只能在"讨论"(gaze)那一段触发**（原声 0–7.0 s）' },
       { id: 'pair-2', entity: 'pair', round: 2, npc: ['npc_blue_hoodie', 'npc_yellow_jacket'],
         group: 'pair', requireSeg: 'gaze', minState: 's3', gapSec: 10,
