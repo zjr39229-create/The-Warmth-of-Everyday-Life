@@ -327,10 +327,14 @@ body.hud #hud { display: block; }
 #screen .sh-tools .sh-ico { width: 22px; height: 22px; }
 #screen .sh-tools svg { width: 22px; height: 22px; }
 
-/* ---- 消息区：80 → 底部（无键盘 137 / 有键盘 427） ---- */
+/* ---- 消息区：80 → 底部（无键盘 137 / 有键盘 427） ----
+   方向：与 QQ 一致，**从上往下生长**（justify-content: flex-start）。已有消息停在原处，
+   新气泡 append 到列表末尾 → 出现在最后一条下方。不要改回 flex-end：
+   底端对齐会让每条新消息把整段往上顶，读起来就是"最新消息从最下面被推进来"，方向反了。
+   滚动只在内容超过可视高度时由 screen.js 的 _chatReveal() 滚容器底部。 */
 #screen .screen-chat {
   position: absolute; left: 0; right: 0; top: 80px; bottom: 137px; z-index: 6;
-  display: flex; flex-direction: column; justify-content: flex-end;
+  display: flex; flex-direction: column; justify-content: flex-start;
   gap: 9px; padding: 4px 0 8px; overflow-y: auto; overflow-x: hidden;
   scrollbar-width: none; pointer-events: none;
   /* 2d：键盘升降时聊天区让位，跟键盘/胶囊同一条曲线（不是 kb-on 一刀切） */
@@ -351,13 +355,23 @@ body.hud #hud { display: block; }
 }
 #screen .chat-sys b::after { transform: translate(-50%, -50%) rotate(-45deg); }
 
-/* 一条消息 = 时间戳 + [头像位 | 气泡]；我方整行镜像（头像位在右） */
+/* 一条消息 = 时间戳 + [头像位 | 气泡]；我方整行镜像（头像位在右）。
+   入场：新气泡**从下方 8px 轻微上浮 + 淡入**（220ms，屏内统一缓动）；
+   只动 transform/opacity —— 不参与 layout，已有气泡不会被兄弟元素的动画推走，
+   位置由 .screen-chat 的顶部对齐 + 文档顺序决定。 */
 #screen .chat-bubble {
-  width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5px;
-  opacity: 0; transform: translateY(6px); transition: opacity .22s ease, transform .22s ease;
+  flex: 0 0 auto; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 5px;
+  opacity: 0; transform: translateY(8px);
+  transition: opacity .22s var(--kb-ease), transform .22s var(--kb-ease);
   will-change: opacity, transform;
 }
 #screen .chat-bubble.on { opacity: 1; transform: none; }
+/* avenue.css（后加载）里有一条 `#screen .chat-bubble:not(.on){display:none}`：
+   显示之前元素根本没参与渲染，`.on` 的 display none→flex 与 opacity/transform 落在同一次
+   style change 里，浏览器不会为它播放 transition —— 入场动画会整个丢掉。
+   这里用更高优先级把它改回"常驻参与布局、用 opacity 隐藏"：.on 仍然决定显隐（没 .on = 透明
+   不可见、不挡点击），但新气泡真的能从 translateY(8px) 过渡到 0。 */
+#screen .screen-chat .chat-bubble:not(.on) { display: flex; pointer-events: none; }
 #screen .cb-time { text-align: center; font-size: 11.5px; color: var(--qq-dim); letter-spacing: .06em; }
 #screen .cb-row { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; }
 #screen .chat-bubble.mine .cb-row { flex-direction: row-reverse; }

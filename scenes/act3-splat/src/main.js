@@ -1,5 +1,9 @@
 // 第三幕 · 市井烟火 —— 主接线：加载 → 机位/演员 → 外壳协议 → 分镜时间轴 → 渲染循环。
-// 选型：裸 WebGL2（无 three）。点云 137 万点 + 手机点云 + 全屏后期（DOF/bloom/分级/光柱）。
+// 选型：裸 WebGL2（无 three）。点云 137 万点街景 + **真模型手机（GLB，独立 #phone WebGL 上下文）**
+// + 全屏后期（DOF/bloom/分级/光柱）。
+// 机身只有一条路径：`src/gfx/phone3d.js`。旧的"点云机身兜底"（scene/phone.js）已彻底摘掉——
+// 它会在 GLB 加载失败时静默顶上，用户看到的就是"模型后面还留着一层粒子"，且呼吸/上浮全部失效。
+// 现在 GLB 拉不下来就 **fail loud**（console.error + #err + #pickText 可见提示），不再假装正常。
 import { makeGL, FBO, program, uniforms, fullscreenTriVAO, drawFullscreen, unbind } from './gfx/gl.js';
 import { Camera, horizontalFwd } from './core/camera.js';
 import { CAM, LOOK, GFX, TIME, DEBUG, EASE, META, PHONE, PHOTO } from './core/params.js';
@@ -10,7 +14,6 @@ import { PointCloud, decodePoints } from './gfx/points.js';
 import { Sky } from './gfx/sky.js';
 import { Post } from './gfx/post.js';
 import { PhoneScreen, UI_ANIM } from './gfx/screen.js';
-import { Phone, SCREEN } from './scene/phone.js';
 import { AvenueLight, SUN } from './scene/avenue-light.js';
 import { loadAvenue } from './scene/load-avenue.js';
 import { Bubbles } from './ui/bubbles.js';
@@ -65,12 +68,75 @@ const ch = {
 
 const tweens = new Tweens();
 let gl, caps, triVAO, post, sky, shafts, sceneCloud, phone, phoneScreen, bubbles, replybar, titleUi, hud;
-let phone3d = null;   // 真模型机身（GLB）；null = 点云兜底
+// 真模型机身（GLB）：唯一路径。null 只有两种合法情况：?phone=0（不显示机身）或 GLB 加载失败
+// （失败时 fail loud，见 boot()；机身不再有第二套画法）。
+let phone3d = null;
+let phoneFailReason = null;
 let camera, pendingPhoto, pendingActivation = false;
 let running = false;
 let rafId = 0;
 let lastNow = 0;
 let simTime = 0;
+
+/** fail loud：机身不可用时把原因同时写进 console / #err / #pickText / HUD，绝不静默降级 */
+function failLoud(reason, err) {
+  phoneFailReason = reason;
+  console.error('[act3] ' + reason, err || '');
+  const errEl = $('err');
+  if (errEl) {
+    errEl.textContent = reason + (err && (err.message || err) ? '\n' + (err.message || err) : '');
+    errEl.style.display = 'block';
+  }
+  const pick = $('pickText');
+  if (pick) pick.textContent = '手机模型未能加载：' + reason;
+  const hudEl = $('hud');
+  if (hudEl) hudEl.dataset.phoneError = reason;
+  const ph = $('phone');
+  if (ph) ph.style.display = 'none'; // 不留一张空的 300×150 画布在那儿
+}
+
+/**
+ * 无 WebGL 机身时的"姿态替身"：只提供 center()/axes()，让 play/act3.js 的锚点与
+ * 光球轨迹仍然有世界坐标（?phone=0 / 加载失败时用来把流程走完，但画面上没有机身）。
+ * 数学与 gfx/phone3d.js 的 center()/axes() 逐字一致，改一处要改两处。
+ */
+function makePoseStub(cam, opts = {}) {
+  const dist = opts.dist ?? PHONE.dist;
+  const low = opts.low ?? PHONE.low;
+  const tilt = opts.tilt ?? 0.32;
+  return {
+    kind: 'none',
+    dist, low, tilt,
+    camera: cam,
+    loaded: false,
+    drop: 0, dissolve: 0, shake: 0,
+    visible: false,
+    center() {
+      const { fwd, up } = cam.basis();
+      const p = cam.pos;
+      return [
+        p[0] + fwd[0] * dist + up[0] * low,
+        p[1] + fwd[1] * dist + up[1] * low,
+        p[2] + fwd[2] * dist + up[2] * low,
+      ];
+    },
+    axes() {
+      const { fwd, up } = cam.basis();
+      const n = norm3([-fwd[0] + up[0] * tilt, -fwd[1] + up[1] * tilt, -fwd[2] + up[2] * tilt]);
+      const x = norm3(cross3(up, n));
+      const y = cross3(n, x);
+      return { x, y, n };
+    },
+    update() {},
+    cameraBasis: null,
+    stats() { return { kind: 'none', reason: phoneFailReason }; },
+  };
+}
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (v) => {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
 
 // ---------------------------------------------------------------- 手机机身运动（2b / 3）
 // 所有量都由主循环时间参数 `state.t` 求值，**不靠 CSS transition**：
@@ -277,6 +343,24 @@ function resetAppWindows() {
   app.style.opacity = '';
   // 回到"照片应用"这一屏：聊天内容先藏起来（重播/首帧；正式流程里 openChat 才打开）
   winLayers.el.classList.remove('chat-on');
+  holdCamPhoto(false);
+}
+
+// 转场期间相机窗口必须"还有画面"：`chat-on` 一加上，styles.css 的
+// `#screen .photo-main { display:none !important }` 立刻生效（avenue.css 里
+// `#screen:not(.chat-on) .photo-main{display:block!important}` 失效），
+// 于是正在被推出画面的相机窗口变成一块纯黑的玻璃 —— 读起来就是"切应用黑屏闪一下"。
+// 做法：转场期间用内联 !important 把照片按住，窗口完全出场后（updateAppSwitch 收尾）再放开。
+// 内联 !important 是作者级里优先级最高的一档，能盖住样式表里的 !important。
+const CAM_PHOTO_SEL = ['.photo-main', '.photo-glow'];
+function holdCamPhoto(on) {
+  if (!winLayers || !winLayers.cam) return;
+  for (const sel of CAM_PHOTO_SEL) {
+    const el = winLayers.cam.querySelector(sel);
+    if (!el) continue;
+    if (on) el.style.setProperty('display', 'block', 'important');
+    else el.style.removeProperty('display');
+  }
 }
 
 /** 2b：开始切应用（相机/照片窗口 → 聊天窗口）。t0 = 主循环时刻（秒） */
@@ -291,6 +375,7 @@ function startAppSwitch(t0) {
   }
   // 新窗口的内容（聊天）立刻准备好，但窗口本体在画外，等 0.18s 才入场
   phoneScreen.el.classList.add('chat-on');
+  holdCamPhoto(true);   // 相机窗口在出场过程中还得看得见照片
   applyWindowState(0);
 }
 
@@ -302,6 +387,7 @@ function updateAppSwitch(t) {
   if (p >= WIN_SWITCH.dur - 1e-6) {
     motion.appActive = false;
     motion.kick = 0;
+    holdCamPhoto(false);  // 相机窗口已出画 → 照片回到"藏起来"的状态
     if (winLayers) {
       winLayers.cam.style.display = 'none';
       winLayers.cam.style.transform = '';
@@ -629,16 +715,15 @@ function updateCamera(dt) {
 }
 
 /**
- * 屏幕四角的两条数据来源（只有一个是真的）：
- *   · 真模型：GLB `screen_area` 的四角（z=+4.325mm，±36.365/±78.745 mm）→ 世界 → 投影；
- *   · 点云兜底：phone.model × 逻辑矩形。
- * 两种情况都只喂 `gfx/screen.js` 的单应，屏幕内容仍是 DOM（412×892 逻辑像素）。
+ * 屏幕四角的唯一数据来源：GLB `GEO-screen-preview` 真正显示面的四角（±36.365/±78.745 mm，z=+4.31）
+ * → world → 投影。旧的"点云兜底口径 phone.model × 逻辑矩形"已删除——没有 GLB 就没有屏幕，
+ * 而不是把屏幕贴到一个不存在的点云机身上。
  */
 function syncScreen() {
   if (!phoneScreen) return;
   const [W, H] = state.css;
-  if (phone3d && phone3d.loaded) phoneScreen.updateFromWorldCorners(camera, W, H, phone3d.screenCorners());
-  else phoneScreen.update(camera, W, H, phone.model);
+  if (!phone3d || !phone3d.loaded) { phoneScreen.hide(); return; }
+  phoneScreen.updateFromWorldCorners(camera, W, H, phone3d.screenCorners());
 }
 
 function updateDOM() {
@@ -695,9 +780,9 @@ function renderFrame() {
     drift: 1.0, wind: 1.5, pokes,
   };
   if (GFX.sceneOn) sceneCloud.draw(pass);
-  // 手机点云（仅兜底路径）：道具不吃鼠标扰动（贴在手里，被推会散成一片）。
-  // 真模型不在这条管线里画（独立 canvas，见 renderFrame 末尾的 phone3d.render）。
-  if (!phone3d && GFX.phoneOn && phone.visible !== false) phone.draw({ ...pass, pokes: null });
+  // 手机机身不在点云管线里：GLB 走独立 #phone canvas（见 renderFrame 末尾 phone3d.render）。
+  // 这里原有一条 `if (!phone3d) phone.draw(...)` 的点云机身（138 万点里的道具），
+  // 它就是用户看到的"模型后面还留着一层粒子"——已彻底删除，不再有第二套机身画法。
 
   if (postOn && LOOK.raysOn && shafts) raysTex = shafts.render(camera,W,H,post.rt.depthTex,LOOK.rayAmount);
   // 后期合成到画布
@@ -859,6 +944,15 @@ let baseYaw = 0;
 let anchors = null;
 let b1, b2, dots;
 
+// 机身 GLB 的地址：http/外壳下就是 viewer.html 旁边的 assets/k100.glb。
+// 离线包（file://）由 tools/build-local.mjs 把 GLB 内联成 data: URL 写进 window.__ACT3_GLB_DATAURL__，
+// 否则 file:// 的 fetch 会被 CORS 拦掉（这正是"双击打开只剩粒子层"的根因）。
+const GLB_REL = './assets/k100.glb';
+function glbUrl() {
+  const inline = typeof window !== 'undefined' && window.__ACT3_GLB_DATAURL__;
+  return inline || GLB_REL;
+}
+
 async function boot() {
   const { gl: g, caps: c } = makeGL(canvas);
   gl = g; caps = c;
@@ -891,26 +985,32 @@ async function boot() {
   sceneCloud = new PointCloud(gl, { buffer: dec.buffer, count: dec.count });
   state.assetBytes = buf.byteLength;
 
-  // 机身：优先真模型（同一份 k100.glb + 独立 #phone canvas）。载入失败才回退点云。
-  // 动态 import 是故意的：three 拉不进来时必须能兜底到点云，而不是让整个主模块加载失败。
-  let screenDims = { w: SCREEN.w, h: SCREEN.h };
+  // 机身：**只有真模型一条路径**（同一份 k100.glb + 独立 #phone canvas）。
+  // 旧的"载入失败回退点云"已删除：它会让用户看到"模型后面还有一层粒子"，并且呼吸/键盘上浮全部失效。
+  // 现在失败 = fail loud，画面上不会出现任何替身机身。
+  let screenDims = { w: 72.73 / 1000, h: 157.49 / 1000 };
   if (GFX.phoneOn) {
     try {
       const mod = await import('./gfx/phone3d.js');
       phone3d = new mod.Phone3D($('phone'), { camera, dist: PHONE.dist, low: PHONE.low, tilt: 0.32 });
-      await phone3d.load('./assets/k100.glb');
+      await phone3d.load(glbUrl());
       // 屏幕常量冻结：物理 72.73 × 157.49 mm（GLB 的 GEO-screen-preview），逻辑 412×892
       screenDims = { w: mod.SCREEN_M.w, h: mod.SCREEN_M.h };
     } catch (e) {
-      console.warn('[act3] 真模型不可用，回退点云机身：', e && (e.message || e));
       phone3d = null;
+      failLoud(
+        'GLB 机身加载失败（' + (e && (e.message || e)) + '）——本幕只有真模型一条机身路径，不再回退点云',
+        e,
+      );
     }
   }
-  phone = phone3d || new Phone(gl, camera, { dist: PHONE.dist, low: PHONE.low, tilt: PHONE.tilt, style: PHONE.style, dim: PHONE.dim, density: PHONE.density, rimSize: PHONE.rimSize, rimGain: PHONE.rimGain });
+  phone = phone3d || makePoseStub(camera);
+  // 没有机身时不保留一张全屏的空 WebGL 画布（多一个合成层）+ 不显示机身实体层
+  if (!phone3d && $('phone')) $('phone').style.display = 'none';
   // 真模型模式不要 CSS 机身实体层（.phone-body 会在真机身外面多贴一块灰板）
   phoneScreen = new PhoneScreen(elUi, phone3d
     ? { w: screenDims.w, h: screenDims.h, cssW: 412, body: false }
-    : { w: screenDims.w, h: screenDims.h });
+    : { w: screenDims.w, h: screenDims.h, body: !GFX.phoneOn });
   phoneScreen.setGrade(PHOTO.grade);
   // 2a：把 GLB 实测的显示面圆角半径下发给 DOM 屏幕（矩形四角的"突起"就收进模型圆角里）
   if (phone3d && phone3d.displayInfo) {
@@ -957,6 +1057,11 @@ async function boot() {
     onSend: doSend,
   });
   replybar.setAnchor(anchors.reply);
+  // 输入 UI 已经整体搬进手机屏（.screen-composer 的胶囊 + 屏内键盘），屏幕外那条
+  // `#replybar` 只保留"真实 <input>"的作用（IME / 物理键盘的事件源），**不能再显示**。
+  // 以前没人给它加 .kb-hidden：replybar.show() 后它会以 left:0/top:0 贴在视口左上角，
+  // 看起来就是"输入胶囊跑到了画面左上"，而且它与屏内胶囊是两套位置两套动画。
+  $('replybar').classList.add('kb-hidden');
   $('replyHint').textContent = TEXT.hint;
   $('reply').placeholder = TEXT.replyPlaceholder;
 
@@ -1078,56 +1183,17 @@ window.__act3 = {
     renderFrame();
   },
   phoneExtent() {
-    // 真模型：包围盒 8 角 + 屏幕四角（世界 → 投影）；点云：逐点投影（老路径）
+    // 只有真模型一条口径：包围盒 8 角 + 显示面四角（世界 → 投影）
     if (phone3d && phone3d.loaded) return phone3d.extent(camera, state.css[0], state.css[1]);
-    const f32 = new Float32Array(phone.raw);
-    const W = state.css[0], H = state.css[1];
-    let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
-    for (let i = 0; i < f32.length; i += 4) {
-      const m = phone.model;
-      const x = f32[i], y = f32[i+1], z = f32[i+2];
-      const wx = m[0]*x + m[4]*y + m[8]*z + m[12];
-      const wy = m[1]*x + m[5]*y + m[9]*z + m[13];
-      const wz = m[2]*x + m[6]*y + m[10]*z + m[14];
-      const pr = camera.project([wx, wy, wz], W, H);
-      if (pr.behind) continue;
-      if (pr.x < minx) minx = pr.x; if (pr.x > maxx) maxx = pr.x;
-      if (pr.y < miny) miny = pr.y; if (pr.y > maxy) maxy = pr.y;
-    }
-    const corners = [[-1,1,0],[1,1,0],[1,-1,0],[-1,-1,0]].map(([sx,sy]) => {
-      const m = phone.model; const x = sx*SCREEN.w/2, y = sy*SCREEN.h/2, z = 0.0006;
-      return camera.project([m[0]*x+m[4]*y+m[8]*z+m[12], m[1]*x+m[5]*y+m[9]*z+m[13], m[2]*x+m[6]*y+m[10]*z+m[14]], W, H);
-    });
-    return { count: phone.rawCount, minx, maxx, miny, maxy, screenCorners: corners.map(c => [Math.round(c.x), Math.round(c.y)]) };
+    return { kind: 'none', reason: phoneFailReason, screenCorners: [] };
   },
-  phoneOutliers(limit = 8) {
-    // 找出投影 x 落在屏幕左缘以左超过 18px 的点，打印其本地坐标/尺寸码，定位"轮廓外散点"
-    if (phone3d && phone3d.loaded) return { hits: 0, sample: [], note: 'glb 机身无点云散点' };
-    const f32 = new Float32Array(phone.raw);
-    const u8 = new Uint8Array(phone.raw);
-    const W = state.css[0], H = state.css[1];
-    const m = phone.model;
-    const out = [];
-    for (let i = 0, k = 0; i < f32.length; i += 4, k++) {
-      const x = f32[i], y = f32[i+1], z = f32[i+2];
-      const pr = camera.project([
-        m[0]*x + m[4]*y + m[8]*z + m[12],
-        m[1]*x + m[5]*y + m[9]*z + m[13],
-        m[2]*x + m[6]*y + m[10]*z + m[14],
-      ], W, H);
-      if (pr.behind) continue;
-      const projSpan = camera.focal(H) * Math.exp(-7.824046 + (u8[k*16+15] & 127) / 126 * 5.703782) / pr.z;
-      const half = projSpan * 1.35 * 1.12 * 0.5;
-      if (pr.x - half < 500) {
-        out.push({ k, local: [x, y, z].map(v => +v.toFixed(4)), screen: [+pr.x.toFixed(1), +pr.y.toFixed(1)], code: u8[k*16+15], half: +half.toFixed(1) });
-        if (out.length >= limit) break;
-      }
-    }
-    return { hits: out.length, sample: out };
+  phoneOutliers() {
+    // 点云机身已删除 → 不存在"轮廓外散点"这一类问题；保留探针名只为兼容旧测试脚本
+    return { hits: 0, sample: [], note: phone3d && phone3d.loaded ? 'glb 机身无点云散点' : '无机身（' + (phoneFailReason || '?phone=0') + '）' };
   },
   phoneStats() {
     if (phone3d && phone3d.loaded) return phone3d.stats();
-    return phone.stats(camera, state.size[1], { dpr: state.dpr, sizeMul: phone.style === 'shaded' ? 1.0 : 1.12 });
+    return { kind: 'none', reason: phoneFailReason, loaded: false };
   },
   // 2a/2b/3 的验收面：显示面几何、呼吸/上浮、窗口转场状态
   displayInfo() {
