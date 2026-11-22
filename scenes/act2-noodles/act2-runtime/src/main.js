@@ -2019,7 +2019,8 @@ function loop(now) {
   const introOn = !!(intro && intro.active);
   if (intro) {
     const fx = intro.update(performance.now(), view);
-    stage.post.setEntry(fx.black, fx.blur, fx.chrom, fx.rot, fx.vig);
+    // 开场紫闪：入场自带色散再压 55%（用户 2026-11-22：紫时长已短但仍有一瞬间）
+  stage.post.setEntry(fx.black, fx.blur, (fx.chrom || 0) * 0.45, fx.rot, fx.vig);
   } else {
     stage.post.setEntry(0, 0, 0);
   }

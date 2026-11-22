@@ -54,6 +54,8 @@ export function geometryFromBin(buf, opts = {}) {
     }
     idx = idx.subarray(0, m);
   }
+  const cleanChroma = !!opts.cleanChroma;
+  const cleanK = opts.cleanK === undefined ? 0.6 : +opts.cleanK;
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
   const pos = new Float32Array(m * 3);
   const pack = new Uint8Array(m * 4);
@@ -90,6 +92,20 @@ export function geometryFromBin(buf, opts = {}) {
     g.setAttribute('aNrm', new THREE.BufferAttribute(nrm, 2, true));
     g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2, true));
     if (ao) g.setAttribute('aAO', new THREE.BufferAttribute(aoBuf, 1, true));
+  }
+  // 高亮降色度：烘焙/扫描色的色度在亮边缘常有绿-品红伪影（压缩色度上采样），
+  // 只对"亮到一定程度"的点把颜色往自身亮度拉，压掉彩边、不破坏整体色相。
+  if (cleanChroma) {
+    for (let i = 0; i < m; i++) {
+      const o = i * 4;
+      const r = pack[o], g2 = pack[o+1], b = pack[o+2];
+      const lum = 0.2126*r + 0.7152*g2 + 0.0722*b;
+      if (lum < 140) continue;
+      const t = Math.min(1, (lum - 140) / 100) * cleanK;
+      pack[o]   = Math.round(r + (lum - r) * t);
+      pack[o+1] = Math.round(g2 + (lum - g2) * t);
+      pack[o+2] = Math.round(b + (lum - b) * t);
+    }
   }
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 60);
   return g;
@@ -622,7 +638,8 @@ export class Layout {
         // 静物（非 scene、非 NPC）：按 propKeep 抽稀；scene/NPC 保持原密度
         const propKeep = (!pr.rig && pr.kind !== 'scene' && CONFIG.particles)
           ? (CONFIG.particles.propKeep ?? 1) : 1;
-        const g = geometryFromBin(buf, { lit, ao: pr.ao, keep: propKeep });
+        const cleanChroma = pr.kind !== 'scene';
+        const g = geometryFromBin(buf, { lit, ao: pr.ao, keep: propKeep, cleanChroma, cleanK: (CONFIG.particles && CONFIG.particles.chromaClean) ?? 0.6 });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
           ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })

@@ -41,6 +41,7 @@ export const LOOK = {
     sceneSizeMul: 1.0,  // 场景点径倍率（背景不动它）
     propSizeMul: 1.65,  // 静物点径倍率："更大"（配合 propKeep 抽稀成"更稀疏"）
     propKeep: 0.80,     // 静物点云保留比例（0.8 = 丢 20% 点，更稀疏；?propKeep= 可调）
+    chromaClean: 0.60,  // 非场景点云高亮降色度（0 = 关；治亮边缘绿/品红边）
     npcSizeMul: 1.0,    // NPC 点径倍率（CONFIG.npc.dotPx 仍是上限）
     sceneDotMul: 1.0,   // 逐件 dotPx 上限再乘一个角色倍率
     propDotMul: 1.00,
@@ -121,6 +122,7 @@ export function applyLookTuning(CONFIG, QS) {
   P.propDotMul = num(QS, 'dotProp', P.propDotMul);
   P.npcDotMul = num(QS, 'dotNpc', P.npcDotMul);
   P.propKeep = Math.max(0.05, Math.min(1, num(QS, 'propKeep', P.propKeep)));
+  P.chromaClean = Math.max(0, Math.min(1, num(QS, 'chromaClean', P.chromaClean)));
   P.sceneDrift = num(QS, 'sceneDrift', P.sceneDrift);
   P.propDrift = num(QS, 'propDrift', P.propDrift);
   P.npcDrift = num(QS, 'npcDrift', P.npcDrift);
