@@ -278,7 +278,6 @@ function applyWindowState(p) {
   if (!winLayers) return;
   const SW = phoneScreen ? phoneScreen.cssW : 412;
   const { cam, app } = winLayers;
-  const cur = clamp01(p / WIN_SWITCH.dur);
   // ① 缩小一圈（露出桌面）
   let curScale = 1 - (1 - WIN_SWITCH.curScale) * EASE.outCubic(clamp01(p / WIN_SWITCH.shrink));
   // ② 相机/视口窗口加速左移（inOutCubic：先加速，末段迅速减速出画）
@@ -298,8 +297,12 @@ function applyWindowState(p) {
     const q2 = clamp01((p - WIN_SWITCH.settleFrom) / (WIN_SWITCH.dur - WIN_SWITCH.settleFrom));
     appScale = WIN_SWITCH.appScale + (1 - WIN_SWITCH.appScale) * EASE.outCubic(q2);
   }
-  // 机身的反冲（切应用时手被"顶"一下）：0→1→0 的单峰
-  motion.kick = Math.sin(Math.PI * cur);
+  // 机身反冲（切应用时手被"顶"一下）：**已删除**。
+  // 旧版这里是 `motion.kick = Math.sin(Math.PI * cur)` —— 460ms 转场内机身沿视线多抬 2.2mm（≈7.9px）、
+  // 低头 0.010rad，用户读成"换 APP 到 QQ 时手机往上额外跳一下"。窗口转场是屏幕内的 DOM 动画，
+  // 机身没有理由跟着被顶；现在转场只动窗口层，机身只剩持机摆动（见 phone3d 的 MOTION）。
+  // kick 字段保留为 0：stats() / phoneMotion() 的读数与旧探针都不破。
+  motion.kick = 0;
 
   cam.style.display = '';
   cam.style.transform = `translate3d(${curDx.toFixed(3)}px,0,0) scale(${curScale.toFixed(5)})`;

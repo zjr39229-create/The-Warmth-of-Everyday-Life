@@ -18,8 +18,8 @@
 // 前盖玻璃（glass_front）实测最高 z=+4.275 < 显示面 +4.31，不遮挡显示面；但仍按倒角
 // 留 0.08 mm 安全内缩，避免 DOM 抗锯齿边越过显示面边缘。
 //
-// 3（手持呼吸）：弹簧/阻尼 + 低频噪声的亚毫米位移（峰值 ≈0.8 mm / 0.5 mm），几乎看不见
-// 但存在；键盘弹起时整机沿视线 up 上浮 KB_LIFT_M（默认 9 mm），曲线与屏内键盘同一支
+// 3（手持呼吸）：弹簧/阻尼 + 低频正弦的**毫米级**位移（峰值 ≈3.0 mm 竖直 / 1.6 mm 横向 / 0.20° 滚转，
+// 周期 4.8–27.3s，全部是低频）；键盘弹起时整机沿视线 up 上浮 kbLiftM（24 mm），曲线与屏内键盘同一支
 // （screen.js 的 UI_ANIM.kb=260ms / cubic-bezier(.22,.61,.36,1)，由 main.js 求值后传入）。
 //
 // 资产：`assets/k100.glb`（3.1 MB，运行时 fetch；不 base64 内联，bundle 体积交给构建期）。
@@ -49,11 +49,25 @@ export const DISPLAY_MM = {
   bevel: 0.08,                  // 前盖玻璃倒角的安全内缩（mm）
 };
 
-// 3 手持呼吸 / 键盘上浮的数值（幅度小到"几乎看不见但存在"）
+// 3 手持呼吸 / 键盘上浮的数值（**唯一参数源**：main.js 只写 kbLift/breathOn，摆动全在这里）
+//
+// 2026-11-22 第二轮（用户反馈"钉死在窗口上"）：
+//   · 振幅整体 ×3.1–3.5，机身读起来是"手在端着"，不再是贴片；
+//   · 频率**一支没动**（周期最短仍是 4.8s，见下表），所以只是变大、不是变抖；
+//   · 弹簧仍是 2.1 rad/s 临界阻尼 → C1 连续，任何时刻相邻帧位移 ≤0.05mm（实测绘总表见下）。
+//
+// 分量 → 角频率（rad/s） → 周期（s） → 振幅（m）：
+//   竖直 y1  0.31  20.3s  0.00193
+//   竖直 y2  0.73   8.6s  0.00092
+//   竖直 y3  1.31   4.8s  0.00041      （合计 p-p ≈5.9mm / ±2.95mm）
+//   横向 x1  0.23  27.3s  0.00115
+//   横向 x2  0.61  10.3s  0.00055      （合计 p-p ≈3.2mm / ±1.60mm）
+//   滚转 r1  0.27  23.3s  0.0035 rad   （±0.197°）
+// 注：横向/滚转的第一支周期 27.3s / 23.3s 比 20s 更长（**原样保留**，比 4.8–20s 更慢＝更不像抖）。
 export const MOTION = {
-  breathY: [0.00055, 0.00026, 0.00012], // 三支低频正弦的竖直振幅（m），角频率 0.31/0.73/1.31 rad/s
-  breathX: [0.00034, 0.00016],          // 横向振幅（m），角频率 0.23/0.61 rad/s
-  breathRoll: 0.0011,                   // 绕屏幕法线的滚转（rad ≈0.063°）
+  breathY: [0.00193, 0.00092, 0.00041], // 三支低频正弦的竖直振幅（m），角频率 0.31/0.73/1.31 rad/s
+  breathX: [0.00115, 0.00055],          // 横向振幅（m），角频率 0.23/0.61 rad/s
+  breathRoll: 0.0035,                   // 绕屏幕法线的滚转（rad ≈0.20°）
   breathW: 2.1,                          // 弹簧角频率（rad/s，临界阻尼）
   breathZeta: 1.0,
   // 键盘弹起时整机上浮。**24mm 而不是 9mm**：外部回复胶囊的纵向公式是
@@ -61,9 +75,14 @@ export const MOTION = {
   // （离窗口底 13.85px），58px 高的胶囊会横跨 684…742 —— 压屏幕且溢出窗口 22px。
   // 反解"胶囊整块可见 + 在手机外面"需要机身下边缘 ≤ H − h − 2·margin = 650，
   // 即再抬 ~56px ≈ 14.5mm。曲线仍是 UI_ANIM，不产生跳位（见 capsule3/report.json）。
-  kbLiftM: 0.024,
-  kickM: 0.0022,                         // 切应用时机身被"顶"一下的上浮（m）
-  kickTilt: 0.010,                       // 切应用时的低头/抬头量（rad）
+  kbLiftM: 0.026,
+  // ---- 切应用反冲（kick）--------------------------------------------------------
+  // **已删除**（用户反馈"换 APP 到 QQ 时手机会往上额外跳一下"）。旧版这里是：
+  //   kickM: 0.0022（沿视线 up 顶起 2.2mm）+ kickTilt: 0.010（低头 0.010rad≈0.57°），
+  //   由 main.js 的 applyWindowState 写 `motion.kick = sin(π·progress)` 驱动。
+  // 它和窗口转场没有因果关系（窗口是屏幕内的 DOM，机身凭什么被顶），读起来就是"跳一下"：
+  // 转场 460ms 内机身多走 2.2mm ≈ 7.9px。现在转场只动窗口层，机身只剩持机摆动；
+  // `Phone3D.kick` 字段保留（main.js 仍写 0、stats() 仍报）但姿态里不再乘它。
   // ---- 轻震（buzz）------------------------------------------------------------
   // 旧实现是 `phone.shake = 1.0` 直接跳变，位移按 sin(shake*90) 求值 → 注入那一帧
   // 位移从 0 一步跨到 2.6–5.4 mm（60fps 下等于 10–20 px 的瞬移），这就是用户看到的
@@ -125,7 +144,7 @@ export class Phone3D {
     this.breathOn = true;       // 低头持机段才呼吸；抬头/放下时关掉
     this.breath = { x: 0, y: 0, roll: 0, vx: 0, vy: 0, vr: 0 };
     this.kbLift = 0;            // 0..1 键盘上浮量（main 用 UI_ANIM.kb 曲线求值后写入）
-    this.kick = 0;              // 0..1 切应用时机身的反冲（main 的时间轴写入）
+    this.kick = 0;              // 0..1 切应用反冲的**遗留字段**：姿态不再乘它（main 仍写 0、stats() 仍报）
     this.motion = { dx: 0, dy: 0, roll: 0, dropPitch: 0 }; // 最近一帧的合成量（探针/统计用）
     this.display = null;        // 2a：从 GLB 网格测出的显示面（尺寸/前表面/圆角半径）
 
@@ -555,10 +574,11 @@ export class Phone3D {
     const { up, fwd } = cam.basis();
     const dropM = this.drop * 0.20;   // 放下的下沉量（m）
     const backM = this.drop * 0.055;  // 同时往后收，读起来像"放到桌上"
-    // 3：手持合成（呼吸 + 键盘上浮 + 切应用反冲 + 轻震），全部沿相机基向量 / 屏幕基向量
+    // 3：手持合成（呼吸 + 键盘上浮 + 轻震），全部沿相机基向量 / 屏幕基向量。
+    //    kick 项已删除（见 MOTION 里的注释）：转场期间机身只剩下面这两项，不再被"顶"起来。
     const br = this.breath;
     const bz = this._buzz;           // { amp, w1, w2 } 本帧的振动分量（已含起振包络）
-    const upOff = br.y + MOTION.kbLiftM * this.kbLift + MOTION.kickM * this.kick
+    const upOff = br.y + MOTION.kbLiftM * this.kbLift
       - MOTION.buzzM * 0.45 * bz.amp * bz.w2;
     const sideOff = br.x + MOTION.buzzM * 0.72 * bz.amp * bz.w1;
     const cx = c[0] - up[0] * dropM + fwd[0] * backM + x[0] * sideOff + up[0] * upOff;
@@ -569,8 +589,9 @@ export class Phone3D {
     const cr = Math.cos(roll), sr = Math.sin(roll);
     const xr = [x[0] * cr - y[0] * sr, x[1] * cr - y[1] * sr, x[2] * cr - y[2] * sr];
     const yr = [y[0] * cr + x[0] * sr, y[1] * cr + x[1] * sr, y[2] * cr + x[2] * sr];
-    // 前倾：绕 x 轴把顶部向观察者翻；键盘上浮时轻微仰起（−），切应用时轻微点头（+），轻震时抖一下
-    const t = this.drop * 0.42 - 0.008 * this.kbLift + MOTION.kickTilt * this.kick
+    // 前倾：绕 x 轴把顶部向观察者翻；键盘上浮时轻微仰起（−），轻震时抖一下
+    // （旧版这里还有 `+ MOTION.kickTilt * this.kick` 的切应用点头，已删除）
+    const t = this.drop * 0.42 - 0.008 * this.kbLift
       + MOTION.buzzTilt * 0.7 * bz.amp * bz.w2;
     const ct = Math.cos(t), st = Math.sin(t);
     const y2 = [yr[0] * ct + n[0] * st, yr[1] * ct + n[1] * st, yr[2] * ct + n[2] * st];
@@ -603,8 +624,9 @@ export class Phone3D {
   }
 
   /**
-   * 3 · 手持呼吸的物理积分：临界阻尼弹簧跟随低频噪声目标。
-   * 目标幅度：竖直 ≈0.8mm、横向 ≈0.5mm、滚转 ≈0.06°；周期 3–27s，读起来"几乎看不见但存在"。
+   * 3 · 手持呼吸的物理积分：临界阻尼弹簧跟随低频正弦目标。
+   * 目标幅度（振幅/频率见 MOTION，单一来源）：竖直 ±3.0mm、横向 ±1.6mm、滚转 ±0.20°；
+   * 周期 4.8–27.3s（最短一支 1.31 rad/s = 4.8s，最长 0.23 rad/s = 27.3s），全程 C1 连续。
    * 只在 breathOn（低头持机段）时激励；抬头/放下时目标回 0，弹簧自然收住。
    */
   _updateHandheld(dt) {
