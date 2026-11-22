@@ -49,6 +49,18 @@ export const LOGIC = { w: 412, h: 892 };
 /** 参考图实测的纵向分区（逻辑 px）：状态栏 / 头部 / 消息 / 输入行 / 图标行 / 输入法工具栏 / 键盘 / 安全区 */
 export const ZONES = { bar: 34, head: 46, composer: 100, ime: 290, safe: 37 };
 
+/**
+ * 屏内 UI 动效的唯一参数源（构造时写进 #screen 的 CSS 变量，styles.css 只读变量）：
+ * 键盘升降 / 聊天区让位 / 输入胶囊展开收缩 / 占位文字渐显，全部同一条时长与缓动，
+ * 这样 2d 的"键盘弹起"不再是一刀切，而是四个部件一起插值。单位：ms / 逻辑 px。
+ */
+export const UI_ANIM = {
+  kb: 260,
+  ease: 'cubic-bezier(.22,.61,.36,1)',
+  capClosed: 150, // 收起：居中的小胶囊（发送键占位隐藏，保证展开时两边对称）
+  capOpen: 297,   // 展开 = 412 - 2*12(row padding) - 10(gap) - 81(发送键)
+};
+
 // ---------------------------------------------------------------- 线性图标
 // 1.7px 描边、currentColor，与 act1 QQ 的图标语言一致；全部内联，不引资源。
 const svg = (body, box = 24) =>
@@ -73,6 +85,42 @@ const ICO = {
   enter: svg('<path d="M19 5v7a3 3 0 0 1-3 3H6.4"/><path d="m10.4 11.4-4.2 3.6 4.2 3.6"/>'),
 };
 const WAVEBAR = '<span class="wavebar"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span>';
+
+// ---------------------------------------------------------------- 状态栏图标
+// 系统栏只有 34 逻辑 px 高，线性图标（1.7px 描边）在这个尺寸会糊成灰线，
+// 所以这几个是**实心**的：信号格 / 双卡无服务 / 电池（含 57 电量数字）。
+// 尺寸在 styles.css 的 .sb-* 段（15×12 / 26×12，参考图 1200px 截图实测后按 2.91 折算）。
+const SB = {
+  // 左侧通知角标：蓝色网格 + 白色小机器人（参考图 9:44 右边那个图标）
+  app:
+    '<svg viewBox="0 0 16 16" aria-hidden="true">' +
+    '<path d="M4.2 9.1h7.6v3.4a1.1 1.1 0 0 1-1.1 1.1H5.3a1.1 1.1 0 0 1-1.1-1.1z" fill="currentColor"/>' +
+    '<path d="M5.5 8.2a2.5 2.5 0 0 1 5 0z" fill="currentColor"/>' +
+    '<circle cx="6.5" cy="7.3" r=".55" fill="#2f5c86"/><circle cx="9.5" cy="7.3" r=".55" fill="#2f5c86"/>' +
+    '<path d="M4.6 6.6 3.4 5.5M11.4 6.6l1.2-1.1" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/>' +
+    '</svg>',
+  // 主卡信号：4 格递增（当前满格）
+  sig:
+    '<svg viewBox="0 0 15 12" aria-hidden="true">' +
+    '<rect x="0" y="7.6" width="2.9" height="4.4" rx=".9"/>' +
+    '<rect x="4" y="5.4" width="2.9" height="6.6" rx=".9"/>' +
+    '<rect x="8" y="2.9" width="2.9" height="9.1" rx=".9"/>' +
+    '<rect x="12" y="0" width="2.9" height="12" rx=".9"/>' +
+    '</svg>',
+  // 副卡：信号格 + 叉（先描一圈底色做镂空，再描前景色，小尺寸也读得清）
+  sigOff:
+    '<svg viewBox="0 0 15 12" aria-hidden="true" opacity=".6">' +
+    '<rect x="0" y="7.6" width="2.9" height="4.4" rx=".9"/>' +
+    '<rect x="4" y="5.4" width="2.9" height="6.6" rx=".9"/>' +
+    '<rect x="8" y="2.9" width="2.9" height="9.1" rx=".9"/>' +
+    '<rect x="12" y="0" width="2.9" height="12" rx=".9"/>' +
+    '<path d="m9.7 7.2 4.4 4.4m0-4.4-4.4 4.4" fill="none" stroke="#101013" stroke-width="2.2" stroke-linecap="round"/>' +
+    '<path d="m9.7 7.2 4.4 4.4m0-4.4-4.4 4.4" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/>' +
+    '</svg>',
+};
+
+/** 占位提示逐字拆成 <i>：展开时按 --i 依次渐显（CSS transition-delay），JS 不逐帧写 style */
+const phHTML = (text) => [...text].map((ch, i) => `<i style="--i:${i}">${ch}</i>`).join('');
 
 // ---------------------------------------------------------------- 键盘布局
 // 参考图实测：10 / 9 / 9 / 6 四行；键帽 37×45，横向间隙 3，行距 13。
@@ -147,7 +195,20 @@ export class PhoneScreen {
       <img id="screenPhotoGlow" class="photo-glow" src="./media/photo-placeholder.jpg" alt="" aria-hidden="true">
       <div class="photo-vignette"></div>
       <div class="photo-grain"></div>
-      <div class="screen-bar"><span id="screenTime">16:42</span><span class="sb-right">5G&nbsp;&nbsp;▮▮▮</span></div>
+      <div class="screen-bar">
+        <span class="sb-left">
+          <span id="screenTime" class="sb-time">9:44</span>
+          <i class="sb-app" aria-hidden="true">${SB.app}</i>
+          <span class="sb-more" aria-hidden="true"><u></u><u></u><u></u></span>
+        </span>
+        <span class="sb-right">
+          <span class="sb-rate" aria-label="28.2 KB/s"><b>28.2</b><u>KB/s</u></span>
+          <b class="sb-5g">5G</b>
+          <i class="sb-sig" aria-hidden="true">${SB.sig}</i>
+          <i class="sb-sig sb-sig-off" aria-hidden="true">${SB.sigOff}</i>
+          <i class="sb-batt" style="--lvl:.57" aria-label="电量 57%"><u></u><b>57</b></i>
+        </span>
+      </div>
       <button class="notice" hidden><small>消息　·　刚刚</small><strong>林小雨</strong>晚上吃夜宵来不来？</button>
       <div class="screen-head" id="screenHead">
         <i class="sh-back">${ICO.back}</i>
@@ -165,7 +226,7 @@ export class PhoneScreen {
         <div class="composer-row">
           <div class="composer-input">
             <div class="composer-text kb-text" id="kbText"></div>
-            <div class="composer-ph">直接打字回复…</div>
+            <div class="composer-ph" id="composerPh" aria-hidden="true">${phHTML('直接打字回复…')}</div>
           </div>
           <div class="composer-send" data-k="send">发送</div>
         </div>
@@ -186,6 +247,9 @@ export class PhoneScreen {
     `;
     this.el.style.width = this.cssW + 'px';
     this.el.style.height = this.cssH + 'px';
+    // 2a：显示面圆角（逻辑 px）由 main.js 从 GLB 实测值下发（setDisplayRadius）。
+    // 未下发时沿用 styles.css 的 20px 兜底；下发后内联值覆盖 CSS，屏幕可见轮廓与模型显示面同一条圆角弧。
+    this.cornerRadius = null;
     // 机身实体层（CSS 圆角矩形，压在屏幕下面）：给点云机身一个"连续平滑的外轮廓"，
     // 盖住点云机身的齿状边缘；粒子溶解时随 dissolve 淡出，让粒子露出来。
     // 真模型（GLB）模式下不建这一层（否则会在真机身外面多贴一块灰板）。
@@ -210,7 +274,16 @@ export class PhoneScreen {
     this.kbRows = this.el.querySelector('.kb-rows');
     this.kbText = this.el.querySelector('#kbText');
     this.sendBtn = this.el.querySelector('.composer-send');
+    this.composerInput = this.el.querySelector('.composer-input');
+    this.composerPh = this.el.querySelector('#composerPh');
+    // 动画参数只在这里落一次：CSS 用 var(--kb-dur)/var(--kb-ease) 读，探针读同一份值
+    this.el.style.setProperty('--kb-dur', UI_ANIM.kb + 'ms');
+    this.el.style.setProperty('--kb-ease', UI_ANIM.ease);
+    this.el.style.setProperty('--cap-w-closed', UI_ANIM.capClosed + 'px');
+    this.el.style.setProperty('--cap-w-open', UI_ANIM.capOpen + 'px');
+    this.el.__screen = this; // 调试/验收句柄（驱动 showKeyboard / 读状态），不参与演出逻辑
     this.chatEl = this.el.querySelector('#screenChat');
+    this._kbText = '';
     this.layer = 'abc';
     this.shift = false;
     // 屏内键盘点按：只有 data-k 的键写回真输入框（onKey 由 main.js 挂），
@@ -268,15 +341,33 @@ export class PhoneScreen {
     this.flashEl(this.kb.querySelector('[data-mod="' + mod + '"]'));
   }
 
-  /** 手机屏幕内键盘：显隐 / 已输入文字 / 按键按下反馈 */
+  /**
+   * 手机屏幕内键盘：显隐 / 已输入文字 / 按键按下反馈。
+   * 显隐只切一个 kb-on 类：键盘上滑、聊天区让位、输入胶囊展开/收缩、占位文字渐显
+   * 全部由 styles.css 的 transition 用同一条曲线插值（`--kb-dur` / `--kb-ease`），
+   * 这里不做任何逐帧写 style 的动画，也不存在"一刀切"的 display 切换。
+   */
   showKeyboard(on) {
-    this.el.classList.toggle('kb-on', !!on);
+    const next = !!on;
+    const cur = this.el.classList.contains('kb-on');
+    if (next === cur) {
+      if (!next) this.setKeyboardText(''); // 幂等调用仍保持"收起时清空屏内文字"
+      return;
+    }
+    this.el.classList.toggle('kb-on', next);
     // 真键盘仍可用（input 保持可聚焦），但屏幕外输入条不再可见，避免"像在操作网页"
-    if (!on) this.setKeyboardText('');
+    if (!next) this.setKeyboardText('');
+  }
+
+  /** 键盘/胶囊动效参数（验收探针与 reporting 读这一份，避免和 CSS 各写一套） */
+  get kbAnim() {
+    return { duration: UI_ANIM.kb, easing: UI_ANIM.ease, capClosed: UI_ANIM.capClosed, capOpen: UI_ANIM.capOpen };
   }
 
   setKeyboardText(t) {
     const v = String(t || '');
+    const prev = this._kbText;
+    this._kbText = v;
     if (this.kbText) {
       this.kbText.textContent = v;
       this.kbText.classList.toggle('has', v.length > 0);
@@ -284,6 +375,16 @@ export class PhoneScreen {
     }
     // 有字 → 发送键从禁用态（#12b7f5 @35%）变成实色
     if (this.sendBtn) this.sendBtn.classList.toggle('ready', v.trim().length > 0);
+    // 屏内按键高亮跟**真实 <input> 的值**同步：不只 keydown / 点按会闪，
+    // 任何来源（物理键盘、输入法、外部写值）只要字符增减一位，就点亮对应的键。
+    // flashKey 的语义不变（仍然只负责"点亮那个键"）。
+    if (prev === v || !this.el.classList.contains('kb-on')) return;
+    if (v.length === prev.length + 1 && v.startsWith(prev)) {
+      const ch = v.slice(-1);
+      this.flashKey(ch === ' ' ? 'space' : ch); // 空格键的 data-k 是 space，不是空格字符
+    } else if (prev.length === v.length + 1 && prev.startsWith(v)) {
+      this.flashKey('backspace');
+    }
   }
 
   flashEl(el) {
@@ -407,6 +508,20 @@ export class PhoneScreen {
   }
 
   /**
+   * 2a · 显示面圆角：main.js 从 GLB `GEO-screen-preview` 实测的圆角半径（逻辑 px）下发到这里。
+   * 屏幕是矩形 DOM，模型显示面是圆角矩形；矩形四角必然盖住模型的圆角缺口（角部"突起"）。
+   * 把同一个半径写成 `border-radius`（配合 styles.css 的 overflow:hidden），可见轮廓就与显示面
+   * 同一条圆角弧 —— 这也是"考虑前盖玻璃倒角导致的角部内缩"的落点（半径里已含安全内缩量）。
+   * @param {number} rCss 逻辑 px（元素未变换的坐标系）
+   */
+  setDisplayRadius(rCss) {
+    if (!Number.isFinite(rCss) || rCss <= 0 || rCss > this.cssW * 0.5) return false;
+    this.cornerRadius = rCss;
+    this.el.style.borderRadius = rCss.toFixed(2) + 'px';
+    return true;
+  }
+
+  /**
    * 点云机身路径：四角由 model 矩阵 × 逻辑矩形算出。
    * @param {import('../core/camera.js').Camera} camera
    * @param {number} W CSS 宽 @param {number} H CSS 高
@@ -428,7 +543,8 @@ export class PhoneScreen {
 
   /**
    * 真模型路径 / 唯一的数据入口：**世界坐标**的屏幕四角（TL/TR/BR/BL，米）。
-   * 四角由 main.js 从 GLB 的 `screen_area`（z=+4.325mm）取：局部 (±36.365, ±78.745, 0) mm → 世界。
+   * 2a：四角由 `phone3d.screenCorners()` 从**真正显示面** `GEO-screen-preview` 取
+   * （局部 ±36.365, ±78.745, 前表面 +0.01 mm → 世界）；不再用空节点 `screen_area`。
    * @param {import('../core/camera.js').Camera} camera
    * @param {number} W @param {number} H
    * @param {number[][]} corners 世界四角（米）
