@@ -24,7 +24,7 @@ try{
   page.setDefaultTimeout(7500);
   const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   await page.addInitScript(()=>{window.requestAnimationFrame=callback=>{window.nextSceneFrame=callback;return 1;};});
-  await page.goto(new URL('../viewer.html?scale=.4',import.meta.url).href);
+  await page.goto(new URL('../viewer.html?scale=.4&cards=0',import.meta.url).href);
   await page.locator('#localPick').waitFor({state:'visible'});
   await page.locator('#pointFile').setInputFiles({name:'truncated.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(16)});
   assert.match(await page.locator('#pickText').textContent(),/文件大小不符/);
@@ -34,7 +34,7 @@ try{
   assert(await page.locator('.keepsake figure').evaluate(el=>el.hidden));
   await page.waitForFunction(()=>window.__act3.state.started && typeof window.nextSceneFrame==='function',{},{polling:50});
   assert(await page.evaluate(()=>{const before=window.__act3.state.frames;window.nextSceneFrame(performance.now());return window.__act3.state.frames>before;}));
-  await page.goto('http://127.0.0.1:'+server.address().port+'/viewer.html?preload=1&scale=0.85');
+  await page.goto('http://127.0.0.1:'+server.address().port+'/viewer.html?preload=1&scale=0.85&cards=0');
   await page.waitForFunction(()=>window.__act3?.ready() || document.querySelector('#err').textContent,{},{polling:100});
   assert.equal(await page.locator('#err').textContent(),'');
   const photo=JSON.parse(await readFile(path.join(root,'test/fixtures/act2-photo.json'))).dataURL;

@@ -42,7 +42,7 @@ try{
     const page=await ctx.newPage();
     page.setDefaultTimeout(20000);
     page.on('pageerror',e=>errors.push(String(e)));
-    await page.goto(origin+'/viewer.html?preload=1&scale=0.85');
+    await page.goto(origin+'/viewer.html?preload=1&scale=0.85&cards=0');
     await page.waitForFunction(()=>window.__act3?.ready()||document.querySelector('#err').textContent,{},{polling:100});
     assert.equal(await page.locator('#err').textContent(),'');
     await page.evaluate(()=>window.postMessage({v:1,type:'activate',payload:{}},location.origin));

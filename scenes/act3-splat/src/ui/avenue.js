@@ -142,8 +142,8 @@ export class Title {
       this.characters.push({character,finish,delay:order*.078+col*.13+.52});
     });
     this.strings=el.querySelector('#strings');
-    // 逐字卡片表演层（?cards=1 才启用；默认布局/观感完全不变）
-    this.cardsOn=new URLSearchParams(location.search).get('cards')==='1';
+    // 逐字卡片表演层（定稿：默认启用；?cards=0 可关，用于基础态门禁/对比）
+    this.cardsOn=new URLSearchParams(location.search).get('cards')!=='0';
     this.cards=this.cardsOn?new GlyphCards(this):null;
     if(this.cardsOn)window.__cards=this.cards;
     window.addEventListener('pointermove',event=>this.pluck(event));
