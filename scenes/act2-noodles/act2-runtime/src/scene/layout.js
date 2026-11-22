@@ -42,16 +42,28 @@ export function geometryFromBin(buf, opts = {}) {
   // 字节数一样，所以 stride 只由 lit 决定，老 bin 一个字节都不用改。
   const stride = lit ? 20 : 16;
   const n = Math.floor(buf.byteLength / stride);
+  // 抽稀（2026-11-22）：静物点云过细 → 按比例丢点，配合更大点径得到"更大更稀疏"的统一画风。
+  // 确定性哈希选点（可复现），不用等距 stride（会出规则纹）。
+  const keep = Math.max(0, Math.min(1, opts.keep === undefined ? 1 : +opts.keep));
+  let idx = null, m = n;
+  if (keep < 0.999 && n > 0) {
+    idx = new Int32Array(n); m = 0;
+    for (let i = 0; i < n; i++) {
+      const h = ((i * 2654435761) >>> 0) % 1000;
+      if (h < keep * 1000) idx[m++] = i;
+    }
+    idx = idx.subarray(0, m);
+  }
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
-  const pos = new Float32Array(n * 3);
-  const pack = new Uint8Array(n * 4);
-  const nrm = lit ? new Uint8Array(n * 2) : null;
+  const pos = new Float32Array(m * 3);
+  const pack = new Uint8Array(m * 4);
+  const nrm = lit ? new Uint8Array(m * 2) : null;
   // 两个 pad 字节不是废料：x = roughness, y = metalness（0 = 未设置）。
   // 老 bin 是 0，着色器见到 0 就走原来的常量路径，所以历史资产不受影响。
-  const rm = lit ? new Uint8Array(n * 2) : null;
-  const aoBuf = ao ? new Uint8Array(n) : null;
-  for (let i = 0; i < n; i++) {
-    const o = i * stride;
+  const rm = lit ? new Uint8Array(m * 2) : null;
+  const aoBuf = ao ? new Uint8Array(m) : null;
+  for (let i = 0; i < m; i++) {
+    const o = (idx ? idx[i] : i) * stride;
     pos[i*3  ] = dv.getFloat32(o, true);
     pos[i*3+1] = dv.getFloat32(o+4, true);
     pos[i*3+2] = dv.getFloat32(o+8, true);
@@ -607,7 +619,10 @@ export class Layout {
         const buf = pr.buffer
           || (bufs && bufs.has(url) ? await bufs.get(url) : await loadBin(url));
         const lit = pr.lit === 'runtime';
-        const g = geometryFromBin(buf, { lit, ao: pr.ao });
+        // 静物（非 scene、非 NPC）：按 propKeep 抽稀；scene/NPC 保持原密度
+        const propKeep = (!pr.rig && pr.kind !== 'scene' && CONFIG.particles)
+          ? (CONFIG.particles.propKeep ?? 1) : 1;
+        const g = geometryFromBin(buf, { lit, ao: pr.ao, keep: propKeep });
         if (!lit) this._tintPacked(g, pr);        // 反照率不许被 darken/warmTint 改
         const m = lit
           ? makeLitPointMaterial({ drift: CONFIG.drift, gain: pr.litGain, envAmb: pr.litAmb, dirGain: pr.litDir, sheen: pr.litSheen, ao: !!pr.ao })
