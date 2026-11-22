@@ -265,7 +265,7 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
   add('listen', {
     key: 'listen.duckTo', label: '环境压低', min: 0, max: 1, step: 0.01, fmt: 2,
     get: () => num(S.listen.audio.duckTo, 0.3), set: (v) => { S.listen.audio.duckTo = v; },
-    hint: '大：台词浮不出来（0.30 只剩 1.4 dB）｜ 小：听的时候世界没了',
+    hint: '大：台词浮不出来 ｜ 小：听的时候世界没了（pair-1 那段单独压到 0.18，不听这一行）',
     exp: (o, v) => setPath(o['story-data.js'], 'listen.audio.duckTo', v),
   });
   add('listen', {
@@ -338,7 +338,8 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
       filter: a.filter || undefined,        // 有的槽要切掉低频轰鸣（和正片同一条链路）
       exempt: true,
     }, `聆听 · ${SLOT_NAME[slots[i].id] || slots[i].id}`, {
-      duckTo: num(S.listen.audio.duckTo, 0.3),
+      // 槽自己带了 duckTo 就用它的（pair-1 压得更狠），否则用全局的
+      duckTo: a.duckTo != null ? num(a.duckTo, 0.3) : num(S.listen.audio.duckTo, 0.3),
       duckIn: num(S.listen.audio.duckInSec, 0.25),
       duckOut: num(S.listen.audio.duckOutSec, 0.6),
     });
