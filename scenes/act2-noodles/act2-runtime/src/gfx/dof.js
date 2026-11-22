@@ -145,11 +145,15 @@ export class Dof {
       maxCoc: 10, nearK: 0.85, farK: 1.0, rad: 1.0, base: 0,
       physical: false, focalMm: 42, fNumber: 1.8, sensorHeightMm: 24, bokeh: true,
       physMaxCoc: 30, physNearK: 0.55, physFarK: 1.8,
+      // 对焦手感（2026-11-22）：慢变焦 + 缓慢随机对错焦，别永远糊成一团
+      smoothMin: 0.7, huntOn: true, huntAmp: 0.045, huntHz: 0.055,
       _physKey: '', _physFull: Infinity,
     };
     this.focus = 0.62;       // 目标焦点视距（米），由 Stage 每帧写
     this.focusCur = 0.62;    // 平滑后的实际值（吃面前倾时眼睛前移，焦点跟过去）
     this.smooth = 0.2;       // 秒；0 = 硬切
+    this._hunt = 0;           // 缓慢对错焦的当前偏移（米）
+    this._huntT = 0;
     this._t = 0;
     this.w = 0; this.h = 0;
 
@@ -235,12 +239,21 @@ export class Dof {
     const now = performance.now();
     const dt = this._t ? Math.min(0.1, (now - this._t) / 1000) : 0;
     this._t = now;
-    if (this.smooth > 0.001 && dt > 0) {
-      const k = Math.min(1, 1 - Math.exp(-3 * dt / this.smooth));
+    // 慢变焦：物理模式下不低于 smoothMin（0.7s），焦点追目标时不再"啪"一下切过去
+    const sm = Math.max(this.smooth, this.params.smoothMin || 0);
+    if (sm > 0.001 && dt > 0) {
+      const k = Math.min(1, 1 - Math.exp(-3 * dt / sm));
       this.focusCur += (this.focus - this.focusCur) * k;
     } else {
       this.focusCur = this.focus;
     }
+    // 缓慢的"对错焦"：两个不同频率正弦叠加，像人眼在暗处慢慢找焦点（而不是永远糊死）
+    this._huntT += dt;
+    const P0 = this.params;
+    const huntTarget = (P0.huntOn === false) ? 0
+      : (P0.huntAmp || 0) * (0.65 * Math.sin(this._huntT * Math.PI * 2 * (P0.huntHz || 0.055))
+        + 0.35 * Math.sin(this._huntT * Math.PI * 2 * (P0.huntHz || 0.055) * 0.41 + 1.3));
+    this._hunt += (huntTarget - this._hunt) * Math.min(1, dt * 1.6);
 
     // 900p 归一化：换分辨率/DPR 时虚化半径的**视觉大小**不变（和 bloom 的 k 同一套约定）
     const k = Math.max(0.5, fullH / 900);
@@ -268,7 +281,7 @@ export class Dof {
     a.uTexel.value.set(1 / fullW, 1 / fullH);
     a.uNear.value = near;
     a.uFar.value = far;
-    a.uFocus.value = this.focusCur;
+    a.uFocus.value = Math.max(0.05, this.focusCur + this._hunt);
     a.uMaxCoc.value = maxCocFull;
     a.uNearK.value = phys ? (this.params.physNearK ?? 0.55) : this.params.nearK;
     a.uFarK.value = phys ? (this.params.physFarK ?? 1.8) : this.params.farK;

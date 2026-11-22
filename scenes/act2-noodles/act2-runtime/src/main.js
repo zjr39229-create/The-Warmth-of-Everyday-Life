@@ -8,6 +8,8 @@ import * as THREE from 'three';
 import { CONFIG, RIG, UP, EYE0, F0, V3, postureEye, applyOverrides, setEyeShift } from './core/config.js';
 // 观感参数集中层：默认值 + URL 覆盖（物理光圈 DOF / 粒子尺度 / 后处理栈）
 import { LOOK, applyLookTuning } from './core/look-tuning.js';
+// 点击跳过（2026-11-22）：第二次点击作为保险位，直接跳过当前等待
+import { skip, SkipHint, drainTimeline } from './scene/skip.js';
 // 情节交互层：只在 ?tune=interaction 时创建（见 STORY_MODE），不创建 = 现有行为一字不变。
 // 数据和逻辑都在 core/story.js + core/story-data.js，main 只负责注入依赖。
 import { StoryLayer } from './core/story.js';
@@ -61,6 +63,18 @@ applyOverrides();
 const QS = new URLSearchParams(location.search);
 // 观感参数集中层：先灌默认值，再吃 URL 覆盖（?fstop/?focal/?sizeProp/?grain/...）
 const LOOKCFG = applyLookTuning(CONFIG, QS);
+
+// —— 点击跳过：两次点击内触发（第一次不跳，第二次直接跳），并接管提示条 ——
+const skipHint = new SkipHint({ registry: skip, label: '再点一次跳过' });
+let _skipClickAt = 0;
+let _skipListenH = null, _skipEatH = null, _skipEntryH = null, _skipCamH = null;
+addEventListener('click', (e) => {
+  if (!skip.hasSkippable()) return;
+  const tnow = performance.now();
+  if (tnow - _skipClickAt < 1100) { _skipClickAt = 0; skip.trigger(); }
+  else { _skipClickAt = tnow; }
+  e.preventDefault(); e.stopPropagation();
+}, true);
 const SPEED = Math.max(0.1, +(QS.get('speed') || 1));   // ?speed=4 快放，调试用
 // 情节交互层 = **默认行为**（2026-11-21 转正）。
 //   · 不带参数              → 情节层开。这是正片，也是外壳走的那条路
@@ -1884,6 +1898,31 @@ function loop(now) {
   // 情节交互层（正片）或"只管聆听"的宿主（其它模式）：推进时钟 + 把参数下发到各子系统。
   // 必须在 director 之后 —— 亮度三通道要盖掉旧 mood 关键帧；look 参数要赶在 look.update 之前。
   if (story) { story.update(dt); story.apply(); }
+  // —— 跳过等待注册（聆听 / 吃面 / 入场 / 相机页）：有等待才挂，结束即注销 ——
+  if (story && story.listen) {
+    if (!_skipListenH) _skipListenH = skip.register('listen', {
+      skipMs: 22000, canSkip: () => !!(story && story.listen),
+      fastForward: () => (story && story.skipListen ? story.skipListen() : false),
+    });
+  } else if (_skipListenH) { skip.unregister('listen'); _skipListenH = null; }
+  if (state.busy && !(camera && camera.active) && !(story && story.listen)) {
+    if (!_skipEatH) _skipEatH = skip.register('eat', {
+      skipMs: 4900, canSkip: () => state.busy,
+      fastForward: () => { drainTimeline((d) => { director.update(d); return director.running; }); return true; },
+    });
+  } else if (_skipEatH && !state.busy) { skip.unregister('eat'); _skipEatH = null; }
+  if (intro && intro.active) {
+    if (!_skipEntryH) _skipEntryH = skip.register('entry', {
+      skipMs: 5600, canSkip: () => !!(intro && intro.active),
+      fastForward: () => { intro.time = 5.6; intro.last = performance.now(); return true; },
+    });
+  } else if (_skipEntryH) { skip.unregister('entry'); _skipEntryH = null; }
+  if (camera && camera.active) {
+    if (!_skipCamH) _skipCamH = skip.register('camera', {
+      skipMs: 2030, canSkip: () => !!(camera && camera.active && camera.state !== 'exit'),
+      fastForward: () => { let tt = performance.now(); for (let i = 0; i < 10 && camera.state !== 'exit'; i++) { tt += 800; camera.updatePost(tt, view); } return camera.state === 'exit'; },
+    });
+  } else if (_skipCamH) { skip.unregister('camera'); _skipCamH = null; }
   else if (listenHost) { listenHost.update(dt); listenHost.apply(); }
   audio.tick(dt);
   if (noodles) noodles.update(dt);

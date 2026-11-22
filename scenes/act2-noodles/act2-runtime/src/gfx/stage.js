@@ -237,6 +237,8 @@ export class Stage {
         if (u.uLitDbg) u.uLitDbg.value = LP.dbg || 0;   // 分解视图（0 = 正常）
         if (u.uLWrap) u.uLWrap.value = LP.wrap ?? 0;
         if (u.uLSpecK) { u.uLSpecK.value = LP.specK ?? 0; u.uLSpecP.value = LP.specP ?? 28; }
+        if (u.uRimK) u.uRimK.value = LP.rim ?? 0.10;
+        if (u.uSheenK) u.uSheenK.value = LP.sheenK ?? 0.60;
         // 桌面反弹光：位置/颜色/强度全在外面算好，这里只搬 uniform。
         // 强度里已经含 mood 亮度，所以吃面提亮时反弹也跟着变强 —— 是真的光源，不是常数。
         if (u.uLBncI && this.bounce) {

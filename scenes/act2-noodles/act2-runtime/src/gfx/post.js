@@ -279,8 +279,10 @@ void main(){
     vec2 rel = vUv - vec2(0.5);
     float rr = dot(rel, rel);
     vec2 off = rel * rr * uCA * 0.010;
-    float sr = texture(tScene, vUv + off).r;
-    float sb = texture(tScene, vUv - off).b;
+    // 有景深时从**虚化图**取色散（S0"看不清"时若从锐利图取，会把高频边缘染成满屏紫边）
+    bool useDof = uDofOn > 0.5;
+    float sr = useDof ? texture(tDof, vUv + off).r : texture(tScene, vUv + off).r;
+    float sb = useDof ? texture(tDof, vUv - off).b : texture(tScene, vUv - off).b;
     c = vec3(mix(c.r, sr, 0.55), c.g, mix(c.b, sb, 0.55));
   }
   if (uGrade > 0.001) {
