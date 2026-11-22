@@ -1,4 +1,4 @@
-// 第二幕 · 情节交互层（StoryLayer）
+﻿// 第二幕 · 情节交互层（StoryLayer）
 //
 // 只在 `?tune=interaction`（或将来把默认打开）时创建；不创建 = 现有行为一字不变。
 // 它读的是 core/story-data.js 那张纯数据表，自己不含任何写死的剧情数值。
@@ -1045,7 +1045,7 @@ export class StoryLayer {
       }).catch(() => { /* 静默占位 */ });
     }
     // 声音锁：环境压低，台词 exempt（见 _duckOn / playWindow 的 exempt）
-    this._duckOn(win);
+    this._duckOn();
     this._emit('listen:start', { slot: slot.id, npc: npcs, dur: listen.dur });
   }
 
@@ -1182,12 +1182,20 @@ export class StoryLayer {
     }
   }
 
-  /** 聆听那条的 profile（现在从数据表读，和以前 _duckOn 用的同一套数）
-   *  @param {object|null} w normalizeListenAudio 的返回值（槽级的 duckTo / shell 会盖掉全局值） */
-  _listenDuckProfile(w) { return resolveListenDuck(this.S.listen.audio || {}, w); }
+  /** 聆听那条的 profile（现在从数据表读，和以前 _duckOn 用的同一套数） */
+  _listenDuckProfile() {
+    const A = this.S.listen.audio || {};
+    return {
+      to: A.duckTo ?? 0.3,
+      inSec: A.duckInSec ?? 0.25,
+      outSec: A.duckOutSec ?? 0.6,
+      shell: A.shell,
+      shellFadeSec: A.shellFadeSec,
+    };
+  }
 
   /** 开始聆听：把环境压低（进 0.25 s）。聆听片段自己 exempt，不会被压。 */
-  _duckOn(w) { this.duckHold('listen', Infinity, this._listenDuckProfile(w)); }
+  _duckOn() { this.duckHold('listen', Infinity, this._listenDuckProfile()); }
 
   /** 镜头拉回之后再放环境回来（出 0.6 s）—— 与画面同步，不是人声一停就弹回。
    *  注意：如果吃面也在压着，这里只是松开聆听这一份，环境不会弹回来（引用计数）。 */
@@ -1371,28 +1379,6 @@ export function normalizeListenAudio(a, fallbackSec) {
     // 播放侧滤波（可选）。例：{ type:'highpass', freq:60, q:0.7 } = 切掉 60 Hz 以下的低频轰鸣
     // （pair-1 / auntie-2 那两段的"嗡嗡"，实测 70% 能量在 50 Hz 以下、峰在 11 Hz）。
     filter: a.filter && a.filter.type ? a.filter : null,
-    // 这一段自己压得更狠一点（可选）：空档多的段（pair-1 中间 2 s + 尾巴）会把环境床的"嗡"
-    // 全露出来。不写 = 沿用 listen.audio 的全局值。
-    duckTo: Number.isFinite(+a.duckTo) ? Math.max(0, Math.min(1, +a.duckTo)) : null,
-    shell: a.shell && typeof a.shell === 'object' ? a.shell : null,
-  };
-}
-
-/** 把"全局 listen.audio"和"槽级覆盖"合成一条压低 profile（纯函数，node 可测）
- *
- *  为什么要槽级覆盖：pair-1 中间 2 s + 尾巴都是空档，环境床的"嗡"全露出来，
- *  那一段需要压得比其它四段狠；其余四段沿用全局值。
- *  ⚠ 陷阱：normalizeListenAudio 没写 duckTo 时给的是 **null**，而 `+null === 0`
- *  —— 必须先判 null，否则"没写"会被当成 duckTo 0（一进聆听环境全没）。
- */
-export function resolveListenDuck(A = {}, w = null) {
-  const slotDuck = w && w.duckTo != null && Number.isFinite(+w.duckTo) ? +w.duckTo : null;
-  return {
-    to: slotDuck != null ? slotDuck : (A.duckTo ?? 0.3),
-    inSec: A.duckInSec ?? 0.25,
-    outSec: A.duckOutSec ?? 0.6,
-    shell: (w && w.shell) || A.shell,
-    shellFadeSec: A.shellFadeSec,
   };
 }
 

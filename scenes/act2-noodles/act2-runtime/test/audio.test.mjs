@@ -1,7 +1,7 @@
 // 音频逻辑测试（不依赖浏览器）：node test/audio.test.mjs
 import { normalizeManifest, bedTargetGain, approach } from '../src/audio/logic.js';
 import { AudioEngine } from '../src/audio/engine.js';
-import { normalizeListenAudio, resolveListenDuck } from '../src/core/story.js';
+import { normalizeListenAudio } from '../src/core/story.js';
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('  ✗', m); } else console.log('  ✓', m); };
@@ -195,31 +195,6 @@ class FakeBackend {
   ok(nof.filter === null, '没写 filter 的槽 → filter = null（不加料）');
   const bad = normalizeListenAudio({ src: 'x.wav', filter: { freq: 60 } }, 3);
   ok(bad.filter === null, 'filter 没有 type → 当作没写（不会建一个默认 highshelf）');
-}
-
-// --- 9. 槽级压低（pair-1 空档多，单独压得更狠）---
-// 和 filter 一样是"三处接力"：数据 → normalizeListenAudio → resolveListenDuck → _duckSync。
-// 漏一环就等于没压，而且不会报错。
-{
-  const w = normalizeListenAudio({ src: 'x.wav', duckTo: 0.18, shell: { ambient: 0.16, bgm: 0.28 } }, 3);
-  ok(w.duckTo === 0.18, '槽级 duckTo 原样穿过（0.18）');
-  ok(w.shell && w.shell.ambient === 0.16 && w.shell.bgm === 0.28, '槽级 shell 也穿过（ambient 0.16 / bgm 0.28）');
-
-  const d = normalizeListenAudio({ src: 'x.wav' }, 3);
-  ok(d.duckTo === null && d.shell === null, '没写的槽 → duckTo / shell 都是 null（沿用全局）');
-
-  const clamp = normalizeListenAudio({ src: 'x.wav', duckTo: -3 }, 3);
-  ok(clamp.duckTo === 0, 'duckTo 超范围夹住（-3 → 0）');
-  const junk = normalizeListenAudio({ src: 'x.wav', duckTo: 'x' }, 3);
-  ok(junk.duckTo === null, 'duckTo 不是数字 → 当作没写');
-
-  // 合成的 profile：槽级盖全局；没写槽的就用全局（这里最容易踩 +null===0 的坑）
-  const G = { duckTo: 0.3, duckInSec: 0.25, duckOutSec: 0.6, shell: { ambient: 0.3, bgm: 0.45 }, shellFadeSec: 250 };
-  const p1 = resolveListenDuck(G, normalizeListenAudio({ duckTo: 0.18, shell: { ambient: 0.16, bgm: 0.28 } }, 3));
-  ok(p1.to === 0.18 && p1.shell.ambient === 0.16 && p1.shell.bgm === 0.28, '槽级 duckTo / shell 盖掉全局');
-  ok(p1.inSec === 0.25 && p1.outSec === 0.6 && p1.shellFadeSec === 250, '没覆盖的字段（压入/放开/外壳淡化）沿用全局');
-  const p2 = resolveListenDuck(G, normalizeListenAudio({ src: 'x.wav' }, 3));
-  ok(p2.to === 0.3 && p2.shell.ambient === 0.3, '没写槽级压低 → 用全局 0.30（不是 0）');
 }
 
 console.log(fails === 0 ? '\n全部通过' : `\n${fails} 项失败`);
