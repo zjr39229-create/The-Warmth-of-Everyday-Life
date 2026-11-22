@@ -1,8 +1,8 @@
 // 逐字「卡片」表演层（?cards=1 才启用，默认观感不变）：
 //   · 每个字一个独立卡片（DOM matrix3d），鼠标靠近 → 沿自己的法线略微浮起 + 透视转向“看向”鼠标；
-//   · 卡片背后一层毛玻璃面板（走 gfx/frost-layer.js，和标题同一套真实模糊），
-//     15Hz 闪烁淡入 + 竖轴翻转入场，并且和卡片一起朝鼠标；
-//   · 鼠标离开一会儿 → 字回到纸面原位（w→0 时四角与 pin() 完全重合），面板闪烁淡出。
+//   · 鼠标离开一会儿 → 字回到纸面原位（w→0 时四角与 pin() 完全重合，且很低权重时与
+//     纸面原字做极短交叉交接，回位过程没有任何像素突变）。
+//   · 定稿：不再有第二层毛玻璃面板（面板已整体移除）。
 // 数学：纸面坐标 (px,py) → 世界点由 Title 提供（与 pin 同一套 curb.point），
 // 卡片四角 = 中心 + 旋转后的半轴 + 法线浮起 → camera.project → 单应 → matrix3d。
 import { solveHomography } from '../gfx/screen.js';
@@ -63,20 +63,7 @@ export const CARDS = {
   tiltTau: 0.07,      // 转角平滑时间常数（s）
   float: 0.062,       // 沿卡片法线浮起（世界 m，正 = 朝观众）
   rise: 0.016,        // 额外向上抬（世界 m，竖直方向）
-  pad: 0,             // 面板比字卡四周大多少（纸面 px）——0 = 和字差不多大
-  panelFit: 1.0,      // 面板边长 / 字形盒（1 = 和字一样大）
-  depth: 0.062,       // 面板在字卡背后的距离（世界 m）
-  panelMilk: 0.02,    // 纯色模糊：几乎只保留模糊本身
-  panelGain: 0.04,    // 极轻微提亮（0 = 纯模糊）
-  panelOpacity: 0.95,
-  panelRadius: 0.16,  // 圆角半径 = 边长 × 该值（圆角正方形）
-  panelRim: 0,        // 不要描边
-  flickerHz: 15,      // 面板闪烁频率
-  flickerDepth: 0.35, // 闪烁“暗”相位只掉这么多亮度（装饰，不是频闪）
-  flip: 0.95,         // 面板翻转入场时长（s）
-  flipAngle: 45,      // 入场翻转角度（度）——不是 180° 从背后翻过来
-  flipAxis: 'y',      // 'y' = 绕卡片竖轴翻入（'x' = 绕横轴）
-  scale: 2,           // 面板遮罩光栅倍率
+  handoff: 0.03,      // w 低于这个值时卡片/原字交叉交接（保证回位无跳变）
 };
 
 let pointer = { x: -1e4, y: -1e4, seen: false };
@@ -128,7 +115,7 @@ export class GlyphCards {
       this.cards.push({
         i, el, g, t,
         rect: r, win, cx: win.x + win.w / 2, cy: win.y + win.h / 2,
-        w: 0, age: 0, nearAt: -9, tilt: 0, panelAlpha: 0, dist: 1e9,
+        w: 0, age: 0, nearAt: -9, tilt: 0, dist: 1e9,
       });
     }
     this.enabled = true;
@@ -145,11 +132,11 @@ export class GlyphCards {
    *  camera, W, H（CSS px）, time, dt
    *  corners: 纸面四角屏幕坐标 [[x,y]×4]（和 frost quad 同一组）
    *  map(px,py) → 世界点（含 float/sway）
-   *  layer: FrostLayer；ink: 题签整体透明度
+   *  ink: 题签整体透明度
    */
   update(o) {
     if (!this.enabled) return;
-    const { camera, W, H, time, dt, corners, map, layer, ink } = o;
+    const { camera, W, H, time, dt, corners, map, ink } = o;
     const Hs = solveHomography(this.paperW, this.paperH, corners);
     const Hm = Hs ? (Hs.length === 9 ? Hs : [Hs[0], Hs[1], Hs[2], Hs[3], Hs[4], Hs[5], Hs[6], Hs[7], 1]) : null;
     const Hinv = Hm && inv3(Hm);
@@ -166,7 +153,6 @@ export class GlyphCards {
       Math.max(-400, Math.min(this.paperH + 400, aimPaper.y)),
     ) : null;
     const maxAngle = CARDS.maxTilt * Math.PI / 180;
-    const flick = t => (Math.floor(t * CARDS.flickerHz) % 2 === 0 ? 1 : 0);
 
     for (const card of this.cards) {
       const P0r = camera.project(map(card.cx, card.cy), W, H);
@@ -232,66 +218,15 @@ export class GlyphCards {
       card.el.style.transform = M
         ? 'matrix3d(' + [M[0], M[3], 0, M[6], M[1], M[4], 0, M[7], 0, 0, 1, 0, M[2], M[5], 0, 1].join(',') + ')'
         : 'none';
-      card.el.style.opacity = (ink * (w > 0.002 ? 1 : 0)).toFixed(3);
-      card.el.style.visibility = w > 0.002 ? 'visible' : 'hidden';
-      // 纸面原字让位（w→0 时两者四角完全重合，交叉淡入无跳变）
-      if (card.paperG) card.paperG.style.opacity = (1 - w).toFixed(3);
+      // 卡片与原字的交接：在 w 很低（两者几乎重合）时做极短交叉淡入，
+      // 而不是 0/1 硬切 —— 回位最后一帧不会有任何像素突变。
+      // 用原始 w（不是 smooth 后的 T）算交接窗口：窗口只有 w<3%，
+      // 此时卡片和原字的位置差不到 1px，交叉淡入期间不会看到双影。
+      const hand = smooth(Math.min(1, card.w / Math.max(1e-4, CARDS.handoff)));
+      card.el.style.opacity = (ink * hand).toFixed(4);
+      card.el.style.visibility = hand > 0.001 ? 'visible' : 'hidden';
+      if (card.paperG) card.paperG.style.opacity = (1 - hand).toFixed(4);
 
-      // ---- 第二层毛玻璃面板 ----
-      const id = 'card-' + card.i;
-      if (!layer) continue;
-      if (w <= 0.002) { layer.remove(id); card.panelAlpha = 0; continue; }
-      const entry = Math.min(1, card.age / Math.max(0.01, CARDS.flip));
-      const easeOut = 1 - Math.pow(1 - entry, 3);
-      const flipAngle = (1 - easeOut) * (CARDS.flipAngle * Math.PI / 180);
-      // 圆角正方形 = 在“题签自己的平面”上是正方形（和字形同一套纸面单位），
-      // 边长取字形盒两向较大者 → 投影出来和字一样高、一样宽，天然跟着倾斜。
-      const side = Math.max(card.rect.w, card.rect.h) * CARDS.panelFit;
-      const hw2 = side / 2, hh2 = side / 2;
-      const P0b = sub(P0, mul(Zt, CARDS.depth));
-      const axisFlip = CARDS.flipAxis === 'x' ? Xt : Yt;
-      const pquad = [];
-      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-        let off = add(mul(Ax, hw2 * sx), mul(Ay, hh2 * sy));
-        off = rot(apply(off), axisFlip, flipAngle);
-        const p = add(P0b, off);
-        const q = camera.project(p, W, H);
-        pquad.push([q.x, q.y]);
-      }
-      const env = 0.55 + 0.45 * smooth(entry);
-      const entering = card.age < CARDS.flip + 0.12;
-      const leaving = !near && card.w < 0.999;
-      // 闪烁只是“装饰”：最暗也只掉 flickerDepth，主体是淡入
-      const flickV = 1 - CARDS.flickerDepth * (1 - Math.min(1, flick(time)));
-      card.panelAlpha = w * env * (entering || leaving ? flickV : 1);
-      layer.set(id, {
-        size: [2 * hw2, 2 * hh2],
-        quad: pquad,
-        opacity: CARDS.panelOpacity * card.panelAlpha,
-        milk: CARDS.panelMilk,
-        gain: CARDS.panelGain,
-        scale: CARDS.scale,
-        rebuild: !card.maskBuilt || card.maskW !== Math.round(2 * hw2) || card.maskH !== Math.round(2 * hh2),
-        draw: (ctx, w2, h2, sc) => {
-          // 纯色模糊板：均匀 alpha + 圆角，没有渐变 / 反光带 / 描边
-          const R = CARDS.panelRadius * Math.min(w2, h2);
-          const pad = 0.5 * sc;
-          ctx.beginPath();
-          ctx.moveTo(pad + R, pad);
-          ctx.arcTo(w2 - pad, pad, w2 - pad, h2 - pad, R);
-          ctx.arcTo(w2 - pad, h2 - pad, pad, h2 - pad, R);
-          ctx.arcTo(pad, h2 - pad, pad, pad, R);
-          ctx.arcTo(pad, pad, w2 - pad, pad, R);
-          ctx.closePath();
-          ctx.filter = 'blur(' + (1.2 * sc) + 'px)';
-          ctx.fillStyle = '#fff';
-          ctx.fill();
-          ctx.filter = 'none';
-        },
-      });
-      card.maskBuilt = true;
-      card.maskW = Math.round(2 * hw2);
-      card.maskH = Math.round(2 * hh2);
     }
   }
 
@@ -300,7 +235,7 @@ export class GlyphCards {
     return this.cards.map(c => ({
       ch: c.t.textContent, w: +c.w.toFixed(3), tiltDeg: +c.tilt.toFixed(2),
       screen: c.screen ? [+c.screen[0].toFixed(1), +c.screen[1].toFixed(1)] : null,
-      distPx: Math.round(c.dist), panelAlpha: +c.panelAlpha.toFixed(3),
+      distPx: Math.round(c.dist),
       quad: c.el.style.transform.slice(0, 24),
     }));
   }

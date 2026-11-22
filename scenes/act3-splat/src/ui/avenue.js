@@ -380,16 +380,14 @@ export class Title {
     const maskImg = this.frostMaskImg;
     const fade = smooth((age - 2.6) / 0.6);
     const maskReady = !!(maskImg && maskImg.complete && maskImg.naturalWidth > 0);
-    // 注意：场景时间可能被冻结（截图/测试），节流必须用真实时间，否则图像加载完成后永不重建
-    const now = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
-    const needRebuild = !maskReady || (now - (this.frostRebuildAt || -9) > 0.35);
-    if (needRebuild) this.frostRebuildAt = now;
+    // 只在图像还没就绪时重试；加载完成后不再重建 —— 旧版用 0.35s 定时重建，
+    // 每次都要重画 962×322 的遮罩并整张 1024² 图集重传（~4MB），是周期性掉帧的来源。
+    const needRebuild = !maskReady;
     layer.set('title', {
       size: [paperW, paperH],
       quad: this.frostCorners,
       rebuild: needRebuild,
-      // 字离面浮起时，整块标题毛玻璃先淡出，把玻璃交给逐字卡片自己的面板
-      opacity: 1.0 * fade * (1 - 0.9 * (this.cards ? this.cards.weight() : 0)),
+      opacity: 1.0 * fade,
       milk: 0.14,
       scale: MASK_SCALE,
       draw: (ctx, w, h, sc) => {
@@ -415,7 +413,7 @@ export class Title {
     if(this.cards&&this.cards.enabled){
       const pw=this.vertical?218:480, ph=this.vertical?228:160;
       this.cards.update({camera,W:width,H:height,time,dt:Math.max(0,Math.min(.5,time-(this.lastTime??time))),
-        corners:this.frostCorners, layer:this.frostLayer, ink:this.inkOpacity??1,
+        corners:this.frostCorners, ink:this.inkOpacity??1,
         map:(px,py)=>point(px/pw,top+(py/ph)*(foot-top))});
     }
     this.titleBounds=[point(-.015,top+.035),point(1.02,top+.035),point(1.02,foot-.035),point(-.015,foot-.035)]
