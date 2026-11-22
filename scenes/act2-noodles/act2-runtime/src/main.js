@@ -1580,13 +1580,19 @@ async function boot() {
     }
   }
 
-  // 音量调参台（MIX）—— **默认不挂**，只在 `?mix=1` 时出现（2026-11-22 从默认界面摘掉）。
-  // 为什么之前默认：串联三幕时外壳只启动默认前端（不带参数），要按"接进外壳以后到底多响"调，
-  // 面板就必须默认在。参数已经定稿、调不动的几条也写进 README 了，所以回到"按需打开"。
-  //   `?mix=1` 打开；`?hud=0`（出图 / 验收）时一律不挂。
+  // 音量调参台（MIX）—— 挂不挂**只有一个开关**：`CONFIG.dev.mixConsole`（core/config.js）。
+  // 从默认界面摘掉时把那个 true 改成 false 就行，不要删这里的代码。
+  // URL 覆盖（两个方向都可以）：
+  //   ?mix=1 → 强制开（config 写了 false 也开，方便临场再看一眼）
+  //   ?mix=0 → 强制关
+  //   ?hud=0（出图 / 验收）→ 默认不开（?mix=1 仍可顶开）
   // 只调第二幕自己的参数（beds / eat / listen / bus），shell 的文件一个都不动。
   // 等 audio.ready 再挂：bed 那几条滑条写的是 audio.json 的对象，清单没到就没有对象可写。
-  if (QS.get('mix') === '1' && QS.get('hud') !== '0') {
+  const mixQ = QS.get('mix');
+  const mixOn = mixQ === '1' ? true
+    : mixQ === '0' ? false
+      : !!(CONFIG.dev && CONFIG.dev.mixConsole === true && QS.get('hud') !== '0');
+  if (mixOn) {
     audio.ready
       .then(() => importFresh(new URL('./dev/mix-console.js', import.meta.url).href))
       .then((m) => { window.__mix = m.mountMixConsole({ CONFIG, audio, QS }); })

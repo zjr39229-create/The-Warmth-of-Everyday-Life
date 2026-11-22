@@ -1,8 +1,9 @@
-// 音量调参台（**不在默认界面，`?mix=1` 才挂**）
+// 音量调参台（**挂不挂只有一个开关**：`CONFIG.dev.mixConsole`，在 core/config.js）
 //
-// 为什么要它：串联三幕时外壳只启动**默认前端**（不带参数），上一轮要按"接进外壳以后到底多响"
-// 调音量，所以它曾经默认挂在界面上。参数定稿之后（2026-11-22）从默认模式摘掉，改成按需打开 ——
-// 挂载点在 main.js，一行 `QS.get('mix') === '1'`；`?hud=0`（出图 / 验收）时一律不挂。
+// 为什么要它：串联三幕时外壳只启动**默认前端**（不带参数），要按"接进外壳以后到底多响"调音量，
+// 面板就得在默认界面上。定稿过一次摘掉过，现在为了"外放 / 耳机"再校一遍又打开。
+// 摘掉时**只把 config.js 里 `dev.mixConsole: true` 改成 false**，不要动 main.js 的挂载代码。
+// URL 双向覆盖（都不改代码）：`?mix=1` 强制开、`?mix=0` 强制关；`?hud=0`（出图/验收）默认不开。
 //
 // 层级（和调音台一样，**先总后分**）：
 //   总控（最上面，直接作用于第二幕全部声音）
@@ -12,7 +13,7 @@
 //   分段
 //     ① 背景音  → audio.json 的 beds.street.* + quality.*
 //     ② 吃面    → 每一口各自的 gain / fadeIn / fadeOut + 环境压低
-//     ③ 聆听    → 五段各自的 gain + **低切（频率 / Q）** + 切口软硬 + 压低/压入/放开
+//     ③ 聆听    → 五段各自的 gain + 切口软硬 + 压低/压入/放开
 //     ④ 公交    → 总音量 + 三趟各自 + 进场/出场
 //
 // **立刻播放**：每组都有 ▶，不用等剧情（不用真吃、不用走到 NPC 跟前、不用等车）。
@@ -125,7 +126,7 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
 
   // 0) 总控
   add('master', {
-    key: 'mix.master', label: '总音量', min: 0, max: 1.5, step: 0.01, fmt: 2,
+    key: 'mix.master', label: '总音量', min: 0, max: 2.5, step: 0.01, fmt: 2,
     get: () => num(MIX.master, 1),
     set: (v) => { MIX.master = v; if (audio.applyMix) audio.applyMix(); },
     hint: '小：整幕偏轻，得把系统音量推满 ｜ 大：糊成一团，还容易削',
@@ -186,7 +187,7 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
     const sub = i === 0 ? '第 1 口（最密，压低过）' : (i === 1 ? '第 2 口' : '第 3 口（"舒服的基准"）');
     if (i === 0) add('eat', { sub });
     add('eat', {
-      key: `eat.gain.${i}`, label: `${i + 1} 音量`, min: 0, max: 1, step: 0.01, fmt: 2, play: i,
+      key: `eat.gain.${i}`, label: `${i + 1} 音量`, min: 0, max: 1.5, step: 0.01, fmt: 2, play: i,
       get: () => num(t.gain, 0.3), set: (v) => { t.gain = v; },
       hint: i === 0 ? '小：第一口没咬上 ｜ 大：比后面几口还响（现在故意压过）'
         : (i === 1 ? '小：第二口断层 ｜ 大：盖过第三口' : '小：最后一口没劲 ｜ 大：扎；它是基准，动它要三思'),
@@ -214,47 +215,19 @@ export function mountMixConsole({ CONFIG, audio, QS }) {
 
   // ③ 聆听：五段各自 + 切口 + 压低/压入/放开
   //
-  // 每段多一条"低切"：播放侧**一级高通**（`filter: { type:'highpass', freq, q }`），
-  // 只改播放参数，音频文件一个字节不动（和嗦面那套 high-shelf 同一条规矩）。
-  // 为什么要它：pair-1 / auntie-2 的原文件 70% 能量在 50 Hz 以下、峰在 11 Hz（空调/远处的
-  // 低频嗡嗡），gain 一推，台词还没出来低频先顶上来了。0 Hz = 这一槽不开滤波。
-  const hpf = (sl) => {
-    const f = sl && sl.audio && sl.audio.filter;
-    return f && f.type === 'highpass' && num(f.freq, 0) > 0 ? f : null;
-  };
-  const qMemo = new Map();   // 关着的时候先记着 Q，别让"拖 Q"把滤波顺手打开
-  const setHpf = (sl, freq, q) => {
-    if (!sl.audio) return;
-    const hz = Math.round(num(freq, 0));
-    if (!(hz > 0)) { delete sl.audio.filter; return; }
-    sl.audio.filter = { type: 'highpass', freq: hz, q: Math.round(clamp(num(q, 0.7), 0.3, 6) * 100) / 100 };
-  };
+  // 这里曾经有"低切 / 低切 Q"两行（pair-1 / auntie-2 的 60 Hz 高通）。2026-11-22 实测量出来
+  // 那一级对 A 加权总电平只有 −0.00 dB（20–50 Hz 本来就在 −96 dB，能量占比 ≠ 听感占比），
+  // 属于"看着像在修、其实什么也没动"，已经连同数据里的 filter 一起撤掉，不再出现在台子上。
   slots.forEach((sl, i) => {
     add('listen', { sub: SLOT_NAME[sl.id] || sl.id });
     add('listen', {
-      key: `listen.gain.${i}`, label: '音量', min: 0, max: 2.5, step: 0.01, fmt: 2, play: i,
+      // 上限 5.0：2026-11-22 导演按"外放比耳机轻"把四段成人对白推到 2.5（原来上限就是 2.5，顶住了），
+      // 所以把这几条的**量程**放宽到 5.0 —— 注意 master 0.8 × 这里的值才是最终增益，别和上面的总音量一起拉满。
+      key: `listen.gain.${i}`, label: '音量', min: 0, max: 5, step: 0.01, fmt: 2, play: i,
       get: () => num(sl.audio && sl.audio.gain, 1),
       set: (v) => { if (sl.audio) sl.audio.gain = v; },
       hint: SLOT_HINT[sl.id] || '小：听不清 ｜ 大：比别的段响',
       exp: (o, v) => setPath(o['story-data.js'], `listen.slots.${i}.audio.gain`, v),
-    });
-    add('listen', {
-      key: `listen.hpf.${i}`, label: '低切', min: 0, max: 200, step: 1, fmt: 0, unit: 'Hz', play: i,
-      get: () => { const f = hpf(sl); return f ? num(f.freq, 0) : 0; },
-      set: (v) => { const f = hpf(sl); setHpf(sl, v, f ? f.q : (qMemo.get(i) ?? 0.7)); },
-      hint: '0 = 关 ｜ 小：嗡嗡还在（切不够）｜ 大：人声发薄，像隔着一层门',
-      exp: (o) => setPath(o['story-data.js'], `listen.slots.${i}.audio.filter`, hpf(sl) || undefined),
-    });
-    add('listen', {
-      key: `listen.hpq.${i}`, label: '低切 Q', min: 0.3, max: 4, step: 0.05, fmt: 2,
-      get: () => { const f = hpf(sl); return f ? num(f.q, 0.7) : (qMemo.get(i) ?? 0.7); },
-      set: (v) => {
-        qMemo.set(i, v);
-        const f = hpf(sl);
-        if (f) setHpf(sl, f.freq, v);
-      },
-      hint: '小：过渡宽，切得软、听不出边 ｜ 大：截止点鼓个包，反而更"嗡"',
-      exp: (o) => setPath(o['story-data.js'], `listen.slots.${i}.audio.filter`, hpf(sl) || undefined),
     });
   });
   add('listen', {
