@@ -114,12 +114,13 @@ const battEls = {};
     + '.batt.ready{filter:drop-shadow(0 0 11px rgba(255,255,255,1)) drop-shadow(0 0 3px rgba(0,0,0,.6))}';
   document.head.appendChild(st);
   const layer = document.createElement('div'); layer.id = 'batt-layer'; document.body.appendChild(layer);
-  for (const id of ['phone', 'powerbank']) { const el = document.createElement('div'); el.className = 'batt'; el.innerHTML = '<i></i>'; layer.appendChild(el); battEls[id] = el; }
+  // 只保留手机上的一个徽章（充电时手机压在充电宝上，两个徽章会叠成重影）
+  for (const id of ['phone']) { const el = document.createElement('div'); el.className = 'batt'; el.innerHTML = '<i></i>'; layer.appendChild(el); battEls[id] = el; }
 }
 let _outlineRadInit = false;
 let _battEver = false;   // 一旦开始充电/充满，徽章常驻（之后不再消失）
 function updateBattBadges(show, level, focusId, ready) {
-  for (const id of ['phone', 'powerbank']) {
+  for (const id of ['phone']) {
     const el = battEls[id]; if (!el) continue;
     if (!show) { el.style.opacity = '0'; continue; }
     // 注意：不能用 interact.anchors()——它只返回 enabled 的项。
