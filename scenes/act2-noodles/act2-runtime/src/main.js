@@ -1400,6 +1400,9 @@ async function boot() {
         // 情节层：手机是**2→3 幕的出口**，只在电量 60% 时由闸门点亮。
         // 这里不能抢：闸门每帧都会把 enabled 重算一遍，抢了只会闪一帧。
         if (!story) interact.setEnabled('phone', true);
+        // 充好电：手机与充电宝"马上亮起"（不依赖靠近/焦点），并把旧的闪烁粒子关掉
+        try { interact.highlight('phone', true); interact.highlight('powerbank', true); } catch (e) {}
+        if (sparkle) sparkle.visible = false;
         // 出图调试：到点后按 ?highlight=<id> 强制点亮（boot 时 phone 还没 enable，会被 no-op）
         if (QS.has('highlight')) interact.highlight(QS.get('highlight'), true);
         // 到点：两者亮起白色粒子高光（sparkle 已在时间线里 visible=true）
@@ -1961,7 +1964,14 @@ function loop(now) {
   if (state.busy && !(camera && camera.active) && !(story && story.listen)) {
     if (!_skipEatH) _skipEatH = skip.register('eat', {
       skipMs: 4900, canSkip: () => state.busy,
-      fastForward: () => { drainTimeline((d) => { director.update(d); return director.running; }); return true; },
+      // 关键：不能依赖 director.running（跳过瞬间它可能已是 false → 序列没跑完、eat:free 不发），
+      // 直接推进到 state.busy 被 eat:free 处理器释放为止，并立刻注销，避免重复注册/卡住。
+      fastForward: () => {
+        for (let i = 0; i < 900 && state.busy && director; i++) director.update(1 / 30);
+        if (state.busy) state.busy = false;   // 兜底：任何情况下不让跳过把剧情锁死
+        skip.unregister('eat'); _skipEatH = null;
+        return true;
+      },
     });
   } else if (_skipEatH && !state.busy) { skip.unregister('eat'); _skipEatH = null; }
   if (intro && intro.active) {

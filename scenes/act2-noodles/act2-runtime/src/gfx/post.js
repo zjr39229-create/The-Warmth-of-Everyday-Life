@@ -79,6 +79,7 @@ uniform sampler2D tWide;
 uniform sampler2D tMask;      // B：可交互物剪影（白 = 物件覆盖）
 uniform vec2 uMaskTexel;      // 1/mask 尺寸（物理像素）
 uniform float uOutline;       // 0 = 关；1 = 白 outline 开
+uniform float uOutlineRad;    // 白色粗轮廓半径（物理像素，随 900p 归一化）
 uniform float uFlash;         // 相机白闪与转场白场（0..1）
 uniform vec4 uPhoneRect;      // 手机屏幕矩形（uv 空间 x,y,w,h）
 uniform vec2 uDofTexel;       // 1/画面尺寸（物理像素）
@@ -239,17 +240,26 @@ void main(){
     c *= mix(1.0, 0.92, uWarmth * smoothstep(0.72, 1.0, lw));
   }
 
-  // 3) 可交互物白 outline：mask 外扩 − mask = 1px 轮廓，叠微弱 sin 闪烁
+  // 3) 可交互物白色粗轮廓（2026-11-22 用户：不要 1px 绿线，要"模型外圈一层白色的自己"）
+  //    做法：mask 以 12 方向 × 3 半径外扩取 max，去掉物体内部（mask 为 1 处），
+  //    剩下的是有厚度的白色光晕；不做 sin 闪烁（用户嫌丑）。
   if (uOutline > 0.5) {
     float m = texture(tMask, vUv).r;
-    float e = max(
-      max(texture(tMask, vUv + vec2(uMaskTexel.x, 0.0)).r,
-          texture(tMask, vUv - vec2(uMaskTexel.x, 0.0)).r),
-      max(texture(tMask, vUv + vec2(0.0, uMaskTexel.y)).r,
-          texture(tMask, vUv - vec2(0.0, uMaskTexel.y)).r));
-    float flick = 0.82 + 0.18 * sin(uTime * 2.7 + 0.6);
-    float ol = clamp(e - m, 0.0, 1.0) * flick;
-    c = mix(c, vec3(0.95, 0.92, 0.86), clamp(ol, 0.0, 1.0) * 0.55);
+    float dil = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 0.5235988; // 30°
+      vec2 dir = vec2(cos(a), sin(a));
+      for (int j = 1; j <= 3; j++) {
+        vec2 o = dir * uMaskTexel * (uOutlineRad * float(j) / 3.0);
+        dil = max(dil, texture(tMask, vUv + o).r);
+      }
+    }
+    // 只取"轮廓外扩"部分：dil 有、物体本体没有；平滑一下形成厚度渐变
+    float ring = smoothstep(0.05, 0.55, dil - m);
+    // 内部也淡淡填一点，避免点云稀疏导致的虚线感
+    float fill = smoothstep(0.15, 0.9, dil) * 0.25;
+    float ol = clamp(ring + fill * (1.0 - m), 0.0, 1.0);
+    c = mix(c, vec3(1.0), ol * 0.90);
   }
 
   // 4) 纸感三件（全部默认 0，只有 URL 打开才生效；A/B 用 ?dither/?fiber/?warmShift）
@@ -430,7 +440,8 @@ export class PostFX {
       tScene: { value: null }, tBloom: { value: null }, tWide: { value: null },
       tMask: { value: null },
       uMaskTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
-      uOutline: { value: 0 }, uFlash: { value: 0 }, uTime: { value: 0 },
+      uOutline: { value: 0 },
+      uOutlineRad: { value: 10 }, uFlash: { value: 0 }, uTime: { value: 0 },
       uPhoneRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       uDofTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
       uDof: { value: 0 }, uDark: { value: 0 },
