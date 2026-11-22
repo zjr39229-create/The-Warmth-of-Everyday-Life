@@ -114,6 +114,10 @@ vec3 litShade(vec3 p, vec3 nW, vec3 alb, float ao, float shOcc) {
   // 阴影只衰减**直射光**，环境项不动：这样物件被自己挡住的地方变成"暗"而不是"死黑一片"。
   // 留 15% 的直射残余，是为了让影子里的形体仍然读得出来（纯 0 会变成剪影）。
   float shVis = mix(0.15, 1.0, 1.0 - clamp(shOcc, 0.0, 1.0));
+  // 亮反照率粒子：高光/边缘光/环境镜面在白色物体上只会产生彩色闪点（envmap 的绿/粉），压掉
+  float albLum = dot(alb, vec3(0.2126, 0.7152, 0.0722));
+  float matteK = mix(0.22, 1.0, 1.0 - smoothstep(0.55, 0.90, albLum));
+  rim *= matteK;
   vec3 dirC = uLDir * (uLAmb * aoK + (uLKeyC * (lam * uLKeyI) + uLSgnC * (top * uLSgnI + rim)) * shVis);
   vec3 lv = uLPracP - p;
   float pd = max(length(lv), 1e-6);
@@ -583,7 +587,7 @@ void main(){
     vec2 uvS = vec2(fract(0.5 + phS * 0.1591549431), 0.5 - thS * 0.3183098862);
     vec3 envS = textureLod(uReflTex, vec2(uvS.x, clamp(uvS.y, 0.0, 0.49)), 0.0).rgb;
     float ndvS = clamp(dot(nWs, -Vv), 0.0, 1.0);
-    float shW = uLSheen * uSheenK * (0.55 + 0.30 * pow(1.0 - ndvS, 3.0));
+    float shW = uLSheen * uSheenK * matteK * (0.55 + 0.30 * pow(1.0 - ndvS, 3.0));
     // 逐点材质（bin 的 pad 两字节）：x = roughness, y = metalness。
     // **0 表示"未设置"** —— 老 bin 全为 0，走上面这个沿用至今的风格化常量，
     // 所以已烘的 40 个道具渲染逐字节不变；只有新资产（烘焙时 --rough-metal）才进来。

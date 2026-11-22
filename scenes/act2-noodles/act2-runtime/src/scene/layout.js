@@ -100,8 +100,8 @@ export function geometryFromBin(buf, opts = {}) {
       const o = i * 4;
       const r = pack[o], g2 = pack[o+1], b = pack[o+2];
       const lum = 0.2126*r + 0.7152*g2 + 0.0722*b;
-      if (lum < 140) continue;
-      const t = Math.min(1, (lum - 140) / 100) * cleanK;
+      if (lum < 110) continue;
+      const t = Math.min(1, (lum - 110) / 110) * cleanK;
       pack[o]   = Math.round(r + (lum - r) * t);
       pack[o+1] = Math.round(g2 + (lum - g2) * t);
       pack[o+2] = Math.round(b + (lum - b) * t);
