@@ -13,42 +13,63 @@ layout(location=1) in vec2 aUv;
 out vec2 vUv;
 void main(){ vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
+// 景深预滤：把半分辨率画面做两遍 disc 模糊（+高光增益），
+// 让后面 18 tap 收集到的是"散景光斑"而不是单点亮度 —— 这是 bokeh 看起来是圆盘的关键。
+const DOF_PREF_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D tSrc;
+uniform vec2 uTexel;
+uniform float uRadius;
+uniform float uBoost;
+void main(){
+  vec3 c = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = 0; i < 9; i++){
+    float fi = float(i) + 0.5;
+    float a = fi * 2.39996323;
+    float r = sqrt(fi / 9.0) * uRadius;
+    vec3 s = texture(tSrc, vUv + vec2(cos(a), sin(a)) * r * uTexel).rgb;
+    float l = dot(s, vec3(0.2126, 0.7152, 0.0722));
+    c += s * (1.0 + uBoost * smoothstep(0.58, 1.0, l));
+    wsum += 1.0;
+  }
+  o = vec4(c / max(wsum, 1.0), 1.0);
+}`;
+
+// 收集：18 个黄金角采样，半径由 CoC 决定，并用六边形光圈把圆盘收成光学光圈形状；
+// 采样源是上面预滤过的纹理，所以每个高光会摊成一块干净的光斑，而不是十几颗亮点。
 const DOF_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D tColor, tDepth;
 uniform vec2 uSceneSize;
+uniform vec2 uTexel;
 uniform float uFocus, uStrength, uMaxCoc, uFrame, uFar;
-#define TAPS 42
-float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+#define TAPS 18
 float zOf(float d){ return d >= 0.99999 ? 900.0 : d * uFar + 0.1; }
-float cocOf(float z){ return clamp(uStrength * abs(z - uFocus) / max(z, 0.25), 0.0, uMaxCoc); }
+// thin-lens CoC: S*|z-f|/(z*max(f,0.1)); the old max(z,.25) saturated in the far field,
+// so at f=8.5 a 2m object and a 240m object blurred equally and the background could not read as sharp.
+float cocOf(float z){ return clamp(uStrength * abs(z - uFocus) / max(z * max(uFocus, 0.1), 1e-3), 0.0, uMaxCoc); }
 void main(){
   float d = texture(tDepth, vUv).r;
   float z = zOf(d);
-  float coc = cocOf(z);
-  float radiusPx = coc * uSceneSize.y * 0.5;   // 1/2 分辨率下的半径
+  float radiusPx = cocOf(z) * uSceneSize.y * 0.5;   // 半分辨率像素半径
   vec3 center = texture(tColor, vUv).rgb;
-  if (radiusPx < 0.6) { o = vec4(center, 1.0); return; }
+  if (radiusPx < 0.5){ o = vec4(center, 1.0); return; }
   vec3 sum = center;
   float wsum = 1.0;
-  const float sector = 1.04719755;
-  vec2 texel = 1.0 / uSceneSize;
+  const float sector = 1.04719755;                  // 六边形光圈（60° 一段）
   for (int i = 0; i < TAPS; i++){
-    float fi = float(i);
-    float r = radiusPx * sqrt((fi + 0.5) / float(TAPS));
-    float a = fi * 2.39996323;
-    r *= .8660254 / cos(mod(a,sector)-sector*.5);
-    vec2 off = vec2(cos(a), sin(a)) * r * 2.0 * texel;
-    vec2 suv = clamp(vUv + off, vec2(0.0), vec2(1.0));
-    vec3 sc = texture(tColor, suv).rgb;
-    float sz = zOf(texture(tDepth, suv).r);
-    float scoc = cocOf(sz) * uSceneSize.y * 0.5;
-    float w = smoothstep(r - 1.0, r + 1.0, scoc);
-    w *= 1.0 + 2.4 * smoothstep(.62,.94,max(sc.r,max(sc.g,sc.b)));
-    sum += sc * w;
-    wsum += w;
+    float fi = float(i) + 0.5;
+    float a = fi * 2.39996323 + uFrame * 0.618;     // 逐帧缓慢旋转，抹掉规则条纹
+    float r = sqrt(fi / float(TAPS)) * radiusPx;
+    r *= 1.0 / cos(mod(a, sector) - sector * 0.5);
+    vec2 off = vec2(cos(a), sin(a)) * r * 2.0 * uTexel;
+    sum += texture(tColor, clamp(vUv + off, vec2(0.0), vec2(1.0))).rgb;
+    wsum += 1.0;
   }
   o = vec4(sum / wsum, 1.0);
 }`;
@@ -128,7 +149,7 @@ void main(){
   if (uDofOn > 0.5) {
     float d = texture(tDepth, vUv).r;
     float z = d >= 0.99999 ? 900.0 : d * uFar + 0.1;
-    float cocPx = clamp(uDofStrength * abs(z - uFocus) / max(z, 0.25), 0.0, uMaxCoc) * uRes.y;
+    float cocPx = clamp(uDofStrength * abs(z - uFocus) / max(z * max(uFocus, 0.1), 1e-3), 0.0, uMaxCoc) * uRes.y;
     float w = smoothstep(1.2, 3.2, cocPx);
     c = mix(sharp, texture(tDof, vUv).rgb, w);
   }
@@ -302,7 +323,9 @@ export class Post {
     this.frostB = new FBO(gl, 2, 2, { hdr: this.hdr });
 
     this.pDof = program(gl, VS, DOF_FS);
-    this.uDof = uniforms(gl, this.pDof, ['tColor', 'tDepth', 'uSceneSize', 'uFocus', 'uStrength', 'uMaxCoc', 'uFrame', 'uFar']);
+    this.uDof = uniforms(gl, this.pDof, ['tColor', 'tDepth', 'uSceneSize', 'uTexel', 'uFocus', 'uStrength', 'uMaxCoc', 'uFrame', 'uFar']);
+    this.pDofPref = program(gl, VS, DOF_PREF_FS);
+    this.uDofPref = uniforms(gl, this.pDofPref, ['tSrc', 'uTexel', 'uRadius', 'uBoost']);
     this.pBright = program(gl, VS, BRIGHT_FS);
     this.uBright = uniforms(gl, this.pBright, ['tSrc', 'uTexel', 'uThreshold', 'uKnee', 'uStrength']);
     this.pBlur = program(gl, VS, BLUR_FS);
@@ -371,11 +394,33 @@ export class Post {
 
     // ---- DOF（半分辨率；合成时按 CoC 与全分辨率细节混合）----
     if (gfx.dofOn) {
+      // 预滤半径跟着当前最大 CoC 走（半分辨率 texel）：光圈越大，光斑越"摊得开"
+      const hw2 = Math.max(1, w >> 1);
+      const maxCocPx = (extra.maxCoc ?? gfx.dofMaxCoc) * h * 0.5;     // 全分辨率像素
+      const preR = Math.min(14, Math.max(1.2, maxCocPx * 0.55)) * (w / hw2) * 0.5;
+      // H：全分辨率 → halfB
+      this.halfB.bind();
+      gl.useProgram(this.pDofPref);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
+      gl.uniform1i(this.uDofPref.tSrc, 0);
+      gl.uniform2f(this.uDofPref.uTexel, 1 / w, 1 / h);
+      gl.uniform1f(this.uDofPref.uRadius, preR);
+      gl.uniform1f(this.uDofPref.uBoost, 1.7);
+      drawFullscreen(gl, this.vao);
+      // V：halfB → halfA（这两张 RT 这帧后面才会被 bloom 重新写，这里借用安全）
+      this.halfA.bind();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.halfB.tex);
+      gl.uniform2f(this.uDofPref.uTexel, 1 / this.halfB.w, 1 / this.halfB.h);
+      drawFullscreen(gl, this.vao);
+
       this.dof.bind();
       gl.useProgram(this.pDof);
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.rt.tex);
+      gl.bindTexture(gl.TEXTURE_2D, this.halfA.tex);
       gl.uniform1i(this.uDof.tColor, 0);
+      gl.uniform2f(this.uDof.uTexel, 1 / this.halfA.w, 1 / this.halfA.h);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.rt.depthTex);
       gl.uniform1i(this.uDof.tDepth, 1);

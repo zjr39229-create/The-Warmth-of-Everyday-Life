@@ -93,8 +93,23 @@ function resize(force = false) {
 }
 
 // ---------------------------------------------------------------- 分镜
-function schedule(when, fn) {
-  state.events.push({ when, fn, done: false });
+function schedule(when, fn, opts) {
+  state.events.push({ when, fn, done: false, skippable: !!(opts && opts.skippable) });
+}
+
+// 点击屏幕跳过“林小雨消息等待”：每次点击只把**最早**的一条可跳过事件提前执行，
+// 所以连点会依次跳过「第二条消息 → 朋友回复 → 点击放下手机」的等待。
+function skipWaits() {
+  if (state.phase !== 'messages' && state.phase !== 'sent') return false;
+  let pick = null;
+  for (const ev of state.events) {
+    if (ev.done || !ev.skippable || ev.when <= state.t) continue;
+    if (!pick || ev.when < pick.when) pick = ev;
+  }
+  if (!pick) return false;
+  pick.done = true;
+  try { pick.fn(); } catch (e) { console.error('[act3] skip', e); }
+  return true;
 }
 
 function runEvents() {
@@ -124,7 +139,7 @@ function startShow() {
   state.events.length = 0;
   ch.pitch = CAM.entryPitch;
   ch.focus = GFX.focusEntry;
-  ch.dofStrength = GFX.dofStrength * 1.05;
+  ch.dofStrength = GFX.dofStrength;
   ch.maxCoc = GFX.dofMaxCoc * 1.15;
   ch.exposure = LOOK.exposure * 0.985;
   ch.bright = 0.62;
@@ -136,6 +151,7 @@ function startShow() {
   ch.phoneDissolve = 0;
   phone.drop = 0;
   phone.dissolve = 0;
+  phone.visible = true;
   tweens.clear();
   tweens.add(ch, 'bright', 1.0, 0.5, EASE.outCubic);
   emit(AUDIO.ENTER, {});
@@ -155,7 +171,7 @@ function openChat() {
   phoneScreen.notice.hidden = true;
   phoneScreen.el.classList.add('chat-on');
   showBubble1();
-  schedule(state.t + TIME.msg2 - TIME.enter, showBubble2);
+  schedule(state.t + TIME.msg2 - TIME.enter, showBubble2, { skippable: true });
   schedule(state.t + TIME.input - TIME.enter, showReply);
 }
 
@@ -197,12 +213,20 @@ function doSend(text) {
     else bubbles.show(mine);
     emit(AUDIO.SEND, { text });
   });
-  schedule(state.t + 0.30, () => phoneScreen && phoneScreen.chatShow(dots, true));
-  schedule(state.t + TIME.replyDelay, showFriendReply);
-  schedule(state.t + TIME.tapDelay, showTapPrompt);
+  // 打点气泡必须在玩家两条消息之后才创建，否则它在 DOM 里排在前面，
+  // 朋友回复复用它就会出现在“自己气泡的最后”（旧 bug）。现在按真 QQ 顺序追加在末尾。
+  schedule(state.t + 0.30, () => {
+    if (!phoneScreen) return;
+    dots = phoneScreen.chatAdd({ typing: true });
+    phoneScreen.chatShow(dots, true);
+  });
+  schedule(state.t + TIME.replyDelay, showFriendReply, { skippable: true });
+  schedule(state.t + TIME.tapDelay, showTapPrompt, { skippable: true });
 }
 
 function showFriendReply() {
+  // 竞态：发送后 0.3s 内点跳过时打点气泡还没建，这里补建，避免朋友回复没有落点
+  if (!dots && phoneScreen) { dots = phoneScreen.chatAdd({ typing: true }); phoneScreen.chatShow(dots, true); }
   if (phoneScreen) phoneScreen.chatSetText(dots, TEXT.friend3);
   else bubbles.setText(dots, TEXT.friend3);
   phone.shake = 0.85;
@@ -227,14 +251,18 @@ function putPhoneDown() {
   // 抬头 + 对焦拉开
   tweens.add(ch, 'pitch', CAM.pitch, TIME.raiseDur, EASE.inOutCubic);
   tweens.add(ch, 'focus', GFX.focusStreet, TIME.raiseDur * 1.1, EASE.inOutCubic);
-  tweens.add(ch, 'dofStrength', 0.0015, TIME.raiseDur * 0.9, EASE.inOutCubic);
-  tweens.add(ch, 'maxCoc', 0.0022, TIME.raiseDur * 0.9, EASE.inOutCubic);
+  // aperture stays fixed; only focus is pulled from the phone to the street, so
+  // 'blurred background at entry' and 'blurred phone / sharp street at the end'
+  // both fall out of the same thin-lens model.
+  ch.dofStrength = GFX.dofStrength;
+  ch.maxCoc = GFX.dofMaxCoc;
   tweens.add(ch, 'exposure', LOOK.exposure * 1.045, TIME.raiseDur, EASE.outCubic);
   tweens.add(ch, 'bubbleOp', 0, 0.9, EASE.outCubic);
   tweens.add(ch, 'screenOp', 0, 0.42, EASE.inCubic);
   tweens.add(ch, 'bright', 0.18, 0.35, EASE.inCubic);
-  tweens.add(phone, 'drop', 1.0, 1.0, EASE.inCubic);
-  schedule(state.t + 0.15, () => tweens.add(phone, 'dissolve', 1.0, 1.5, EASE.outCubic));
+  // 定稿：不再让粒子散开。手机自然下沉 + 屏幕淡出，随后从画面里撤掉。
+  tweens.add(phone, 'drop', 1.0, 0.95, EASE.inOutCubic);
+  schedule(state.t + 1.05, () => { phone.visible = false; });
   schedule(state.t + 0.6, () => { if (phoneScreen) phoneScreen.chatHideAll(); else if (bubbles) bubbles.hideAll(); });
   schedule(state.t + TIME.orbDelay, spawnOrb);
   schedule(state.t + TIME.titleDelay, showTitle);
@@ -382,7 +410,7 @@ function renderFrame() {
   };
   if (GFX.sceneOn) sceneCloud.draw(pass);
   // 手机点云：道具不吃鼠标扰动（贴在手里，被推会散成一片）
-  if (GFX.phoneOn && phone.dissolve < 1) phone.draw({ ...pass, pokes: null });
+  if (GFX.phoneOn && phone.visible !== false) phone.draw({ ...pass, pokes: null });
 
   if (postOn && LOOK.raysOn && shafts) raysTex = shafts.render(camera,W,H,post.rt.depthTex,LOOK.rayAmount);
   // 后期合成到画布
@@ -511,6 +539,7 @@ window.addEventListener('mousemove', (e) => {
 
 // 点击放下手机 / 点击聚焦输入框
 window.addEventListener('pointerdown', (e) => {
+  if (skipWaits()) return;
   if (state.phase === 'tap') {
     putPhoneDown();
   } else if (state.phase === 'typing' && e.target !== $('reply')) {
@@ -588,7 +617,6 @@ async function boot() {
   // 消息必须在手机屏幕里（聊天界面），不再用画面级世界气泡
   b1 = phoneScreen.chatAdd({ text: TEXT.friend1 });
   b2 = phoneScreen.chatAdd({ text: TEXT.friend2 });
-  dots = phoneScreen.chatAdd({ typing: true });
 
   replybar = new ReplyBar({
     el: $('replybar'),
@@ -698,6 +726,8 @@ window.__act3 = {
   get camera() { return camera; },
   get anchors() { return anchors; },
   get params() { return { CAM, LOOK, GFX, TIME }; },
+  get phone() { return phone; },
+  skip: () => skipWaits(),
   advanceTo,
   render: renderFrame,
   snapshot() { renderFrame(); return document.querySelector('#c').toDataURL('image/png'); },

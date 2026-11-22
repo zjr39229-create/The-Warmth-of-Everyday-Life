@@ -85,7 +85,7 @@ export const GFX = {
   scale: qf('scale', 1.0), // 渲染倍率（%），调试用
   dprMax: Math.min(window.devicePixelRatio || 1, qf('dprMax', 1.5)),
   dofOn: qb('dof', true),
-  dofStrength: qf('dofStrength', 0.020), // 入场：只把背景拉虚，手机本体保持对焦（否则机身点被 DOF 糊成灰团）
+  dofStrength: qf('dofStrength', 0.0092), // 入场：只把背景拉虚，手机本体保持对焦（否则机身点被 DOF 糊成灰团）
   dofMaxCoc: qf('dofMaxCoc', 0.029),
   postOn: qb('post', true),
   sceneOn: qb('scene', true), // ?scene=0 只画手机（调机身边框用）
@@ -108,9 +108,9 @@ export const TIME = {
   replyDelay: qf('timeReplyDelay', 1.45), // 发送 → 朋友回复
   tapDelay: qf('timeTapDelay', 1.75), // 发送 → 「点击放下手机」
   raiseDur: qf('timeRaise', 2.0), // 抬头时长
-  orbDelay: qf('timeOrb', 1.5), // 点击 → 光球出现
+  orbDelay: qf('timeOrb', 0.35), // 点击 → 光球出现
   orbDur: qf('timeOrbDur', 2.6), // 光球飞行时长
-  titleDelay: qf('timeTitle', 2.0), // 点击 → 标题开始
+  titleDelay: qf('timeTitle', 0.55), // 点击 → 标题开始
   orbHideAt: qf('timeOrbHide', 0.40), // 标题进度到多少时隐藏光球
   endDelay: qf('timeEnd', 9.0), // 点击 → end
   freeze: qb('freeze', false),
